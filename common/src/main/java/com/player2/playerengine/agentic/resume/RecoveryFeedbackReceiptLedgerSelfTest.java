@@ -20,6 +20,12 @@ public final class RecoveryFeedbackReceiptLedgerSelfTest {
                 "experience ambiguity token did not map to its fixed bounded note");
         require(RecoveryFeedbackReceiptLedger.isControlledFailureModelText(experienceAmbiguity),
                 "experience ambiguity note was not retained as failure feedback");
+        String schematicAdmission = RecoveryFeedbackReceiptLedger.controlledModelText(
+                SchematicBuildRecoveryContract.CHECKPOINT_GRANT_UNAVAILABLE_REASON);
+        require(schematicAdmission.contains("no world changes were made")
+                        && schematicAdmission.contains("No material shortage was established")
+                        && RecoveryFeedbackReceiptLedger.isControlledFailureModelText(schematicAdmission),
+                "schematic admission token did not map to truthful bounded model feedback");
         experienceAmbiguityReceiptDeduplicates();
         duplicateAndRoundTrip();
         protectedMarkersNeverEvict();

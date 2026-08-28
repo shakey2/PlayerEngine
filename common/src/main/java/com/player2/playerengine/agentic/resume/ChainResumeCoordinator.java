@@ -563,53 +563,12 @@ public final class ChainResumeCoordinator {
                     "gated_root_prepare_failed", nowEpochMs);
         }
         entry.installRoot(root, acquired.owner());
-        ChainResumeRuntimePort.PortResult installed;
-        boolean recoveredInstall = callbackFrom != CompletionOwnerRegistry.OwnerState.INACTIVE;
-        try {
-            if (recoveredInstall) {
-                faults.at(RecoveryFaultInjector.Hook.BEFORE_RECOVERED_TASK_INSTALL,
-                        task.attemptId());
-            }
-            faults.at(RecoveryFaultInjector.Hook.BEFORE_GATED_ROOT_INSTALL, task.attemptId());
-            installed = port.installGatedRoot(root);
-            faults.at(RecoveryFaultInjector.Hook.AFTER_GATED_ROOT_INSTALL, task.attemptId());
-            if (recoveredInstall) {
-                faults.at(RecoveryFaultInjector.Hook.AFTER_RECOVERED_TASK_INSTALL,
-                        task.attemptId());
-            }
-        } catch (RecoveryFaultInjector.InjectedFault injected) {
-            installed = ChainResumeRuntimePort.PortResult.failed(injectedReason(injected));
-        } catch (RuntimeException failure) {
-            installed = ChainResumeRuntimePort.PortResult.failed("root_install_fault");
-        }
-        if (!installed.succeeded()) {
-            promoteInitialInstallFailure(ticket, task.attemptId(), callbackFrom);
-            if (!detachLive(entry, root, acquired.owner())) {
-                return terminalAsync(entry, ticket, ChainTicketState.FAILED,
-                        "root_install_cleanup_failed", nowEpochMs);
-            }
-            return terminalAsync(entry, ticket, ChainTicketState.FAILED,
-                    installed.reasonToken(), nowEpochMs);
-        }
-        boolean callbackOwned = callbackFrom == callbackTo
-                ? completionOwners.state(ticket.ownership().completionOwnerKey()) == callbackFrom
-                : completionOwners.compareAndSet(ticket.ownership().completionOwnerKey(),
-                        callbackFrom, callbackTo, task.attemptId())
-                        == CompletionOwnerRegistry.CasResult.CHANGED;
-        if (!callbackOwned) {
-            promoteInitialInstallFailure(ticket, task.attemptId(), callbackFrom);
-            if (!detachLive(entry, root, acquired.owner())) {
-                return terminalAsync(entry, ticket, ChainTicketState.FAILED,
-                        "callback_owner_cleanup_failed", nowEpochMs);
-            }
-            return terminalAsync(entry, ticket, ChainTicketState.FAILED,
-                    "callback_owner_cas_failed", nowEpochMs);
-        }
         ChainTicket.CheckpointGroup checkpoint = withCurrent(ticket.checkpoint(), task.checkpoint());
         return transitionAsync(ticket, target, checkpoint, ticket.claims(), ticket.recovery(),
                 acquired.owner().ownerToken(), ticket.budget().absoluteHardDeadlineEpochMs(),
                 ticket.completion(), entry.gate()).thenCompose(committed -> {
             if (!committed.committed()) {
+                promoteInitialInstallFailure(ticket, task.attemptId(), callbackFrom);
                 if (!detachLive(entry, root, acquired.owner())) {
                     return terminalAsync(entry, ticket, ChainTicketState.FAILED,
                             "running_transition_cleanup_failed", nowEpochMs);
@@ -617,11 +576,55 @@ public final class ChainResumeCoordinator {
                 return terminalAsync(entry, ticket, ChainTicketState.FAILED,
                         "running_transition_failed", nowEpochMs);
             }
-            if (!root.open(committed.ticket(), acquired.owner(), nowEpochMs, faults)) {
-                return terminalAsync(entry, committed.ticket(), ChainTicketState.FAILED,
+            ChainResumeRuntimePort.PortResult installed;
+            boolean recoveredInstall = callbackFrom != CompletionOwnerRegistry.OwnerState.INACTIVE;
+            try {
+                if (recoveredInstall) {
+                    faults.at(RecoveryFaultInjector.Hook.BEFORE_RECOVERED_TASK_INSTALL,
+                            task.attemptId());
+                }
+                faults.at(RecoveryFaultInjector.Hook.BEFORE_GATED_ROOT_INSTALL, task.attemptId());
+                installed = port.installGatedRoot(root);
+                faults.at(RecoveryFaultInjector.Hook.AFTER_GATED_ROOT_INSTALL, task.attemptId());
+                if (recoveredInstall) {
+                    faults.at(RecoveryFaultInjector.Hook.AFTER_RECOVERED_TASK_INSTALL,
+                            task.attemptId());
+                }
+            } catch (RecoveryFaultInjector.InjectedFault injected) {
+                installed = ChainResumeRuntimePort.PortResult.failed(injectedReason(injected));
+            } catch (RuntimeException failure) {
+                installed = ChainResumeRuntimePort.PortResult.failed("root_install_fault");
+            }
+            ChainTicket installedTicket = store.get(ticket.operationId()).orElse(committed.ticket());
+            if (!installed.succeeded()) {
+                promoteInitialInstallFailure(installedTicket, task.attemptId(), callbackFrom);
+                if (!detachLive(entry, root, acquired.owner())) {
+                    return terminalAsync(entry, installedTicket, ChainTicketState.FAILED,
+                            "root_install_cleanup_failed", nowEpochMs);
+                }
+                return terminalAsync(entry, installedTicket, ChainTicketState.FAILED,
+                        installed.reasonToken(), nowEpochMs);
+            }
+            boolean callbackOwned = callbackFrom == callbackTo
+                    ? completionOwners.state(installedTicket.ownership().completionOwnerKey()) == callbackFrom
+                    : completionOwners.compareAndSet(
+                            installedTicket.ownership().completionOwnerKey(),
+                            callbackFrom, callbackTo, task.attemptId())
+                            == CompletionOwnerRegistry.CasResult.CHANGED;
+            if (!callbackOwned) {
+                promoteInitialInstallFailure(installedTicket, task.attemptId(), callbackFrom);
+                if (!detachLive(entry, root, acquired.owner())) {
+                    return terminalAsync(entry, installedTicket, ChainTicketState.FAILED,
+                            "callback_owner_cleanup_failed", nowEpochMs);
+                }
+                return terminalAsync(entry, installedTicket, ChainTicketState.FAILED,
+                        "callback_owner_cas_failed", nowEpochMs);
+            }
+            if (!root.open(installedTicket, acquired.owner(), nowEpochMs, faults)) {
+                return terminalAsync(entry, installedTicket, ChainTicketState.FAILED,
                         "mutation_gate_open_failed", nowEpochMs);
             }
-            return completed(committed);
+            return completed(Result.committed(installedTicket));
         });
     }
 
@@ -1031,7 +1034,7 @@ public final class ChainResumeCoordinator {
             String reasonToken,
             long nowEpochMs
     ) {
-        String terminalReason = normalizeTerminalReason(target, reasonToken);
+        String terminalReason = normalizeTerminalReason(ticket, target, reasonToken);
         if (ticket.state().isTerminal()) return completed(Result.noChange(ticket, "already_terminal"));
         if (!target.isTerminal() || target == ChainTicketState.QUARANTINED
                 || target == ChainTicketState.ORPHANED) {
@@ -1073,9 +1076,11 @@ public final class ChainResumeCoordinator {
                 .thenCompose(terminal -> finishCallbackAndOutbox(entry, terminal));
     }
 
-    private static String normalizeTerminalReason(ChainTicketState target, String reasonToken) {
+    private static String normalizeTerminalReason(
+            ChainTicket ticket, ChainTicketState target, String reasonToken) {
         if (target == ChainTicketState.SUCCEEDED) return "succeeded";
-        String reason = reasonToken == null ? "" : reasonToken.toLowerCase(java.util.Locale.ROOT);
+        String rawReason = reasonToken == null ? "" : reasonToken;
+        String reason = rawReason.toLowerCase(java.util.Locale.ROOT);
         if (target == ChainTicketState.CANCELLED) {
             return switch (reason) {
                 case "runner_shutdown", "owner_cancelled", "operator_cancelled",
@@ -1095,6 +1100,14 @@ public final class ChainResumeCoordinator {
                     "physical_task_factory_missing", "missing_provider", "missing_source",
                     "forward_invalid_edge", "dependency_cycle", "invalid_supply_plan" ->
                     "unsupported_replay";
+            case SchematicBuildRecoveryContract.CHECKPOINT_GRANT_UNAVAILABLE_REASON ->
+                    SchematicBuildRecoveryContract.CHECKPOINT_GRANT_UNAVAILABLE_REASON.equals(rawReason)
+                            && SchematicBuildRecoveryContract.isAuthenticated(ticket)
+                            && ticket.checkpoint().current() != null
+                            && ticket.checkpoint().current().phase()
+                            == RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS
+                    ? SchematicBuildRecoveryContract.CHECKPOINT_GRANT_UNAVAILABLE_REASON
+                    : "terminal_failure";
             case "ambiguous_effect", "irreversible_effect_ambiguous", "mine_receipt_ambiguous",
                     "mine_output_ambiguous", "smelt_recipe_drift", "smelt_input_ambiguous",
                     "smelt_output_ambiguous", "farm_center_drift", "farm_identity_drift",

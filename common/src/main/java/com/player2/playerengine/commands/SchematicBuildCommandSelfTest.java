@@ -3,6 +3,7 @@ package com.player2.playerengine.commands;
 import com.player2.playerengine.agentic.resume.CustodyContract;
 import com.player2.playerengine.agentic.resume.ResourceClaim;
 import com.player2.playerengine.agentic.resume.ResourceKey;
+import com.player2.playerengine.agentic.resume.SchematicBuildRecoveryContract;
 import com.player2.playerengine.agentic.resume.protocol.InventoryCustodyRecoveryProtocol;
 import com.player2.playerengine.schematics.SchematicCatalogService;
 import com.player2.playerengine.schematics.SchematicLookupEpisode;
@@ -73,6 +74,18 @@ public final class SchematicBuildCommandSelfTest {
                 "more than one reviewed schematic matched", "0/3 retries used", "3 remain",
                 "automatic attempt 1/8");
 
+        String admissionReason =
+                SchematicBuildRecoveryContract.CHECKPOINT_GRANT_UNAVAILABLE_REASON;
+        require(SchematicBuildCommand.isPreExecutionAdmissionFailure(admissionReason),
+                "known pre-execution schematic admission stage was not classified");
+        require(!SchematicBuildCommand.isPreExecutionAdmissionFailure("terminal_failure"),
+                "generic terminal failure was misreported as a pre-execution admission failure");
+        String admissionFeedback = SchematicBuildCommand.admissionModelFeedback(
+                "build", admissionReason);
+        require(admissionFeedback.contains(admissionReason)
+                        && admissionFeedback.contains("no world changes were made")
+                        && admissionFeedback.contains("did not establish a material shortage"),
+                "typed schematic admission feedback was not truthful and bounded");
         productionClaimsUseLiveInventoryCustodyProtocol();
     }
 

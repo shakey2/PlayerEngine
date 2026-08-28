@@ -231,7 +231,9 @@ public final class SchematicBuildCommand extends Command {
                     if (task != null) task.acknowledgeDurableTerminalSettlement();
                     if (!success) {
                         episode.reset();
-                        finishWithError(reason);
+                        finishWithError(isPreExecutionAdmissionFailure(reason)
+                                ? admissionModelFeedback("build", reason)
+                                : reason);
                         return;
                     }
                     episode.reset();
@@ -269,11 +271,22 @@ public final class SchematicBuildCommand extends Command {
                 "command.playerengine.schematic.admission_rejected", admission.reasonToken()), true);
     }
 
+    static boolean isPreExecutionAdmissionFailure(String reason) {
+        return SchematicBuildRecoveryContract.CHECKPOINT_GRANT_UNAVAILABLE_REASON.equals(reason);
+    }
+
     static String admissionModelFeedback(
             String operation, SchematicBuildAdmissionResult admission) {
+        return admissionModelFeedback(operation, admission.reasonToken());
+    }
+
+    static String admissionModelFeedback(String operation, String reasonToken) {
         String action = "repair".equals(operation) ? "repair" : "build";
-        return "durable schematic admission was rejected at stage " + admission.reasonToken()
-                + "; no " + action + " was started and no world changes were made";
+        String materialStatus = isPreExecutionAdmissionFailure(reasonToken)
+                ? "; this failure did not establish a material shortage" : "";
+        return "durable schematic admission was rejected at stage " + reasonToken
+                + "; no " + action + " was started and no world changes were made"
+                + materialStatus;
     }
 
     static String invalidLookupModelFeedback(SchematicLookupEpisode.Attempt attempt) {
