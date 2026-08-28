@@ -52,6 +52,8 @@ public class Player2ServerRuntimeConfig implements BudgetThresholds {
     private boolean ragFallbackToFullList = true;
     /** When false, NPC prompts use the full command list (pre-B3 behavior). */
     private boolean ragLiveEnabled = true;
+    /** Operator rollback: new turns use canonical English while preferences/data remain intact. */
+    private boolean localizedCommandAliasesEnabled = true;
     /** Minimum alphanumeric goal length before running retrieval (clamped 1–16 on read). */
     private int ragMinGoalChars = 3;
 
@@ -179,6 +181,12 @@ public class Player2ServerRuntimeConfig implements BudgetThresholds {
      * always use the server config. See {@code BotLifecycleSettingsResolver}.
      */
     private boolean serverOverridesPlayerConfig = true;
+    /** When true, eligible disconnect restores target the last validated disconnect location. */
+    private boolean companionSpawnAtLastDisconnectLocation = true;
+    /** Waive schematic material acquisition/debit while retaining every structural safety check. */
+    private boolean freeBuilding = false;
+    /** Waive only the schematic action-distance check for operations started after this changes. */
+    private boolean ignoreBuildReach = false;
     /** Server-level auto-respawn value (used in SP/LAN, or on a dedicated server when override is ON). */
     private boolean serverAutoRespawn = true;
     /**
@@ -327,6 +335,12 @@ public class Player2ServerRuntimeConfig implements BudgetThresholds {
         this.ragLiveEnabled = ragLiveEnabled;
     }
 
+    public boolean isLocalizedCommandAliasesEnabled() { return localizedCommandAliasesEnabled; }
+
+    public void setLocalizedCommandAliasesEnabled(boolean enabled) {
+        this.localizedCommandAliasesEnabled = enabled;
+    }
+
     public int getRagMinGoalChars() { return ragMinGoalChars; }
 
     public void setRagMinGoalChars(int v) { this.ragMinGoalChars = v; }
@@ -442,6 +456,30 @@ public class Player2ServerRuntimeConfig implements BudgetThresholds {
 
     public void setServerOverridesPlayerConfig(boolean serverOverridesPlayerConfig) {
         this.serverOverridesPlayerConfig = serverOverridesPlayerConfig;
+    }
+
+    public boolean isCompanionSpawnAtLastDisconnectLocation() {
+        return companionSpawnAtLastDisconnectLocation;
+    }
+
+    public void setCompanionSpawnAtLastDisconnectLocation(boolean companionSpawnAtLastDisconnectLocation) {
+        this.companionSpawnAtLastDisconnectLocation = companionSpawnAtLastDisconnectLocation;
+    }
+
+    public boolean isFreeBuilding() {
+        return freeBuilding;
+    }
+
+    public void setFreeBuilding(boolean freeBuilding) {
+        this.freeBuilding = freeBuilding;
+    }
+
+    public boolean isIgnoreBuildReach() {
+        return ignoreBuildReach;
+    }
+
+    public void setIgnoreBuildReach(boolean ignoreBuildReach) {
+        this.ignoreBuildReach = ignoreBuildReach;
     }
 
     public boolean isServerAutoRespawn() {

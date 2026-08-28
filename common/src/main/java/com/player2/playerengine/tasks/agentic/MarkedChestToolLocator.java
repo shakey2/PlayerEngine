@@ -2,6 +2,7 @@ package com.player2.playerengine.tasks.agentic;
 
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.agentic.elliegps.InventoryWaypointData;
+import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
 import com.player2.playerengine.agentic.elliegps.WaypointItemCategorizer;
 import com.player2.playerengine.agentic.elliegps.WaypointRecord;
 import com.player2.playerengine.agentic.elliegps.WaypointSearchOrder;
@@ -64,6 +65,17 @@ final class MarkedChestToolLocator {
             Vec3 origin,
             double radiusBlocks,
             String dimensionId) {
+        return List.of();
+    }
+
+    /** Lease-aware candidate lookup; callers retain this access through the whole search. */
+    static List<BlockPos> candidateCoordinates(
+            EllieGPSAccess access,
+            PlayerEngineController controller,
+            Item tool,
+            Vec3 origin,
+            double radiusBlocks,
+            String dimensionId) {
         try {
             if (tool == null || origin == null
                     || dimensionId == null || dimensionId.isBlank()) {
@@ -89,6 +101,7 @@ final class MarkedChestToolLocator {
                 return List.of();
             }
             WaypointSearchResult search = WaypointSearchService.find(
+                    access,
                     query,
                     dimensionId,
                     Set.of(WaypointTypes.INVENTORY),

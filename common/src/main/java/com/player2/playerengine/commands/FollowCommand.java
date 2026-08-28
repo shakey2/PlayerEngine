@@ -9,26 +9,41 @@ import com.player2.playerengine.executor.RollbackPolicy;
 import com.player2.playerengine.executor.StepState;
 import com.player2.playerengine.executor.StopReason;
 import com.player2.playerengine.executor.TaskStepExecutorAdapter;
+import com.player2.playerengine.state.CompanionDefaultState;
 import com.player2.playerengine.tasks.movement.FollowPlayerTask;
 
 public class FollowCommand extends Command {
+   enum FollowIntent {
+      PERSIST_OWNER,
+      TRANSIENT_NON_OWNER,
+      REJECT_MISSING_OWNER_IDENTITY
+   }
+
    public FollowCommand() throws CommandException {
       super(
-         "follow", "Follows you or someone else. Example: `follow Player` to follow player with username=Player", new Arg<>(String.class, "username", null, 0)
+         "follow", "Persistently follow the owner, or transiently follow a named non-owner player",
+         new Arg<>(String.class, "username", null, 0)
       );
    }
 
    @Override
    protected void call(PlayerEngineController mod, ArgParser parser) throws CommandException {
       String username = parser.get(String.class);
-      if (username == null) {
-         if (mod.getOwner() == null) {
-            mod.logWarning("No butler user currently present. Running this command with no user argument can ONLY be done via butler.");
-            this.finish();
+      String ownerName = mod.getStableOwnerName().orElse(null);
+      switch (classifyFollowIntent(username, ownerName)) {
+         case PERSIST_OWNER -> {
+            SetDefaultStateCommand.applyTransition(mod, CompanionDefaultState.FOLLOW_OWNER,
+                  "model.follow_owner", this::finishWithInfo, this::finishWithNote,
+                  this::finishWithError);
             return;
          }
-
-         username = mod.getOwner().getName().getString();
+         case REJECT_MISSING_OWNER_IDENTITY -> {
+            SetDefaultStateCommand.rejectUnavailableOwner(mod, this::finishWithError);
+            return;
+         }
+         case TRANSIENT_NON_OWNER -> {
+            // Existing foreground tracked-follow path continues below.
+         }
       }
 
       mod.runUserTaskTracked(
@@ -65,5 +80,17 @@ public class FollowCommand extends Command {
             this.finish();
          }
       );
+   }
+
+   static FollowIntent classifyFollowIntent(String username, String exactOwnerName) {
+      if (username == null || username.isBlank()) {
+         return FollowIntent.PERSIST_OWNER;
+      }
+      if (exactOwnerName == null || exactOwnerName.isBlank()) {
+         return FollowIntent.REJECT_MISSING_OWNER_IDENTITY;
+      }
+      return username.equals(exactOwnerName)
+            ? FollowIntent.PERSIST_OWNER
+            : FollowIntent.TRANSIENT_NON_OWNER;
    }
 }

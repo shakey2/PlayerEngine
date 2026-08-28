@@ -93,7 +93,8 @@ public final class DefaultCommands {
             new ETACommand(),
             new VersionCommand(),
             new RepackCommand(),
-            new BuildCommand(),
+            // Legacy file-backed BuildCommand is intentionally unreachable. The reviewed catalog
+            // builder is registered only through PlayerEngineCommands as the bot-only "build" command.
             new SchematicaCommand(),
             new ComeCommand(),
             new AxisCommand(),

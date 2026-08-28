@@ -2,6 +2,7 @@ package com.player2.playerengine.tasks.construction;
 
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.automaton.api.entity.IInteractionManagerProvider;
+import com.player2.playerengine.commands.CompanionBlockObservationBridge;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.movement.ApproachNearBlockPosTask;
 import com.player2.playerengine.util.helpers.WorldHelper;
@@ -30,6 +31,8 @@ public class PlaceItemBlockAtPosTask extends Task {
     private final Item placeItem;
     private int clickAttempts;
     private int settleTicks;
+    private final CompanionBlockObservationBridge.ExactReceiptLatch scannerReceipt =
+            new CompanionBlockObservationBridge.ExactReceiptLatch();
 
     public PlaceItemBlockAtPosTask(BlockPos placePos, Block expectedBlock) {
         this.placePos = placePos.immutable();
@@ -51,6 +54,7 @@ public class PlaceItemBlockAtPosTask extends Task {
     @Override
     protected Task onTick() {
         if (isFinished()) {
+            publishScannerReceipt(this.controller, true);
             return null;
         }
         PlayerEngineController mod = this.controller;
@@ -101,22 +105,19 @@ public class PlaceItemBlockAtPosTask extends Task {
                         mod.getPlayer().getMainHandItem(),
                         hand,
                         hit);
-        if (result.consumesAction() || isFinished()) {
+        boolean finished = isFinished();
+        if (result.consumesAction() || finished) {
             mod.getPlayer().swing(hand);
             this.settleTicks = SETTLE_TICKS;
-            // ISSUE 2: register the just-placed block in the BlockScanner synchronously, the moment it is
-            // verified present, instead of waiting for the next close-block scan or the 80-tick background
-            // rescan. The world BlockPlaceEvent mixin only fires for redstone-conductor blocks, so a placed
-            // CHEST (not a conductor in 1.20.1) is otherwise NOT indexed for several ticks. That gap is why
-            // a follow-on resolve_storage_chest (preferExisting + no placement) scanned getKnownLocations
-            // (CHEST) and found nothing despite the bot having just placed/used the adjacent chest. addBlock
-            // self-guards with isBlockAtPosition, so this only registers a block actually present at placePos
-            // (here gated on isFinished()) -- no phantom entries.
-            if (isFinished()) {
-                mod.getBlockScanner().addBlock(this.expectedBlock, this.placePos);
-            }
         }
+        publishScannerReceipt(mod, finished);
         return null;
+    }
+
+    private void publishScannerReceipt(PlayerEngineController mod, boolean verifiedSuccess) {
+        if (this.scannerReceipt.claim(verifiedSuccess)) {
+            CompanionBlockObservationBridge.exactSuccess(mod, this.placePos);
+        }
     }
 
     private static void aimAt(PlayerEngineController mod, Vec3 target) {

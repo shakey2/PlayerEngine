@@ -1,0 +1,11 @@
+{
+  "fixtureId": "retrieval-performance-v2",
+  "schemaVersion": 2,
+  "normalizationVersion": 1,
+  "queryCount": 10000,
+  "maxP95Milliseconds": 5,
+  "maxP99Milliseconds": 10,
+  "maxCuratedIndexes": 6,
+  "maxLearnedIndexes": 16,
+  "maxEstimatedHeapBytes": 83886080
+}

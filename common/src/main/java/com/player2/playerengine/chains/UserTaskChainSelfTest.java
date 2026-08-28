@@ -1,26 +1,25 @@
 package com.player2.playerengine.chains;
 
 import com.player2.playerengine.player2api.AgentSideEffectsSelfTest;
-import com.player2.playerengine.executor.RollbackPolicy;
-import com.player2.playerengine.executor.StepExecution;
-import com.player2.playerengine.executor.StepState;
-import com.player2.playerengine.executor.TaskStepExecutorAdapterSelfTest;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TaskChain;
 import com.player2.playerengine.tasks.base.TaskRunner;
 import com.player2.playerengine.tasks.base.TaskSuspensionCause;
 import com.player2.playerengine.tasks.base.TaskRunnerSelfTest;
 import com.player2.playerengine.tasks.base.TransientlyResumableTask;
-import com.player2.playerengine.tasks.LookAtOwnerTask;
 import com.player2.playerengine.tasks.movement.BodyLanguageTask;
 import com.player2.playerengine.tasks.movement.FollowPlayerTask;
-import com.player2.playerengine.tasks.movement.IdleTask;
 
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Controller-free ownership checks for user-task overlays, replacement, and priority resume. */
 public final class UserTaskChainSelfTest {
     private UserTaskChainSelfTest() {
+    }
+
+    public static void main(String[] args) {
+        runAll();
+        System.out.println("UserTaskChainSelfTest: all checks passed");
     }
 
     public static void runAll() {
@@ -30,14 +29,13 @@ public final class UserTaskChainSelfTest {
         repeatedSameGesturePreservesSuspendedRoot();
         followDuringGestureAbandonsSuspendedRoot();
         replacementCallbackReentryRetainsNewestSubmission();
-        policyIdleInstalledByGestureCallbackLosesToSuspendedRoot();
-        configuredIdleFromGestureCompletionPreservesTrackedResume();
         higherPriorityChainRestartsSameRoot();
-        idlePolicyInstallIsAtomic();
-        policyIdleCannotReplaceLiveRoot();
-        policyIdleCannotReplaceTerminalAwaitingReap();
-        policyIdleReplacementKeepsTaskCallbackAssociation();
-        clearingPolicyIdleNeverTouchesRealWork();
+        durableHandoffDetachesWithoutFiringAttemptCallback();
+        durableHandoffBeforeFirstTickDiscardsWithoutTerminalCallback();
+        durableTerminalDetachHandlesActiveAndAlreadyReapedRoots();
+        durableTerminalDetachSuppressesSuspendedRootCallback();
+        foregroundBoundaryIsUnambiguous();
+        taskCompletionEstablishedDuringTickIsReapedImmediately();
         UnstuckChainSelfTest.runAll();
         TaskRunnerSelfTest.runAll();
         AgentSideEffectsSelfTest.runAll();
@@ -155,91 +153,6 @@ public final class UserTaskChainSelfTest {
                 "tracked adapter preflight must see the stale-callback rejection window");
     }
 
-    private static void policyIdleInstalledByGestureCallbackLosesToSuspendedRoot() {
-        UserTaskChain chain = chain();
-        FakeResumableTask root = new FakeResumableTask();
-        FakeGesture gesture = new FakeGesture();
-        LookAtOwnerTask policyIdle = new LookAtOwnerTask();
-        AtomicInteger rootCallbacks = new AtomicInteger();
-        AtomicInteger idleCallbacks = new AtomicInteger();
-        chain.runTaskReplacing(null, root, rootCallbacks::incrementAndGet);
-        chain.tick();
-        chain.runTaskReplacing(null, gesture,
-                () -> chain.runIdleTask(null, policyIdle, idleCallbacks::incrementAndGet));
-        chain.tick();
-        gesture.finish();
-        chain.tick();
-
-        require(chain.getCurrentTask() == root && root.isAssigned(),
-                "policy idle installed by gesture completion must lose to the exact suspended root");
-        require(policyIdle.stopped() && idleCallbacks.get() == 1,
-                "displaced policy idle must be sealed and resolve exactly once");
-        require(rootCallbacks.get() == 0 && !chain.isRunningIdleTask()
-                        && chain.hasActiveNonIdleUserTask(),
-                "gesture resume must preserve the root callback and non-idle ownership");
-    }
-
-    private static void configuredIdleFromGestureCompletionPreservesTrackedResume() {
-        UserTaskChain chain = chain();
-        FakeResumableTask root = new FakeResumableTask();
-        FakeGesture gesture = new FakeGesture();
-        FakeResumableTask configuredIdle = new FakeResumableTask();
-        AtomicInteger authoritativeCallbacks = new AtomicInteger();
-        AtomicInteger idleCallbacks = new AtomicInteger();
-        boolean[] sawPendingResumePreflight = {false};
-        StepExecution[] rejectedIdle = {null};
-
-        TaskStepExecutorAdapterSelfTest.ChainPreflightHarness adapter =
-                new TaskStepExecutorAdapterSelfTest.ChainPreflightHarness(
-                        chain::rejectsReentrantTrackedSubmission,
-                        chain::rejectsConfiguredIdleTrackedSubmission);
-        StepExecution authoritative = adapter.createRunningExecution(
-                "A", "setup_farm", "installed_authoritatively");
-        adapter.seedAuthoritative(
-                authoritative, root, authoritativeCallbacks::incrementAndGet);
-
-        chain.runTaskReplacing(
-                null, root, () -> adapter.finishAuthoritative(authoritative));
-        chain.tick();
-        chain.runTaskReplacing(null, gesture, () -> chain.runIdleCommand(() -> {
-            sawPendingResumePreflight[0] =
-                    chain.rejectsConfiguredIdleTrackedSubmission();
-            rejectedIdle[0] = adapter.submit(
-                    "idle-B", "setup_farm", configuredIdle, RollbackPolicy.NONE,
-                    idleCallbacks::incrementAndGet);
-        }));
-        chain.tick();
-        gesture.finish();
-        chain.tick();
-
-        require(sawPendingResumePreflight[0],
-                "configured idle adapter preflight must see snapshotted resume ownership");
-        require(chain.getCurrentTask() == root && root.isAssigned()
-                        && root.startCalls == 1 && root.prepareCalls == 1,
-                "gesture completion must restore the exact root without a duplicate start");
-        require(authoritative.getState() == StepState.RUNNING
-                        && adapter.ownsAuthoritative(authoritative, root)
-                        && authoritativeCallbacks.get() == 0,
-                "configured idle submission must not mutate suspended execution/task/callback ownership");
-        require(rejectedIdle[0] != null
-                        && rejectedIdle[0].getState() == StepState.BLOCKED
-                        && rejectedIdle[0].getLastLogEntry().contains(
-                                "configured_idle_preserved_active_task")
-                        && configuredIdle.stopped() && idleCallbacks.get() == 1,
-                "configured idle submission must terminalize only itself exactly once");
-
-        chain.tick();
-        require(root.startCalls == 2 && authoritativeCallbacks.get() == 0,
-                "suspended root must restart exactly once and retain its original callback");
-        root.finish();
-        chain.tick();
-        chain.tick();
-        require(authoritative.getState() == StepState.SUCCEEDED
-                        && authoritativeCallbacks.get() == 1
-                        && !adapter.ownsAuthoritative(authoritative, root),
-                "resumed root must resolve the original tracked completion exactly once");
-    }
-
     private static void higherPriorityChainRestartsSameRoot() {
         UserTaskChain chain = chain();
         FakeResumableTask root = new FakeResumableTask();
@@ -255,149 +168,125 @@ public final class UserTaskChainSelfTest {
                 "hunger/defense pause does not invoke terminal hooks");
     }
 
-    private static void idlePolicyInstallIsAtomic() {
-        UserTaskChain chain = chain();
-        LookAtOwnerTask lookAtOwner = new LookAtOwnerTask();
-        chain.runIdleTask(null, lookAtOwner, () -> { });
-        require(chain.getCurrentTask() == lookAtOwner && chain.isRunningIdleTask()
-                        && !chain.hasActiveNonIdleUserTask(),
-                "LookAtOwner policy task must be idle from the instant it is installed");
-
-        IdleTask idle = new IdleTask();
-        chain.runIdleTask(null, idle, () -> { });
-        require(chain.getCurrentTask() == idle && chain.isRunningIdleTask()
-                        && !chain.hasActiveNonIdleUserTask(),
-                "IdleTask policy task must not appear as active user work");
-
-        FakeResumableTask realTask = new FakeResumableTask();
-        chain.runTaskReplacing(null, realTask, () -> { });
-        require(chain.getCurrentTask() == realTask && !chain.isRunningIdleTask()
-                        && chain.hasActiveNonIdleUserTask(),
-                "real task must clear idle classification atomically");
-
-        UserTaskChain configuredIdleChain = chain();
-        FakeResumableTask configuredIdleTask = new FakeResumableTask();
-        configuredIdleChain.runIdleCommand(() -> configuredIdleChain.runTask(
-                null, configuredIdleTask, () -> { }));
-        require(configuredIdleChain.getCurrentTask() == configuredIdleTask
-                        && configuredIdleChain.isRunningIdleTask()
-                        && !configuredIdleChain.hasActiveNonIdleUserTask(),
-                "configured idle command must classify its synchronous task atomically");
-
-        UserTaskChain emptyIdleCommandChain = chain();
-        emptyIdleCommandChain.runIdleCommand(() -> { });
-        FakeResumableTask afterEmptyIdle = new FakeResumableTask();
-        emptyIdleCommandChain.runTaskReplacing(null, afterEmptyIdle, () -> { });
-        require(emptyIdleCommandChain.hasActiveNonIdleUserTask(),
-                "idle command that installs nothing must not taint the next real task");
-    }
-
-    private static void policyIdleCannotReplaceLiveRoot() {
+    private static void durableHandoffDetachesWithoutFiringAttemptCallback() {
         UserTaskChain chain = chain();
         FakeResumableTask root = new FakeResumableTask();
-        AtomicInteger rootCallbacks = new AtomicInteger();
-        chain.runTaskReplacing(null, root, rootCallbacks::incrementAndGet);
-        chain.tick();
+        AtomicInteger callbacks = new AtomicInteger();
+        boolean[] intercepted = {false};
+        chain.setDurableHandoffHandler(new UserTaskChain.DurableHandoffHandler() {
+            @Override public boolean begin(Task current, TaskChain interrupting) {
+                require(!root.isTransientlySuspended(),
+                        "phase-one gate close must precede framework checkpoint preparation");
+                intercepted[0] = current == root && interrupting instanceof PassiveChain;
+                return true;
+            }
 
-        LookAtOwnerTask rejectedIdle = new LookAtOwnerTask();
-        AtomicInteger idleCallbacks = new AtomicInteger();
-        chain.runIdleTask(null, rejectedIdle, idleCallbacks::incrementAndGet);
-
-        require(chain.getCurrentTask() == root && root.isActive() && !root.stopped(),
-                "post-command policy idle must not stop or replace a live root");
-        require(rootCallbacks.get() == 0 && chain.hasActiveNonIdleUserTask()
-                        && !chain.isRunningIdleTask(),
-                "rejected policy idle must preserve live-root callback ownership and classification");
-        require(rejectedIdle.stopped() && idleCallbacks.get() == 1,
-                "rejected policy idle submission must be sealed and resolved exactly once");
-
-        FakeResumableTask configuredIdle = new FakeResumableTask();
-        AtomicInteger configuredIdleCallbacks = new AtomicInteger();
-        boolean[] sawTrackedPreflight = {false};
-        chain.runIdleCommand(() -> {
-            sawTrackedPreflight[0] = chain.rejectsConfiguredIdleTrackedSubmission();
-            chain.runTask(
-                    null, configuredIdle, configuredIdleCallbacks::incrementAndGet);
+            @Override public void afterFrameworkQuiesce(
+                    Task current, TaskChain interrupting, boolean checkpointPrepared) {
+                require(checkpointPrepared && root.isTransientlySuspended(),
+                        "durable capture phase ran before framework checkpoint preparation");
+            }
         });
-        require(chain.getCurrentTask() == root && root.isActive() && !root.stopped()
-                        && rootCallbacks.get() == 0 && sawTrackedPreflight[0],
-                "configured/re-entrant idle installation must preserve the live root");
-        require(configuredIdle.stopped() && configuredIdleCallbacks.get() == 1,
-                "configured idle rejection must seal only its own task and callback");
+        chain.runTaskReplacing(null, root, callbacks::incrementAndGet);
+        chain.tick();
+        chain.onInterrupt(new PassiveChain());
+        require(intercepted[0] && root.isTransientlySuspended(),
+                "durable intercept must close ownership before ordinary quiescence");
+        require(chain.detachForDurableHandoff(root),
+                "acknowledged handoff must detach the exact root");
+        require(chain.getCurrentTask() == null && root.stopped() && callbacks.get() == 0,
+                "durable detach must seal the root without firing its attempt callback");
+        require(!chain.detachForDurableHandoff(root) && callbacks.get() == 0,
+                "duplicate durable detach must be inert");
     }
 
-    private static void policyIdleCannotReplaceTerminalAwaitingReap() {
+    private static void durableHandoffBeforeFirstTickDiscardsWithoutTerminalCallback() {
         UserTaskChain chain = chain();
         FakeResumableTask root = new FakeResumableTask();
-        AtomicInteger rootCallbacks = new AtomicInteger();
-        chain.runTaskReplacing(null, root, rootCallbacks::incrementAndGet);
-        chain.tick();
-        root.terminal = true;
+        AtomicInteger callbacks = new AtomicInteger();
+        boolean[] prepared = {false};
+        chain.setDurableHandoffHandler(new UserTaskChain.DurableHandoffHandler() {
+            @Override public boolean begin(Task current, TaskChain interrupting) {
+                return current == root && interrupting instanceof PassiveChain;
+            }
 
-        LookAtOwnerTask rejectedIdle = new LookAtOwnerTask();
-        AtomicInteger idleCallbacks = new AtomicInteger();
-        chain.runIdleTask(null, rejectedIdle, idleCallbacks::incrementAndGet);
-
-        require(chain.getCurrentTask() == root && root.isFinished() && !root.stopped(),
-                "policy idle must not detach a terminal non-idle root before its reap tick");
-        require(rootCallbacks.get() == 0 && rejectedIdle.stopped()
-                        && idleCallbacks.get() == 1,
-                "terminal-root and rejected-idle callbacks must remain correctly associated");
-
-        chain.tick();
-        require(chain.getCurrentTask() == null && rootCallbacks.get() == 1,
-                "preserved terminal root must reap and resolve its original callback exactly once");
-    }
-
-    private static void policyIdleReplacementKeepsTaskCallbackAssociation() {
-        UserTaskChain chain = chain();
-        LookAtOwnerTask firstIdle = new LookAtOwnerTask();
-        LookAtOwnerTask secondIdle = new LookAtOwnerTask();
-        AtomicInteger firstCallbacks = new AtomicInteger();
-        AtomicInteger secondCallbacks = new AtomicInteger();
-        boolean[] staleClearResult = {true};
-
-        chain.runIdleTask(null, firstIdle, () -> {
-            firstCallbacks.incrementAndGet();
-            staleClearResult[0] = chain.clearPolicyIdleTask();
+            @Override public void afterFrameworkQuiesce(
+                    Task current, TaskChain interrupting, boolean checkpointPrepared) {
+                prepared[0] = checkpointPrepared;
+            }
         });
-        chain.runIdleTask(null, secondIdle, secondCallbacks::incrementAndGet);
-
-        require(chain.getCurrentTask() == secondIdle && firstIdle.stopped()
-                        && chain.isRunningIdleTask(),
-                "equal policy-idle instances must replace by identity");
-        require(firstCallbacks.get() == 1 && secondCallbacks.get() == 0
-                        && !staleClearResult[0] && chain.getCurrentTask() == secondIdle,
-                "displaced idle callback must not clear the authoritative replacement");
-
-        require(chain.clearPolicyIdleTask(),
-                "newest policy idle must remain independently clearable");
-        require(secondIdle.stopped() && firstCallbacks.get() == 1
-                        && secondCallbacks.get() == 1,
-                "clearing replacement idle must resolve only its own callback exactly once");
-        require(!chain.clearPolicyIdleTask() && secondCallbacks.get() == 1,
-                "repeated idle clear must not duplicate the replacement callback");
+        chain.runTaskReplacing(null, root, callbacks::incrementAndGet);
+        chain.onInterrupt(new PassiveChain());
+        require(prepared[0] && root.stopped() && root.startCalls == 0
+                        && root.abandonCalls == 0 && root.ordinaryStopCalls == 0,
+                "assigned pre-tick interruption was not a callback-free durable checkpoint");
+        require(chain.detachForDurableHandoff(root) && callbacks.get() == 0,
+                "assigned pre-tick handoff did not preserve ticket callback ownership");
     }
 
-    private static void clearingPolicyIdleNeverTouchesRealWork() {
-        UserTaskChain chain = chain();
-        LookAtOwnerTask policyIdle = new LookAtOwnerTask();
-        AtomicInteger idleCallbacks = new AtomicInteger();
-        chain.runIdleTask(null, policyIdle, idleCallbacks::incrementAndGet);
-        require(chain.clearPolicyIdleTask(),
-                "installed policy idle must be clearable");
-        require(chain.getCurrentTask() == null && policyIdle.stopped()
-                        && idleCallbacks.get() == 1,
-                "policy idle clear must seal and resolve only that idle task");
+    private static void durableTerminalDetachHandlesActiveAndAlreadyReapedRoots() {
+        UserTaskChain active = chain();
+        FakeResumableTask activeRoot = new FakeResumableTask();
+        AtomicInteger activeCallbacks = new AtomicInteger();
+        active.runTaskReplacing(null, activeRoot, activeCallbacks::incrementAndGet);
+        require(active.detachForDurableTerminal(activeRoot) && activeRoot.stopped()
+                        && active.getCurrentTask() == null && activeCallbacks.get() == 0,
+                "active terminal teardown fired the attempt callback or retained ownership");
 
-        FakeResumableTask realTask = new FakeResumableTask();
-        AtomicInteger realCallbacks = new AtomicInteger();
-        chain.runTaskReplacing(null, realTask, realCallbacks::incrementAndGet);
-        require(!chain.clearPolicyIdleTask(),
-                "policy idle clear must reject a real user task");
-        require(chain.getCurrentTask() == realTask && !realTask.stopped()
-                        && realCallbacks.get() == 0,
-                "policy idle clear must leave real work and its callback untouched");
+        UserTaskChain completed = chain();
+        FakeResumableTask completedRoot = new FakeResumableTask();
+        AtomicInteger completedCallbacks = new AtomicInteger();
+        completed.runTaskReplacing(null, completedRoot, completedCallbacks::incrementAndGet);
+        completed.tick();
+        completedRoot.finish();
+        completed.tick();
+        require(completed.getCurrentTask() == null && completedCallbacks.get() == 1,
+                "normal completion did not reap before terminal teardown");
+        require(completed.detachForDurableTerminal(completedRoot)
+                        && completedCallbacks.get() == 1,
+                "already-reaped terminal root was not accepted as physically detached");
+    }
+
+    private static void durableTerminalDetachSuppressesSuspendedRootCallback() {
+        UserTaskChain chain = chain();
+        FakeResumableTask root = new FakeResumableTask();
+        FakeGesture gesture = new FakeGesture();
+        AtomicInteger callbacks = new AtomicInteger();
+        chain.runTaskReplacing(null, root, callbacks::incrementAndGet);
+        chain.tick();
+        chain.runTaskReplacing(null, gesture, () -> { });
+        require(root.isTransientlySuspended(),
+                "terminal suspended-root fixture did not prepare transient resume");
+        require(chain.detachForDurableTerminal(root) && root.stopped()
+                        && chain.getCurrentTask() == gesture && callbacks.get() == 0,
+                "terminal teardown did not suppress the suspended durable callback");
+    }
+
+    private static void foregroundBoundaryIsUnambiguous() {
+        UserTaskChain chain = chain();
+        require(!chain.hasActiveForegroundTask(), "empty foreground chain reported active");
+        FakeResumableTask root = new FakeResumableTask();
+        chain.runTaskReplacing(null, root, () -> { });
+        require(chain.hasActiveForegroundTask(), "assigned foreground root not reported active");
+        chain.tick();
+        root.finish();
+        chain.tick();
+        require(!chain.hasActiveForegroundTask() && chain.getCurrentTask() == null,
+                "foreground completion did not reveal callback-free baseline boundary");
+    }
+
+    private static void taskCompletionEstablishedDuringTickIsReapedImmediately() {
+        UserTaskChain chain = chain();
+        CompletesDuringTickTask task = new CompletesDuringTickTask();
+        AtomicInteger callbacks = new AtomicInteger();
+        chain.runTaskReplacing(null, task, callbacks::incrementAndGet);
+
+        chain.tick();
+
+        require(task.tickCalls == 1 && task.stopped(),
+                "same-tick completion was not stopped from its authoritative postcondition");
+        require(chain.getCurrentTask() == null && callbacks.get() == 1,
+                "same-tick completion did not reap the task and callback exactly once");
     }
 
     private static UserTaskChain chain() {
@@ -465,6 +354,41 @@ public final class UserTaskChainSelfTest {
         @Override
         protected String toDebugString() {
             return "user-chain resumable self-test";
+        }
+    }
+
+    private static final class CompletesDuringTickTask extends Task {
+        private int tickCalls;
+        private boolean finished;
+
+        @Override
+        protected void onStart() {
+        }
+
+        @Override
+        protected Task onTick() {
+            tickCalls++;
+            finished = true;
+            return null;
+        }
+
+        @Override
+        protected void onStop(Task interruptTask) {
+        }
+
+        @Override
+        public boolean isFinished() {
+            return finished;
+        }
+
+        @Override
+        protected boolean isEqual(Task other) {
+            return other == this;
+        }
+
+        @Override
+        protected String toDebugString() {
+            return "same-tick completion self-test";
         }
     }
 

@@ -1,0 +1,2521 @@
+{
+  "schemaVersion": 2,
+  "locale": "zh_cn",
+  "resourceVersion": "1.3.3",
+  "commands": [
+    {
+      "commandId": "agentic",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "9bb0293be7b73961e4bf0933e1dcfd44d3efbcf5659a325e1730f8b4bae13de2",
+      "aliases": [
+        {
+          "text": "规划并执行这个目标",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "分步骤完成这项任务",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "分步骤规划并完成一个范围明确的目标",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "goal",
+          "terms": [
+            {
+              "text": "要执行的目标",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "zh_cn/agentic-author.json",
+        "fluentReviewId": "zh_cn/agentic-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-agentic-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/agentic-adjudication.json"
+      }
+    },
+    {
+      "commandId": "attack",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "5be08a9d59b9ec6e44cf565338288072e6daecff14b8327271de864d8bca32c9",
+      "aliases": [
+        {
+          "text": "攻击这个目标",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "攻击指定的玩家或生物",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "对指定玩家或生物发动攻击",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "攻击次数",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "target",
+          "terms": [
+            {
+              "text": "攻击对象",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/attack-author.json",
+        "fluentReviewId": "zh_cn/attack-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-attack-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/attack-adjudication.json"
+      }
+    },
+    {
+      "commandId": "audit_waypoint",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "669a1551b35cfa1715c758b72d8351b0f1cafd0c3b404c9470d24770696d5009",
+      "aliases": [
+        {
+          "text": "刷新这个航点",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "检查并更新这个航点",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "重新检查并刷新一个航点",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "待检查航点坐标",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/audit_waypoint-author.json",
+        "fluentReviewId": "zh_cn/audit_waypoint-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-audit_waypoint-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/audit_waypoint-adjudication.json"
+      }
+    },
+    {
+      "commandId": "bodylang",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "4be19de6621e9073a396c5ac3fbb5b862d196c5d89e74da2f99ddfaa1c580466",
+      "aliases": [
+        {
+          "text": "做出这个肢体动作",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "执行指定的肢体动作",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "执行一个肢体动作",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "action",
+          "terms": [
+            {
+              "text": "肢体动作名称",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "zh_cn/bodylang-author.json",
+        "fluentReviewId": "zh_cn/bodylang-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-bodylang-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/bodylang-adjudication.json"
+      }
+    },
+    {
+      "commandId": "build",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "d93694c87a3e5250337142d13447f8b43b9f88b78f23be42e86802e89237e28e",
+      "aliases": [
+        {
+          "text": "根据建筑风格、材料和布局描述，从已收录结构中选出唯一匹配项并建造",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "按建筑外观和功能布局说明，选择唯一匹配的已收录结构并实际搭建",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "找出与这段建筑描述唯一相符的已收录结构并建起来",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "从已收录建筑中选择唯一符合描述的结构并实际建造",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "根据建筑细节描述选定唯一匹配的已收录结构并实际建造",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "what",
+          "terms": [
+            {
+              "text": "建筑类型、风格、材料或布局说明",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            },
+            {
+              "text": "要建造的结构及其外观特征",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            },
+            {
+              "text": "已收录结构的外观、用途或其他特征",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 3,
+      "provenance": {
+        "authoringId": "zh_cn/build-author-v3.json",
+        "fluentReviewId": "zh_cn/build-fluent-review-v3.json",
+        "blindBacktranslationId": "zh_cn/opaque-build-v3-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/build-adjudication-v3.json"
+      }
+    },
+    {
+      "commandId": "chatclef",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "c066272edc2b5556f9ac2ba7ceba05722b6ef37eef802f5cb2a6c38f43adc3b1",
+      "aliases": [
+        {
+          "text": "切换ChatClef桥接",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "更改ChatClef状态",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "切换ChatClef桥接状态",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "state",
+          "terms": [
+            {
+          "text": "要设置的ChatClef状态",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "zh_cn/chatclef-author.json",
+        "fluentReviewId": "zh_cn/chatclef-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-chatclef-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/chatclef-adjudication.json"
+      }
+    },
+    {
+      "commandId": "compare_waypoint",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "72c44f5d28af67d90743fd6be8bda720227d5015a58160d8dc8c1604d95c36bc",
+      "aliases": [
+        {
+          "text": "比较这个航点",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "报告航点偏差",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "报告航点偏差但不刷新它",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "待比较航点位置",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/compare_waypoint-author.json",
+        "fluentReviewId": "zh_cn/compare_waypoint-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-compare_waypoint-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/compare_waypoint-adjudication.json"
+      }
+    },
+    {
+      "commandId": "create_waypoint",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "04691598a58e6f690df7b2daf51f299d3e68ee8c430bf5ab020db13636fc73c6",
+      "aliases": [
+        {
+          "text": "创建或刷新一个物品航点",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "记录或更新这个物品航点",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "创建新物品航点或刷新现有记录",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "position",
+          "terms": [
+            {
+          "text": "待创建或刷新的物品航点坐标",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "zh_cn/create_waypoint-author.json",
+        "fluentReviewId": "zh_cn/create_waypoint-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-create_waypoint-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/create_waypoint-adjudication.json"
+      }
+    },
+    {
+      "commandId": "delete_waypoint",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "bb8de346ae0556c4ba52651863a395122b1ffbeea07d4cc81e5af7ec20cdc98c",
+      "aliases": [
+        {
+          "text": "删除这个航点",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "移除指定坐标的航点",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "删除指定坐标的航点",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "待删除航点坐标",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/delete_waypoint-author.json",
+        "fluentReviewId": "zh_cn/delete_waypoint-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-delete_waypoint-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/delete_waypoint-adjudication.json"
+      }
+    },
+    {
+      "commandId": "deposit",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "280ebce784f633b78347dee41859d48af95cb4b4771fb4cea784fd4c2e0d73dc",
+      "aliases": [
+        {
+          "text": "把物品存入附近容器",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "将资源放入附近容器",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "把物品栏中的物品存入附近容器",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "container",
+          "terms": [
+            {
+          "text": "附近目标容器",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "存入数量",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "存放物品",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "zh_cn/deposit-author.json",
+        "fluentReviewId": "zh_cn/deposit-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-deposit-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/deposit-adjudication.json"
+      }
+    },
+    {
+      "commandId": "deposit_storage_slot",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "43088a8691a99ebe44bcdcada358a559eecfcb05d470b40dd2598b1b9cadc0db",
+      "aliases": [
+        {
+          "text": "把物品栏槽位中的确切数量存入指定容器槽位",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "将物品栏槽位中的确切数量移入目标容器槽位",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "把确切数量从物品栏槽位转移到容器槽位",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "botSlot",
+          "terms": [
+            {
+          "text": "来源物品栏槽位",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "containerSlot",
+          "terms": [
+            {
+          "text": "目标容器槽位",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "count",
+          "terms": [
+            {
+          "text": "确切存入数量",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+          "text": "目标容器坐标",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "zh_cn/deposit_storage_slot-author.json",
+        "fluentReviewId": "zh_cn/deposit_storage_slot-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-deposit_storage_slot-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/deposit_storage_slot-adjudication.json"
+      }
+    },
+    {
+      "commandId": "deposit_to_storage",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "80905524334703fc8e0c5cd923c40262e6af1df4db346016bd9b4d8ace8489be",
+      "aliases": [
+        {
+          "text": "把指定物品存到这些坐标的储存处",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "按坐标存入指定物品",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "把指定物品存入指定坐标的储存处",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+          "text": "要存入的数量",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+          "text": "要存入的物品",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "目标储存坐标",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "zh_cn/deposit_to_storage-author.json",
+        "fluentReviewId": "zh_cn/deposit_to_storage-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-deposit_to_storage-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/deposit_to_storage-adjudication.json"
+      }
+    },
+    {
+      "commandId": "eat_food",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "8466d338d93fc25dcde7a8b1df1892a57c165e337a6acb3a33a43b7deaf0aba1",
+      "aliases": [
+        {
+          "text": "饿了就吃东西",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "吃掉物品栏里的食物",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "饥饿时吃物品栏中的食物",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "待食用食物",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "zh_cn/eat_food-author.json",
+        "fluentReviewId": "zh_cn/eat_food-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-eat_food-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/eat_food-adjudication.json"
+      }
+    },
+    {
+      "commandId": "equip",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "3e1abcc4d540bd04308757c5c17e3aa41c8ba063ede05623bbf8e8e1e6cbe2c9",
+      "aliases": [
+        {
+          "text": "装备这个物品",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "穿上这件护甲",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "装备护甲或近战武器",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "装备物品",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/equip-author.json",
+        "fluentReviewId": "zh_cn/equip-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-equip-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/equip-adjudication.json"
+      }
+    },
+    {
+      "commandId": "fish",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "a3e9c66b4c05a580c4bb10f102c43cf24c1ada67213db8673c9a060573a8b0a9",
+      "aliases": [
+        {
+          "text": "拿鱼竿去钓鱼",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "开始使用鱼竿钓鱼",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "使用鱼竿钓鱼",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/fish-author.json",
+        "fluentReviewId": "zh_cn/fish-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-fish-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/fish-adjudication.json"
+      }
+    },
+    {
+      "commandId": "follow",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "8d637b2e1f96b1c840b5eed3c9a8be57e360e1d18e07cbddaf2bd9aa131787cc",
+      "aliases": [
+        {
+          "text": "跟着我走",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "跟随指定玩家",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "跟随主人或指定玩家",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "username",
+          "terms": [
+            {
+              "text": "跟随玩家名称",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/follow-author.json",
+        "fluentReviewId": "zh_cn/follow-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-follow-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/follow-adjudication.json"
+      }
+    },
+    {
+      "commandId": "food",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "a439fe64668eb80de43c8a46ce792f5a1d339e54378526216a5f3f8a6cfb8d3c",
+      "aliases": [
+        {
+          "text": "收集食物",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "收集足够的食物",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "收集食物直到达到目标分数",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "目标食物分数",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/food-author.json",
+        "fluentReviewId": "zh_cn/food-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-food-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/food-adjudication.json"
+      }
+    },
+    {
+      "commandId": "get",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "6aaf19b6aefeb1b8621152ebeb93a8c3a85c55b7003aeacfeb75bfa177829aaa",
+      "aliases": [
+        {
+          "text": "获取这个物品",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "收集或制作所需物品",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "获取或制作请求的物品",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "获取数量",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "所需物品",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/get-author.json",
+        "fluentReviewId": "zh_cn/get-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-get-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/get-adjudication.json"
+      }
+    },
+    {
+      "commandId": "give",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "6034689a51c94cdb7ed1b6daded0db3162101ea704271da4eb4412fd5a441716",
+      "aliases": [
+        {
+          "text": "把物品给玩家",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "把这些物品交给指定玩家",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "把物品交给玩家或为其丢在地上",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "交付数量",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "交付物品",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "username",
+          "terms": [
+            {
+          "text": "接收物品的玩家名称",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "zh_cn/give-author.json",
+        "fluentReviewId": "zh_cn/give-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-give-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/give-adjudication.json"
+      }
+    },
+    {
+      "commandId": "goto",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "c410a0583a43936757286ef5054af29f4f6031b1ac2bfe4071265529a59bce34",
+      "aliases": [
+        {
+          "text": "前往这些坐标",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "前往指定维度",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "前往坐标或指定维度",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "dimension",
+          "terms": [
+            {
+              "text": "目标维度",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "目的地坐标",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/goto-author.json",
+        "fluentReviewId": "zh_cn/goto-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-goto-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/goto-adjudication.json"
+      }
+    },
+    {
+      "commandId": "harvest_farm",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "f0826aca36a76b487952b5000aa0a9786d3b0ab4552a4fe9aeab3febdf7ce811",
+      "aliases": [
+        {
+          "text": "收获农田",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "收割成熟作物",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "收割完全成熟的作物",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "farm",
+          "terms": [
+            {
+          "text": "待收获的已记录农田",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "农田坐标",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "zh_cn/harvest_farm-author.json",
+        "fluentReviewId": "zh_cn/harvest_farm-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-harvest_farm-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/harvest_farm-adjudication.json"
+      }
+    },
+    {
+      "commandId": "hero",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "4cbbc4b0174f4f450422d602a004c2474b5b6d6f99f04bbf71eb752b8cb46b08",
+      "aliases": [
+        {
+          "text": "开启英雄守卫",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "设置英雄守卫状态",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "设置持久的英雄守卫状态",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/hero-author.json",
+        "fluentReviewId": "zh_cn/hero-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-hero-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/hero-adjudication.json"
+      }
+    },
+    {
+      "commandId": "idle",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "9a97cda1a28d842af89cad40afa4d254267f65bf9d83e8055e2a0726e40dbe5f",
+      "aliases": [
+        {
+          "text": "处理旧版空闲兼容命令",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "完成旧版待机兼容命令",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "仅为兼容性完成旧版空闲命令，不更改状态或停止任务",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "zh_cn/idle-author.json",
+        "fluentReviewId": "zh_cn/idle-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-idle-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/idle-adjudication.json"
+      }
+    },
+    {
+      "commandId": "leaveboat",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "a1c59afc09285c1b04c5de7917732d0488c4534f37ada76ab413e4c85ceb9f18",
+      "aliases": [
+        {
+          "text": "离开当前船只",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "从载具上下来",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "离开当前载具",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/leaveboat-author.json",
+        "fluentReviewId": "zh_cn/leaveboat-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-leaveboat-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/leaveboat-adjudication.json"
+      }
+    },
+    {
+      "commandId": "locate_storage",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "f473253f69a4716e1758c4652001261ef093271842b57573ab7da66bdc811d6a",
+      "aliases": [
+        {
+          "text": "查找附近储存容器",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "报告附近储存容器的位置",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "报告附近储存容器的坐标",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "zh_cn/locate_storage-author.json",
+        "fluentReviewId": "zh_cn/locate_storage-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-locate_storage-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/locate_storage-adjudication.json"
+      }
+    },
+    {
+      "commandId": "locate_structure",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "648bca44e2a3cafbd5cc5c70c4375b00fb4cd9e3700da9025978e5bee3ba164c",
+      "aliases": [
+        {
+          "text": "寻找这个结构",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "定位指定结构",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "定位受支持的世界结构",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "structure",
+          "terms": [
+            {
+              "text": "要查找的结构",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/locate_structure-author.json",
+        "fluentReviewId": "zh_cn/locate_structure-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-locate_structure-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/locate_structure-adjudication.json"
+      }
+    },
+    {
+      "commandId": "locate_waypoints",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "6c5a0383458173ad9ecebfee5269f023076f3e83f174b5b76ca12d970b72dc0e",
+      "aliases": [
+        {
+          "text": "查询当前维度已记录的储存处、农场和结构",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "查找记录中的储存处、农场和结构",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "读取当前维度的航点记录并报告储存处、农场和结构的位置及描述",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "query",
+          "terms": [
+            {
+              "text": "用于查找航点的名称、描述或位置线索",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "zh_cn/locate_waypoints-author-v2.json",
+        "fluentReviewId": "zh_cn/locate_waypoints-fluent-review-v2.json",
+        "blindBacktranslationId": "zh_cn/opaque-locate_waypoints-v2-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/locate_waypoints-adjudication-v2.json"
+      }
+    },
+    {
+      "commandId": "meat",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "3881d577ff3e4622502728abf260e70acd5e109b7543ed0dc8babbad2f2e2dbf",
+      "aliases": [
+        {
+          "text": "收集肉类",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "收集足够的肉",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "收集肉类直到达到目标食物分数",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+          "text": "肉类收集的目标食物分数",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "zh_cn/meat-author.json",
+        "fluentReviewId": "zh_cn/meat-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-meat-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/meat-adjudication.json"
+      }
+    },
+    {
+      "commandId": "mine",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "4251cea41ceddec492d9599be0d2d7c2fe3f399a9d16dbe3ca64ceb639bd75d6",
+      "aliases": [
+        {
+          "text": "挖掘这个方块",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "采集指定数量的方块",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "挖掘并收集匹配的方块",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "block",
+          "terms": [
+            {
+              "text": "待挖方块",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "采集方块数量",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/mine-author.json",
+        "fluentReviewId": "zh_cn/mine-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-mine-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/mine-adjudication.json"
+      }
+    },
+    {
+      "commandId": "pickup_drops",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "e55c76095621632cf77aebec049d9a7b780ec6db236e0f9ba7f0b94c0ec120a4",
+      "aliases": [
+        {
+          "text": "捡起地上的掉落物",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "收集附近掉落物",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "收集机器人附近的掉落物",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/pickup_drops-author.json",
+        "fluentReviewId": "zh_cn/pickup_drops-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-pickup_drops-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/pickup_drops-adjudication.json"
+      }
+    },
+    {
+      "commandId": "place_sign",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "80657b5953a16f560047f771178bcdb8b01de464c55bf26754b10a647f727e35",
+      "aliases": [
+        {
+          "text": "放置告示牌并写入文字",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "在方块上放置告示牌并写入文字",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "在方块上放置告示牌并写入指定文字",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "face",
+          "terms": [
+            {
+          "text": "方块放置面",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "告示牌物品",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+          "text": "支撑方块坐标",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "text",
+          "terms": [
+            {
+              "text": "牌面文字",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "zh_cn/place_sign-author.json",
+        "fluentReviewId": "zh_cn/place_sign-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-place_sign-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/place_sign-adjudication.json"
+      }
+    },
+    {
+      "commandId": "plant_farm",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "957e032dbd89282fd00f6c208452c10ef3a436010546362f576f5aa204ba99f9",
+      "aliases": [
+        {
+          "text": "在已记录的农田种植作物",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "按要求播种作物",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "在已记录的农田种植指定作物",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "farm",
+          "terms": [
+            {
+          "text": "已记录的农田",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "mode",
+          "terms": [
+            {
+              "text": "播种模式",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "播种地点坐标",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "request",
+          "terms": [
+            {
+          "text": "指定作物",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "zh_cn/plant_farm-author.json",
+        "fluentReviewId": "zh_cn/plant_farm-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-plant_farm-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/plant_farm-adjudication.json"
+      }
+    },
+    {
+      "commandId": "read_signs",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "c5c933c67d8bd6a6f51e915daf0a2c48f5a3457197f3d60cde622f4506918cf6",
+      "aliases": [
+        {
+          "text": "读取附近告示牌",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "查看告示牌文字",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "读取附近告示牌的文字和位置",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "radius",
+          "terms": [
+            {
+              "text": "告示牌搜索半径",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/read_signs-author.json",
+        "fluentReviewId": "zh_cn/read_signs-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-read_signs-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/read_signs-adjudication.json"
+      }
+    },
+    {
+      "commandId": "reload_settings",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "19ef9cae334aaf7f9d86c2b45b4a37c697c7e3ba72dde347c0d431093ffe2d18",
+      "aliases": [
+        {
+          "text": "重新加载设置",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "刷新机器人配置",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "重新加载机器人和管家设置",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/reload_settings-author.json",
+        "fluentReviewId": "zh_cn/reload_settings-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-reload_settings-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/reload_settings-adjudication.json"
+      }
+    },
+    {
+      "commandId": "repair_structure",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "6c8f50f23dcfbf364a8872fcdf399e8b34c4b13cd9e725cf27ca5e4fe6644b6a",
+      "aliases": [
+        {
+          "text": "检查当前维度的已保存结构，只补上可修复的缺失方块",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "按结构名称、简介或位置线索选中已记录建筑，检查后仅修复可修复缺口",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "未完成的已保存建筑也可以检查，只补可修复的缺失方块，或修复确认属于该次已保存操作的方块",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "查看已记录结构并补回可修复的缺失方块，保留外来或危险方块",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "根据已保存记录在当前维度检查结构，只修复可修复的缺失方块或确认属于该次已保存操作的方块，保留外来及危险方块",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "what",
+          "terms": [
+            {
+              "text": "已保存结构的名称、描述或位置线索",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            },
+            {
+              "text": "当前维度中已保存操作记录的建筑名称或位置",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            },
+            {
+              "text": "已保存操作记录中结构的简短描述或位置线索",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 4,
+      "provenance": {
+        "authoringId": "zh_cn/repair_structure-author-v4.json",
+        "fluentReviewId": "zh_cn/repair_structure-fluent-review-v4.json",
+        "blindBacktranslationId": "zh_cn/opaque-repair_structure-v4-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/repair_structure-adjudication-v4.json"
+      }
+    },
+    {
+      "commandId": "resetmemory",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "f20a3386277cf84ab5786a39b00acef869d585de76f045ebc83596845a7fd77a",
+      "aliases": [
+        {
+          "text": "重置对话记忆",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "清除当前记忆",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "清除对话记忆",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/resetmemory-author.json",
+        "fluentReviewId": "zh_cn/resetmemory-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-resetmemory-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/resetmemory-adjudication.json"
+      }
+    },
+    {
+      "commandId": "scan",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "905bea0be0a32bc04b40c19b948ccd4b9c09c2402fb284815896dfd29d5bed74",
+      "aliases": [
+        {
+          "text": "寻找最近的方块",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "扫描这种方块",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "寻找最近的指定方块",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "block",
+          "terms": [
+            {
+              "text": "目标方块类型",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/scan-author.json",
+        "fluentReviewId": "zh_cn/scan-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-scan-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/scan-adjudication.json"
+      }
+    },
+    {
+      "commandId": "scan_storage",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "96007c9621fdb93609fcdca8cc6f3ca5fe8936baf775df8591eea6411b5b7173",
+      "aliases": [
+        {
+          "text": "查看指定坐标处的容器内容",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "读取指定容器里的物品",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "读取指定坐标处的容器内容",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "item",
+          "terms": [
+            {
+          "text": "要在容器中查找的物品",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "mode",
+          "terms": [
+            {
+          "text": "容器读取模式",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+          "text": "待检查容器坐标",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "zh_cn/scan_storage-author.json",
+        "fluentReviewId": "zh_cn/scan_storage-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-scan_storage-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/scan_storage-adjudication.json"
+      }
+    },
+    {
+      "commandId": "set_attack_hostiles",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "fc831808dbd1294597d40aa56f1299a49b0b147ac6f9ba6b7e864cd27ad9c609",
+      "aliases": [
+        {
+          "text": "切换自动攻击敌对生物的状态",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "设置是否自动攻击敌对生物",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "开启或关闭自动攻击敌对生物",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "state",
+          "terms": [
+            {
+          "text": "是否自动攻击敌对生物",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "zh_cn/set_attack_hostiles-author.json",
+        "fluentReviewId": "zh_cn/set_attack_hostiles-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-set_attack_hostiles-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/set_attack_hostiles-adjudication.json"
+      }
+    },
+    {
+      "commandId": "set_default_state",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "b068bd0a362ce60f6345bf7932ac842188b62eecd9b50fce7baecd2e141024be",
+      "aliases": [
+        {
+          "text": "设置默认状态",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "保存伙伴默认状态",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "设置伙伴的持久默认状态",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "state",
+          "terms": [
+            {
+              "text": "伙伴默认状态",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/set_default_state-author.json",
+        "fluentReviewId": "zh_cn/set_default_state-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-set_default_state-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/set_default_state-adjudication.json"
+      }
+    },
+    {
+      "commandId": "set_follow_mode",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "b532f36d3e1b89695f5e4b53c004712dd639c6dbe7b2715cb204025ed916100f",
+      "aliases": [
+        {
+          "text": "设置跟随模式",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "改变跟随行为",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "设置跟随行为模式",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "mode",
+          "terms": [
+            {
+              "text": "跟随模式选项",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/set_follow_mode-author.json",
+        "fluentReviewId": "zh_cn/set_follow_mode-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-set_follow_mode-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/set_follow_mode-adjudication.json"
+      }
+    },
+    {
+      "commandId": "setup_farm",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "90ab3c6642d73421bb37adc3a6122e20d95455cc3dfe2bb545e9991c974d03c1",
+      "aliases": [
+        {
+          "text": "建造并记录一块固定大小的农田",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "设置并记录一块灌溉农田",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "建造并记录一块固定大小的灌溉农田",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "farm",
+          "terms": [
+            {
+          "text": "待建的固定大小农田",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+          "text": "农田中心坐标",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "zh_cn/setup_farm-author.json",
+        "fluentReviewId": "zh_cn/setup_farm-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-setup_farm-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/setup_farm-adjudication.json"
+      }
+    },
+    {
+      "commandId": "smelt",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "31656eb18e60f7a3105d0e31b122b8e997c050693041196f93e23548d242eacd",
+      "aliases": [
+        {
+          "text": "在熔炉里冶炼物品",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "把物品放进熔炉处理",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "按照熔炉配方处理物品",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "冶炼数量",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "熔炉输入物品",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/smelt-author.json",
+        "fluentReviewId": "zh_cn/smelt-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-smelt-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/smelt-adjudication.json"
+      }
+    },
+    {
+      "commandId": "smith",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "e744e29e7918b83f180cef62e553359ebf6847675e18bca4cccf5ee1c6ededae",
+      "aliases": [
+        {
+          "text": "在锻造台升级物品",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "用锻造台升级这件物品",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "使用锻造台升级指定物品",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "升级数量",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+          "text": "待升级物品",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "zh_cn/smith-author.json",
+        "fluentReviewId": "zh_cn/smith-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-smith-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/smith-adjudication.json"
+      }
+    },
+    {
+      "commandId": "stop",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "b3d15666e3d1518196eeaf0b642d5d3ee9121d7b36d15cde064481144daa9e5d",
+      "aliases": [
+        {
+          "text": "停止任务执行",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "让机器人回到待机",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "停止任务执行器并待机",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/stop-author.json",
+        "fluentReviewId": "zh_cn/stop-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-stop-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/stop-adjudication.json"
+      }
+    },
+    {
+      "commandId": "withdraw_from_storage",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "a331ea3c1874b7d118f8f870d28c293566e3e33f41d7f17643e33da54d56805c",
+      "aliases": [
+        {
+          "text": "从储存处取出物品",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "按坐标取出资源",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "从储存处取出指定物品",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "取出数量",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "取出物品",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "来源储存坐标",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/withdraw_from_storage-author.json",
+        "fluentReviewId": "zh_cn/withdraw_from_storage-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-withdraw_from_storage-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/withdraw_from_storage-adjudication.json"
+      }
+    },
+    {
+      "commandId": "withdraw_storage_slot",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "0b00c818cb080e516051f8c9ad76d06ca41803fab1ee93be24203bb8edee14b5",
+      "aliases": [
+        {
+          "text": "从指定容器槽位取出确切数量",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "将容器槽位中的确切数量移入物品栏",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "把确切数量从容器槽位转移到物品栏槽位",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "botSlot",
+          "terms": [
+            {
+          "text": "目标物品栏槽位",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "containerSlot",
+          "terms": [
+            {
+          "text": "来源容器槽位",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "count",
+          "terms": [
+            {
+          "text": "确切取出数量",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+          "text": "来源容器坐标",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "zh_cn/withdraw_storage_slot-author.json",
+        "fluentReviewId": "zh_cn/withdraw_storage_slot-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-withdraw_storage_slot-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/withdraw_storage_slot-adjudication.json"
+      }
+    },
+    {
+      "commandId": "enchant_preview",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "7f5668510eb7fdd82fd576aa3d5b893d1471e9f04d277be4f4ae60365e6a0246",
+      "aliases": [
+        {
+          "text": "去附魔台只预览主手物品的附魔选项，不要实际附魔",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "到附魔台查看主手物品的三个附魔选项，不选择，也不实际附魔",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "走到可到达的附魔台，为主手物品列出三个附魔选项；仅预览，不选择、不实际附魔，也不揭示隐藏结果",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "zh_cn/enchant_preview-author.json",
+        "fluentReviewId": "zh_cn/enchant_preview-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/opaque-enchant_preview-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/enchant_preview-adjudication.json"
+      }
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 package com.player2.playerengine.retrieval;
 
 import com.player2.playerengine.commands.base.CommandExecutor;
+import com.player2.playerengine.player2api.Prompts;
 
 /**
  * Virtual meta-command for model-requested RAG deep search (B5.1).
@@ -9,6 +10,9 @@ import com.player2.playerengine.commands.base.CommandExecutor;
 public final class RagDeepSearchCommands {
 
     public static final String META_COMMAND_ID = "rag_deepsearch";
+    public static final String SAME_RUNNING_COMMAND_INSTRUCTION =
+            "If agentStatus.taskStatus shows the same requested action already RUNNING, emit an empty command"
+                    + " and let it continue; a different command remains the explicit replacement mechanism.";
 
     private RagDeepSearchCommands() {}
 
@@ -27,24 +31,43 @@ public final class RagDeepSearchCommands {
         return commandId != null && META_COMMAND_ID.equalsIgnoreCase(commandId.trim());
     }
 
-    /** Replaces the static "always generate a command" line when deep-check rephrase is enabled. */
+    /** Supplies the command field policy when deep-check rephrase is enabled. */
     public static String promptCommandFieldInstructions() {
-        return """
-                "command": "Pick the best listed world command id to achieve the goal, or `idle` to wait. \
+        if (Prompts.isCompactAiNpcPromptEnabled()) {
+            return "\"command\": \"Pick the best listed world command id, or use an empty string when no "
+                    + "action is needed. If none fits, use virtual `rag_deepsearch` to refresh instead of "
+                    + "guessing; after refresh pick a listed world command. `idle` is compatibility-only; "
+                    + "use `set_default_state IDLE` to wait persistently. Run one command at a time. "
+                    + SAME_RUNNING_COMMAND_INSTRUCTION + "\",";
+        }
+        return ("""
+                "command": "Pick the best listed world command id to achieve the goal, or use an empty string when no action is needed. \
                 If no listed command can reasonably accomplish the current user goal, you may use the virtual command \
-                `rag_deepsearch` (see below) to refresh the list — do not guess a poor fit. You can only run one command at a time.",
-                """;
+                `rag_deepsearch` (see below) to refresh the list — do not guess a poor fit. `idle` is compatibility-only; \
+                use `set_default_state IDLE` to persistently wait. You can only run one command at a time.",
+                """).replace(
+                "You can only run one command at a time.",
+                "You can only run one command at a time. " + SAME_RUNNING_COMMAND_INSTRUCTION);
     }
 
     public static String promptCommandFieldInstructionsDefault() {
-        return """
+        return ("""
                 "command": "Decide the best way to achieve the goals using the valid commands listed below. \
-                YOU ALWAYS MUST GENERATE A COMMAND. Note you may also use the idle command `idle` to do nothing. \
-                You can only run one command at a time! To replace the current one just write the new one.",
-                """;
+                Use an empty string when no command is needed. `idle` is a deprecated compatibility no-op; use \
+                `set_default_state IDLE` to persistently wait. You can only run one command at a time! \
+                To replace the current foreground command, write the new one.",
+                """).replace(
+                "To replace the current foreground command, write the new one.",
+                "To replace the current foreground command, write the new one. " + SAME_RUNNING_COMMAND_INSTRUCTION);
     }
 
     public static void appendPromptFooter(StringBuilder out) {
+        if (Prompts.isCompactAiNpcPromptEnabled()) {
+            out.append("rag_deepsearch: virtual, not a world action. Use only when no command above fits; ")
+                    .append("the server may refresh within its budget/attempt limit. After refresh, choose a ")
+                    .append("listed world command.\n");
+            return;
+        }
         out.append("rag_deepsearch: (virtual — not a world action) Request a refreshed command list when none of the ")
                 .append("commands above can reasonably accomplish the user's current goal. ")
                 .append("Use only if no listed command fits; do not use to stall when a listed command works. ")

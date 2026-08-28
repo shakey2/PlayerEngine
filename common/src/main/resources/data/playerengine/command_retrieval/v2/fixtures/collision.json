@@ -1,0 +1,10 @@
+{
+  "fixtureId": "normalized-collision",
+  "schemaVersion": 2,
+  "locale": "de_de",
+  "phrases": [
+    {"commandId":"get","text":"fülle","matchForms":["PRIMARY","LATIN_DIACRITIC_FOLD"]},
+    {"commandId":"deposit","text":"fuelle","matchForms":["PRIMARY"]}
+  ],
+  "expectedFailure": "PACK_COLLISION"
+}

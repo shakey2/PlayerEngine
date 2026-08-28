@@ -1,5 +1,8 @@
 package com.player2.playerengine.tasks.farming;
 
+import com.player2.playerengine.agentic.resume.RecoveryIds;
+import com.player2.playerengine.agentic.resume.SetupFarmRecoveryAdapter;
+import com.player2.playerengine.agentic.resume.TypedValue;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Blocks;
 
@@ -31,6 +34,7 @@ public final class FarmGeometrySelfTest {
         rankingUsesEditsThenGrassThenDistance();
         planningRejectsOffThreadBeforeReading();
         manifestIsImmutableAndRevalidatesExactFacts();
+        centerOpenWaterManifestIsContinuous();
         watchdogBoundariesAreExact();
     }
 
@@ -530,6 +534,44 @@ public final class FarmGeometrySelfTest {
         }
         require(failure.get() instanceof IllegalStateException, "off-thread call rejected");
         require(view.reads == 0, "off-thread rejection occurs before world access");
+    }
+
+    private static void centerOpenWaterManifestIsContinuous() {
+        FakeWorldView view = FakeWorldView.flat(CENTER.getY());
+        FarmSitePlan plan = selectExplicit(view, CENTER);
+        FarmSitePlan.ClearAction openCenter = plan.clearActions().stream()
+                .filter(action -> action.purpose() == FarmSitePlan.ClearPurpose.OPEN_CENTER)
+                .findFirst().orElseThrow(() -> new AssertionError("center-open action missing"));
+        FarmSitePlan.WaterAction water = plan.waterAction();
+        require(water != null && openCenter.target().equals(water.target()),
+                "real planner did not chain center-open into water placement");
+        String air = FarmSiteWorldView.stateFingerprint(Blocks.AIR.defaultBlockState());
+        require(air.equals(water.expectedStateFingerprint()),
+                "water manifest before-state is not the center-open air post-state");
+
+        TypedValue.CoordinateValue target = new TypedValue.CoordinateValue(
+                "minecraft:overworld", CENTER.getX(), CENTER.getY(), CENTER.getZ());
+        String before = SetupFarmRecoveryAdapter.digestStateFingerprint(
+                openCenter.expectedStateFingerprint());
+        String openAfter = SetupFarmRecoveryAdapter.digestStateFingerprint(air);
+        String waterAfter = SetupFarmRecoveryAdapter.digestStateFingerprint(
+                FarmSiteWorldView.stateFingerprint(Blocks.WATER.defaultBlockState()));
+        List<SetupFarmRecoveryAdapter.PlannedMutation> chain = List.of(
+                new SetupFarmRecoveryAdapter.PlannedMutation(
+                        0, RecoveryIds.semanticId("playerengine:test_center_open", "open"),
+                        SetupFarmRecoveryAdapter.MutationKind.OPEN_CENTER,
+                        target, before, openAfter),
+                new SetupFarmRecoveryAdapter.PlannedMutation(
+                        1, RecoveryIds.semanticId("playerengine:test_center_open", "water"),
+                        SetupFarmRecoveryAdapter.MutationKind.PLACE_WATER,
+                        target,
+                        SetupFarmRecoveryAdapter.digestStateFingerprint(
+                                water.expectedStateFingerprint()),
+                        waterAfter));
+        require(SetupFarmTask.plannedMutationPrefix(chain, before) == 0
+                        && SetupFarmTask.plannedMutationPrefix(chain, openAfter) == 1
+                        && SetupFarmTask.plannedMutationPrefix(chain, waterAfter) == 2,
+                "real center-open/water manifest does not accept prefixes 0/1/2");
     }
 
     private static void manifestIsImmutableAndRevalidatesExactFacts() {

@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonSyntaxException;
 import com.player2.playerengine.PlayerEnginePaths;
 import com.player2.playerengine.player2api.Player2NpcPersistencePaths;
+import com.player2.playerengine.retrieval.learning.LearnedAliasStoreV2;
 import net.minecraft.server.MinecraftServer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -65,15 +66,23 @@ public final class ToolOverlayLoader {
         return loadFromFile(file, "per-owner-manual[" + ownerUuid + "]");
     }
 
-    /** Loads B5 learned per-owner overlay (never written by operators). */
+    /**
+     * @deprecated Learned aliases are locale-scoped schema-v2 data. The legacy unscoped file is
+     * quarantined and is never converted into a production overlay.
+     */
+    @Deprecated
     public static Optional<ToolOverlay> loadLearnedPerOwner(MinecraftServer server, UUID ownerUuid) {
-        Path file = Player2NpcPersistencePaths.toolLearnedOverridesFile(server, ownerUuid);
-        return loadFromFile(file, "per-owner-learned[" + ownerUuid + "]");
+        if (server != null && ownerUuid != null) {
+            LearnedAliasStoreV2.load(
+                    Player2NpcPersistencePaths.ownerDirectory(server, ownerUuid), ownerUuid);
+        }
+        return Optional.empty();
     }
 
-    /** Loads a learned overlay from an explicit path (validation / reset). */
+    /** @deprecated Legacy learned overlay files are intentionally never read. */
+    @Deprecated
     public static Optional<ToolOverlay> loadLearnedFromFile(Path file) {
-        return loadFromFile(file, "learned");
+        return Optional.empty();
     }
 
     // -------------------------------------------------------------------------

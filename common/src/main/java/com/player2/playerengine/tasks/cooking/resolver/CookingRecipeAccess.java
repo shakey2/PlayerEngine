@@ -1,5 +1,7 @@
 package com.player2.playerengine.tasks.cooking.resolver;
 
+import com.player2.playerengine.agentic.resume.RecoveryRecipeEvidence;
+import java.util.List;
 import java.util.Optional;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.world.item.Item;
@@ -37,6 +39,17 @@ import net.minecraft.world.item.crafting.RecipeManager;
  * @see CookKind
  */
 public interface CookingRecipeAccess {
+
+    /**
+     * Bounded identities for every recipe of {@code kind} accepting {@code input}.
+     * The result is recipe-id sorted; callers must fail closed if exact selection is ambiguous.
+     */
+    List<RecoveryRecipeEvidence> recoveryEvidenceForInput(
+            RecipeManager mgr,
+            Item input,
+            CookKind kind,
+            RegistryAccess registries,
+            long resourceReloadEpoch);
 
     /**
      * The furnace family: regular smelting ({@code SMELTING}), blast furnace ({@code BLASTING}),

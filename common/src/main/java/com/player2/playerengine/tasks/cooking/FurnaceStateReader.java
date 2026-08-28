@@ -1,12 +1,15 @@
 package com.player2.playerengine.tasks.cooking;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.agentic.resume.minecraft.FrozenFurnaceCustodyGate;
 import com.player2.playerengine.mixins.MixinAbstractFurnaceBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.inventory.ContainerData;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.Level;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
+
+import java.util.Objects;
 
 /**
  * Reads live furnace block-entity state for the deferred smelting system.
@@ -42,7 +45,7 @@ import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
  * drained (count == 0). Do NOT use elapsed cook time as the completion gate.
  *
  * <p>This class is stateless and produces a new {@link FurnaceState} snapshot on every call to
- * {@link #read(BlockPos)}. Callers should not cache the returned record across ticks.
+ * {@link #read(String, BlockPos)}. Callers should not cache the returned record across ticks.
  *
  * <p>Depends on: {@link SimpleChunkTracker#isChunkSimulated(BlockPos)} (WS3) and
  * {@link MixinAbstractFurnaceBlockEntity#getPropertyDelegate()} (existing mixin — no new mixin).
@@ -101,18 +104,29 @@ public final class FurnaceStateReader {
      *            com.player2.playerengine.tasks.deferred.DeferredJobRecord}).
      * @return a snapshot of furnace state; never null.
      */
-    public FurnaceState read(BlockPos pos) {
-        Level world = mod.getWorld();
-        if (world == null) {
-            return FurnaceState.absent(pos, false);
+    public FurnaceState read(String frozenDimensionId, BlockPos pos) {
+        Objects.requireNonNull(frozenDimensionId, "frozenDimensionId");
+        Objects.requireNonNull(pos, "pos");
+        ServerLevel world = mod.getWorld();
+        if (world == null) return FurnaceState.waiting(pos, AccessStatus.WORLD_UNAVAILABLE);
+
+        FrozenFurnaceCustodyGate.Result<AbstractFurnaceBlockEntity> access =
+                FrozenFurnaceCustodyGate.resolve(
+                        frozenDimensionId,
+                        world.dimension().location().toString(),
+                        () -> world.hasChunkAt(pos),
+                        () -> world.getBlockEntity(pos) instanceof AbstractFurnaceBlockEntity furnace
+                                ? furnace : null);
+        if (access.status() == FrozenFurnaceCustodyGate.Status.WRONG_DIMENSION) {
+            return FurnaceState.waiting(pos, AccessStatus.WRONG_DIMENSION);
+        }
+        if (access.status() == FrozenFurnaceCustodyGate.Status.CHUNK_UNLOADED) {
+            return FurnaceState.waiting(pos, AccessStatus.CHUNK_UNLOADED);
         }
 
         boolean simulated = mod.getChunkTracker().isChunkSimulated(pos);
-
-        if (!(world.getBlockEntity(pos) instanceof AbstractFurnaceBlockEntity furnace)) {
-            // No furnace BE at this position (block removed, wrong type, or chunk not loaded).
-            return FurnaceState.absent(pos, simulated);
-        }
+        if (!access.available()) return FurnaceState.absent(pos, simulated);
+        AbstractFurnaceBlockEntity furnace = access.destination();
 
         // Read slots.
         ItemStack input  = furnace.getItem(SLOT_INPUT).copy();
@@ -127,12 +141,25 @@ public final class FurnaceStateReader {
         int cookingTotalTime = data.get(IDX_COOKING_TOTAL_TIME);
 
         return new FurnaceState(
+                AccessStatus.AVAILABLE,
                 true,
                 simulated,
                 input, fuel, output,
                 litTime, litDuration,
                 cookingProgress, cookingTotalTime
         );
+    }
+
+    public enum AccessStatus {
+        AVAILABLE,
+        WORLD_UNAVAILABLE,
+        WRONG_DIMENSION,
+        CHUNK_UNLOADED,
+        DESTINATION_UNAVAILABLE;
+
+        public boolean waitingContext() {
+            return this == WORLD_UNAVAILABLE || this == WRONG_DIMENSION || this == CHUNK_UNLOADED;
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -181,6 +208,7 @@ public final class FurnaceStateReader {
      * indicates the furnace ran out of fuel mid-batch (partial yield case).
      */
     public record FurnaceState(
+            AccessStatus accessStatus,
             boolean present,
             boolean simulated,
             ItemStack input,
@@ -191,6 +219,14 @@ public final class FurnaceStateReader {
             int cookingProgress,
             int cookingTotalTime
     ) {
+
+        public FurnaceState {
+            Objects.requireNonNull(accessStatus, "accessStatus");
+        }
+
+        public boolean waitingContext() {
+            return accessStatus.waitingContext();
+        }
 
         /**
          * Returns true when the furnace is actively burning ({@code litTime > 0}).
@@ -233,6 +269,7 @@ public final class FurnaceStateReader {
          */
         public static FurnaceState absent(BlockPos pos, boolean simulated) {
             return new FurnaceState(
+                    AccessStatus.DESTINATION_UNAVAILABLE,
                     false,
                     simulated,
                     ItemStack.EMPTY,
@@ -240,6 +277,14 @@ public final class FurnaceStateReader {
                     ItemStack.EMPTY,
                     0, 0, 0, 0
             );
+        }
+
+        public static FurnaceState waiting(BlockPos pos, AccessStatus status) {
+            if (!Objects.requireNonNull(status, "status").waitingContext()) {
+                throw new IllegalArgumentException("waiting furnace state requires a context status");
+            }
+            return new FurnaceState(status, false, false, ItemStack.EMPTY, ItemStack.EMPTY,
+                    ItemStack.EMPTY, 0, 0, 0, 0);
         }
     }
 }

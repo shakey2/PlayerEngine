@@ -7,11 +7,16 @@ import com.player2.playerengine.executor.StopReason;
 import com.player2.playerengine.player2api.AiTaskClass;
 import com.player2.playerengine.player2api.ConversationHistory;
 import com.player2.playerengine.player2api.Player2APIService;
+import com.player2.playerengine.retrieval.RagIndex;
+import com.player2.playerengine.retrieval.RetrievalTurnCoordinator;
+import com.player2.playerengine.retrieval.RetrievalTurnHandoff;
+import com.player2.playerengine.retrieval.RetrievalTurnSnapshot;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import net.minecraft.server.MinecraftServer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -54,6 +59,12 @@ public final class AgenticPlannerService {
      */
     public static void planAsync(PlayerEngineController mod, AgenticGoalRequest request,
                                  Consumer<AgenticPlannerOutcome> onOutcome) {
+        planAsync(mod, request, null, onOutcome);
+    }
+
+    public static void planAsync(PlayerEngineController mod, AgenticGoalRequest request,
+                                 RetrievalTurnHandoff inheritedRetrievalHandoff,
+                                 Consumer<AgenticPlannerOutcome> onOutcome) {
         final MinecraftServer server = mod.getPlayer() != null ? mod.getPlayer().getServer() : null;
         final PlayerEngineSettings settings = mod.getModSettings();
         final String goalText = request.goalText();
@@ -67,12 +78,20 @@ public final class AgenticPlannerService {
         }
 
         // Build the (world-reading) context here, on the server thread, before going async.
-        final AgenticToolContext context = AgenticToolContextBuilder.build(mod, goalText, settings);
+        final RetrievalTurnCoordinator retrievalTurn = beginRetrievalTurn(mod, inheritedRetrievalHandoff);
+        final AgenticToolContext context = AgenticToolContextBuilder.build(
+                mod, goalText, settings, retrievalTurn);
         final List<String> toolIds = context.retrievedToolIds();
+        if (shouldAbortBeforeSubmission(context, retrievalTurn)) {
+            onOutcome.accept(blockedRetrievalOutcome(context, toolIds, retrievalTurn));
+            return;
+        }
 
         if (!settings.isEnableAgenticPlanner()) {
             LOGGER.info("[Agentic] planner disabled; checking deterministic fallback");
-            onOutcome.accept(tryDeterministicFallback(settings, goalText, toolIds, "planner_disabled"));
+            onOutcome.accept(attachRetrievalStatus(
+                    tryDeterministicFallback(settings, goalText, toolIds, "planner_disabled"),
+                    context, retrievalTurn));
             return;
         }
 
@@ -81,7 +100,7 @@ public final class AgenticPlannerService {
         PLANNER_EXECUTOR.submit(() -> {
             AgenticPlannerOutcome outcome;
             try {
-                outcome = planWithContext(settings, api, goalText, context, toolIds);
+                outcome = planWithContext(settings, api, goalText, context, toolIds, retrievalTurn);
             } catch (Throwable t) {
                 // Defensive: planWithContext already catches Exception and falls back, but never let a
                 // thrown error strand the command without a callback (would leak a run with no terminal).
@@ -89,7 +108,7 @@ public final class AgenticPlannerService {
                         t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName());
                 outcome = tryDeterministicFallback(settings, goalText, toolIds, "planning_failed");
             }
-            final AgenticPlannerOutcome result = outcome;
+            final AgenticPlannerOutcome result = attachRetrievalStatus(outcome, context, retrievalTurn);
             if (server != null) {
                 server.execute(() -> onOutcome.accept(result));
             } else {
@@ -99,6 +118,11 @@ public final class AgenticPlannerService {
     }
 
     public static AgenticPlannerOutcome plan(PlayerEngineController mod, AgenticGoalRequest request) {
+        return plan(mod, request, null);
+    }
+
+    public static AgenticPlannerOutcome plan(PlayerEngineController mod, AgenticGoalRequest request,
+                                              RetrievalTurnHandoff inheritedRetrievalHandoff) {
         PlayerEngineSettings settings = mod.getModSettings();
         String goalText = request.goalText();
         if (goalText == null || goalText.isBlank()) {
@@ -109,15 +133,85 @@ public final class AgenticPlannerService {
                     "Goal text is required.");
         }
 
-        AgenticToolContext context = AgenticToolContextBuilder.build(mod, goalText, settings);
+        RetrievalTurnCoordinator retrievalTurn = beginRetrievalTurn(mod, inheritedRetrievalHandoff);
+        AgenticToolContext context = AgenticToolContextBuilder.build(
+                mod, goalText, settings, retrievalTurn);
         List<String> toolIds = context.retrievedToolIds();
+        return executeAfterRetrievalFence(context, toolIds, retrievalTurn, () -> {
+            if (!settings.isEnableAgenticPlanner()) {
+                LOGGER.info("[Agentic] planner disabled; checking deterministic fallback");
+                return attachRetrievalStatus(
+                        tryDeterministicFallback(settings, goalText, toolIds, "planner_disabled"),
+                        context, retrievalTurn);
+            }
 
-        if (!settings.isEnableAgenticPlanner()) {
-            LOGGER.info("[Agentic] planner disabled; checking deterministic fallback");
-            return tryDeterministicFallback(settings, goalText, toolIds, "planner_disabled");
+            return attachRetrievalStatus(
+                    planWithContext(settings, mod.getPlayer2APIService(), goalText, context, toolIds,
+                            retrievalTurn),
+                    context, retrievalTurn);
+        });
+    }
+
+    private static RetrievalTurnCoordinator beginRetrievalTurn(
+            PlayerEngineController mod, RetrievalTurnHandoff inheritedRetrievalHandoff) {
+        if (inheritedRetrievalHandoff != null) {
+            return RetrievalTurnCoordinator.sealed(
+                    inheritedRetrievalHandoff.snapshot(), inheritedRetrievalHandoff.followsMinecraft());
         }
+        if (mod == null || mod.getPlayer() == null || mod.getPlayer().getServer() == null
+                || mod.getOwner() == null) return null;
+        return RagIndex.beginTurn(mod.getPlayer().getServer(), mod.getOwner().getUUID());
+    }
 
-        return planWithContext(settings, mod.getPlayer2APIService(), goalText, context, toolIds);
+    static boolean shouldAbortBeforeSubmission(
+            AgenticToolContext context, RetrievalTurnCoordinator retrievalTurn) {
+        return context != null && context.hasTypedRetrievalFailure()
+                && retrievalTurn != null && retrievalTurn.isSealed();
+    }
+
+    static AgenticPlannerOutcome executeAfterRetrievalFence(
+            AgenticToolContext context,
+            List<String> toolIds,
+            RetrievalTurnCoordinator retrievalTurn,
+            Supplier<AgenticPlannerOutcome> submission) {
+        if (shouldAbortBeforeSubmission(context, retrievalTurn)) {
+            return blockedRetrievalOutcome(context, toolIds, retrievalTurn);
+        }
+        if (submission == null) throw new IllegalArgumentException("submission required");
+        return submission.get();
+    }
+
+    static AgenticPlannerOutcome blockedRetrievalOutcome(
+            AgenticToolContext context,
+            List<String> toolIds,
+            RetrievalTurnCoordinator retrievalTurn) {
+        String reason = context == null ? "" : context.boundedRetrievalFailureReason();
+        if (reason.isEmpty()) reason = "PACK_UNAVAILABLE";
+        RetrievalTurnSnapshot snapshot = retrievalTurn != null
+                ? retrievalTurn.snapshot()
+                : context == null ? null : context.retrievalSnapshot();
+        return new AgenticPlannerOutcome(
+                AgenticPlanValidationResult.invalid(List.of("retrieval_sealed_failure")),
+                "retrieval_blocked",
+                toolIds == null ? List.of() : List.copyOf(toolIds),
+                "Command retrieval failed before agentic planning; no planner request was sent.",
+                context == null ? null : context.retrievalResult(),
+                snapshot,
+                reason,
+                context != null && context.retrievalFollowsMinecraft(),
+                true);
+    }
+
+    static AgenticPlannerOutcome attachRetrievalStatus(
+            AgenticPlannerOutcome outcome,
+            AgenticToolContext context,
+            RetrievalTurnCoordinator retrievalTurn) {
+        if (outcome == null || context == null) return outcome;
+        RetrievalTurnSnapshot snapshot = retrievalTurn != null
+                ? retrievalTurn.snapshot()
+                : context.retrievalSnapshot();
+        return outcome.withRetrievalStatus(context.retrievalResult(), snapshot,
+                context.boundedRetrievalFailureReason(), context.retrievalFollowsMinecraft());
     }
 
     /**
@@ -130,7 +224,11 @@ public final class AgenticPlannerService {
             Player2APIService api,
             String goalText,
             AgenticToolContext context,
-            List<String> toolIds) {
+            List<String> toolIds,
+            RetrievalTurnCoordinator retrievalTurn) {
+        if (retrievalTurn != null) {
+            retrievalTurn.seal();
+        }
         ConversationHistory history = new ConversationHistory(AgenticPlannerPrompt.systemPrompt(), null);
         history.addUserMessage(AgenticPlannerPrompt.userPrompt(goalText, context), api);
 

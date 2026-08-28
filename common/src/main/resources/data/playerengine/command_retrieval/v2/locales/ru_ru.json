@@ -1,0 +1,2818 @@
+{
+  "schemaVersion": 2,
+  "locale": "ru_ru",
+  "resourceVersion": "1.4.5",
+  "commands": [
+    {
+      "commandId": "agentic",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "9bb0293be7b73961e4bf0933e1dcfd44d3efbcf5659a325e1730f8b4bae13de2",
+      "aliases": [
+        {
+          "text": "\u0441\u043f\u043b\u0430\u043d\u0438\u0440\u0443\u0439 \u0438 \u0432\u044b\u043f\u043e\u043b\u043d\u0438 \u044d\u0442\u0443 \u0446\u0435\u043b\u044c \u043f\u043e \u0448\u0430\u0433\u0430\u043c",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0432\u044b\u043f\u043e\u043b\u043d\u0438 \u0437\u0430\u0434\u0430\u0447\u0443 \u043f\u043e \u0448\u0430\u0433\u0430\u043c",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0441\u043f\u043b\u0430\u043d\u0438\u0440\u043e\u0432\u0430\u0442\u044c \u0438 \u0432\u044b\u043f\u043e\u043b\u043d\u0438\u0442\u044c \u043e\u0433\u0440\u0430\u043d\u0438\u0447\u0435\u043d\u043d\u0443\u044e \u0446\u0435\u043b\u044c \u0432 \u043d\u0435\u0441\u043a\u043e\u043b\u044c\u043a\u043e \u0448\u0430\u0433\u043e\u0432",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "goal",
+          "terms": [
+            {
+              "text": "\u0446\u0435\u043b\u044c \u0434\u043b\u044f \u0432\u044b\u043f\u043e\u043b\u043d\u0435\u043d\u0438\u044f",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/agentic-author.json",
+        "fluentReviewId": "ru_ru/agentic-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-agentic-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/agentic-adjudication.json"
+      }
+    },
+    {
+      "commandId": "attack",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "5be08a9d59b9ec6e44cf565338288072e6daecff14b8327271de864d8bca32c9",
+      "aliases": [
+        {
+          "text": "\u0430\u0442\u0430\u043a\u0443\u0439 \u044d\u0442\u0443 \u0446\u0435\u043b\u044c",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0443\u0434\u0430\u0440\u044c \u0443\u043a\u0430\u0437\u0430\u043d\u043d\u043e\u0433\u043e \u0438\u0433\u0440\u043e\u043a\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0430\u0442\u0430\u043a\u043e\u0432\u0430\u0442\u044c \u043d\u0430\u0437\u0432\u0430\u043d\u043d\u043e\u0433\u043e \u0438\u0433\u0440\u043e\u043a\u0430 \u0438\u043b\u0438 \u043c\u043e\u0431\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "\u0447\u0438\u0441\u043b\u043e \u0443\u0434\u0430\u0440\u043e\u0432",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "target",
+          "terms": [
+            {
+              "text": "\u0446\u0435\u043b\u044c \u0430\u0442\u0430\u043a\u0438",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/attack-author.json",
+        "fluentReviewId": "ru_ru/attack-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-attack-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/attack-adjudication.json"
+      }
+    },
+    {
+      "commandId": "audit_waypoint",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "669a1551b35cfa1715c758b72d8351b0f1cafd0c3b404c9470d24770696d5009",
+      "aliases": [
+        {
+          "text": "\u043f\u0440\u043e\u0432\u0435\u0440\u044c \u0438 \u043e\u0431\u043d\u043e\u0432\u0438 \u044d\u0442\u0443 \u0442\u043e\u0447\u043a\u0443 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u043f\u043e\u0432\u0442\u043e\u0440\u043d\u043e \u043f\u0440\u043e\u0432\u0435\u0440\u044c \u0438 \u043e\u0431\u043d\u043e\u0432\u0438 \u0441\u043e\u0445\u0440\u0430\u043d\u0451\u043d\u043d\u0443\u044e \u0442\u043e\u0447\u043a\u0443 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u043f\u043e\u0432\u0442\u043e\u0440\u043d\u043e \u043f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c \u0438 \u043e\u0431\u043d\u043e\u0432\u0438\u0442\u044c \u0442\u043e\u0447\u043a\u0443 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0442\u043e\u0447\u043a\u0438 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430 \u0434\u043b\u044f \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0438 \u0438 \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/audit_waypoint-author.json",
+        "fluentReviewId": "ru_ru/audit_waypoint-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-audit_waypoint-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/audit_waypoint-adjudication.json"
+      }
+    },
+    {
+      "commandId": "bodylang",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "4be19de6621e9073a396c5ac3fbb5b862d196c5d89e74da2f99ddfaa1c580466",
+      "aliases": [
+        {
+          "text": "\u0441\u0434\u0435\u043b\u0430\u0439 \u0436\u0435\u0441\u0442",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u043f\u043e\u043a\u0430\u0436\u0438 \u043d\u0443\u0436\u043d\u044b\u0439 \u0436\u0435\u0441\u0442",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0432\u044b\u043f\u043e\u043b\u043d\u0438\u0442\u044c \u0436\u0435\u0441\u0442",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "action",
+          "terms": [
+            {
+              "text": "\u043d\u0443\u0436\u043d\u044b\u0439 \u0436\u0435\u0441\u0442",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/bodylang-author.json",
+        "fluentReviewId": "ru_ru/bodylang-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-bodylang-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/bodylang-adjudication.json"
+      }
+    },
+    {
+      "commandId": "chatclef",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "c066272edc2b5556f9ac2ba7ceba05722b6ef37eef802f5cb2a6c38f43adc3b1",
+      "aliases": [
+        {
+          "text": "\u0432\u043a\u043b\u044e\u0447\u0438 \u043c\u043e\u0441\u0442 ChatClef",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0432\u044b\u043a\u043b\u044e\u0447\u0438 ChatClef",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0438\u0437\u043c\u0435\u043d\u0438\u0442\u044c \u0441\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u043c\u043e\u0441\u0442\u0430 ChatClef",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "state",
+          "terms": [
+            {
+              "text": "\u0441\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u043c\u043e\u0441\u0442\u0430 ChatClef",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/chatclef-author.json",
+        "fluentReviewId": "ru_ru/chatclef-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-chatclef-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/chatclef-adjudication.json"
+      }
+    },
+    {
+      "commandId": "compare_waypoint",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "72c44f5d28af67d90743fd6be8bda720227d5015a58160d8dc8c1604d95c36bc",
+      "aliases": [
+        {
+          "text": "\u0441\u0440\u0430\u0432\u043d\u0438 \u044d\u0442\u0443 \u0442\u043e\u0447\u043a\u0443 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0441\u043e\u043e\u0431\u0449\u0438 \u043e\u0431 \u043e\u0442\u043a\u043b\u043e\u043d\u0435\u043d\u0438\u0438 \u0442\u043e\u0447\u043a\u0438 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0441\u043e\u043e\u0431\u0449\u0438\u0442\u044c \u043e\u0431 \u043e\u0442\u043a\u043b\u043e\u043d\u0435\u043d\u0438\u0438 \u0442\u043e\u0447\u043a\u0438 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430 \u0431\u0435\u0437 \u0435\u0451 \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0441\u0440\u0430\u0432\u043d\u0438\u0432\u0430\u0435\u043c\u043e\u0439 \u0442\u043e\u0447\u043a\u0438 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/compare_waypoint-author.json",
+        "fluentReviewId": "ru_ru/compare_waypoint-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-compare_waypoint-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/compare_waypoint-adjudication.json"
+      }
+    },
+    {
+      "commandId": "create_waypoint",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "04691598a58e6f690df7b2daf51f299d3e68ee8c430bf5ab020db13636fc73c6",
+      "aliases": [
+        {
+          "text": "\u0441\u043e\u0437\u0434\u0430\u0439 \u0438\u043b\u0438 \u043e\u0431\u043d\u043e\u0432\u0438 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u043d\u0443\u044e \u0442\u043e\u0447\u043a\u0443 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0437\u0430\u043f\u0438\u0448\u0438 \u0438\u043b\u0438 \u043e\u0431\u043d\u043e\u0432\u0438 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u043d\u0443\u044e \u0442\u043e\u0447\u043a\u0443 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0441\u043e\u0437\u0434\u0430\u0442\u044c \u0438\u043b\u0438 \u043e\u0431\u043d\u043e\u0432\u0438\u0442\u044c \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u043d\u0443\u044e \u0442\u043e\u0447\u043a\u0443 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0441\u043e\u0437\u0434\u0430\u0432\u0430\u0435\u043c\u043e\u0439 \u0438\u043b\u0438 \u043e\u0431\u043d\u043e\u0432\u043b\u044f\u0435\u043c\u043e\u0439 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u043d\u043e\u0439 \u0442\u043e\u0447\u043a\u0438 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/create_waypoint-author.json",
+        "fluentReviewId": "ru_ru/create_waypoint-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-create_waypoint-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/create_waypoint-adjudication.json"
+      }
+    },
+    {
+      "commandId": "delete_waypoint",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "bb8de346ae0556c4ba52651863a395122b1ffbeea07d4cc81e5af7ec20cdc98c",
+      "aliases": [
+        {
+          "text": "\u0443\u0434\u0430\u043b\u0438 \u0442\u043e\u0447\u043a\u0443 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0443\u0434\u0430\u043b\u0438 \u0443\u043a\u0430\u0437\u0430\u043d\u043d\u0443\u044e \u0442\u043e\u0447\u043a\u0443 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0443\u0434\u0430\u043b\u0438\u0442\u044c \u0442\u043e\u0447\u043a\u0443 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430 \u043f\u043e \u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u0430\u043c",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0443\u0434\u0430\u043b\u044f\u0435\u043c\u043e\u0439 \u0442\u043e\u0447\u043a\u0438 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/delete_waypoint-author.json",
+        "fluentReviewId": "ru_ru/delete_waypoint-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-delete_waypoint-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/delete_waypoint-adjudication.json"
+      }
+    },
+    {
+      "commandId": "deposit",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "280ebce784f633b78347dee41859d48af95cb4b4771fb4cea784fd4c2e0d73dc",
+      "aliases": [
+        {
+          "text": "\u043f\u043e\u043b\u043e\u0436\u0438 \u043f\u0440\u0435\u0434\u043c\u0435\u0442\u044b \u0432 \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0438\u0439 \u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0443\u0431\u0435\u0440\u0438 \u0440\u0435\u0441\u0443\u0440\u0441\u044b \u0432 \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0438\u0439 \u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u043f\u043e\u043b\u043e\u0436\u0438\u0442\u044c \u043f\u0440\u0435\u0434\u043c\u0435\u0442\u044b \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u044f \u0432 \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0438\u0439 \u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "container",
+          "terms": [
+            {
+              "text": "\u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0438\u0439 \u0446\u0435\u043b\u0435\u0432\u043e\u0439 \u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "\u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e \u0434\u043b\u044f \u0445\u0440\u0430\u043d\u0435\u043d\u0438\u044f \u0432 \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0435\u043c \u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440\u0435",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "\u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u0434\u043b\u044f \u0445\u0440\u0430\u043d\u0435\u043d\u0438\u044f \u0432 \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0435\u043c \u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440\u0435",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/deposit-author.json",
+        "fluentReviewId": "ru_ru/deposit-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-deposit-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/deposit-adjudication.json"
+      }
+    },
+    {
+      "commandId": "deposit_storage_slot",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "43088a8691a99ebe44bcdcada358a559eecfcb05d470b40dd2598b1b9cadc0db",
+      "aliases": [
+        {
+          "text": "\u043f\u043e\u043b\u043e\u0436\u0438 \u0442\u043e\u0447\u043d\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e \u0438\u0437 \u044f\u0447\u0435\u0439\u043a\u0438 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u044f \u0432 \u044f\u0447\u0435\u0439\u043a\u0443 \u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u043f\u0435\u0440\u0435\u043c\u0435\u0441\u0442\u0438 \u0442\u043e\u0447\u043d\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e \u0438\u0437 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u044f \u0432 \u0443\u043a\u0430\u0437\u0430\u043d\u043d\u0443\u044e \u044f\u0447\u0435\u0439\u043a\u0443 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u043f\u0435\u0440\u0435\u043c\u0435\u0441\u0442\u0438\u0442\u044c \u0442\u043e\u0447\u043d\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e \u0438\u0437 \u044f\u0447\u0435\u0439\u043a\u0438 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u044f \u0432 \u044f\u0447\u0435\u0439\u043a\u0443 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "botSlot",
+          "terms": [
+            {
+              "text": "\u0438\u0441\u0445\u043e\u0434\u043d\u0430\u044f \u044f\u0447\u0435\u0439\u043a\u0430 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u044f",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "containerSlot",
+          "terms": [
+            {
+              "text": "\u0446\u0435\u043b\u0435\u0432\u0430\u044f \u044f\u0447\u0435\u0439\u043a\u0430 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "\u0442\u043e\u0447\u043d\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e \u0434\u043b\u044f \u0440\u0430\u0437\u043c\u0435\u0449\u0435\u043d\u0438\u044f",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0446\u0435\u043b\u0435\u0432\u043e\u0433\u043e \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/deposit_storage_slot-author.json",
+        "fluentReviewId": "ru_ru/deposit_storage_slot-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-deposit_storage_slot-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/deposit_storage_slot-adjudication.json"
+      }
+    },
+    {
+      "commandId": "deposit_to_storage",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "80905524334703fc8e0c5cd923c40262e6af1df4db346016bd9b4d8ace8489be",
+      "aliases": [
+        {
+          "text": "\u043f\u043e\u043b\u043e\u0436\u0438 \u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u0432 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0435",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0441\u043e\u0445\u0440\u0430\u043d\u0438 \u0435\u0433\u043e \u043f\u043e \u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u0430\u043c",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u043f\u043e\u043b\u043e\u0436\u0438\u0442\u044c \u043d\u0430\u0437\u0432\u0430\u043d\u043d\u044b\u0435 \u043f\u0440\u0435\u0434\u043c\u0435\u0442\u044b \u0432 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0435",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "\u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e \u0434\u043b\u044f \u0445\u0440\u0430\u043d\u0435\u043d\u0438\u044f",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "\u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u0434\u043b\u044f \u0445\u0440\u0430\u043d\u0435\u043d\u0438\u044f",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0432\u044b\u0431\u0440\u0430\u043d\u043d\u043e\u0433\u043e \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/deposit_to_storage-author.json",
+        "fluentReviewId": "ru_ru/deposit_to_storage-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-deposit_to_storage-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/deposit_to_storage-adjudication.json"
+      }
+    },
+    {
+      "commandId": "eat_food",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "8466d338d93fc25dcde7a8b1df1892a57c165e337a6acb3a33a43b7deaf0aba1",
+      "aliases": [
+        {
+          "text": "\u043f\u043e\u0435\u0448\u044c \u0447\u0442\u043e-\u043d\u0438\u0431\u0443\u0434\u044c",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0441\u044a\u0435\u0448\u044c \u0435\u0434\u0443",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0441\u044a\u0435\u0441\u0442\u044c \u0435\u0434\u0443 \u0438\u0437 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u044f \u043f\u0440\u0438 \u0433\u043e\u043b\u043e\u0434\u0435",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "\u0441\u044a\u0435\u0434\u0430\u0435\u043c\u0430\u044f \u043f\u0438\u0449\u0430",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/eat_food-author.json",
+        "fluentReviewId": "ru_ru/eat_food-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-eat_food-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/eat_food-adjudication.json"
+      }
+    },
+    {
+      "commandId": "equip",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "3e1abcc4d540bd04308757c5c17e3aa41c8ba063ede05623bbf8e8e1e6cbe2c9",
+      "aliases": [
+        {
+          "text": "\u043d\u0430\u0434\u0435\u043d\u044c \u044d\u0442\u043e\u0442 \u043f\u0440\u0435\u0434\u043c\u0435\u0442",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u044d\u043a\u0438\u043f\u0438\u0440\u0443\u0439 \u0431\u0440\u043e\u043d\u044e",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u043d\u0430\u0434\u0435\u0442\u044c \u0431\u0440\u043e\u043d\u044e \u0438\u043b\u0438 \u043e\u0440\u0443\u0436\u0438\u0435 \u0431\u043b\u0438\u0436\u043d\u0435\u0433\u043e \u0431\u043e\u044f",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "\u043d\u0430\u0434\u0435\u0432\u0430\u0435\u043c\u043e\u0435 \u0441\u043d\u0430\u0440\u044f\u0436\u0435\u043d\u0438\u0435",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/equip-author.json",
+        "fluentReviewId": "ru_ru/equip-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-equip-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/equip-adjudication.json"
+      }
+    },
+    {
+      "commandId": "fish",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "a3e9c66b4c05a580c4bb10f102c43cf24c1ada67213db8673c9a060573a8b0a9",
+      "aliases": [
+        {
+          "text": "\u0438\u0434\u0438 \u0440\u044b\u0431\u0430\u0447\u0438\u0442\u044c",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u043b\u043e\u0432\u0438 \u0440\u044b\u0431\u0443 \u0443\u0434\u043e\u0447\u043a\u043e\u0439",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0440\u044b\u0431\u0430\u0447\u0438\u0442\u044c \u0441 \u0443\u0434\u043e\u0447\u043a\u043e\u0439",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/fish-author.json",
+        "fluentReviewId": "ru_ru/fish-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-fish-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/fish-adjudication.json"
+      }
+    },
+    {
+      "commandId": "follow",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "8d637b2e1f96b1c840b5eed3c9a8be57e360e1d18e07cbddaf2bd9aa131787cc",
+      "aliases": [
+        {
+          "text": "\u0441\u043b\u0435\u0434\u0443\u0439 \u0437\u0430 \u043c\u043d\u043e\u0439",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0441\u043b\u0435\u0434\u0443\u0439 \u0437\u0430 \u0438\u0433\u0440\u043e\u043a\u043e\u043c",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0441\u043b\u0435\u0434\u043e\u0432\u0430\u0442\u044c \u0437\u0430 \u0432\u043b\u0430\u0434\u0435\u043b\u044c\u0446\u0435\u043c \u0438\u043b\u0438 \u043d\u0430\u0437\u0432\u0430\u043d\u043d\u044b\u043c \u0438\u0433\u0440\u043e\u043a\u043e\u043c",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "username",
+          "terms": [
+            {
+              "text": "\u0438\u043c\u044f \u0438\u0433\u0440\u043e\u043a\u0430, \u0437\u0430 \u043a\u043e\u0442\u043e\u0440\u044b\u043c \u043d\u0443\u0436\u043d\u043e \u0441\u043b\u0435\u0434\u043e\u0432\u0430\u0442\u044c",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/follow-author.json",
+        "fluentReviewId": "ru_ru/follow-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-follow-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/follow-adjudication.json"
+      }
+    },
+    {
+      "commandId": "food",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "a439fe64668eb80de43c8a46ce792f5a1d339e54378526216a5f3f8a6cfb8d3c",
+      "aliases": [
+        {
+          "text": "\u0441\u043e\u0431\u0435\u0440\u0438 \u0435\u0434\u0443",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u043d\u0430\u0431\u0435\u0440\u0438 \u0434\u043e\u0441\u0442\u0430\u0442\u043e\u0447\u043d\u043e \u043f\u0438\u0449\u0438",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0441\u043e\u0431\u0440\u0430\u0442\u044c \u0435\u0434\u0443 \u0434\u043e \u0437\u0430\u0434\u0430\u043d\u043d\u043e\u0433\u043e \u043f\u043e\u043a\u0430\u0437\u0430\u0442\u0435\u043b\u044f",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "\u043d\u0443\u0436\u043d\u044b\u0439 \u043f\u043e\u043a\u0430\u0437\u0430\u0442\u0435\u043b\u044c \u0435\u0434\u044b",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/food-author.json",
+        "fluentReviewId": "ru_ru/food-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-food-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/food-adjudication.json"
+      }
+    },
+    {
+      "commandId": "get",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "6aaf19b6aefeb1b8621152ebeb93a8c3a85c55b7003aeacfeb75bfa177829aaa",
+      "aliases": [
+        {
+          "text": "\u043f\u043e\u043b\u0443\u0447\u0438 \u044d\u0442\u043e\u0442 \u043f\u0440\u0435\u0434\u043c\u0435\u0442",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0434\u043e\u0431\u0443\u0434\u044c \u0440\u0435\u0441\u0443\u0440\u0441",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u043f\u043e\u043b\u0443\u0447\u0438\u0442\u044c \u0438\u043b\u0438 \u0438\u0437\u0433\u043e\u0442\u043e\u0432\u0438\u0442\u044c \u043d\u0443\u0436\u043d\u044b\u0439 \u043f\u0440\u0435\u0434\u043c\u0435\u0442",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "\u0436\u0435\u043b\u0430\u0435\u043c\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "\u043d\u0443\u0436\u043d\u044b\u0439 \u043f\u0440\u0435\u0434\u043c\u0435\u0442",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/get-author.json",
+        "fluentReviewId": "ru_ru/get-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-get-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/get-adjudication.json"
+      }
+    },
+    {
+      "commandId": "give",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "6034689a51c94cdb7ed1b6daded0db3162101ea704271da4eb4412fd5a441716",
+      "aliases": [
+        {
+          "text": "\u043e\u0442\u0434\u0430\u0439 \u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u0438\u0433\u0440\u043e\u043a\u0443",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u043f\u0435\u0440\u0435\u0434\u0430\u0439 \u0443\u043a\u0430\u0437\u0430\u043d\u043d\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u043e\u0442\u0434\u0430\u0442\u044c \u0438\u043b\u0438 \u0432\u044b\u0431\u0440\u043e\u0441\u0438\u0442\u044c \u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u0434\u043b\u044f \u0438\u0433\u0440\u043e\u043a\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "\u043f\u0435\u0440\u0435\u0434\u0430\u0432\u0430\u0435\u043c\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "\u043e\u0442\u0434\u0430\u0432\u0430\u0435\u043c\u044b\u0439 \u043f\u0440\u0435\u0434\u043c\u0435\u0442",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "username",
+          "terms": [
+            {
+              "text": "\u0438\u043c\u044f \u043f\u043e\u043b\u0443\u0447\u0430\u0442\u0435\u043b\u044f",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/give-author.json",
+        "fluentReviewId": "ru_ru/give-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-give-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/give-adjudication.json"
+      }
+    },
+    {
+      "commandId": "goto",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "c410a0583a43936757286ef5054af29f4f6031b1ac2bfe4071265529a59bce34",
+      "aliases": [
+        {
+          "text": "\u0438\u0434\u0438 \u043a \u044d\u0442\u0438\u043c \u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u0430\u043c",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u043f\u0435\u0440\u0435\u0439\u0434\u0438 \u0432 \u044d\u0442\u043e \u0438\u0437\u043c\u0435\u0440\u0435\u043d\u0438\u0435",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u043f\u0435\u0440\u0435\u043c\u0435\u0441\u0442\u0438\u0442\u044c\u0441\u044f \u043a \u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u0430\u043c \u0438\u043b\u0438 \u0432 \u0438\u0437\u043c\u0435\u0440\u0435\u043d\u0438\u0435",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "dimension",
+          "terms": [
+            {
+              "text": "\u0438\u0437\u043c\u0435\u0440\u0435\u043d\u0438\u0435 \u043d\u0430\u0437\u043d\u0430\u0447\u0435\u043d\u0438\u044f",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u043d\u0430\u0437\u043d\u0430\u0447\u0435\u043d\u0438\u044f",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/goto-author.json",
+        "fluentReviewId": "ru_ru/goto-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-goto-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/goto-adjudication.json"
+      }
+    },
+    {
+      "commandId": "harvest_farm",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "f0826aca36a76b487952b5000aa0a9786d3b0ab4552a4fe9aeab3febdf7ce811",
+      "aliases": [
+        {
+          "text": "\u0441\u043e\u0431\u0435\u0440\u0438 \u0443\u0440\u043e\u0436\u0430\u0439",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0443\u0431\u0435\u0440\u0438 \u0437\u0440\u0435\u043b\u044b\u0435 \u043a\u0443\u043b\u044c\u0442\u0443\u0440\u044b",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0441\u043e\u0431\u0440\u0430\u0442\u044c \u043f\u043e\u043b\u043d\u043e\u0441\u0442\u044c\u044e \u0441\u043e\u0437\u0440\u0435\u0432\u0448\u0438\u0435 \u043a\u0443\u043b\u044c\u0442\u0443\u0440\u044b",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "farm",
+          "terms": [
+            {
+              "text": "\u0441\u043e\u0445\u0440\u0430\u043d\u0451\u043d\u043d\u0430\u044f \u0444\u0435\u0440\u043c\u0430 \u0434\u043b\u044f \u0441\u0431\u043e\u0440\u0430 \u0443\u0440\u043e\u0436\u0430\u044f",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0443\u0447\u0430\u0441\u0442\u043a\u0430",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/harvest_farm-author.json",
+        "fluentReviewId": "ru_ru/harvest_farm-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-harvest_farm-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/harvest_farm-adjudication.json"
+      }
+    },
+    {
+      "commandId": "hero",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "4cbbc4b0174f4f450422d602a004c2474b5b6d6f99f04bbf71eb752b8cb46b08",
+      "aliases": [
+        {
+          "text": "\u0432\u043a\u043b\u044e\u0447\u0438 \u0440\u0435\u0436\u0438\u043c \u0433\u0435\u0440\u043e\u044f",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u043e\u0445\u0440\u0430\u043d\u044f\u0439 \u043c\u0435\u043d\u044f \u043a\u0430\u043a \u0433\u0435\u0440\u043e\u0439",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u043f\u043e\u0441\u0442\u043e\u044f\u043d\u043d\u0443\u044e \u0433\u0435\u0440\u043e\u0438\u0447\u0435\u0441\u043a\u0443\u044e \u043e\u0445\u0440\u0430\u043d\u0443",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/hero-author.json",
+        "fluentReviewId": "ru_ru/hero-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-hero-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/hero-adjudication.json"
+      }
+    },
+    {
+      "commandId": "idle",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "9a97cda1a28d842af89cad40afa4d254267f65bf9d83e8055e2a0726e40dbe5f",
+      "aliases": [
+        {
+          "text": "\u043e\u0431\u0440\u0430\u0431\u043e\u0442\u0430\u0439 \u0443\u0441\u0442\u0430\u0440\u0435\u0432\u0448\u0443\u044e \u043a\u043e\u043c\u0430\u043d\u0434\u0443 \u0431\u0435\u0437\u0434\u0435\u0439\u0441\u0442\u0432\u0438\u044f",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u043f\u043e\u0434\u0442\u0432\u0435\u0440\u0434\u0438 \u0443\u0441\u0442\u0430\u0440\u0435\u0432\u0448\u0443\u044e \u043a\u043e\u043c\u0430\u043d\u0434\u0443 \u043e\u0436\u0438\u0434\u0430\u043d\u0438\u044f",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0437\u0430\u0432\u0435\u0440\u0448\u0438\u0442\u044c \u043e\u0431\u0440\u0430\u0431\u043e\u0442\u043a\u0443 \u0443\u0441\u0442\u0430\u0440\u0435\u0432\u0448\u0435\u0439 \u043a\u043e\u043c\u0430\u043d\u0434\u044b \u0431\u0435\u0437\u0434\u0435\u0439\u0441\u0442\u0432\u0438\u044f \u0434\u043b\u044f \u0441\u043e\u0432\u043c\u0435\u0441\u0442\u0438\u043c\u043e\u0441\u0442\u0438, \u043d\u0435 \u043c\u0435\u043d\u044f\u044f \u0441\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u0438 \u043d\u0435 \u043e\u0441\u0442\u0430\u043d\u0430\u0432\u043b\u0438\u0432\u0430\u044f \u0437\u0430\u0434\u0430\u0447\u0438",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/idle-author.json",
+        "fluentReviewId": "ru_ru/idle-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-idle-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/idle-adjudication.json"
+      }
+    },
+    {
+      "commandId": "leaveboat",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "a1c59afc09285c1b04c5de7917732d0488c4534f37ada76ab413e4c85ceb9f18",
+      "aliases": [
+        {
+          "text": "\u0432\u044b\u0439\u0434\u0438 \u0438\u0437 \u043b\u043e\u0434\u043a\u0438",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0441\u043b\u0435\u0437\u044c \u0441 \u0442\u0440\u0430\u043d\u0441\u043f\u043e\u0440\u0442\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u043f\u043e\u043a\u0438\u043d\u0443\u0442\u044c \u0442\u0435\u043a\u0443\u0449\u0438\u0439 \u0442\u0440\u0430\u043d\u0441\u043f\u043e\u0440\u0442",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/leaveboat-author.json",
+        "fluentReviewId": "ru_ru/leaveboat-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-leaveboat-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/leaveboat-adjudication.json"
+      }
+    },
+    {
+      "commandId": "locate_storage",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "f473253f69a4716e1758c4652001261ef093271842b57573ab7da66bdc811d6a",
+      "aliases": [
+        {
+          "text": "\u043d\u0430\u0439\u0434\u0438 \u0441\u0443\u043d\u0434\u0443\u043a\u0438 \u0440\u044f\u0434\u043e\u043c",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0441\u043e\u043e\u0431\u0449\u0438 \u043e \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0435\u043c \u0441\u043a\u043b\u0430\u0434\u0435",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0441\u043e\u043e\u0431\u0449\u0438\u0442\u044c \u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0435\u0433\u043e \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/locate_storage-author.json",
+        "fluentReviewId": "ru_ru/locate_storage-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-locate_storage-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/locate_storage-adjudication.json"
+      }
+    },
+    {
+      "commandId": "locate_structure",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "648bca44e2a3cafbd5cc5c70c4375b00fb4cd9e3700da9025978e5bee3ba164c",
+      "aliases": [
+        {
+          "text": "\u043d\u0430\u0439\u0434\u0438 \u044d\u0442\u0443 \u0441\u0442\u0440\u0443\u043a\u0442\u0443\u0440\u0443",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u043e\u0442\u044b\u0449\u0438 \u043d\u0443\u0436\u043d\u043e\u0435 \u0437\u0434\u0430\u043d\u0438\u0435",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u043d\u0430\u0439\u0442\u0438 \u043f\u043e\u0434\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u0435\u043c\u0443\u044e \u0441\u0442\u0440\u0443\u043a\u0442\u0443\u0440\u0443 \u043c\u0438\u0440\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "structure",
+          "terms": [
+            {
+              "text": "\u0438\u0441\u043a\u043e\u043c\u0430\u044f \u0441\u0442\u0440\u0443\u043a\u0442\u0443\u0440\u0430",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/locate_structure-author.json",
+        "fluentReviewId": "ru_ru/locate_structure-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-locate_structure-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/locate_structure-adjudication.json"
+      }
+    },
+    {
+      "commandId": "locate_waypoints",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "6c5a0383458173ad9ecebfee5269f023076f3e83f174b5b76ca12d970b72dc0e",
+      "aliases": [
+        {
+          "text": "покажи в текущем измерении сохранённые точки маршрута для хранилищ, ферм и построек",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "найди в текущем измерении сохранённые точки маршрута для хранилищ, ферм и построек",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "показать в текущем измерении сохранённые точки маршрута для хранилищ, ферм, незавершённых и завершённых построек вместе с описаниями",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "query",
+          "terms": [
+            {
+              "text": "ключевые слова для поиска сохранённого хранилища, фермы или постройки",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 3,
+      "provenance": {
+        "authoringId": "ru_ru/locate_waypoints-author-v2.json",
+        "fluentReviewId": "ru_ru/locate_waypoints-fluent-review-v2.json",
+        "blindBacktranslationId": "ru_ru/opaque-locate_waypoints-v2-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/locate_waypoints-adjudication-v2.json"
+      }
+    },
+    {
+      "commandId": "meat",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "3881d577ff3e4622502728abf260e70acd5e109b7543ed0dc8babbad2f2e2dbf",
+      "aliases": [
+        {
+          "text": "\u0441\u043e\u0431\u0435\u0440\u0438 \u043c\u044f\u0441\u043e",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u043d\u0430\u0431\u0435\u0440\u0438 \u0434\u043e\u0441\u0442\u0430\u0442\u043e\u0447\u043d\u043e \u043c\u044f\u0441\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0441\u043e\u0431\u0440\u0430\u0442\u044c \u043c\u044f\u0441\u043e \u0434\u043e \u0434\u043e\u0441\u0442\u0438\u0436\u0435\u043d\u0438\u044f \u0437\u0430\u0434\u0430\u043d\u043d\u043e\u0433\u043e \u043f\u043e\u043a\u0430\u0437\u0430\u0442\u0435\u043b\u044f \u0435\u0434\u044b",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "\u0437\u0430\u0434\u0430\u043d\u043d\u044b\u0439 \u043f\u043e\u043a\u0430\u0437\u0430\u0442\u0435\u043b\u044c \u0435\u0434\u044b",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/meat-author.json",
+        "fluentReviewId": "ru_ru/meat-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-meat-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/meat-adjudication.json"
+      }
+    },
+    {
+      "commandId": "mine",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "4251cea41ceddec492d9599be0d2d7c2fe3f399a9d16dbe3ca64ceb639bd75d6",
+      "aliases": [
+        {
+          "text": "\u0434\u043e\u0431\u0443\u0434\u044c \u044d\u0442\u043e\u0442 \u0431\u043b\u043e\u043a",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0432\u044b\u043a\u043e\u043f\u0430\u0439 \u043d\u0443\u0436\u043d\u044b\u0435 \u0431\u043b\u043e\u043a\u0438",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0434\u043e\u0431\u044b\u0442\u044c \u0438 \u0441\u043e\u0431\u0440\u0430\u0442\u044c \u043f\u043e\u0434\u0445\u043e\u0434\u044f\u0449\u0438\u0435 \u0431\u043b\u043e\u043a\u0438",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "block",
+          "terms": [
+            {
+              "text": "\u0434\u043e\u0431\u044b\u0432\u0430\u0435\u043c\u044b\u0439 \u0431\u043b\u043e\u043a",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "\u0447\u0438\u0441\u043b\u043e \u0434\u043e\u0431\u044b\u0432\u0430\u0435\u043c\u044b\u0445 \u0431\u043b\u043e\u043a\u043e\u0432",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/mine-author.json",
+        "fluentReviewId": "ru_ru/mine-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-mine-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/mine-adjudication.json"
+      }
+    },
+    {
+      "commandId": "pickup_drops",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "e55c76095621632cf77aebec049d9a7b780ec6db236e0f9ba7f0b94c0ec120a4",
+      "aliases": [
+        {
+          "text": "\u043f\u043e\u0434\u0431\u0435\u0440\u0438 \u0432\u044b\u043f\u0430\u0432\u0448\u0438\u0435 \u043f\u0440\u0435\u0434\u043c\u0435\u0442\u044b \u0440\u044f\u0434\u043e\u043c",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0441\u043e\u0431\u0435\u0440\u0438 \u043f\u0440\u0435\u0434\u043c\u0435\u0442\u044b \u043d\u0430 \u0437\u0435\u043c\u043b\u0435",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0441\u043e\u0431\u0440\u0430\u0442\u044c \u043b\u0435\u0436\u0430\u0449\u0438\u0435 \u043f\u043e\u0431\u043b\u0438\u0437\u043e\u0441\u0442\u0438 \u043f\u0440\u0435\u0434\u043c\u0435\u0442\u044b",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/pickup_drops-author.json",
+        "fluentReviewId": "ru_ru/pickup_drops-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-pickup_drops-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/pickup_drops-adjudication.json"
+      }
+    },
+    {
+      "commandId": "place_sign",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "80657b5953a16f560047f771178bcdb8b01de464c55bf26754b10a647f727e35",
+      "aliases": [
+        {
+          "text": "\u043f\u043e\u0441\u0442\u0430\u0432\u044c \u0442\u0430\u0431\u043b\u0438\u0447\u043a\u0443 \u0441 \u0443\u043a\u0430\u0437\u0430\u043d\u043d\u044b\u043c \u0442\u0435\u043a\u0441\u0442\u043e\u043c",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0438 \u0442\u0430\u0431\u043b\u0438\u0447\u043a\u0443 \u0438 \u043d\u0430\u043f\u0438\u0448\u0438 \u043d\u0430 \u043d\u0435\u0439",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u043f\u043e\u0441\u0442\u0430\u0432\u0438\u0442\u044c \u0438 \u043f\u043e\u0434\u043f\u0438\u0441\u0430\u0442\u044c \u0442\u0430\u0431\u043b\u0438\u0447\u043a\u0443 \u043d\u0430 \u0431\u043b\u043e\u043a\u0435",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "face",
+          "terms": [
+            {
+              "text": "\u0441\u0442\u043e\u0440\u043e\u043d\u0430 \u0431\u043b\u043e\u043a\u0430",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "\u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u0434\u043b\u044f \u0442\u0430\u0431\u043b\u0438\u0447\u043a\u0438",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0431\u043b\u043e\u043a\u0430, \u043d\u0430 \u043a\u043e\u0442\u043e\u0440\u043e\u043c \u043d\u0443\u0436\u043d\u043e \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u0442\u0430\u0431\u043b\u0438\u0447\u043a\u0443",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "text",
+          "terms": [
+            {
+              "text": "\u043d\u0430\u0434\u043f\u0438\u0441\u044c \u0442\u0430\u0431\u043b\u0438\u0447\u043a\u0438",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/place_sign-author.json",
+        "fluentReviewId": "ru_ru/place_sign-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-place_sign-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/place_sign-adjudication.json"
+      }
+    },
+    {
+      "commandId": "plant_farm",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "957e032dbd89282fd00f6c208452c10ef3a436010546362f576f5aa204ba99f9",
+      "aliases": [
+        {
+          "text": "\u043f\u043e\u0441\u0430\u0434\u0438 \u043a\u0443\u043b\u044c\u0442\u0443\u0440\u044b",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0437\u0430\u0441\u0435\u0439 \u0444\u0435\u0440\u043c\u0443 \u043d\u0443\u0436\u043d\u044b\u043c\u0438 \u043a\u0443\u043b\u044c\u0442\u0443\u0440\u0430\u043c\u0438",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u043f\u043e\u0441\u0430\u0434\u0438\u0442\u044c \u0437\u0430\u043f\u0440\u043e\u0448\u0435\u043d\u043d\u044b\u0435 \u043a\u0443\u043b\u044c\u0442\u0443\u0440\u044b \u043d\u0430 \u0441\u043e\u0445\u0440\u0430\u043d\u0451\u043d\u043d\u043e\u0439 \u0444\u0435\u0440\u043c\u0435",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "farm",
+          "terms": [
+            {
+              "text": "\u0441\u043e\u0445\u0440\u0430\u043d\u0451\u043d\u043d\u0430\u044f \u0444\u0435\u0440\u043c\u0430",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "mode",
+          "terms": [
+            {
+              "text": "\u0440\u0435\u0436\u0438\u043c \u043f\u043e\u0441\u0430\u0434\u043a\u0438",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u043f\u043e\u0441\u0430\u0434\u043a\u0438",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "request",
+          "terms": [
+            {
+              "text": "\u0437\u0430\u043f\u0440\u043e\u0448\u0435\u043d\u043d\u0430\u044f \u043a\u0443\u043b\u044c\u0442\u0443\u0440\u0430",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/plant_farm-author.json",
+        "fluentReviewId": "ru_ru/plant_farm-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-plant_farm-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/plant_farm-adjudication.json"
+      }
+    },
+    {
+      "commandId": "read_signs",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "c5c933c67d8bd6a6f51e915daf0a2c48f5a3457197f3d60cde622f4506918cf6",
+      "aliases": [
+        {
+          "text": "\u043f\u0440\u043e\u0447\u0438\u0442\u0430\u0439 \u0442\u0430\u0431\u043b\u0438\u0447\u043a\u0438 \u0440\u044f\u0434\u043e\u043c",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u043f\u0440\u043e\u0432\u0435\u0440\u044c \u0442\u0435\u043a\u0441\u0442 \u0442\u0430\u0431\u043b\u0438\u0447\u0435\u043a",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u043f\u0440\u043e\u0447\u0438\u0442\u0430\u0442\u044c \u0442\u0435\u043a\u0441\u0442 \u0438 \u043f\u043e\u0437\u0438\u0446\u0438\u0438 \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0438\u0445 \u0442\u0430\u0431\u043b\u0438\u0447\u0435\u043a",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "radius",
+          "terms": [
+            {
+              "text": "\u0440\u0430\u0434\u0438\u0443\u0441 \u0447\u0442\u0435\u043d\u0438\u044f \u0442\u0430\u0431\u043b\u0438\u0447\u0435\u043a",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/read_signs-author.json",
+        "fluentReviewId": "ru_ru/read_signs-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-read_signs-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/read_signs-adjudication.json"
+      }
+    },
+    {
+      "commandId": "reload_settings",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "19ef9cae334aaf7f9d86c2b45b4a37c697c7e3ba72dde347c0d431093ffe2d18",
+      "aliases": [
+        {
+          "text": "\u043f\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u0438 \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u043f\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u0438 \u043a\u043e\u043d\u0444\u0438\u0433\u0443\u0440\u0430\u0446\u0438\u044e",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u043f\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u044c \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438 \u0431\u043e\u0442\u0430 \u0438 \u0434\u0432\u043e\u0440\u0435\u0446\u043a\u043e\u0433\u043e",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/reload_settings-author.json",
+        "fluentReviewId": "ru_ru/reload_settings-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-reload_settings-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/reload_settings-adjudication.json"
+      }
+    },
+    {
+      "commandId": "resetmemory",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "f20a3386277cf84ab5786a39b00acef869d585de76f045ebc83596845a7fd77a",
+      "aliases": [
+        {
+          "text": "\u0441\u0431\u0440\u043e\u0441\u044c \u043f\u0430\u043c\u044f\u0442\u044c",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0437\u0430\u0431\u0443\u0434\u044c \u0440\u0430\u0437\u0433\u043e\u0432\u043e\u0440",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0441\u0431\u0440\u043e\u0441\u0438\u0442\u044c \u043f\u0430\u043c\u044f\u0442\u044c \u0440\u0430\u0437\u0433\u043e\u0432\u043e\u0440\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/resetmemory-author.json",
+        "fluentReviewId": "ru_ru/resetmemory-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-resetmemory-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/resetmemory-adjudication.json"
+      }
+    },
+    {
+      "commandId": "scan",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "905bea0be0a32bc04b40c19b948ccd4b9c09c2402fb284815896dfd29d5bed74",
+      "aliases": [
+        {
+          "text": "\u043d\u0430\u0439\u0434\u0438 \u044d\u0442\u043e\u0442 \u0431\u043b\u043e\u043a",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0438\u0449\u0438 \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0438\u0439 \u0431\u043b\u043e\u043a",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u043d\u0430\u0439\u0442\u0438 \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0438\u0439 \u0431\u043b\u043e\u043a \u043d\u0443\u0436\u043d\u043e\u0433\u043e \u0442\u0438\u043f\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "block",
+          "terms": [
+            {
+              "text": "\u0438\u0441\u043a\u043e\u043c\u044b\u0439 \u0442\u0438\u043f \u0431\u043b\u043e\u043a\u0430",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/scan-author.json",
+        "fluentReviewId": "ru_ru/scan-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-scan-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/scan-adjudication.json"
+      }
+    },
+    {
+      "commandId": "scan_storage",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "96007c9621fdb93609fcdca8cc6f3ca5fe8936baf775df8591eea6411b5b7173",
+      "aliases": [
+        {
+          "text": "\u043f\u0440\u043e\u0432\u0435\u0440\u044c \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0435",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u043f\u0440\u043e\u0447\u0438\u0442\u0430\u0439 \u0441\u043e\u0434\u0435\u0440\u0436\u0438\u043c\u043e\u0435 \u0441\u0443\u043d\u0434\u0443\u043a\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u043f\u0440\u043e\u0447\u0438\u0442\u0430\u0442\u044c \u0441\u043e\u0434\u0435\u0440\u0436\u0438\u043c\u043e\u0435 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430 \u043f\u043e \u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u0430\u043c",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "\u043f\u0440\u0435\u0434\u043c\u0435\u0442, \u043a\u043e\u0442\u043e\u0440\u044b\u0439 \u043d\u0443\u0436\u043d\u043e \u043d\u0430\u0439\u0442\u0438 \u0432 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0435",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "mode",
+          "terms": [
+            {
+              "text": "\u0440\u0435\u0436\u0438\u043c \u0447\u0442\u0435\u043d\u0438\u044f \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u043f\u0440\u043e\u0432\u0435\u0440\u044f\u0435\u043c\u043e\u0433\u043e \u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440\u0430",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/scan_storage-author.json",
+        "fluentReviewId": "ru_ru/scan_storage-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-scan_storage-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/scan_storage-adjudication.json"
+      }
+    },
+    {
+      "commandId": "set_attack_hostiles",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "fc831808dbd1294597d40aa56f1299a49b0b147ac6f9ba6b7e864cd27ad9c609",
+      "aliases": [
+        {
+          "text": "\u0432\u043a\u043b\u044e\u0447\u0438 \u0430\u0432\u0442\u043e\u043c\u0430\u0442\u0438\u0447\u0435\u0441\u043a\u0443\u044e \u0430\u0442\u0430\u043a\u0443 \u043d\u0430 \u0432\u0440\u0430\u0436\u0434\u0435\u0431\u043d\u044b\u0445 \u043c\u043e\u0431\u043e\u0432",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0432\u044b\u043a\u043b\u044e\u0447\u0438 \u0430\u0432\u0442\u043e\u043c\u0430\u0442\u0438\u0447\u0435\u0441\u043a\u0443\u044e \u0430\u0442\u0430\u043a\u0443 \u043d\u0430 \u0432\u0440\u0430\u0436\u0434\u0435\u0431\u043d\u044b\u0445 \u043c\u043e\u0431\u043e\u0432",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u043f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0438\u0442\u044c \u0430\u0432\u0442\u043e\u043c\u0430\u0442\u0438\u0447\u0435\u0441\u043a\u0443\u044e \u0430\u0442\u0430\u043a\u0443 \u043d\u0430 \u0432\u0440\u0430\u0436\u0434\u0435\u0431\u043d\u044b\u0445 \u043c\u043e\u0431\u043e\u0432",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "state",
+          "terms": [
+            {
+              "text": "\u0441\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u0430\u0432\u0442\u043e\u043c\u0430\u0442\u0438\u0447\u0435\u0441\u043a\u043e\u0439 \u0430\u0442\u0430\u043a\u0438 \u043d\u0430 \u0432\u0440\u0430\u0436\u0434\u0435\u0431\u043d\u044b\u0445 \u043c\u043e\u0431\u043e\u0432",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/set_attack_hostiles-author.json",
+        "fluentReviewId": "ru_ru/set_attack_hostiles-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-set_attack_hostiles-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/set_attack_hostiles-adjudication.json"
+      }
+    },
+    {
+      "commandId": "set_default_state",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "b068bd0a362ce60f6345bf7932ac842188b62eecd9b50fce7baecd2e141024be",
+      "aliases": [
+        {
+          "text": "\u0437\u0430\u0434\u0430\u0439 \u0441\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u043f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0438 \u043f\u043e\u0441\u0442\u043e\u044f\u043d\u043d\u043e\u0435 \u0441\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u043f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0437\u0430\u0434\u0430\u0442\u044c \u043f\u043e\u0441\u0442\u043e\u044f\u043d\u043d\u043e\u0435 \u0441\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u043a\u043e\u043c\u043f\u0430\u043d\u044c\u043e\u043d\u0430 \u043f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "state",
+          "terms": [
+            {
+              "text": "\u0441\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u043a\u043e\u043c\u043f\u0430\u043d\u044c\u043e\u043d\u0430 \u043f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/set_default_state-author.json",
+        "fluentReviewId": "ru_ru/set_default_state-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-set_default_state-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/set_default_state-adjudication.json"
+      }
+    },
+    {
+      "commandId": "set_follow_mode",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "b532f36d3e1b89695f5e4b53c004712dd639c6dbe7b2715cb204025ed916100f",
+      "aliases": [
+        {
+          "text": "\u0432\u044b\u0431\u0435\u0440\u0438 \u0440\u0435\u0436\u0438\u043c \u0441\u043b\u0435\u0434\u043e\u0432\u0430\u043d\u0438\u044f",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0438\u0437\u043c\u0435\u043d\u0438 \u043f\u043e\u0432\u0435\u0434\u0435\u043d\u0438\u0435 \u0441\u043b\u0435\u0434\u043e\u0432\u0430\u043d\u0438\u044f",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0432\u044b\u0431\u0440\u0430\u0442\u044c \u043f\u043e\u0432\u0435\u0434\u0435\u043d\u0438\u0435 \u0441\u043b\u0435\u0434\u043e\u0432\u0430\u043d\u0438\u044f",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "mode",
+          "terms": [
+            {
+              "text": "\u0432\u044b\u0431\u0440\u0430\u043d\u043d\u044b\u0439 \u0440\u0435\u0436\u0438\u043c \u0441\u043b\u0435\u0434\u043e\u0432\u0430\u043d\u0438\u044f",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/set_follow_mode-author.json",
+        "fluentReviewId": "ru_ru/set_follow_mode-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-set_follow_mode-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/set_follow_mode-adjudication.json"
+      }
+    },
+    {
+      "commandId": "setup_farm",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "90ab3c6642d73421bb37adc3a6122e20d95455cc3dfe2bb545e9991c974d03c1",
+      "aliases": [
+        {
+          "text": "\u043e\u0431\u0443\u0441\u0442\u0440\u043e\u0439 \u0438 \u0441\u043e\u0445\u0440\u0430\u043d\u0438 \u043f\u043e\u0441\u0442\u043e\u044f\u043d\u043d\u0443\u044e \u0444\u0435\u0440\u043c\u0443",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u043f\u043e\u0434\u0433\u043e\u0442\u043e\u0432\u044c \u043e\u0440\u043e\u0448\u0430\u0435\u043c\u044b\u0439 \u0443\u0447\u0430\u0441\u0442\u043e\u043a \u0434\u043b\u044f \u0444\u0435\u0440\u043c\u044b",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u043e\u0431\u0443\u0441\u0442\u0440\u043e\u0438\u0442\u044c \u0438 \u0441\u043e\u0445\u0440\u0430\u043d\u0438\u0442\u044c \u043f\u043e\u0441\u0442\u043e\u044f\u043d\u043d\u0443\u044e \u043e\u0440\u043e\u0448\u0430\u0435\u043c\u0443\u044e \u0444\u0435\u0440\u043c\u0443",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "farm",
+          "terms": [
+            {
+              "text": "\u0441\u043e\u0437\u0434\u0430\u0432\u0430\u0435\u043c\u0430\u044f \u0444\u0435\u0440\u043c\u0430",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "\u0446\u0435\u043d\u0442\u0440 \u0444\u0435\u0440\u043c\u044b",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/setup_farm-author.json",
+        "fluentReviewId": "ru_ru/setup_farm-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-setup_farm-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/setup_farm-adjudication.json"
+      }
+    },
+    {
+      "commandId": "smelt",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "31656eb18e60f7a3105d0e31b122b8e997c050693041196f93e23548d242eacd",
+      "aliases": [
+        {
+          "text": "\u043f\u0435\u0440\u0435\u043f\u043b\u0430\u0432\u044c \u044d\u0442\u043e\u0442 \u043f\u0440\u0435\u0434\u043c\u0435\u0442",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u043e\u0431\u0440\u0430\u0431\u043e\u0442\u0430\u0439 \u0440\u0435\u0441\u0443\u0440\u0441 \u0432 \u043f\u0435\u0447\u0438",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u043e\u0431\u0440\u0430\u0431\u043e\u0442\u0430\u0442\u044c \u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u043f\u043e \u0440\u0435\u0446\u0435\u043f\u0442\u0443 \u043f\u0435\u0447\u0438",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "\u043f\u0435\u0440\u0435\u043f\u043b\u0430\u0432\u043b\u044f\u0435\u043c\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "\u043f\u0435\u0440\u0435\u043f\u043b\u0430\u0432\u043b\u044f\u0435\u043c\u044b\u0439 \u043f\u0440\u0435\u0434\u043c\u0435\u0442",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/smelt-author.json",
+        "fluentReviewId": "ru_ru/smelt-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-smelt-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/smelt-adjudication.json"
+      }
+    },
+    {
+      "commandId": "smith",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "e744e29e7918b83f180cef62e553359ebf6847675e18bca4cccf5ee1c6ededae",
+      "aliases": [
+        {
+          "text": "\u0443\u043b\u0443\u0447\u0448\u0438 \u044d\u0442\u043e\u0442 \u043f\u0440\u0435\u0434\u043c\u0435\u0442",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0443\u043b\u0443\u0447\u0448\u0438 \u044d\u0442\u043e\u0442 \u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u043d\u0430 \u0441\u0442\u043e\u043b\u0435 \u043a\u0443\u0437\u043d\u0435\u0446\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0443\u043b\u0443\u0447\u0448\u0438\u0442\u044c \u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u043d\u0430 \u0441\u0442\u043e\u043b\u0435 \u043a\u0443\u0437\u043d\u0435\u0446\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "\u0443\u043b\u0443\u0447\u0448\u0430\u0435\u043c\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "\u0443\u043b\u0443\u0447\u0448\u0430\u0435\u043c\u044b\u0439 \u043f\u0440\u0435\u0434\u043c\u0435\u0442",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/smith-author.json",
+        "fluentReviewId": "ru_ru/smith-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-smith-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/smith-adjudication.json"
+      }
+    },
+    {
+      "commandId": "stop",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "b3d15666e3d1518196eeaf0b642d5d3ee9121d7b36d15cde064481144daa9e5d",
+      "aliases": [
+        {
+          "text": "\u043e\u0441\u0442\u0430\u043d\u043e\u0432\u0438 \u0437\u0430\u0434\u0430\u0447\u0443",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0432\u0435\u0440\u043d\u0438\u0441\u044c \u0432 \u043e\u0436\u0438\u0434\u0430\u043d\u0438\u0435",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u043e\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u0438\u0441\u043f\u043e\u043b\u043d\u0438\u0442\u0435\u043b\u044c \u0437\u0430\u0434\u0430\u0447 \u0438 \u0431\u0435\u0437\u0434\u0435\u0439\u0441\u0442\u0432\u043e\u0432\u0430\u0442\u044c",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/stop-author.json",
+        "fluentReviewId": "ru_ru/stop-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-stop-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/stop-adjudication.json"
+      }
+    },
+    {
+      "commandId": "withdraw_from_storage",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "a331ea3c1874b7d118f8f870d28c293566e3e33f41d7f17643e33da54d56805c",
+      "aliases": [
+        {
+          "text": "\u0437\u0430\u0431\u0435\u0440\u0438 \u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u0438\u0437 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u0434\u043e\u0441\u0442\u0430\u043d\u044c \u0440\u0435\u0441\u0443\u0440\u0441 \u0438\u0437 \u0441\u0443\u043d\u0434\u0443\u043a\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u0438\u0437\u0432\u043b\u0435\u0447\u044c \u043d\u0430\u0437\u0432\u0430\u043d\u043d\u044b\u0435 \u043f\u0440\u0435\u0434\u043c\u0435\u0442\u044b \u0438\u0437 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "\u0438\u0437\u0432\u043b\u0435\u043a\u0430\u0435\u043c\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "\u0438\u0437\u0432\u043b\u0435\u043a\u0430\u0435\u043c\u044b\u0439 \u043f\u0440\u0435\u0434\u043c\u0435\u0442",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0438\u0441\u0445\u043e\u0434\u043d\u043e\u0433\u043e \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/withdraw_from_storage-author.json",
+        "fluentReviewId": "ru_ru/withdraw_from_storage-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-withdraw_from_storage-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/withdraw_from_storage-adjudication.json"
+      }
+    },
+    {
+      "commandId": "withdraw_storage_slot",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "0b00c818cb080e516051f8c9ad76d06ca41803fab1ee93be24203bb8edee14b5",
+      "aliases": [
+        {
+          "text": "\u0438\u0437\u0432\u043b\u0435\u043a\u0438 \u0442\u043e\u0447\u043d\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e \u0438\u0437 \u044f\u0447\u0435\u0439\u043a\u0438 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "\u043f\u0435\u0440\u0435\u043c\u0435\u0441\u0442\u0438 \u0442\u043e\u0447\u043d\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e \u0438\u0437 \u0443\u043a\u0430\u0437\u0430\u043d\u043d\u043e\u0439 \u044f\u0447\u0435\u0439\u043a\u0438 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430 \u0432 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u044c",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "\u043f\u0435\u0440\u0435\u043c\u0435\u0441\u0442\u0438\u0442\u044c \u0442\u043e\u0447\u043d\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e \u0438\u0437 \u044f\u0447\u0435\u0439\u043a\u0438 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430 \u0432 \u044f\u0447\u0435\u0439\u043a\u0443 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u044f",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "botSlot",
+          "terms": [
+            {
+              "text": "\u0446\u0435\u043b\u0435\u0432\u0430\u044f \u044f\u0447\u0435\u0439\u043a\u0430 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u044f",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "containerSlot",
+          "terms": [
+            {
+              "text": "\u0438\u0441\u0445\u043e\u0434\u043d\u0430\u044f \u044f\u0447\u0435\u0439\u043a\u0430 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "\u0442\u043e\u0447\u043d\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e \u0434\u043b\u044f \u0438\u0437\u0432\u043b\u0435\u0447\u0435\u043d\u0438\u044f",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0438\u0441\u0445\u043e\u0434\u043d\u043e\u0433\u043e \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430 \u0441 \u0443\u043a\u0430\u0437\u0430\u043d\u043d\u043e\u0439 \u044f\u0447\u0435\u0439\u043a\u043e\u0439",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "ru_ru/withdraw_storage_slot-author.json",
+        "fluentReviewId": "ru_ru/withdraw_storage_slot-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-withdraw_storage_slot-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/withdraw_storage_slot-adjudication.json"
+      }
+    },
+    {
+      "commandId": "enchant_preview",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "7f5668510eb7fdd82fd576aa3d5b893d1471e9f04d277be4f4ae60365e6a0246",
+      "aliases": [
+        {
+          "text": "подойди к доступному чародейскому столу и покажи три варианта чар для предмета в ведущей руке, не накладывая их",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "на доступном чародейском столе сделай предпросмотр трёх вариантов чар для предмета в ведущей руке без наложения",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "показать три варианта чар для предмета в ведущей руке на доступном чародейском столе без наложения чар и раскрытия скрытых результатов",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "ru_ru/enchant_preview-author.json",
+        "fluentReviewId": "ru_ru/enchant_preview-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-enchant_preview-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/enchant_preview-adjudication.json"
+      }
+    },
+    {
+      "commandId": "build",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "d93694c87a3e5250337142d13447f8b43b9f88b78f23be42e86802e89237e28e",
+      "aliases": [
+        {
+          "text": "построй по моему описанию одно подходящее строение из проверенного каталога",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "возведи с нуля подходящую по описанию постройку из каталога",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "подбери по моему описанию одно строение из каталога и сооруди его на безопасном участке",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "выбери по описанию одно строение из каталога и построй его с нуля",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "возведи новое строение по проверенному шаблону из каталога, соответствующее моему описанию",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "возведи на безопасном месте одно строение из проверенного каталога, подходящее под моё описание",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "однозначно выбрать по описанию одну проверенную постройку из каталога и возвести её на безопасном месте",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "подобрать по описанию один шаблон из проверенного каталога и соорудить новую постройку на безопасном участке",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "выбрать единственное подходящее по описанию строение из проверенного каталога и построить его с нуля",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "what",
+          "terms": [
+            {
+              "text": "описание строения, которое нужно построить",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            },
+            {
+              "text": "описание подходящей постройки для выбора в каталоге",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            },
+            {
+              "text": "какую постройку из проверенного каталога нужно возвести",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            },
+            {
+              "text": "краткое описание строения для строительства",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 4,
+      "provenance": {
+        "authoringId": "ru_ru/build-author-v4.json",
+        "fluentReviewId": "ru_ru/build-fluent-review-v4.json",
+        "blindBacktranslationId": "ru_ru/opaque-build-v4-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/build-adjudication-v4.json"
+      }
+    },
+    {
+      "commandId": "repair_structure",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "6c8f50f23dcfbf364a8872fcdf399e8b34c4b13cd9e725cf27ca5e4fe6644b6a",
+      "aliases": [
+        {
+          "text": "проверь сохранённую недостроенную постройку и восстанови только разрешённые планом недостающие блоки",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "почини сохранённое незавершённое сооружение по проверенному плану: восстанови только недостающие блоки, чужие и опасные не трогай",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "осмотри сохранённое здание и поставь только недостающие по плану блоки, чужие и опасные не меняй",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "восстанови в сохранённой недостроенной постройке только недостающие по сравнению с планом блоки или блоки сохранённой операции, чужие и опасные оставь",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "сверь сохранённую незавершённую постройку с планом: восстанови только недостающие блоки или блоки сохранённой операции, чужие и опасные не трогай",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "проверь по утверждённому плану сохранённое строение и восстанови только допустимые недостающие блоки, не трогая чужие и опасные",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "восстанови недостающие блоки сохранённого недостроенного здания по проверенному плану, а всё чужое или опасное не меняй",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "проверить одну сохранённую недостроенную постройку и восстановить только разрешённые планом недостающие блоки",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "сверить сохранённое сооружение с планом и восстановить только недостающие блоки или блоки сохранённой операции, не трогая чужие и опасные",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "осмотреть сохранённое сооружение по утверждённому плану и восстановить только допустимые недостающие блоки, чужие и опасные не трогать",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "what",
+          "terms": [
+            {
+              "text": "название или краткое описание сохранённой недостроенной постройки для ремонта",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            },
+            {
+              "text": "название сохранённого сооружения или ориентир его местоположения для ремонта в этом измерении",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            },
+            {
+              "text": "описание или ориентир сохранённой постройки, которую нужно проверить и восстановить",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            },
+            {
+              "text": "название сохранённого здания для сверки с планом",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 5,
+      "provenance": {
+        "authoringId": "ru_ru/repair_structure-author-v5.json",
+        "fluentReviewId": "ru_ru/repair_structure-fluent-review-v5.json",
+        "blindBacktranslationId": "ru_ru/opaque-repair_structure-v5-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/repair_structure-adjudication-v5.json"
+      }
+    }
+  ]
+}

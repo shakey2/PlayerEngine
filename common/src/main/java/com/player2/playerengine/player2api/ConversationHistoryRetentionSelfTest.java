@@ -1,8 +1,23 @@
 package com.player2.playerengine.player2api;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
+import com.player2.playerengine.agentic.resume.RecoveryFeedbackReceiptLedger;
+import com.player2.playerengine.agentic.resume.RecoveryFeedbackReceiptLedgerSelfTest;
+import com.player2.playerengine.agentic.resume.RecoveryFaultInjector;
+import com.player2.playerengine.agentic.resume.TicketOutboxDispatcherSelfTest;
+import com.player2.playerengine.schematics.SchematicLookupEpisode;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 /** Deterministic checks for bounded conversation-history retention. */
 public final class ConversationHistoryRetentionSelfTest {
@@ -17,34 +32,745 @@ public final class ConversationHistoryRetentionSelfTest {
         for (int i = 1; i <= 40; i++) {
             history.add(message(i % 2 == 0 ? "assistant" : "user", i));
         }
-        ConversationHistory.trimOldestToLimit(history);
-        require(history.size() == ConversationHistory.MAX_HISTORY, "history must be capped at 16 messages");
+        require(ConversationHistory.trimOldestToPendingLimit(history),
+                "ordinary history must have an evictable pending record");
+        require(history.size() == ConversationHistory.MAX_PENDING_HISTORY,
+                "pending history must be capped at 32 total messages");
         require("system".equals(history.get(0).get("role").getAsString()), "system prompt must survive trimming");
-        require(history.get(1).get("seq").getAsInt() == 26, "oldest excess turns must be removed");
+        require(history.get(1).get("seq").getAsInt() == 10, "oldest excess turns must be removed");
         require(history.get(history.size() - 1).get("seq").getAsInt() == 40, "newest turn must survive trimming");
 
-        ConversationHistory live = new ConversationHistory("system");
-        for (int i = 0; i < 20; i++) {
-            live.addUserMessage("failure-feedback-" + i, null);
-        }
-        require(live.getListJSON().size() == ConversationHistory.MAX_HISTORY,
-                "user/info additions must enforce the limit before the next API request");
-        require(live.getListJSON().get(live.getListJSON().size() - 1)
-                        .get("content").getAsString().endsWith("19"),
-                "pre-request trimming must retain the newest feedback turn");
+        pendingAdmissionChecks();
+        queueRetryChecks();
+        compactionValidationChecks();
+        responseShapeChecks();
+        LLMCompleterResponseShapeRetrySelfTest.runAll();
+        com.player2.playerengine.player2api.utils.HTTPUtilsSelfTest.runAll();
+        conversationRetryLifecycleChecks();
+        conversationRetrySupersessionChecks();
+        operatorStopRecoveryResetChecks();
+        ConversationSummaryContractSelfTest.runAll();
 
-        ConversationHistory restored = new ConversationHistory("temporary");
-        restored.getListJSON().clear();
-        for (int i = 0; i < ConversationHistory.MAX_HISTORY; i++) {
-            restored.getListJSON().add(message("user", i));
+        try {
+            reloadRetryChecks();
+            authorityAndCorruptionChecks();
+            receiptPersistenceChecks();
+            receiptFaultWindowChecks();
+        } catch (Exception failure) {
+            AssertionError assertion = new AssertionError("receipt persistence self-test failed");
+            assertion.initCause(failure);
+            throw assertion;
         }
-        restored.setBaseSystemPrompt("restored-system");
-        require(restored.getListJSON().size() == ConversationHistory.MAX_HISTORY,
-                "restoring a missing system prompt must reserve its slot inside the history cap");
-        require("system".equals(restored.getListJSON().get(0).get("role").getAsString()),
-                "restored base prompt must be first after bounded recovery");
-        require(restored.getListJSON().get(1).get("seq").getAsInt() == 1,
-                "restored base prompt must evict only the oldest non-system entry");
+        RecoveryFeedbackReceiptLedgerSelfTest.runAll();
+        TicketOutboxDispatcherSelfTest.runAll();
+    }
+
+    private static void pendingAdmissionChecks() {
+        ConversationHistory live = new ConversationHistory("system");
+        for (int i = 0; i < 31; i++) {
+            require(live.tryAddUserMessage("pending-" + i, false, null)
+                            == ConversationHistory.AdmissionResult.ADDED,
+                    "31 raw entries must fit beside the base system prompt");
+        }
+        require(live.getListJSON().size() == ConversationHistory.MAX_PENDING_HISTORY,
+                "31/32 boundary must count the base system prompt");
+
+        List<JsonObject> detached = live.getListJSON();
+        detached.get(0).addProperty("content", "mutated-copy");
+        detached.clear();
+        require(live.getListJSON().size() == ConversationHistory.MAX_PENDING_HISTORY,
+                "getListJSON must not expose mutable authoritative history");
+        require("system".equals(live.getListJSON().get(0).get("content").getAsString()),
+                "getListJSON must deep-copy each returned message object");
+
+        require(live.tryAddUserMessage("pending-31", false, null)
+                        == ConversationHistory.AdmissionResult.ADDED,
+                "attempted entry 33 may evict one oldest unprotected raw entry");
+        require(live.getListJSON().size() == ConversationHistory.MAX_PENDING_HISTORY,
+                "attempted entry 33 must leave a hard total of 32");
+        require(live.getListJSON().stream().noneMatch(
+                        value -> value.has("content") && "pending-0".equals(value.get("content").getAsString())),
+                "entry 33 must evict the oldest unprotected raw record");
+        require(live.getListJSON().stream().anyMatch(
+                        value -> value.has("content") && "pending-31".equals(value.get("content").getAsString())),
+                "entry 33 must retain the newly admitted record");
+
+        ConversationHistory protectedOnly = new ConversationHistory("system");
+        for (int i = 0; i < 31; i++) {
+            require(protectedOnly.tryAddUserMessage("controlled-failure-" + i, true, null)
+                            == ConversationHistory.AdmissionResult.ADDED,
+                    "protected failure fixture must fill the bounded window");
+        }
+        require(protectedOnly.tryAddUserMessage("controlled-failure-31", true, null)
+                        == ConversationHistory.AdmissionResult.SATURATED_PROTECTED,
+                "all-protected attempted entry 33 must fail closed for caller requeue");
+        require(protectedOnly.tryAddUserMessage("ordinary-incoming", false, null)
+                        == ConversationHistory.AdmissionResult.SATURATED_PROTECTED,
+                "an ordinary incoming event must also be requeued when every committed slot is protected");
+        require(protectedOnly.getListJSON().size() == ConversationHistory.MAX_PENDING_HISTORY,
+                "all-protected saturation must not mutate authoritative history");
+        require(protectedOnly.getListJSON().stream().allMatch(value ->
+                        (value.has("role") && "system".equals(value.get("role").getAsString()))
+                                || ConversationHistory.isTaggedSummaryFailure(value)),
+                "all raw records in the saturation fixture must remain tagged");
+
+        ConversationHistory priorSummary = new ConversationHistory("system");
+        JsonObject summary = new JsonObject();
+        summary.addProperty("role", "assistant");
+        summary.addProperty("content", ConversationSummaryContract.SUMMARY_PREFIX + "[fact] retained");
+        priorSummary.addHistory(summary, false, null);
+        for (int i = 0; i < 30; i++) {
+            priorSummary.addUserMessage("raw-" + i, null);
+        }
+        priorSummary.addUserMessage("raw-30", null);
+        require(priorSummary.getListJSON().stream().anyMatch(value -> value.has("content")
+                        && value.get("content").getAsString().startsWith(ConversationSummaryContract.SUMMARY_PREFIX)),
+                "capacity eviction must preserve the prior authoritative summary");
+
+        require(Event.InfoMessage.controlledFailure("failed").controlledSummaryFailure(),
+                "controlled command failure factory must set code-owned provenance");
+        require(AgentConversationData.controlledFailureFeedback(
+                        AgentConversationData.DispatchOrigin.untagged(), "command failed")
+                        .controlledSummaryFailure(),
+                "command-error producer must tag untagged controlled failure feedback");
+        require(AgentConversationData.controlledFailureFeedback(
+                        new AgentConversationData.DispatchOrigin(true, "owner", true), "retry stopped")
+                        .controlledSummaryFailure(),
+                "retry-stop producer must retain failure provenance with dispatch-origin metadata");
+        require(!new Event.InfoMessage("ordinary").controlledSummaryFailure(),
+                "ordinary InfoMessage text must never be classified heuristically");
+        require(RecoveryFeedbackReceiptLedger.isControlledFailureModelText(
+                        AgentConversationData.recoveryFeedbackTemplate("deadline_expired")),
+                "closed non-success recovery template must be tagged for summary coverage");
+        require(!RecoveryFeedbackReceiptLedger.isControlledFailureModelText(
+                        AgentConversationData.recoveryFeedbackTemplate("succeeded")),
+                "controlled recovery success must not be tagged as a failure");
+    }
+
+    private static void compactionValidationChecks() {
+        ConversationHistory rejected = new ConversationHistory("system");
+        for (int i = 0; i < 15; i++) {
+            rejected.addUserMessage("raw-before-invalid-" + i, null);
+        }
+        rejected.addAssistantMessage("newest assistant", responding(
+                "{\"items\":[{\"kind\":\"fact\",\"text\":\"I'm ready to help.\",\"sources\":[\"m1\"]}]}"));
+        require(rejected.getListJSON().size() == 17,
+                "generic acknowledgement must leave every pre-compaction record authoritative");
+        require(rejected.getListJSON().stream().anyMatch(value -> value.has("content")
+                        && "raw-before-invalid-0".equals(value.get("content").getAsString())),
+                "generic acknowledgement must not delete the oldest selected source");
+
+        ConversationHistory accepted = new ConversationHistory("system");
+        for (int i = 0; i < 15; i++) {
+            accepted.addUserMessage("raw-before-valid-" + i, null);
+        }
+        accepted.addAssistantMessage("newest assistant", responding(validSummaryResponse()));
+        require(accepted.getListJSON().size() == ConversationHistory.COMPACTION_TAIL_COUNT + 2,
+                "validated compaction must commit system, one summary, and the newest eight entries");
+        require(accepted.getListJSON().get(1).get("content").getAsString()
+                        .startsWith(ConversationSummaryContract.SUMMARY_PREFIX),
+                "validated compaction must persist the bounded deterministic summary framing");
+
+        ConversationHistory failureChain = new ConversationHistory("system");
+        failureChain.tryAddUserMessage("controlled failure", true, null);
+        for (int i = 0; i < 14; i++) {
+            failureChain.addUserMessage("failure-chain-source-" + i, null);
+        }
+        failureChain.addAssistantMessage("first failure summary trigger", responding(validFailureSummaryResponse()));
+        require(ConversationHistory.isTaggedSummaryFailure(failureChain.getListJSON().get(1)),
+                "a validated summary covering a controlled failure must carry private coverage provenance");
+        for (int i = 0; i < 6; i++) {
+            failureChain.addUserMessage("later-source-" + i, null);
+        }
+        failureChain.addAssistantMessage("second failure summary trigger", responding(validFailureSummaryResponse()));
+        require(ConversationHistory.isTaggedSummaryFailure(failureChain.getListJSON().get(1)),
+                "mandatory failure coverage must survive repeated summary generations");
+    }
+
+    private static void queueRetryChecks() {
+        ConversationHistory protectedHistory = new ConversationHistory("system");
+        for (int i = 0; i < 31; i++) {
+            require(protectedHistory.tryAddUserMessage("protected-" + i, true, null)
+                            == ConversationHistory.AdmissionResult.ADDED,
+                    "queue retry fixture must fill protected history");
+        }
+        Event first = Event.InfoMessage.controlledFailure("first queued failure");
+        Event second = new Event.UserMessage("later user request", "owner");
+        Deque<Event> selected = new ArrayDeque<>(List.of(first, second));
+        List<String> committed = new ArrayList<>();
+        int[] summaryCalls = {0};
+        Player2APIService countingService = new Player2APIService(null, "requeue-self-test") {
+            @Override
+            public String completeConversationToString(
+                    ConversationHistory history,
+                    AiTaskClass taskClass) {
+                summaryCalls[0]++;
+                return validFailureSummaryResponse();
+            }
+        };
+
+        Event last = AIPersistantData.drainEventsToHistory(
+                selected, protectedHistory, countingService, committed);
+        require(last == null && committed.isEmpty(),
+                "saturated protected admission must commit no partial event suffix");
+        require(selected.size() == 2 && selected.peekFirst() == first,
+                "AIP history drain must leave the unconsumed event and exact suffix queued");
+        require(summaryCalls[0] == 0,
+                "server-tick admission must not make a synchronous summarization call");
+
+        Deque<Event> destination = new ArrayDeque<>();
+        Event later = new Event.UserMessage("newer event", "owner");
+        destination.add(later);
+        AgentConversationData.restoreDispatchSliceForRetry(destination, selected);
+        require(selected.isEmpty(), "retry restoration must consume the local suffix");
+        require(destination.size() == 3
+                        && destination.pollFirst() == first
+                        && destination.pollFirst() == second
+                        && destination.pollFirst() == later,
+                "retry restoration must prepend the exact suffix in FIFO order before newer events");
+    }
+
+    private static void responseShapeChecks() {
+        expectResponseFailure(Map.of(), Player2APIService.TextResponseFailure.MISSING_CHOICES);
+        expectResponseFailure(responseMap("null"), Player2APIService.TextResponseFailure.MISSING_CHOICES);
+        expectResponseFailure(responseMap("{}"), Player2APIService.TextResponseFailure.MISSING_CHOICES);
+        expectResponseFailure(responseMap("[]"), Player2APIService.TextResponseFailure.EMPTY_CHOICES);
+        expectResponseFailure(responseMap("[1]"), Player2APIService.TextResponseFailure.INVALID_CHOICE);
+        expectResponseFailure(responseMap("[{}]"), Player2APIService.TextResponseFailure.MISSING_MESSAGE);
+        expectResponseFailure(responseMap("[{\"message\":1}]"),
+                Player2APIService.TextResponseFailure.INVALID_MESSAGE);
+        expectResponseFailure(responseMap("[{\"message\":{}}]"),
+                Player2APIService.TextResponseFailure.MISSING_CONTENT);
+        expectResponseFailure(responseMap("[{\"message\":{\"content\":1}}]"),
+                Player2APIService.TextResponseFailure.INVALID_CONTENT);
+        expectResponseFailure(responseMap("[{\"message\":{\"content\":\"\"}}]"),
+                Player2APIService.TextResponseFailure.EMPTY_CONTENT);
+        String oversized = "x".repeat(Player2APIService.MAX_CHAT_COMPLETION_CONTENT_CHARS + 1);
+        expectResponseFailure(responseMap("[{\"message\":{\"content\":\"" + oversized + "\"}}]"),
+                Player2APIService.TextResponseFailure.CONTENT_TOO_LARGE);
+        try {
+            require("ok".equals(Player2APIService.extractTextResponse(
+                            responseMap("[{\"message\":{\"content\":\"ok\"}}]"),
+                            AiTaskClass.SUMMARIZATION)),
+                    "valid response shape must return its text content");
+        } catch (Player2APIService.InvalidTextResponseException failure) {
+            throw new AssertionError("valid response shape unexpectedly failed", failure);
+        }
+
+        String secret = "secret-bearing-http-body";
+        String failureSignal = Player2FailureMessages.signalFor(
+                new com.player2.playerengine.player2api.utils.HttpApiException(secret, 500));
+        require(Player2FailureMessages.isFailureSignal(failureSignal),
+                "typed HTTP failures must become bounded Player2 signals");
+        require("server_error".equals(Player2FailureMessages.kindCode(failureSignal)),
+                "HTTP 5xx must preserve only its curated failure category");
+        require(!failureSignal.contains(secret), "Player2 failure signals must discard HTTP bodies");
+        String modelFeedback = Player2FailureMessages.modelFeedback(failureSignal);
+        require(modelFeedback.length() <= 512 && !modelFeedback.contains(secret),
+                "model feedback must be bounded and must not expose HTTP bodies");
+        require("message.playerengine.player2.request_failed".equals(
+                        Player2FailureMessages.PLAYER_MESSAGE_KEY),
+                "player failure reporting must use the catalogued translation key");
+    }
+
+    private static void conversationRetryLifecycleChecks() {
+        String parseSignal = com.player2.playerengine.player2api.utils.LlmJsonParseException.SENTINEL
+                + ": model reply was not valid JSON";
+        String shapeSignal = Player2APIService.InvalidTextResponseException.SENTINEL
+                + ": MISSING_CHOICES";
+        require(AgentConversationData.isJsonRetrySignal(parseSignal),
+                "cleaned-JSON parse failures must use the retry signal");
+        require(AgentConversationData.isJsonRetrySignal(shapeSignal),
+                "response-shape failures must use the same retry signal path");
+        require(!AgentConversationData.isJsonRetrySignal("Invalid response format: {secret-envelope}"),
+                "untyped response errors must not enter the JSON retry path");
+
+        SchematicLookupEpisode episode = new SchematicLookupEpisode();
+        episode.begin("oak cottage");
+        require(!AgentConversationData.resetSchematicLookupAfterResolvedCommand(
+                        episode, "build \"oak cottage\"", "build"),
+                "automatic build retry must preserve the lookup episode");
+        require(episode.hasPendingEpisode(), "pending lookup must survive an automatic build retry");
+        require(AgentConversationData.resetSchematicLookupAfterResolvedCommand(
+                        episode, "idle", "idle"),
+                "a resolved non-build response must abandon the lookup episode");
+        require(!episode.hasPendingEpisode(), "abandonment must clear the lookup episode");
+
+        episode.begin("another cottage");
+        require(AgentConversationData.resetSchematicLookupAfterResolvedCommand(
+                        episode, "unknown_command", null),
+                "a nonblank unknown command without a registered id must close the episode");
+        require(!episode.hasPendingEpisode(), "unknown command abandonment must clear the lookup episode");
+
+        episode.begin("third cottage");
+        require(AgentConversationData.resetSchematicLookupAfterResolvedCommand(
+                        episode, "", "idle"),
+                "an explicit empty/non-build choice must close the episode");
+        require(!episode.hasPendingEpisode(), "a fresh post-consultation episode must start clean");
+
+        episode.begin("fourth cottage");
+        AgentConversationData.resetSchematicLookupAfterJsonRetryGiveUp(episode);
+        require(!episode.hasPendingEpisode(), "capped JSON-shape retry give-up must close the episode");
+
+        expectResponseFailureWithoutEnvelopeLeakage();
+    }
+
+    private static void conversationRetrySupersessionChecks() {
+        Event oldFeedback = new Event.InfoMessage(
+                "Command feedback: old automatic recovery finished running. What shall we do next?");
+        Event unrelatedNote = new Event.InfoMessage("Keep this unrelated context.");
+        Event queuedUser = new Event.UserMessage("keep this queued user request", "owner");
+        Deque<Event> queued = new ArrayDeque<>(List.of(oldFeedback, unrelatedNote, queuedUser));
+        require(AgentConversationData.purgeQueuedCommandFeedback(queued),
+                "new user roots must purge queued command feedback");
+        require(!queued.contains(oldFeedback) && queued.contains(unrelatedNote) && queued.contains(queuedUser),
+                "command-feedback purge must retain unrelated notes and queued user events");
+
+        Event newRoot = new Event.UserMessage("new root request", "owner");
+        queued.addLast(newRoot);
+        AgentConversationData.DispatchSlice newRootSlice = AgentConversationData.selectDispatchSlice(queued, "owner");
+        require(!newRootSlice.commandFeedback(),
+                "a new user root must not inherit an old command-feedback turn");
+
+        ConversationTurnGate gate = new ConversationTurnGate();
+        long automaticTicket = gate.issueTicket();
+        require(AgentConversationData.isAutomaticRecoveryOrigin(
+                        new AgentConversationData.DispatchOrigin(true, "owner", true)),
+                "command feedback must identify automatic recovery provenance");
+        gate.invalidate();
+        require(!gate.accepts(automaticTicket),
+                "an in-flight automatic recovery ticket must become stale after user replacement");
+        long newUserTicket = gate.issueTicket();
+        require(gate.accepts(newUserTicket), "the replacement root must receive a fresh accepted ticket");
+
+        SchematicLookupEpisode terminalEpisode = new SchematicLookupEpisode();
+        terminalEpisode.begin("terminal transport recovery");
+        require(AgentConversationData.resetParseRetryState(2, terminalEpisode) == 0,
+                "terminal transport errors must reset the parse-retry counter");
+        require(!terminalEpisode.hasPendingEpisode(),
+                "terminal transport errors must close the pending lookup episode");
+
+        RepeatedCommandFailureGuard guard = new RepeatedCommandFailureGuard();
+        require(guard.record("build", "same failure")
+                        == RepeatedCommandFailureGuard.Decision.REPORT_AND_REPROMPT,
+                "the pre-reset failure guard fixture must be active");
+        guard.reset();
+        require(guard.record("build", "same failure")
+                        == RepeatedCommandFailureGuard.Decision.REPORT_AND_REPROMPT,
+                "new user state must clear the repeated-command failure guard");
+    }
+
+    private static void operatorStopRecoveryResetChecks() {
+        AgentConversationData data = new AgentConversationData(null);
+        data.schematicLookupEpisode().begin("operator stop lookup");
+        setParseFailuresForSelfTest(data, 2);
+        ConversationTurnGate gate = conversationTurnGateForSelfTest(data);
+        long oldTicket = gate.issueTicket();
+
+        require(data.schematicLookupEpisode().hasPendingEpisode(),
+                "operator-stop fixture must begin with a pending lookup episode");
+        require(parseFailuresForSelfTest(data) == 2,
+                "operator-stop fixture must begin with parse retry failures");
+        require(data.cancelPendingModelActionsForOperatorStop() == false,
+                "operator-stop fixture without an active HTTP request must not report draining");
+        require(!gate.accepts(oldTicket),
+                "operator stop must invalidate the old model ticket");
+        require(!data.schematicLookupEpisode().hasPendingEpisode(),
+                "operator stop must clear the pending lookup episode");
+        require(parseFailuresForSelfTest(data) == 0,
+                "operator stop must clear consecutive parse retry failures");
+
+        Deque<Event> dispatchable = new ArrayDeque<>(List.of(
+                new Event.UserMessage("new root after stop", "owner")));
+        Deque<Event.InfoMessage> deferred = deferredInfoQueueForSelfTest(data);
+        require(AgentConversationData.mergeDeferredInfoForProcessing(dispatchable, deferred) == 1,
+                "operator stop note should remain deferred until a real turn exists");
+        require(!data.schematicLookupEpisode().hasPendingEpisode() && parseFailuresForSelfTest(data) == 0,
+                "deferred operator-stop note must not revive the abandoned recovery state");
+    }
+
+    private static void setParseFailuresForSelfTest(AgentConversationData data, int failures) {
+        try {
+            Field field = AgentConversationData.class.getDeclaredField("consecutiveParseFailures");
+            field.setAccessible(true);
+            field.setInt(data, failures);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("unable to seed parse retry fixture", failure);
+        }
+    }
+
+    private static int parseFailuresForSelfTest(AgentConversationData data) {
+        try {
+            Field field = AgentConversationData.class.getDeclaredField("consecutiveParseFailures");
+            field.setAccessible(true);
+            return field.getInt(data);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("unable to inspect parse retry fixture", failure);
+        }
+    }
+
+    private static ConversationTurnGate conversationTurnGateForSelfTest(AgentConversationData data) {
+        try {
+            Field field = AgentConversationData.class.getDeclaredField("conversationTurnGate");
+            field.setAccessible(true);
+            return (ConversationTurnGate) field.get(data);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("unable to inspect conversation ticket fixture", failure);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Deque<Event.InfoMessage> deferredInfoQueueForSelfTest(AgentConversationData data) {
+        try {
+            Field field = AgentConversationData.class.getDeclaredField("deferredInfoQueue");
+            field.setAccessible(true);
+            return (Deque<Event.InfoMessage>) field.get(data);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("unable to inspect deferred feedback fixture", failure);
+        }
+    }
+
+    private static void expectResponseFailureWithoutEnvelopeLeakage() {
+        JsonObject choices = JsonParser.parseString(
+                "[{\"message\":{\"content\":null},\"secret\":\"raw-envelope-body\"}]").getAsJsonArray()
+                .get(0).getAsJsonObject();
+        try {
+            Player2APIService.extractTextResponse(
+                    Map.of("choices", JsonParser.parseString("[" + choices + "]")), AiTaskClass.DECISION);
+            throw new AssertionError("expected a typed shape failure");
+        } catch (Player2APIService.InvalidTextResponseException failure) {
+            require(failure.getMessage().startsWith(Player2APIService.InvalidTextResponseException.SENTINEL),
+                    "shape failure must expose only the stable sentinel");
+            require(!failure.getMessage().contains("raw-envelope-body"),
+                    "shape failure must not expose the response envelope");
+        }
+    }
+
+    private static Map<String, JsonElement> responseMap(String choicesJson) {
+        return Map.of("choices", JsonParser.parseString(choicesJson));
+    }
+
+    private static void expectResponseFailure(
+            Map<String, JsonElement> response,
+            Player2APIService.TextResponseFailure expected) {
+        try {
+            Player2APIService.extractTextResponse(response, AiTaskClass.SUMMARIZATION);
+            throw new AssertionError("expected typed response failure " + expected);
+        } catch (Player2APIService.InvalidTextResponseException failure) {
+            require(failure.failure() == expected,
+                    "typed response failure must distinguish " + expected + " from " + failure.failure());
+        }
+    }
+
+    private static void reloadRetryChecks() throws Exception {
+        Path tempDir = Files.createTempDirectory("playerengine-summary-retry-");
+        Path historyFile = tempDir.resolve("conversation.jsonl");
+        try {
+            ConversationHistory pending = new ConversationHistory("system", historyFile);
+            for (int i = 0; i < 15; i++) {
+                pending.addUserMessage("reload-source-" + i, null);
+            }
+            pending.addAssistantMessage("invalid summary trigger", responding(
+                    "{\"items\":[{\"kind\":\"fact\",\"text\":\"I'm ready to help.\",\"sources\":[\"m1\"]}]}"));
+            require(pending.getListJSON().size() == 17,
+                    "invalid response must persist the retry-pending raw candidate atomically");
+
+            ConversationHistory reloaded = new ConversationHistory("system", historyFile);
+            require(reloaded.getListJSON().size() == 17,
+                    "retry-pending raw history must survive reload without a destructive trim");
+            reloaded.addAssistantMessage("retry trigger", responding(validSummaryResponse()));
+            require(reloaded.getListJSON().size() == ConversationHistory.COMPACTION_TAIL_COUNT + 2,
+                    "a later eligible addition must retry and commit valid compaction");
+
+            ConversationHistory committed = new ConversationHistory("system", historyFile);
+            require(committed.getListJSON().get(1).get("content").getAsString()
+                            .startsWith(ConversationSummaryContract.SUMMARY_PREFIX),
+                    "validated summary must survive the atomic persistence round trip");
+        } finally {
+            Files.deleteIfExists(historyFile);
+            Files.deleteIfExists(tempDir);
+        }
+    }
+
+    private static void authorityAndCorruptionChecks() throws Exception {
+        Path tempDir = Files.createTempDirectory("playerengine-history-authority-");
+        Path sharedFile = tempDir.resolve("shared.jsonl");
+        Path corruptFile = tempDir.resolve("corrupt.jsonl");
+        Path overCapFile = tempDir.resolve("over-cap.jsonl");
+        try {
+            int[] summaryCalls = {0};
+            Player2APIService countingService = new Player2APIService(null, "authority-self-test") {
+                @Override
+                public String completeConversationToString(
+                        ConversationHistory history,
+                        AiTaskClass taskClass) {
+                    summaryCalls[0]++;
+                    return validSummaryResponse();
+                }
+            };
+
+            ConversationHistory first = new ConversationHistory("system", sharedFile);
+            first.saveNow();
+            ConversationHistory second = new ConversationHistory("system", sharedFile);
+            first.reloadNow();
+            require(ConversationHistory.activeFor(sharedFile).orElseThrow() == second,
+                    "a stale reload must leave the newer instance registered as path authority");
+            require(first.reserveRecoveryFeedbackReceipt(new UUID(30L, 1L), 1_000L)
+                            == ConversationHistory.ReceiptReservationResult.DURABILITY_FAILED,
+                    "a stale reload must not reclaim authority or permit snapshot writes");
+            require(second.reserveRecoveryFeedbackReceipt(new UUID(30L, 2L), 2_000L)
+                            == ConversationHistory.ReceiptReservationResult.RESERVED,
+                    "the current path authority must retain durable write access");
+            for (int i = 0; i < ConversationHistory.MAX_HISTORY - 1; i++) {
+                require(first.tryAddUserMessage("stale-pending-" + i, false, null)
+                                == ConversationHistory.AdmissionResult.ADDED,
+                        "the stale-authority fixture must reach the compaction threshold in memory");
+            }
+            List<JsonObject> staleBeforeAdmission = first.getListJSON();
+            require(first.tryAddHistory(message("assistant", 300), true, countingService)
+                            == ConversationHistory.AdmissionResult.DURABILITY_FAILED,
+                    "stale assistant admission must fail before remote compaction");
+            require(first.getListJSON().equals(staleBeforeAdmission),
+                    "stale assistant admission must retain the authoritative raw history");
+            require(summaryCalls[0] == 0,
+                    "stale assistant admission must make zero SUMMARIZATION calls");
+
+            Files.writeString(corruptFile,
+                    "not-json\n{\"role\":\"system\",\"content\":\"readable\"}\n",
+                    StandardCharsets.UTF_8);
+            ConversationHistory corrupt = new ConversationHistory("system", corruptFile);
+            require(corrupt.reserveRecoveryFeedbackReceipt(new UUID(30L, 3L), 3_000L)
+                            == ConversationHistory.ReceiptReservationResult.DURABILITY_UNAVAILABLE,
+                    "an uncertain persisted line must fail receipt durability closed");
+            while (corrupt.getListJSON().size() < ConversationHistory.MAX_HISTORY) {
+                require(corrupt.tryAddUserMessage(
+                                "unhealthy-pending-" + corrupt.getListJSON().size(), false, null)
+                                == ConversationHistory.AdmissionResult.ADDED,
+                        "the metadata-unhealthy fixture must reach the compaction threshold in memory");
+            }
+            List<JsonObject> unhealthyBeforeAdmission = corrupt.getListJSON();
+            require(corrupt.tryAddHistory(message("assistant", 301), true, countingService)
+                            == ConversationHistory.AdmissionResult.DURABILITY_FAILED,
+                    "metadata-unhealthy assistant admission must fail before remote compaction");
+            require(corrupt.getListJSON().equals(unhealthyBeforeAdmission),
+                    "metadata-unhealthy assistant admission must retain the authoritative raw history");
+            require(summaryCalls[0] == 0,
+                    "metadata-unhealthy assistant admission must make zero SUMMARIZATION calls");
+
+            StringBuilder overCap = new StringBuilder(
+                    "{\"role\":\"system\",\"content\":\"system\"}\n");
+            for (int i = 0; i < 32; i++) {
+                overCap.append("{\"role\":\"user\",\"content\":\"failure-")
+                        .append(i)
+                        .append("\",\"")
+                        .append(ConversationHistory.SUMMARY_FAILURE_FIELD)
+                        .append("\":true}\n");
+            }
+            Files.writeString(overCapFile, overCap, StandardCharsets.UTF_8);
+            ConversationHistory overCapReload = new ConversationHistory("system", overCapFile);
+            require(overCapReload.getListJSON().size() == ConversationHistory.MAX_PENDING_HISTORY,
+                    "over-cap protected input must never become an over-32 model-visible history");
+            require(overCapReload.reserveRecoveryFeedbackReceipt(new UUID(30L, 4L), 4_000L)
+                            == ConversationHistory.ReceiptReservationResult.DURABILITY_UNAVAILABLE,
+                    "unreconciled over-cap protected input must disable canonical durable rewrites");
+            require(Files.readAllLines(overCapFile, StandardCharsets.UTF_8).size() == 33,
+                    "fail-closed over-cap loading must leave the unreconciled source recoverable on disk");
+        } finally {
+            Files.deleteIfExists(sharedFile);
+            Files.deleteIfExists(corruptFile);
+            Files.deleteIfExists(overCapFile);
+            Files.deleteIfExists(tempDir);
+        }
+    }
+
+    private static Player2APIService responding(String response) {
+        return new Player2APIService(null, "summary-self-test") {
+            @Override
+            public String completeConversationToString(
+                    ConversationHistory history,
+                    AiTaskClass taskClass) {
+                require(taskClass == AiTaskClass.SUMMARIZATION,
+                        "history compaction must retain SUMMARIZATION routing");
+                return response;
+            }
+        };
+    }
+
+    private static String validSummaryResponse() {
+        return "{\"items\":[{\"kind\":\"fact\",\"text\":\"The player is testing summary retention.\","
+                + "\"sources\":[\"m1\"]}]}";
+    }
+
+    private static String validFailureSummaryResponse() {
+        return "{\"items\":[{\"kind\":\"failure\",\"text\":\"The controlled operation failed.\","
+                + "\"sources\":[\"m1\"]}]}";
+    }
+
+    private static void receiptPersistenceChecks() throws Exception {
+        Path tempDir = Files.createTempDirectory("playerengine-recovery-receipts-");
+        Path historyFile = tempDir.resolve("conversation.jsonl");
+        Path legacyFile = tempDir.resolve("legacy-conversation.jsonl");
+        UUID receiptId = new UUID(20L, 1L);
+        String feedback = AgentConversationData.recoveryFeedbackTemplate("succeeded");
+        String failedFeedback = AgentConversationData.recoveryFeedbackTemplate("deadline_expired");
+        try {
+            ConversationHistory live = new ConversationHistory("system", historyFile);
+            require(live.appendSystemMessageOnce(receiptId, feedback, null)
+                            == ConversationHistory.AppendOnceResult.APPENDED,
+                    "first receipt append must commit");
+            int sizeAfterAppend = live.getListJSON().size();
+            require(live.appendSystemMessageOnce(receiptId, feedback, null)
+                            == ConversationHistory.AppendOnceResult.ALREADY_PRESENT,
+                    "duplicate receipt append must be idempotent");
+            require(live.getListJSON().size() == sizeAfterAppend,
+                    "duplicate receipt must not add a second logical history entry");
+            require(live.appendSystemMessageOnce(new UUID(20L, 2L),
+                            "debug output or an exception body must not enter recovery feedback", null)
+                            == ConversationHistory.AppendOnceResult.INVALID_CONTROLLED_TEXT,
+                    "recovery append must accept only the fixed controlled English templates");
+            require(live.appendSystemMessageOnce(new UUID(20L, 4L), failedFeedback, null)
+                            == ConversationHistory.AppendOnceResult.APPENDED,
+                    "controlled non-success recovery feedback must append atomically");
+            require(live.getListJSON().stream().anyMatch(message -> message.has("content")
+                            && failedFeedback.equals(message.get("content").getAsString())
+                            && ConversationHistory.isTaggedSummaryFailure(message)),
+                    "non-success recovery feedback must persist private summary-failure provenance");
+            require(live.getListJSON().stream().anyMatch(message -> message.has("content")
+                            && feedback.equals(message.get("content").getAsString())
+                            && !ConversationHistory.isTaggedSummaryFailure(message)),
+                    "controlled recovery success must remain untagged");
+
+            for (int i = 0; i < 40; i++) {
+                live.addUserMessage("bounded-history-entry-" + i, null);
+            }
+            live.saveNow();
+            require(live.getListJSON().size() == ConversationHistory.MAX_PENDING_HISTORY,
+                    "retry-pending history must remain bounded with receipt metadata present");
+
+            ConversationHistory reloaded = new ConversationHistory("reloaded-system", historyFile);
+            require(reloaded.hasDeliveredRecoveryFeedbackReceipt(receiptId),
+                    "receipt marker must survive compaction and reload");
+            require(reloaded.getListJSON().stream().noneMatch(message -> message.has("_playerengine_internal")),
+                    "receipt metadata must never enter model-visible history projection");
+            require(reloaded.appendSystemMessageOnce(receiptId, feedback, null)
+                            == ConversationHistory.AppendOnceResult.ALREADY_PRESENT,
+                    "delivery-before-ack retry after reload must remain idempotent");
+            require(reloaded.markRecoveryFeedbackReceiptTerminal(receiptId,
+                            RecoveryFeedbackReceiptLedger.TerminalDisposition.ACKNOWLEDGED,
+                            System.currentTimeMillis())
+                            == ConversationHistory.ReceiptTerminalResult.MARKED_TERMINAL,
+                    "durable acknowledgement must release marker protection");
+
+            reloaded.clear();
+            ConversationHistory afterClear = new ConversationHistory("after-clear-system", historyFile);
+            require(afterClear.hasDeliveredRecoveryFeedbackReceipt(receiptId),
+                    "conversation clear must not erase retained receipt evidence");
+
+            Files.writeString(legacyFile,
+                    "{\"role\":\"system\",\"content\":\"legacy-system\"}\n"
+                            + "{\"role\":\"user\",\"content\":\"legacy-user\"}\n",
+                    StandardCharsets.UTF_8);
+            UUID migratedReceipt = new UUID(20L, 3L);
+            ConversationHistory legacy = new ConversationHistory("current-system", legacyFile);
+            require(legacy.appendSystemMessageOnce(migratedReceipt, feedback, null)
+                            == ConversationHistory.AppendOnceResult.APPENDED,
+                    "existing line history must migrate on first receipt append");
+            ConversationHistory migrated = new ConversationHistory("current-system", legacyFile);
+            require(migrated.hasDeliveredRecoveryFeedbackReceipt(migratedReceipt),
+                    "migrated line history must reload its internal receipt marker");
+            require(migrated.getListJSON().stream().noneMatch(message -> message.has("_playerengine_internal")),
+                    "migrated metadata must remain outside model projection");
+        } finally {
+            Files.deleteIfExists(historyFile);
+            Files.deleteIfExists(legacyFile);
+            Files.deleteIfExists(tempDir);
+        }
+    }
+
+    private static void receiptFaultWindowChecks() throws Exception {
+        Path tempDir = Files.createTempDirectory("playerengine-recovery-receipt-faults-");
+        Path beforeFile = tempDir.resolve("before-conversation.jsonl");
+        Path afterFile = tempDir.resolve("after-conversation.jsonl");
+        UUID beforeReceipt = new UUID(21L, 1L);
+        UUID afterReceipt = new UUID(21L, 2L);
+        String feedback = AgentConversationData.recoveryFeedbackTemplate("succeeded");
+        try {
+            ConversationHistory before = new ConversationHistory("system", beforeFile);
+            require(before.reserveRecoveryFeedbackReceipt(beforeReceipt, 1_000L)
+                            == ConversationHistory.ReceiptReservationResult.RESERVED,
+                    "before-append fault fixture must reserve its stable receipt");
+            UUID[] beforeObservedId = new UUID[1];
+            RecoveryFaultInjector beforeFault = (hook, stableId) -> {
+                if (hook == RecoveryFaultInjector.Hook.BEFORE_HISTORY_RECEIPT_APPEND
+                        && beforeObservedId[0] == null) {
+                    beforeObservedId[0] = stableId;
+                    throw new RecoveryFaultInjector.InjectedFault(hook, stableId);
+                }
+            };
+            require(before.appendSystemMessageOnce(beforeReceipt, feedback, null, beforeFault)
+                            == ConversationHistory.AppendOnceResult.DURABILITY_FAILED,
+                    "fault before atomic append must remain retryable");
+            require(beforeReceipt.equals(beforeObservedId[0]),
+                    "before-append hook must receive the stable completion receipt");
+            require(!before.hasDeliveredRecoveryFeedbackReceipt(beforeReceipt),
+                    "fault before atomic append must not claim delivery");
+            require(countContent(before, feedback) == 0,
+                    "fault before atomic append must not add model-visible feedback");
+
+            ConversationHistory beforeReloaded = new ConversationHistory("system", beforeFile);
+            require(beforeReloaded.appendSystemMessageOnce(beforeReceipt, feedback, null)
+                            == ConversationHistory.AppendOnceResult.APPENDED,
+                    "retry after before-append crash must append once");
+            require(countContent(beforeReloaded, feedback) == 1,
+                    "before-append retry must produce one logical model-history entry");
+
+            ConversationHistory after = new ConversationHistory("system", afterFile);
+            require(after.reserveRecoveryFeedbackReceipt(afterReceipt, 2_000L)
+                            == ConversationHistory.ReceiptReservationResult.RESERVED,
+                    "after-append fault fixture must reserve its stable receipt");
+            UUID[] afterObservedId = new UUID[1];
+            RecoveryFaultInjector afterFault = (hook, stableId) -> {
+                if (hook == RecoveryFaultInjector.Hook.AFTER_HISTORY_RECEIPT_APPEND
+                        && afterObservedId[0] == null) {
+                    afterObservedId[0] = stableId;
+                    throw new RecoveryFaultInjector.InjectedFault(hook, stableId);
+                }
+            };
+            require(after.appendSystemMessageOnce(afterReceipt, feedback, null, afterFault)
+                            == ConversationHistory.AppendOnceResult.DURABILITY_FAILED,
+                    "fault after atomic append must expose retryable ambiguity");
+            require(afterReceipt.equals(afterObservedId[0]),
+                    "after-append hook must receive the stable completion receipt");
+            require(after.hasDeliveredRecoveryFeedbackReceipt(afterReceipt),
+                    "fault after atomic append must retain the authoritative delivered marker");
+            require(countContent(after, feedback) == 1,
+                    "fault after atomic append must publish one logical feedback entry");
+
+            ConversationHistory afterReloaded = new ConversationHistory("system", afterFile);
+            int sizeBeforeRetry = afterReloaded.getListJSON().size();
+            require(afterReloaded.appendSystemMessageOnce(afterReceipt, feedback, null)
+                            == ConversationHistory.AppendOnceResult.ALREADY_PRESENT,
+                    "retry after delivery-before-ack crash must deduplicate at the destination");
+            require(afterReloaded.getListJSON().size() == sizeBeforeRetry,
+                    "deduplicated retry must not append a second history entry");
+            require(countContent(afterReloaded, feedback) == 1,
+                    "after-append retry must retain exactly one logical feedback entry");
+
+            String persisted = Files.readString(afterFile, StandardCharsets.UTF_8);
+            require(!persisted.contains("injected_after_history_receipt_append"),
+                    "fault exception text must never enter persisted model history");
+        } finally {
+            Files.deleteIfExists(beforeFile);
+            Files.deleteIfExists(afterFile);
+            Files.deleteIfExists(tempDir);
+        }
+    }
+
+    private static long countContent(ConversationHistory history, String expected) {
+        return history.getListJSON().stream()
+                .filter(message -> message.has("content"))
+                .filter(message -> expected.equals(message.get("content").getAsString()))
+                .count();
     }
 
     private static JsonObject message(String role, int seq) {

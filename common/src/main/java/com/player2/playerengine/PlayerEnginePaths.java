@@ -16,11 +16,19 @@ public final class PlayerEnginePaths {
     private static final String DATA_DIR = "data";
     private static final String MOD_INTELLIGENCE_DIR = "mod_intelligence";
     private static final String RAG_INDEX_DIR = "rag_index";
+    private static final String SELF_TEST_PATHS_PROPERTY = "playerengine.selftest.paths";
+    private static final String SELF_TEST_ROOT_PROPERTY = "playerengine.selftest.root";
 
     private PlayerEnginePaths() {}
 
     /** {@code <gameDir>/playerengine} */
     public static Path root() {
+        if (Boolean.getBoolean(SELF_TEST_PATHS_PROPERTY)) {
+            String override = System.getProperty(SELF_TEST_ROOT_PROPERTY);
+            if (override != null && !override.isBlank()) {
+                return Path.of(override).toAbsolutePath().normalize();
+            }
+        }
         return DirUtil.getGameDir().resolve(PlayerEngine.MOD_ID);
     }
 

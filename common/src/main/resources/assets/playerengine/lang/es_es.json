@@ -291,6 +291,11 @@
   "message.playerengine.deposit.fail.timeout": "se agotó el tiempo",
 
   "message.playerengine.elliegps.disabled": "EllieGPS está desactivado (ellieGpsEnabled=false en la configuración).",
+  "message.playerengine.elliegps.character_identity_unavailable": "El almacenamiento de EllieGPS por personaje requiere un propietario y personaje de compañero válidos.",
+  "message.playerengine.elliegps.scoped_migration_unavailable": "El almacenamiento de EllieGPS por personaje no está disponible porque la migración de puntos de ruta de este mundo no terminó.",
+  "message.playerengine.elliegps.global_source_unavailable": "El almacenamiento global heredado compartido de EllieGPS no está disponible porque no se pudieron cargar sus datos guardados.",
+  "message.playerengine.elliegps.runtime_closed": "EllieGPS se detuvo antes de que terminara esta operación de punto de ruta.",
+  "message.playerengine.elliegps.scope_mismatch": "La recuperación de EllieGPS se detuvo porque el propietario y el personaje guardados ya no coinciden con este compañero.",
   "message.playerengine.elliegps.quarantine_note": "EllieGPS: el archivo waypoints.json anterior estaba corrupto y fue puesto en cuarentena; el almacén se inició vacío.",
   "message.playerengine.elliegps.waypoint_registered": "punto de referencia registrado en %s: %s tipos de objetos, %s palabras clave",
   "message.playerengine.elliegps.waypoint_registered_no_snapshot": "punto de referencia registrado en %s: %s tipos de objetos, %s palabras clave (instantánea omitida: ranuras > umbral)",
@@ -331,5 +336,15 @@
   "message.playerengine.elliegps.audit_failed": "no se pudo auditar el punto de referencia - %s",
   "message.playerengine.elliegps.compare_failed": "no se pudo comparar el punto de referencia - %s",
   "message.playerengine.elliegps.waypoint_stale_missing": "punto de referencia obsoleto: no hay ningún contenedor en %1$s; usa delete_waypoint %2$s para eliminarlo.",
-  "message.playerengine.elliegps.no_snapshot_stored": "no hay ninguna instantánea guardada; ejecuta audit_waypoint para registrar una."
+  "message.playerengine.elliegps.no_snapshot_stored": "no hay ninguna instantánea guardada; ejecuta audit_waypoint para registrar una.",
+  "message.playerengine.command_locale.pack_fallback": "La guía de comandos para %1$s no está disponible (%2$s). Se usará la guía en inglés para esta tarea.",
+  "message.playerengine.command_locale.kill_switch": "La guía de comandos localizada está desactivada por el servidor. Para esta tarea se usará la guía en inglés en lugar de %s.",
+  "message.playerengine.command_locale.retrieval_blocked": "La guía de comandos para %1$s dejó de estar disponible (%2$s). La planificación agéntica se detuvo antes de enviar una solicitud al modelo.",
+  "message.playerengine.rag.reset_learned_rows_owner_all_tools_success": "Número de filas de alias aprendidos por idioma y herramienta eliminadas para el propietario %1$s (todas las herramientas): %2$d.",
+  "message.playerengine.rag.reset_learned_rows_owner_tool_success": "Número de filas de alias aprendidos por idioma y herramienta eliminadas para el propietario %1$s y la herramienta %2$s: %3$d.",
+  "message.playerengine.rag.reset_learned_rows_all_owners_all_tools_success": "Número de filas de alias aprendidos por idioma y herramienta eliminadas para todos los propietarios y todas las herramientas: %1$d.",
+  "message.playerengine.rag.reset_learned_rows_all_owners_tool_success": "Número de filas de alias aprendidos por idioma y herramienta eliminadas para la herramienta %1$s de todos los propietarios: %2$d.",
+  "message.playerengine.rag.retrieve_status": "RAG idioma=%1$s solicitado=%2$s estado=%3$s paquete=%4$s canónico=%5$s normalización=%6$d aprendido=%7$d interruptor=%8$s confianza=%9$s",
+  "message.playerengine.rag.retrieve_row": "%1$d. %2$s fuente=%3$s exacto=%4$s puntuación=%5$s rangoCanónico=%6$s rangoSecundario=%7$s",
+  "message.playerengine.rag.retrieve_empty": "No hay resultados de recuperación de comandos."
 }

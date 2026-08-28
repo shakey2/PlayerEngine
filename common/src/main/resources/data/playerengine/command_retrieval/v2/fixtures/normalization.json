@@ -1,0 +1,10 @@
+{
+  "fixtureId": "retrieval-normalization-v2",
+  "schemaVersion": 2,
+  "normalizationVersion": 1,
+  "vectors": [
+    {"vectorId":"space-fold","locale":"fr_fr","input":"  récupère  les  bûches ","expectedPrimary":"récupère les bûches","accepted":true},
+    {"vectorId":"bidi-reject","locale":"fr_fr","input":"récupère\u202e","expectedFailure":"PACK_TEXT_UNSAFE","accepted":false},
+    {"vectorId":"zero-width-reject","locale":"fr_fr","input":"récupère\u200b","expectedFailure":"PACK_TEXT_UNSAFE","accepted":false}
+  ]
+}

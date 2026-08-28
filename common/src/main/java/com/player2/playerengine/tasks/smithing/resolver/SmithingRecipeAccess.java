@@ -1,5 +1,6 @@
 package com.player2.playerengine.tasks.smithing.resolver;
 
+import com.player2.playerengine.agentic.resume.RecoveryRecipeEvidence;
 import java.util.List;
 import java.util.Optional;
 import net.minecraft.core.RegistryAccess;
@@ -53,6 +54,13 @@ import net.minecraft.world.item.crafting.RecipeManager;
  * @see SmithingResolution
  */
 public interface SmithingRecipeAccess {
+
+    /**
+     * Bounded identities for every transform recipe producing {@code output}; trim recipes are absent.
+     * The concrete implementation owns holder ids, role extraction, and fingerprinting.
+     */
+    List<RecoveryRecipeEvidence> recoveryEvidenceForResult(
+            RecipeManager mgr, Item output, RegistryAccess registries, long resourceReloadEpoch);
 
     /**
      * The result of resolving a single smithing-transform upgrade.

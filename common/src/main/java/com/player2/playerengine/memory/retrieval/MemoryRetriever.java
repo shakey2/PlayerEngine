@@ -23,6 +23,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * The zero-LLM memory-retrieval hot path (Phase D, W5). Occupies retriever slot
@@ -54,6 +55,32 @@ import java.util.Set;
  * caller supplies the resolved {@link MemoryStore} (or its snapshot) for the scope.
  */
 public final class MemoryRetriever implements Retriever {
+
+    /**
+     * Conservative ASK gate for the negative graph-memory note. False negatives are safe: retrieval
+     * can still surface a positive match, while a miss injects nothing and leaves visible chat history
+     * in control. Strict start anchoring rejects labels, quoted/reported questions, and unverified
+     * addressee prefixes. Both the ASK and its retrospective evidence must be in the first clause;
+     * prospective obligation language fails safe to silence.
+     */
+    private static final Pattern EXPLICIT_RECALL_REQUEST = Pattern.compile(
+            "^(?:(?:do\\s+you\\s+(?:still\\s+)?(?:remember|recall)\\b(?!\\s+to\\b))"
+                    + "|(?:what\\s+do\\s+you\\s+(?:remember|recall)\\b(?!\\s+to\\b)))",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
+    private static final Pattern RETROSPECTIVE_REFERENCE = Pattern.compile(
+            "\\b(?:last\\s+(?:time|session|chat|conversation)"
+                    + "|previous(?:ly|\\s+(?:time|session|chat|conversation))"
+                    + "|prior\\s+(?:time|session|chat|conversation)"
+                    + "|yesterday|the\\s+other\\s+day|back\\s+then"
+                    + "|earlier\\s+in\\s+(?:this|the)\\s+(?:session|chat|conversation)"
+                    + "|(?:(?:\\d+|one|two|three|several)\\s+"
+                    + "(?:minutes?|hours?|days?|weeks?|months?|years?)|a\\s+while|long)\\s+ago)\\b",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
+    private static final Pattern PROSPECTIVE_REFERENCE = Pattern.compile(
+            "\\b(?:(?:need|have|going)\\s+to|must|should|will|shall|later|tomorrow|next\\s+time)\\b",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     /** Per-turn BFS/retrieval budget in nanoseconds (~2 ms). Degrade past it, never overrun. */
     public static final long BUDGET_NANOS = 2_000_000L;
@@ -220,8 +247,10 @@ public final class MemoryRetriever implements Retriever {
         BoundaryVerdict verdict = MemoryRetrievalConfidence.verdict(
                 /*storeAbsent*/ false, confidence, seedMatches, specificSeedMatches, t.minConfidence);
 
-        // (8) Serialize the bounded tail block.
-        Optional<String> block = MemoryBlockSerializer.serialize(verdict, ranked, graph, t.blockCharCap);
+        // (8) Serialize the bounded tail block. A graph miss is allowed to speak only for an explicit
+        // recall request; TELLs, commands, and unrelated questions stay silent on a miss.
+        Optional<String> block = MemoryBlockSerializer.serialize(
+                verdict, ranked, graph, t.blockCharCap, isExplicitRecallRequest(currentTurnText));
 
         // A HAS_MEMORY verdict whose serialized block is empty means every confident hit was a stable
         // profile/entity node with no episodic EVENT recall (the serializer filters profile nodes out of
@@ -238,9 +267,20 @@ public final class MemoryRetriever implements Retriever {
             return new MemoryRetrievalResult(List.of(), confidence, BoundaryVerdict.STORE_ABSENT, block);
         }
 
-        // HAS_MEMORY hits carry the actual recall; NO_MEMORY surfaces the decline note with no hits.
+        // HAS_MEMORY hits carry the actual recall. NO_MEMORY has no hits and carries a note only when
+        // the ASK gate above positively identified an explicit recall request.
         List<RetrievalHit> resultHits = verdict == BoundaryVerdict.HAS_MEMORY ? ranked : List.of();
         return new MemoryRetrievalResult(resultHits, confidence, verdict, block);
+    }
+
+    static boolean isExplicitRecallRequest(String currentTurnText) {
+        if (currentTurnText == null || currentTurnText.isBlank()) {
+            return false;
+        }
+        String clause = currentTurnText.strip().split("[.!?\\r\\n]", 2)[0];
+        return EXPLICIT_RECALL_REQUEST.matcher(clause).find()
+                && RETROSPECTIVE_REFERENCE.matcher(clause).find()
+                && !PROSPECTIVE_REFERENCE.matcher(clause).find();
     }
 
     /**

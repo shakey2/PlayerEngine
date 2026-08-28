@@ -526,7 +526,9 @@ public final class FarmSitePlanner {
                     center,
                     stance,
                     center.below(),
-                    snapshot.observation(center).stateFingerprint());
+                    clearTargets.get(center) == FarmSitePlan.ClearPurpose.OPEN_CENTER
+                            ? FarmSiteWorldView.stateFingerprint(Blocks.AIR.defaultBlockState())
+                            : snapshot.observation(center).stateFingerprint());
         }
 
         BlockPos acquisitionReturnStance;

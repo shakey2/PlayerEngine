@@ -46,6 +46,8 @@ public interface IPathingBehavior extends IBehavior {
 
    boolean isPathing();
 
+   boolean calcFailedLastTick();
+
    default boolean hasPath() {
       return this.getCurrent() != null;
    }

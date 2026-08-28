@@ -17,9 +17,16 @@
 
 package com.player2.playerengine.automaton.api.entity;
 
+import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.automaton.api.utils.IBucketAccessor;
+import com.player2.playerengine.automaton.api.experience.CompanionExperienceRewardDispatcher;
+import com.player2.playerengine.automaton.api.experience.CompanionExperienceRewardPort;
+import com.player2.playerengine.automaton.api.experience.CompanionExperienceRewardRequest;
+import com.player2.playerengine.automaton.api.experience.VanillaExperienceCapture;
+import com.player2.playerengine.commands.CompanionBlockObservationBridge;
 import com.mojang.logging.LogUtils;
 import java.util.Objects;
+import java.util.Optional;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
@@ -277,6 +284,7 @@ public class LivingEntityInteractionManager {
          boolean bl = this.world.removeBlock(pos, false);
          if (bl) {
             block.destroy(this.world, pos, blockState);
+            CompanionBlockObservationBridge.exactSuccess(this.livingEntity, pos);
          }
 
          if (this.isCreative()) {
@@ -295,7 +303,23 @@ public class LivingEntityInteractionManager {
             boolean bl2 = this.canHarvest(blockState, itemStack2);
             itemStack.getItem().mineBlock(itemStack, this.world, blockState, pos, this.livingEntity);
             if (bl && bl2) {
-               Block.dropResources(blockState, this.world, pos, blockEntity, this.livingEntity, itemStack2);
+               PlayerEngineController controller =
+                     PlayerEngineController.staticControllers.get(this.livingEntity.getUUID());
+               Optional<CompanionExperienceRewardPort> rewardPort = controller == null
+                     ? Optional.empty() : controller.companionExperienceRewardPort();
+               if (rewardPort.isEmpty() || !(this.world instanceof ServerLevel serverLevel)) {
+                  Block.dropResources(blockState, this.world, pos, blockEntity, this.livingEntity, itemStack2);
+               } else {
+                  Vec3 center = Vec3.atCenterOf(pos);
+                  VanillaExperienceCapture.Scope capture = VanillaExperienceCapture.open(
+                        serverLevel, center, CompanionExperienceRewardRequest.Source.MINING);
+                  try (capture) {
+                     Block.dropResources(blockState, this.world, pos, blockEntity, this.livingEntity, itemStack2);
+                  }
+                  CompanionExperienceRewardDispatcher.dispatch(
+                        controller, rewardPort.get(), capture, serverLevel, center,
+                        CompanionExperienceRewardRequest.Source.MINING);
+               }
             }
 
             return true;
@@ -367,6 +391,7 @@ public class LivingEntityInteractionManager {
                   fluidDrainable.getPickupSound().ifPresent(sound -> user.playSound(sound, 1.0F, 1.0F));
                   world.gameEvent(user, GameEvent.FLUID_PICKUP, blockPos);
                   ItemStack itemStack3 = exchangeStack(itemStack, user, itemStack2);
+                  CompanionBlockObservationBridge.exactSuccess(user, blockPos);
                   return InteractionResultHolder.sidedSuccess(itemStack3, world.isClientSide());
                }
             }
@@ -377,8 +402,23 @@ public class LivingEntityInteractionManager {
             BlockPos blockPos3 = blockState.getBlock() instanceof LiquidBlockContainer && ((IBucketAccessor)bucket).getFluid() == Fluids.WATER
                ? blockPos
                : blockPos2;
+            BlockState beforeTarget = world.getBlockState(blockPos3);
+            BlockState beforeRedirect = blockPos3.equals(blockPos2)
+                  ? beforeTarget : world.getBlockState(blockPos2);
             if (bucket.emptyContents(null, world, blockPos3, blockHitResult)) {
                bucket.checkExtraContent(null, world, itemStack, blockPos3);
+               boolean targetChanged = !world.getBlockState(blockPos3).equals(beforeTarget);
+               boolean redirectChanged = !blockPos3.equals(blockPos2)
+                     && !world.getBlockState(blockPos2).equals(beforeRedirect);
+               if (targetChanged) {
+                  CompanionBlockObservationBridge.exactSuccess(user, blockPos3);
+               }
+               if (redirectChanged) {
+                  CompanionBlockObservationBridge.exactSuccess(user, blockPos2);
+               }
+               if (!targetChanged && !redirectChanged) {
+                  CompanionBlockObservationBridge.markDirty(user, blockPos3, blockPos2);
+               }
                return InteractionResultHolder.sidedSuccess(new ItemStack(Items.BUCKET), world.isClientSide());
             } else {
                return InteractionResultHolder.fail(itemStack);
@@ -436,9 +476,11 @@ public class LivingEntityInteractionManager {
          ItemStack itemStack = stack.copy();
          if (!bl2) {
             try {
-               InteractionResult actionResult = blockState.use(world, null, hand, hitResult);
-               if (actionResult.consumesAction()) {
-                  return actionResult;
+                InteractionResult actionResult = blockState.use(world, null, hand, hitResult);
+                if (actionResult.consumesAction()) {
+                   CompanionBlockObservationBridge.markDirty(
+                         player, blockPos, blockPos.relative(hitResult.getDirection()));
+                   return actionResult;
                }
             } catch (NullPointerException var14) {
             }
@@ -488,7 +530,11 @@ public class LivingEntityInteractionManager {
                }
             }
 
-            return actionResult2;
+             if (actionResult2.consumesAction()) {
+                CompanionBlockObservationBridge.markDirty(
+                      player, blockPos, blockPos.relative(hitResult.getDirection()));
+             }
+             return actionResult2;
          } else {
             return InteractionResult.PASS;
          }
@@ -497,6 +543,24 @@ public class LivingEntityInteractionManager {
 
    public void setWorld(ServerLevel world) {
       this.world = world;
+   }
+
+   /** Clears both active and deferred mining so a later update tick cannot finish stale work. */
+   public void resetMiningState() {
+      BlockPos current = this.miningPos;
+      BlockPos deferred = this.failedMiningPos;
+      this.mining = false;
+      this.failedToMine = false;
+      this.miningPos = BlockPos.ZERO;
+      this.failedMiningPos = BlockPos.ZERO;
+      this.startMiningTime = 0;
+      this.failedStartMiningTime = 0;
+      this.blockBreakingProgress = -1;
+      this.brokeBlock = false;
+      this.world.destroyBlockProgress(this.livingEntity.getId(), current, -1);
+      if (!current.equals(deferred)) {
+         this.world.destroyBlockProgress(this.livingEntity.getId(), deferred, -1);
+      }
    }
 
    public boolean isMining() {

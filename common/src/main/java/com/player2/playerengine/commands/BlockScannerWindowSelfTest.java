@@ -47,6 +47,8 @@ public final class BlockScannerWindowSelfTest {
                 "unreachable positions are omitted");
         require(unreachable.nextCursor() == 2 && unreachable.visited() == 2,
                 "unreachable positions still consume cursor and visit budget");
+
+        BlockScannerStateSelfTest.run();
     }
 
     private static void require(boolean condition, String message) {

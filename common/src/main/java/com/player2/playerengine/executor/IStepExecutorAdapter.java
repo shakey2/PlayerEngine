@@ -3,6 +3,8 @@ package com.player2.playerengine.executor;
 import com.player2.playerengine.tasks.base.Task;
 
 import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * Adapter interface between the Phase A contract layer (TaskStep + metadata)
@@ -37,6 +39,29 @@ public interface IStepExecutorAdapter {
     StepExecution submit(String stepId, String stepKind,
                          Task task, RollbackPolicy rollbackPolicy,
                          Runnable onComplete);
+
+    /** Submit a durable attempt whose completion is resolved by its full stable key. */
+    StepExecution submitKeyed(
+            UUID operationId,
+            String stepId,
+            UUID attemptId,
+            String stepKind,
+            Task task,
+            RollbackPolicy rollbackPolicy,
+            Consumer<DurableStepOutcome> onComplete);
+
+    /** Exact keyed lookup; never substitutes a global last-completed execution. */
+    Optional<StepExecution> getExecution(UUID operationId, String stepId, UUID attemptId);
+
+    /**
+     * Transfers a running durable attempt into non-terminal suspended ownership. The attempt's
+     * chain callback is suppressed, while the exact keyed execution remains inspectable.
+     */
+    Optional<DurableStepOutcome> suspendKeyed(
+            UUID operationId, String stepId, UUID attemptId, String reasonToken);
+
+    /** Releases bounded keyed bookkeeping after the durable operation reaches its immutable terminal. */
+    void forgetDurableOperation(UUID operationId);
 
     /**
      * Request cancellation of the currently executing step (if any).

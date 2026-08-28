@@ -257,6 +257,11 @@
   "message.playerengine.deposit.fail.container_full": "le coffre est plein",
   "message.playerengine.deposit.fail.timeout": "délai expiré",
   "message.playerengine.elliegps.disabled": "EllieGPS est désactivé (ellieGpsEnabled=false dans les options).",
+  "message.playerengine.elliegps.character_identity_unavailable": "Le stockage EllieGPS propre au personnage nécessite un propriétaire et un personnage valides.",
+  "message.playerengine.elliegps.scoped_migration_unavailable": "Le stockage EllieGPS propre au personnage est indisponible, car la migration des points de cheminement de ce monde n'est pas terminée.",
+  "message.playerengine.elliegps.global_source_unavailable": "Le stockage global partagé hérité d'EllieGPS est indisponible, car ses données enregistrées n'ont pas pu être chargées.",
+  "message.playerengine.elliegps.runtime_closed": "EllieGPS s'est arrêté avant la fin de cette opération de point de cheminement.",
+  "message.playerengine.elliegps.scope_mismatch": "La récupération EllieGPS s'est arrêtée, car le propriétaire et le personnage enregistrés ne correspondent plus à ce compagnon.",
   "message.playerengine.elliegps.quarantine_note": "EllieGPS : le fichier waypoints.json précédent était corrompu et a été mis en quarantaine ; le registre a démarré vide.",
   "message.playerengine.elliegps.waypoint_registered": "Point de repère enregistré à %s : %s types d'objets, %s mots-clés",
   "message.playerengine.elliegps.waypoint_registered_no_snapshot": "Point de repère enregistré à %s : %s types d'objets, %s mots-clés (instantané omis : emplacements > seuil)",
@@ -292,5 +297,15 @@
   "message.playerengine.elliegps.audit_failed": "Impossible d'auditer le point de repère — %s",
   "message.playerengine.elliegps.compare_failed": "Impossible de comparer le point de repère — %s",
   "message.playerengine.elliegps.waypoint_stale_missing": "point de repère obsolète : aucun conteneur à %1$s ; utilise delete_waypoint %2$s pour le supprimer.",
-  "message.playerengine.elliegps.no_snapshot_stored": "aucune capture enregistrée ; lance audit_waypoint pour en enregistrer une."
+  "message.playerengine.elliegps.no_snapshot_stored": "aucune capture enregistrée ; lance audit_waypoint pour en enregistrer une.",
+  "message.playerengine.command_locale.pack_fallback": "Les instructions de commande pour %1$s sont indisponibles (%2$s). Les instructions en anglais sont utilisées pour cette tâche.",
+  "message.playerengine.command_locale.kill_switch": "Les instructions de commande localisées sont désactivées par le serveur. Les instructions en anglais sont utilisées pour cette tâche à la place des instructions pour %s.",
+  "message.playerengine.command_locale.retrieval_blocked": "Les instructions de commande pour %1$s sont devenues indisponibles (%2$s). La planification agentique s’est arrêtée avant l’envoi d’une requête au modèle.",
+  "message.playerengine.rag.reset_learned_rows_owner_all_tools_success": "Nombre d’entrées d’alias appris par langue et par outil supprimées pour le propriétaire %1$s (tous les outils) : %2$d.",
+  "message.playerengine.rag.reset_learned_rows_owner_tool_success": "Nombre d’entrées d’alias appris par langue et par outil supprimées pour le propriétaire %1$s et l’outil %2$s : %3$d.",
+  "message.playerengine.rag.reset_learned_rows_all_owners_all_tools_success": "Nombre d’entrées d’alias appris par langue et par outil supprimées pour tous les propriétaires et tous les outils : %1$d.",
+  "message.playerengine.rag.reset_learned_rows_all_owners_tool_success": "Nombre d’entrées d’alias appris par langue et par outil supprimées pour l’outil %1$s chez tous les propriétaires : %2$d.",
+  "message.playerengine.rag.retrieve_status": "RAG langue=%1$s demandée=%2$s état=%3$s pack=%4$s canonique=%5$s normalisation=%6$d appris=%7$d désactivationServeur=%8$s confiance=%9$s",
+  "message.playerengine.rag.retrieve_row": "%1$d. %2$s source=%3$s exact=%4$s score=%5$s rangCanonique=%6$s rangSecondaire=%7$s",
+  "message.playerengine.rag.retrieve_empty": "Aucun résultat de recherche de commande."
 }

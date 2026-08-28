@@ -5,6 +5,8 @@ import org.jetbrains.annotations.Nullable;
 
 public sealed interface Event // tagged union basically of the below events
         permits Event.UserMessage, Event.CharacterMessage, Event.InfoMessage {
+    int MAX_DISPATCH_ORIGIN_USERNAME_LENGTH = 64;
+
     String message();
 
     public String getConversationHistoryString();
@@ -38,7 +40,55 @@ public sealed interface Event // tagged union basically of the below events
         }
     }
 
-    public record InfoMessage(String message) implements Event {
+    /**
+     * Model-facing informational event. The optional origin is runtime-only scheduling metadata. The
+     * controlled-summary-failure bit is code-owned retention provenance: it is persisted only as private
+     * history metadata and is stripped from every Player2 request. Neither field enters model text or
+     * diagnostic content. The one-argument constructor retains the legacy untagged behavior.
+     */
+    public record InfoMessage(
+            String message,
+            boolean dispatchOriginTagged,
+            @Nullable String dispatchOriginUsername,
+            boolean controlledSummaryFailure) implements Event {
+        public InfoMessage(String message) {
+            this(message, false, null, false);
+        }
+
+        public InfoMessage(
+                String message,
+                boolean dispatchOriginTagged,
+                @Nullable String dispatchOriginUsername) {
+            this(message, dispatchOriginTagged, dispatchOriginUsername, false);
+        }
+
+        public InfoMessage {
+            if (dispatchOriginUsername != null
+                    && dispatchOriginUsername.length() > MAX_DISPATCH_ORIGIN_USERNAME_LENGTH) {
+                throw new IllegalArgumentException("dispatch origin username exceeds 64 Java characters");
+            }
+            if (dispatchOriginUsername != null && dispatchOriginUsername.isBlank()) {
+                dispatchOriginUsername = null;
+            }
+            if (!dispatchOriginTagged && dispatchOriginUsername != null) {
+                throw new IllegalArgumentException("an untagged InfoMessage cannot carry an origin");
+            }
+        }
+
+        public static InfoMessage originTagged(String message, @Nullable String dispatchOriginUsername) {
+            return new InfoMessage(message, true, dispatchOriginUsername, false);
+        }
+
+        public static InfoMessage controlledFailure(String message) {
+            return new InfoMessage(message, false, null, true);
+        }
+
+        public static InfoMessage controlledFailureOriginTagged(
+                String message,
+                @Nullable String dispatchOriginUsername) {
+            return new InfoMessage(message, true, dispatchOriginUsername, true);
+        }
+
         public String getConversationHistoryString() {
             return String.format("Info: %s", message);
         }

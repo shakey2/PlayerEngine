@@ -1,0 +1,7 @@
+{
+  "fixtureId": "partial-pack",
+  "schemaVersion": 2,
+  "locale": "fr_fr",
+  "expectedFailure": "PACK_SCHEMA_INVALID",
+  "commands": ["get"]
+}

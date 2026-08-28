@@ -2,6 +2,10 @@ architectury {
     common rootProject.enabled_platforms.split(',')
 }
 
+repositories {
+	mavenCentral()
+}
+
 dependencies {
     // We depend on Fabric Loader here to use the Fabric @Environment annotations,
     // which get remapped to the correct annotations on each platform.
@@ -11,9 +15,8 @@ dependencies {
     // Architectury API. This is optional, and you can comment it out if you don't need it.
     modImplementation "dev.architectury:architectury:$rootProject.architectury_api_version"
 
-    // schematic parsing	
-    implementation 'net.sandrohc:schematic4j:1.1.0'
-    // include 'net.sandrohc:schematic4j:1.1.0'
+    // Schematic parsing
+	implementation 'net.sandrohc:schematic4j:1.1.0'
 }
 
 def farmingSelfTest = tasks.register('farmingSelfTest', JavaExec) {
@@ -23,6 +26,132 @@ def farmingSelfTest = tasks.register('farmingSelfTest', JavaExec) {
     classpath = sourceSets.main.runtimeClasspath
     mainClass.set('com.player2.playerengine.agentic.elliegps.FarmingSelfTestSuite')
     enableAssertions = true
+}
+
+def schematicBuildSelfTest = tasks.register('schematicBuildSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic reviewed-schematic catalog, construction, repair, and recovery self-tests.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.tasks.construction.schematic.SchematicBuildSelfTestSuite')
+    enableAssertions = true
+}
+
+def taskChainRecoverySelfTest = tasks.register('taskChainRecoverySelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic durable task-chain recovery self-tests.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.agentic.resume.TaskChainRecoverySelfTestSuite')
+    enableAssertions = true
+}
+
+def companionDefaultStateSelfTest = tasks.register('companionDefaultStateSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic companion default-state persistence, scheduler, and command tests.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.state.CompanionDefaultStateSelfTestSuite')
+    enableAssertions = true
+}
+
+def player2ServerConfigAdminSelfTest = tasks.register('player2ServerConfigAdminSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic Player2 server config admin and copy/round-trip tests.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.config.Player2ServerConfigAdminServiceSelfTest')
+    enableAssertions = true
+}
+
+def playerEngineControllerSelfTest = tasks.register('playerEngineControllerSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic controller publication and canonical binding repair checks.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.PlayerEngineControllerSelfTest')
+    enableAssertions = true
+}
+
+def commandLocaleSelfTest = tasks.register('commandLocaleSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic production command-locale retrieval and lifecycle checks.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.retrieval.locale.CommandLocaleSelfTestSuite')
+    enableAssertions = true
+}
+
+def player2ResponseModelLoggerSelfTest = tasks.register('player2ResponseModelLoggerSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic Player2 chat-response model logging safety checks.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.Player2ResponseModelLoggerSelfTest')
+    enableAssertions = true
+}
+
+def memoryRetrieverSelfTest = tasks.register('memoryRetrieverSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic graph-memory ASK-vs-TELL retrieval checks.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.memory.retrieval.MemoryRetrieverSelfTest')
+    enableAssertions = true
+}
+
+def enchantingCommonSelfTestClasses = [
+        'com.player2.playerengine.enchanting.EnchantingKernelSelfTest',
+        'com.player2.playerengine.enchanting.EnchantingOfferSessionSelfTest',
+        'com.player2.playerengine.enchanting.EnchantingReloadGenerationSelfTest',
+        'com.player2.playerengine.enchanting.EnchantingTableLocatorSelfTest',
+        'com.player2.playerengine.enchanting.visual.EnchantingActivitySelfTest',
+        'com.player2.playerengine.tasks.enchanting.EnchantApplyTaskSelfTest',
+        'com.player2.playerengine.player2api.EnchantingAutonomousFollowupSelfTest',
+        'com.player2.playerengine.player2api.status.AgentStatusSelfTest'
+]
+
+def enchantingCommonSelfTests = []
+enchantingCommonSelfTestClasses.eachWithIndex { String mainClassName, int index ->
+    enchantingCommonSelfTests << tasks.register("enchantingCommonSelfTest${index + 1}", JavaExec) {
+        group = 'verification'
+        description = "Runs deterministic common enchanting self-test ${index + 1}."
+        dependsOn tasks.named('testClasses')
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass.set(mainClassName)
+        enableAssertions = true
+    }
+}
+
+def enchantingSelfTest = tasks.register('enchantingSelfTest') {
+    group = 'verification'
+    description = 'Runs the pure common enchanting/session/observer self-tests.'
+    dependsOn enchantingCommonSelfTests
+}
+
+def experienceRewardSelfTestClasses = [
+        'com.player2.playerengine.automaton.api.experience.VanillaExperienceCaptureSelfTest',
+        'com.player2.playerengine.automaton.api.experience.CompanionExperienceRewardDispatcherSelfTest',
+        'com.player2.playerengine.tasks.cooking.FurnaceExperienceSettlementSelfTest',
+        'com.player2.playerengine.tasks.cooking.SmeltExperienceFeedbackSelfTest'
+]
+
+def experienceRewardSelfTests = []
+experienceRewardSelfTestClasses.eachWithIndex { String mainClassName, int index ->
+    experienceRewardSelfTests << tasks.register("experienceRewardSelfTest${index + 1}", JavaExec) {
+        group = 'verification'
+        description = "Runs deterministic native experience reward self-test ${index + 1}."
+        dependsOn tasks.named('testClasses')
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass.set(mainClassName)
+        enableAssertions = true
+    }
+}
+
+def experienceRewardSelfTest = tasks.register('experienceRewardSelfTest') {
+    group = 'verification'
+    description = 'Runs the pure native experience capture, settlement, and feedback self-tests.'
+    dependsOn experienceRewardSelfTests
 }
 
 def ellieGpsAtomicCallerFiles = files(
@@ -41,11 +170,11 @@ def checkEllieGpsAtomicCallers = tasks.register('checkEllieGpsAtomicCallers') {
                 throw new GradleException("Missing EllieGPS atomic-caller source: ${sourceFile}")
             }
             String source = sourceFile.getText('UTF-8')
-            if (!(source =~ /\b(?:store|liveStore)\s*\.\s*replace\s*\(/).find()) {
+            if (!(source =~ /\b(?:store|liveStore|access)\s*\.\s*replace\s*\(/).find()) {
                 throw new GradleException(
                         "${sourceFile.name} must refresh canonical waypoint ids with replace(...)")
             }
-            if ((source =~ /\b(?:store|liveStore)\s*\.\s*delete\s*\(/).find()
+            if ((source =~ /\b(?:store|liveStore|access)\s*\.\s*delete\s*\(/).find()
                     || (source =~ /\bEllieGPSStore\s*\.\s*delete\s*\(/).find()) {
                 throw new GradleException(
                         "${sourceFile.name} must not delete a waypoint directly during refresh")
@@ -54,7 +183,153 @@ def checkEllieGpsAtomicCallers = tasks.register('checkEllieGpsAtomicCallers') {
     }
 }
 
+def checkEllieGpsRoutingCallers = tasks.register('checkEllieGpsRoutingCallers') {
+    group = 'verification'
+    description = 'Rejects production EllieGPS singleton, direct-toggle, and raw-path routing bypasses.'
+    def productionJava = fileTree('src/main/java') {
+        include '**/*.java'
+        exclude '**/*SelfTest.java'
+        exclude '**/*SelfTestSuite.java'
+    }
+    inputs.files(productionJava)
+
+    doLast {
+        String javaRoot = 'src/main/java/com/player2/playerengine'
+        String ellieRoot = "${javaRoot}/agentic/elliegps"
+        String storePath = "${ellieRoot}/EllieGPSStore.java"
+        String registryPath = "${ellieRoot}/EllieGPSStoreRegistry.java"
+        String indexPath = "${ellieRoot}/EllieGPSWaypointIndex.java"
+        String routerPath = "${ellieRoot}/EllieGPSRouter.java"
+        String settingsPath = "${javaRoot}/PlayerEngineSettings.java"
+        String settingsAdminPath = "${javaRoot}/PlayerEngineSettingsAdminService.java"
+        String persistencePathsPath = "${javaRoot}/player2api/Player2NpcPersistencePaths.java"
+        def rules = [
+                [name: 'static store method access',
+                 pattern: ~/\bEllieGPSStore\s*\.\s*(?:get|load|loadForServer)\s*\(/,
+                 allowed: { String path -> path == storePath || path == registryPath }],
+                [name: 'direct store INSTANCE access',
+                 pattern: ~/\bEllieGPSStore\s*\.\s*INSTANCE\b/,
+                 allowed: { String path -> path == storePath || path == registryPath }],
+                [name: 'static index method access',
+                 pattern: ~/\bEllieGPSWaypointIndex\s*\.\s*(?:getCurrent|setCurrent|loadOrRebuild|rebuildFrom)\s*\(/,
+                 allowed: { String path -> path == indexPath || path == storePath || path == registryPath }],
+                [name: 'direct index current access',
+                 pattern: ~/\bEllieGPSWaypointIndex\s*\.\s*current\b/,
+                 allowed: { String path -> path == indexPath || path == storePath || path == registryPath }],
+                [name: 'direct routing-toggle access',
+                 pattern: ~/\bgetEllieGpsUseCharacterScopedStorage\s*\(/,
+                 allowed: { String path ->
+                     path == settingsPath || path == settingsAdminPath || path == routerPath
+                 }],
+                [name: 'raw EllieGPS path-helper access',
+                 pattern: ~/\bPlayer2NpcPersistencePaths\s*\.\s*ellieGps[A-Za-z0-9_]*\s*\(/,
+                 allowed: { String path ->
+                     path == storePath || path == registryPath || path == indexPath
+                             || path.startsWith("${ellieRoot}/EllieGPSMigration")
+                 }],
+                [name: 'raw EllieGPS path fragment',
+                 pattern: ~/(?is)\b(?:persistentdata[\\\/]+elliegps|elliegps[\\\/]+waypoints\.json|owners[\\\/]+[^"']*?[\\\/]+elliegps)\b/,
+                 allowed: { String path -> path == persistencePathsPath }],
+                [name: 'raw EllieGPS resolve chain',
+                 pattern: ~/(?is)\.resolve\s*\(\s*["'](?:persistentdata|owners)["']\s*\).*?\.resolve\s*\(\s*["']elliegps["']\s*\)/,
+                 allowed: { String path -> path == persistencePathsPath }]
+        ]
+        def rejectedFixtures = [
+                [name: 'store-get', source: 'EllieGPSStore.get()', rule: rules[0]],
+                [name: 'store-load-location', source: 'EllieGPSStore.load(location)', rule: rules[0]],
+                [name: 'store-load', source: 'EllieGPSStore.loadForServer(server)', rule: rules[0]],
+                [name: 'store-instance', source: 'EllieGPSStore.INSTANCE', rule: rules[1]],
+                [name: 'index-get', source: 'EllieGPSWaypointIndex.getCurrent()', rule: rules[2]],
+                [name: 'index-set', source: 'EllieGPSWaypointIndex.setCurrent(index)', rule: rules[2]],
+                [name: 'index-load', source: 'EllieGPSWaypointIndex.loadOrRebuild(store)', rule: rules[2]],
+                [name: 'index-rebuild', source: 'EllieGPSWaypointIndex.rebuildFrom(store)', rule: rules[2]],
+                [name: 'index-current', source: 'EllieGPSWaypointIndex.current', rule: rules[3]],
+                [name: 'direct-toggle', source: 'settings.getEllieGpsUseCharacterScopedStorage()', rule: rules[4]],
+                [name: 'path-helper-global', source: 'Player2NpcPersistencePaths.ellieGpsStorageLocation(root, scope)', rule: rules[5]],
+                [name: 'path-helper-scoped', source: 'Player2NpcPersistencePaths.ellieGpsScopedWaypointsFile(root, owner, character)', rule: rules[5]],
+                [name: 'path-helper-migration', source: 'Player2NpcPersistencePaths.ellieGpsMigrationReceiptFile(root)', rule: rules[5]],
+                [name: 'global-fragment', source: '"persistentdata/elliegps"', rule: rules[6]],
+                [name: 'waypoints-fragment', source: '"elliegps/waypoints.json"', rule: rules[6]],
+                [name: 'owner-fragment', source: '"owners/owner-id/characters/character-id/elliegps"', rule: rules[6]],
+                [name: 'resolve-chain', source: 'root.resolve("owners")\n.resolve(owner).resolve("elliegps")', rule: rules[7]]
+        ]
+        def allowedFixtures = [
+                [name: 'registry-store-load', path: registryPath,
+                 source: 'EllieGPSStore.load(location)'],
+                [name: 'index-current', path: indexPath,
+                 source: 'EllieGPSWaypointIndex.current'],
+                [name: 'router-toggle', path: routerPath,
+                 source: 'settings.getEllieGpsUseCharacterScopedStorage()'],
+                [name: 'migration-path', path: "${ellieRoot}/EllieGPSMigrationService.java",
+                 source: 'Player2NpcPersistencePaths.ellieGpsMigrationReceiptFile(root)'],
+                [name: 'persistence-fragments', path: persistencePathsPath,
+                 source: '"persistentdata/elliegps"; root.resolve("owners")\n.resolve(owner).resolve("elliegps")'],
+                [name: 'ordinary-router-use', path: "${javaRoot}/commands/LocateWaypointsCommand.java",
+                 source: 'EllieGPSRouter.forServer(server).resolve(controller)']
+        ]
+        File fixtureRoot = new File(temporaryDir, 'routing-guard-fixtures')
+        project.delete(fixtureRoot)
+        if (!fixtureRoot.mkdirs() && !fixtureRoot.isDirectory()) {
+            throw new GradleException("Unable to create EllieGPS routing guard fixture tree")
+        }
+        def findViolation = { File sourceFile, String logicalPath ->
+            String source = sourceFile.getText('UTF-8')
+            def violation = null
+            rules.find { rule ->
+                def matcher = rule.pattern.matcher(source)
+                if (matcher.find() && !rule.allowed(logicalPath)) {
+                    int line = source.substring(0, matcher.start()).count('\n') + 1
+                    violation = [path: logicalPath, line: line, rule: rule.name]
+                    return true
+                }
+                return false
+            }
+            return violation
+        }
+        rejectedFixtures.each { fixture ->
+            File fixtureFile = new File(fixtureRoot, "rejected/${fixture.name}.java")
+            fixtureFile.parentFile.mkdirs()
+            fixtureFile.setText(fixture.source, 'UTF-8')
+            String logicalPath = "src/main/java/fixture/${fixture.name}.java"
+            if (!fixture.rule.pattern.matcher(fixtureFile.getText('UTF-8')).find()
+                    || findViolation(fixtureFile, logicalPath) == null) {
+                throw new GradleException(
+                        "EllieGPS routing guard fixture '${fixture.name}' was not rejected")
+            }
+        }
+        allowedFixtures.each { fixture ->
+            File fixtureFile = new File(fixtureRoot, "allowed/${fixture.name}.java")
+            fixtureFile.parentFile.mkdirs()
+            fixtureFile.setText(fixture.source, 'UTF-8')
+            if (findViolation(fixtureFile, fixture.path) != null) {
+                throw new GradleException(
+                        "EllieGPS routing guard allowlisted fixture '${fixture.name}' was rejected")
+            }
+        }
+        productionJava.files.sort().each { File sourceFile ->
+            String relativePath = project.relativePath(sourceFile).replace('\\', '/')
+            def violation = findViolation(sourceFile, relativePath)
+            if (violation != null) {
+                throw new GradleException(
+                        "Unauthorized EllieGPS routing access: ${violation.path}:${violation.line} ${violation.rule}")
+            }
+        }
+        println 'checkEllieGpsRoutingCallers: all checks passed'
+    }
+}
+
 tasks.named('check') {
     dependsOn farmingSelfTest
+    dependsOn schematicBuildSelfTest
     dependsOn checkEllieGpsAtomicCallers
+    dependsOn checkEllieGpsRoutingCallers
+    dependsOn taskChainRecoverySelfTest
+    dependsOn companionDefaultStateSelfTest
+    dependsOn player2ServerConfigAdminSelfTest
+    dependsOn playerEngineControllerSelfTest
+    dependsOn commandLocaleSelfTest
+    dependsOn player2ResponseModelLoggerSelfTest
+    dependsOn memoryRetrieverSelfTest
+    dependsOn enchantingSelfTest
+    dependsOn experienceRewardSelfTest
 }

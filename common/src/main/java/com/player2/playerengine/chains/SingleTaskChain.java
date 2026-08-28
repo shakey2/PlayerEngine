@@ -34,7 +34,18 @@ public abstract class SingleTaskChain extends TaskChain {
             }
 
             if (!this.mainTask.isFinished() && !this.mainTask.stopped()) {
-               this.mainTask.tick(this);
+               Task tickedTask = this.mainTask;
+               tickedTask.tick(this);
+               // A task may establish a short-lived physical postcondition during onTick (for
+               // example, selecting an inventory slot) which another controller subsystem can
+               // legitimately change later in the same server tick. Reap that exact root now,
+               // while its completion predicate is authoritative, instead of waiting one tick.
+               if (this.mainTask == tickedTask
+                     && tickedTask.isFinished()
+                     && !tickedTask.stopped()) {
+                  tickedTask.stop(null);
+                  this.onTaskFinish(this.mod);
+               }
             } else if (this.mainTask.isFinished() && !this.mainTask.stopped()) {
                this.mainTask.stop(null);
                this.onTaskFinish(this.mod);

@@ -45,6 +45,40 @@ public final class PassiveConversationInfoSelfTest {
         }
         require(deferred.size() == 4, "passive queue must stay bounded");
         require(deferred.peekFirst().message().equals("note-2"), "oldest passive context must be evicted first");
+
+        repeatedTransportFailuresStayPassive();
+    }
+
+    /** A terminal transport failure reports once, then stays passive instead of reopening the scheduler. */
+    private static void repeatedTransportFailuresStayPassive() {
+        Deque<Event> schedulerEvents = new ArrayDeque<>();
+        Deque<Event.InfoMessage> deferred = new ArrayDeque<>();
+        schedulerEvents.addLast(new Event.UserMessage("retry request", "owner"));
+
+        String failureSignal = Player2FailureMessages.PREFIX + "request_failed";
+        Event.InfoMessage modelNote = new Event.InfoMessage(Player2FailureMessages.modelFeedback(failureSignal));
+        int playerNotifications = 0;
+        while (AgentConversationData.hasDispatchableEvents(schedulerEvents)) {
+            schedulerEvents.pollFirst();
+            require(AgentConversationData.addDeferredInfo(deferred, modelNote),
+                    "transport failure must retain bounded model feedback passively");
+            playerNotifications++;
+        }
+        for (int retry = 0; retry < 8; retry++) {
+            require(AgentConversationData.addDeferredInfo(deferred, modelNote),
+                    "repeated transport failure must remain idempotently retained");
+        }
+
+        require(!AgentConversationData.hasDispatchableEvents(schedulerEvents),
+                "repeated transport failures must not leave a dispatchable scheduler event");
+        require(deferred.size() == 1 && deferred.peekFirst().equals(modelNote),
+                "repeated transport failures must retain one bounded model note");
+        require(playerNotifications == 1,
+                "a terminal transport failure must produce one player notification, not a scheduler spam loop");
+        require(Player2FailureMessages.PLAYER_MESSAGE_KEY.equals("message.playerengine.player2.request_failed"),
+                "transport failure player notification must remain keyed");
+        require(modelNote.message().length() <= 512 && !modelNote.message().contains(".log"),
+                "transport failure model feedback must remain bounded and log-free");
     }
 
     private static void require(boolean condition, String message) {

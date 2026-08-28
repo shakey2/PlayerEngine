@@ -1,6 +1,5 @@
 package com.player2.playerengine.retrieval;
 
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -19,21 +18,55 @@ public final class ToolDocument {
     private final List<String> examples;
     private final List<String> keywords;
     private final List<String> categoryTags;
+    private final int sourceIntentRevision;
+    private final String canonicalContractHash;
 
+    public ToolDocument(String id,
+                        String name,
+                        String description,
+                         String whenToUse,
+                         List<String> examples,
+                         List<String> keywords,
+                         List<String> categoryTags) {
+        this(id, name, description, whenToUse, examples, keywords, categoryTags, 0, "", false);
+    }
+
+    /** Creates a seed document carrying the positive canonical intent identity. */
     public ToolDocument(String id,
                         String name,
                         String description,
                         String whenToUse,
                         List<String> examples,
                         List<String> keywords,
-                        List<String> categoryTags) {
+                         List<String> categoryTags,
+                         int sourceIntentRevision,
+                         String canonicalContractHash) {
+        this(id, name, description, whenToUse, examples, keywords, categoryTags,
+                sourceIntentRevision, canonicalContractHash, true);
+    }
+
+    private ToolDocument(String id,
+                         String name,
+                         String description,
+                         String whenToUse,
+                         List<String> examples,
+                         List<String> keywords,
+                         List<String> categoryTags,
+                         int sourceIntentRevision,
+                         String canonicalContractHash,
+                         boolean requireCanonicalIdentity) {
+        CanonicalCommandContracts.Identity identity = requireCanonicalIdentity
+                ? new CanonicalCommandContracts.Identity(sourceIntentRevision, canonicalContractHash)
+                : null;
         this.id = id;
         this.name = name;
         this.description = description;
         this.whenToUse = whenToUse;
-        this.examples = Collections.unmodifiableList(examples);
-        this.keywords = Collections.unmodifiableList(keywords);
-        this.categoryTags = Collections.unmodifiableList(categoryTags);
+        this.examples = List.copyOf(examples);
+        this.keywords = List.copyOf(keywords);
+        this.categoryTags = List.copyOf(categoryTags);
+        this.sourceIntentRevision = identity == null ? 0 : identity.sourceIntentRevision();
+        this.canonicalContractHash = identity == null ? "" : identity.canonicalContractHash();
     }
 
     public String id()                  { return id; }
@@ -43,6 +76,8 @@ public final class ToolDocument {
     public List<String> examples()      { return examples; }
     public List<String> keywords()      { return keywords; }
     public List<String> categoryTags()  { return categoryTags; }
+    public int sourceIntentRevision()   { return sourceIntentRevision; }
+    public String canonicalContractHash() { return canonicalContractHash; }
 
     /**
      * Returns the concatenation of all text fields used by {@link LexicalIndex} and

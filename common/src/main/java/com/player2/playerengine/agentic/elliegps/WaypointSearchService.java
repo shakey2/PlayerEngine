@@ -45,6 +45,7 @@ public final class WaypointSearchService {
      * @param limit maximum records to return; non-positive returns an empty bounded result
      */
     public static WaypointSearchResult find(
+            EllieGPSAccess access,
             String query,
             String dimension,
             Set<String> allowedTypes,
@@ -52,7 +53,90 @@ public final class WaypointSearchService {
             WaypointSearchOrder order,
             BlockPos origin,
             int limit) {
-        return find(EllieGPSStore.get(), query, dimension, allowedTypes, includeStale, order, origin, limit);
+        if (access == null) {
+            return new WaypointSearchResult(List.of(), WaypointSearchStatus.FAILED_STORE_UNAVAILABLE);
+        }
+        access.ensureUsable();
+        Objects.requireNonNull(order, "order");
+        if (order == WaypointSearchOrder.NEAREST && origin == null) {
+            throw new IllegalArgumentException("origin is required for NEAREST waypoint search");
+        }
+        if (order == WaypointSearchOrder.RELEVANCE && origin != null) {
+            throw new IllegalArgumentException("origin must be null for RELEVANCE waypoint search");
+        }
+
+        try {
+            List<WaypointRecord> authoritative = access.publishedRecords();
+            if (authoritative.size() > MAX_AUTHORITATIVE_RECORDS) {
+                return new WaypointSearchResult(List.of(), WaypointSearchStatus.FAILED_SCAN_LIMIT);
+            }
+            String normalizedQuery = query == null ? "" : query.trim();
+            String normalizedDimension = dimension == null ? "" : dimension.trim();
+            Set<String> normalizedTypes = normalizeTypes(allowedTypes);
+            int boundedLimit = Math.max(0, Math.min(limit, MAX_AUTHORITATIVE_RECORDS));
+            if (order == WaypointSearchOrder.NEAREST) {
+                return nearest(authoritative, normalizedQuery, normalizedDimension,
+                        normalizedTypes, includeStale, origin, boundedLimit);
+            }
+            return relevance(access, authoritative, normalizedQuery, normalizedDimension,
+                    normalizedTypes, includeStale, boundedLimit);
+        } catch (EllieGPSAccess.RuntimeClosedException closed) {
+            throw closed;
+        } catch (RuntimeException failure) {
+            return new WaypointSearchResult(List.of(), WaypointSearchStatus.FAILED_SEARCH_ERROR);
+        }
+    }
+
+    /**
+     * Relevance search with the exact score/rank rows used by {@link #find}.  The result is capped
+     * at two rows for the structure-repair selector; callers must not infer confidence from a
+     * separately truncated record list.
+     */
+    public static WaypointRankedSearchResult findRanked(
+            EllieGPSAccess access,
+            String query,
+            String dimension,
+            Set<String> allowedTypes,
+            boolean includeStale,
+            int limit) {
+        if (access == null) {
+            return new WaypointRankedSearchResult(
+                    List.of(), WaypointSearchStatus.FAILED_STORE_UNAVAILABLE);
+        }
+        access.ensureUsable();
+        String normalizedQuery = query == null ? "" : query.trim();
+        if (normalizedQuery.isEmpty()) {
+            return new WaypointRankedSearchResult(List.of(), WaypointSearchStatus.FAILED_SEARCH_ERROR);
+        }
+        try {
+            List<WaypointRecord> authoritative = access.publishedRecords();
+            if (authoritative.size() > MAX_AUTHORITATIVE_RECORDS) {
+                return new WaypointRankedSearchResult(List.of(), WaypointSearchStatus.FAILED_SCAN_LIMIT);
+            }
+            RankedRows rows = rankRows(
+                    access, authoritative, normalizedQuery,
+                    dimension == null ? "" : dimension.trim(), normalizeTypes(allowedTypes),
+                    includeStale, Math.min(2, Math.max(0, limit)));
+            return new WaypointRankedSearchResult(rows.hits(), rows.status());
+        } catch (EllieGPSAccess.RuntimeClosedException closed) {
+            throw closed;
+        } catch (RuntimeException failure) {
+            return new WaypointRankedSearchResult(List.of(), WaypointSearchStatus.FAILED_SEARCH_ERROR);
+        }
+    }
+
+    /** Compatibility overload retained for existing record-only callers. */
+    @Deprecated
+    public static WaypointSearchResult find(
+            String query,
+            String dimension,
+            Set<String> allowedTypes,
+            boolean includeStale,
+            WaypointSearchOrder order,
+            BlockPos origin,
+            int limit) {
+        return find((EllieGPSAccess) null, query, dimension, allowedTypes,
+                includeStale, order, origin, limit);
     }
 
     /** Package-visible overload for deterministic store fixtures. */
@@ -113,7 +197,113 @@ public final class WaypointSearchService {
         }
     }
 
+    /** Package-visible ranked seam for deterministic store/index fixtures. */
+    static WaypointRankedSearchResult findRanked(
+            EllieGPSStore store,
+            String query,
+            String dimension,
+            Set<String> allowedTypes,
+            boolean includeStale,
+            int limit) {
+        if (store == null) {
+            return new WaypointRankedSearchResult(List.of(), WaypointSearchStatus.FAILED_STORE_UNAVAILABLE);
+        }
+        String normalizedQuery = query == null ? "" : query.trim();
+        if (normalizedQuery.isEmpty()) {
+            return new WaypointRankedSearchResult(List.of(), WaypointSearchStatus.FAILED_SEARCH_ERROR);
+        }
+        try {
+            List<WaypointRecord> authoritative = store.publishedRecords();
+            if (authoritative.size() > MAX_AUTHORITATIVE_RECORDS) {
+                return new WaypointRankedSearchResult(List.of(), WaypointSearchStatus.FAILED_SCAN_LIMIT);
+            }
+            RankedRows rows = rankRows(
+                    store, authoritative, normalizedQuery,
+                    dimension == null ? "" : dimension.trim(), normalizeTypes(allowedTypes),
+                    includeStale, Math.min(2, Math.max(0, limit)));
+            return new WaypointRankedSearchResult(rows.hits(), rows.status());
+        } catch (RuntimeException failure) {
+            return new WaypointRankedSearchResult(List.of(), WaypointSearchStatus.FAILED_SEARCH_ERROR);
+        }
+    }
+
     private static WaypointSearchResult relevance(
+            EllieGPSAccess access,
+            List<WaypointRecord> authoritative,
+            String query,
+            String dimension,
+            Set<String> allowedTypes,
+            boolean includeStale,
+        int limit) {
+        if (query.isEmpty()) {
+            List<WaypointRecord> records = structuredRecords(
+                    authoritative, dimension, allowedTypes, includeStale);
+            records.sort(Comparator.comparing(WaypointSearchService::stableId));
+            boolean indexHealthy = access.isIndexHealthy();
+            return new WaypointSearchResult(
+                    take(records, limit), indexHealthy
+                            ? WaypointSearchStatus.INDEXED
+                            : WaypointSearchStatus.FULL_STORE_FALLBACK);
+        }
+
+        RankedRows rows = rankRows(access, authoritative, query, dimension, allowedTypes, includeStale, limit);
+        return new WaypointSearchResult(rows.hits().stream().map(WaypointRankedHit::record).toList(), rows.status());
+    }
+
+    private static WaypointSearchResult relevance(
+            EllieGPSStore store,
+            List<WaypointRecord> authoritative,
+            String query,
+            String dimension,
+            Set<String> allowedTypes,
+            boolean includeStale,
+            int limit) {
+        if (query.isEmpty()) {
+            List<WaypointRecord> records = structuredRecords(
+                    authoritative, dimension, allowedTypes, includeStale);
+            records.sort(Comparator.comparing(WaypointSearchService::stableId));
+            boolean indexHealthy = store.isIndexHealthy();
+            return new WaypointSearchResult(
+                    take(records, limit),
+                    indexHealthy ? WaypointSearchStatus.INDEXED : WaypointSearchStatus.FULL_STORE_FALLBACK);
+        }
+
+        RankedRows rows = rankRows(store, authoritative, query, dimension, allowedTypes, includeStale, limit);
+        return new WaypointSearchResult(rows.hits().stream().map(WaypointRankedHit::record).toList(), rows.status());
+    }
+
+    private static RankedRows rankRows(
+            EllieGPSAccess access,
+            List<WaypointRecord> authoritative,
+            String query,
+            String dimension,
+            Set<String> allowedTypes,
+            boolean includeStale,
+            int limit) {
+        boolean indexHealthy = access.isIndexHealthy();
+        if (!indexHealthy) {
+            indexHealthy = access.synchronizeIndex() == WaypointIndexUpdateStatus.INDEX_COMMITTED
+                    && access.isIndexHealthy();
+        }
+        if (indexHealthy) {
+            try {
+                return new RankedRows(
+                        rankedHits(authoritative, access.queryIndex(query, authoritative.size()),
+                                dimension, allowedTypes, includeStale, limit),
+                        WaypointSearchStatus.INDEXED);
+            } catch (EllieGPSAccess.RuntimeClosedException closed) {
+                throw closed;
+            } catch (Exception ignored) {
+                // Complete authoritative fallback below is visibly degraded.
+            }
+        }
+        return new RankedRows(
+                rankedHits(authoritative, rankInMemory(authoritative, query),
+                        dimension, allowedTypes, includeStale, limit),
+                WaypointSearchStatus.FULL_STORE_FALLBACK);
+    }
+
+    private static RankedRows rankRows(
             EllieGPSStore store,
             List<WaypointRecord> authoritative,
             String query,
@@ -126,31 +316,60 @@ public final class WaypointSearchService {
             indexHealthy = store.synchronizeIndex() == WaypointIndexUpdateStatus.INDEX_COMMITTED
                     && store.isIndexHealthy();
         }
-
-        if (query.isEmpty()) {
-            List<WaypointRecord> records = structuredRecords(
-                    authoritative, dimension, allowedTypes, includeStale);
-            records.sort(Comparator.comparing(WaypointSearchService::stableId));
-            return new WaypointSearchResult(
-                    take(records, limit),
-                    indexHealthy ? WaypointSearchStatus.INDEXED : WaypointSearchStatus.FULL_STORE_FALLBACK);
-        }
-
         if (indexHealthy) {
             try {
-                List<RetrievalHit> hits = store.queryIndex(query, authoritative.size());
-                List<WaypointRecord> records = recordsForHits(
-                        authoritative, hits, dimension, allowedTypes, includeStale, limit);
-                return new WaypointSearchResult(records, WaypointSearchStatus.INDEXED);
+                return new RankedRows(
+                        rankedHits(authoritative, store.queryIndex(query, authoritative.size()),
+                                dimension, allowedTypes, includeStale, limit),
+                        WaypointSearchStatus.INDEXED);
             } catch (Exception ignored) {
-                // The authoritative in-memory fallback below is deterministic and visibly degraded.
+                // Complete authoritative fallback below is visibly degraded.
             }
         }
+        return new RankedRows(
+                rankedHits(authoritative, rankInMemory(authoritative, query),
+                        dimension, allowedTypes, includeStale, limit),
+                WaypointSearchStatus.FULL_STORE_FALLBACK);
+    }
 
-        List<RetrievalHit> fallbackHits = rankInMemory(authoritative, query);
-        List<WaypointRecord> fallbackRecords = recordsForHits(
-                authoritative, fallbackHits, dimension, allowedTypes, includeStale, limit);
-        return new WaypointSearchResult(fallbackRecords, WaypointSearchStatus.FULL_STORE_FALLBACK);
+    private static List<WaypointRankedHit> rankedHits(
+            List<WaypointRecord> authoritative,
+            List<RetrievalHit> hits,
+            String dimension,
+            Set<String> allowedTypes,
+            boolean includeStale,
+            int limit) {
+        if (limit <= 0 || hits == null || hits.isEmpty()) return List.of();
+        Map<String, WaypointRecord> byId = new LinkedHashMap<>();
+        for (WaypointRecord record : authoritative) {
+            if (record != null && record.id != null) byId.put(record.id, record);
+        }
+        List<RetrievalHit> ordered = new ArrayList<>();
+        for (RetrievalHit hit : hits) {
+            if (hit != null) ordered.add(hit);
+        }
+        ordered.sort(Comparator
+                .comparingDouble(RetrievalHit::score).reversed()
+                .thenComparing(hit -> hit.toolId() == null ? "" : hit.toolId()));
+        List<WaypointRankedHit> result = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (RetrievalHit hit : ordered) {
+            if (hit == null || !Double.isFinite(hit.score()) || hit.score() < 0.0) continue;
+            String id = hit.toolId();
+            WaypointRecord record = id == null ? null : byId.get(id);
+            if (record == null || !seen.add(id)
+                    || !matchesStructuredFilters(record, dimension, allowedTypes, includeStale)) continue;
+            result.add(new WaypointRankedHit(record, hit.score(), hit.bm25Rank(), hit.minHashRank()));
+            if (result.size() >= limit) break;
+        }
+        return List.copyOf(result);
+    }
+
+    private record RankedRows(List<WaypointRankedHit> hits, WaypointSearchStatus status) {
+        private RankedRows {
+            hits = List.copyOf(hits);
+            status = Objects.requireNonNull(status, "status");
+        }
     }
 
     private static WaypointSearchResult nearest(

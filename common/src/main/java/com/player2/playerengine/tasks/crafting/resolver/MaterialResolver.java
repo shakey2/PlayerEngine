@@ -7,7 +7,6 @@ import com.player2.playerengine.tasks.cooking.resolver.CookingRecipeAccess;
 import com.player2.playerengine.tasks.crafting.CraftMacroStep;
 import com.player2.playerengine.tasks.crafting.CraftMacroStepKind;
 import com.player2.playerengine.tasks.crafting.resolver.IngredientInspector.SlotKind;
-import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.util.ItemTarget;
 import com.player2.playerengine.util.RecipeTarget;
 import com.player2.playerengine.util.helpers.ItemHelper;
@@ -82,12 +81,6 @@ public final class MaterialResolver {
    @Nullable
    private MaterialReservationService ledger;
 
-   /**
-    * Change-gate for the per-pass poolCredit/stepEmit arithmetic diag lines: a steady-state resolve
-    * loop logs transitions instead of ~1000 identical lines per minute.
-    */
-   private String lastArithmeticDiagSig = "";
-
    public MaterialResolver(IngredientInspector inspector, RecipeAccess recipes, CookingRecipeAccess cooking) {
       this.inspector = inspector;
       this.recipes = recipes;
@@ -140,7 +133,6 @@ public final class MaterialResolver {
 
       List<CraftMacroStep> steps = new ArrayList<>();
       List<ItemTarget> external = new ArrayList<>();
-      List<Integer> externalCredited = new ArrayList<>();
       List<String> failures = new ArrayList<>();
       // Reserved inventory: items already earmarked to satisfy a deeper tier this resolve, so two
       // sibling slots cannot both claim the same held stack. Reservations NEVER persist beyond this
@@ -154,7 +146,6 @@ public final class MaterialResolver {
       // `reserved`; later slots in the SAME pass draw on it before emitting crafts/externals (the
       // sign's stick is funded by the plank step's 2 leftover planks). Fresh per pass, never persisted.
       java.util.Map<Item, Integer> surplus = new java.util.HashMap<>();
-      List<String> passDiag = new ArrayList<>();
 
       // Top-level target: no pooled output (the requested item is concrete/variant-locked upstream),
       // the satisfaction threshold defaults to `count`, and agnostic ancestry starts FALSE — it flips
@@ -166,36 +157,27 @@ public final class MaterialResolver {
       // rounding-inflated impossible one. Fresh, empty per top-level resolve.
       java.util.Set<Item> resolving = new java.util.HashSet<>();
       ResolverResult.Status status = resolveInto(
-            controller, mgr, registries, target, count, null, 0, steps, external, externalCredited,
-            failures, reserved, plannedDelta, surplus, passDiag, false, resolving, 0);
+            controller, mgr, registries, target, count, null, 0, steps, external,
+            failures, reserved, plannedDelta, surplus, false, resolving, 0);
 
-      CoalescedExternals merged = coalesceExternals(external, externalCredited);
+      List<ItemTarget> merged = coalesceExternals(external);
 
       int deficit = 0;
       for (CraftMacroStep step : steps) {
          deficit += Math.max(0, step.craftsNeeded());
       }
-      for (ItemTarget t : merged.targets()) {
+      for (ItemTarget t : merged) {
          deficit += Math.max(0, t.getTargetCount());
       }
 
-      String header = "resolve target=" + itemName(target) + " x" + count;
       if (status == ResolverResult.Status.UNOBTAINABLE) {
-         String reason = unobtainableReason(itemName(target), failures, merged.targets());
-         logResolvedPlan(controller, header, ResolverResult.Status.UNOBTAINABLE,
-               steps, merged.targets(), merged.creditedHeld(), deficit);
-         emitArithmeticDiag(passDiag);
-         return new ResolverResult(ResolverResult.Status.UNOBTAINABLE, steps, merged.targets(), deficit, reason);
+         String reason = unobtainableReason(itemName(target), failures, merged);
+         return new ResolverResult(ResolverResult.Status.UNOBTAINABLE, steps, merged, deficit, reason);
       }
-      if (steps.isEmpty() && merged.targets().isEmpty()) {
-         logResolvedPlan(controller, header, ResolverResult.Status.READY, List.of(), List.of(), List.of(), 0);
-         emitArithmeticDiag(passDiag);
+      if (steps.isEmpty() && merged.isEmpty()) {
          return new ResolverResult(ResolverResult.Status.READY, List.of(), List.of(), 0, "");
       }
-      logResolvedPlan(controller, header, ResolverResult.Status.NEEDS_WORK,
-            steps, merged.targets(), merged.creditedHeld(), deficit);
-      emitArithmeticDiag(passDiag);
-      return new ResolverResult(ResolverResult.Status.NEEDS_WORK, steps, merged.targets(), deficit, "");
+      return new ResolverResult(ResolverResult.Status.NEEDS_WORK, steps, merged, deficit, "");
    }
 
    /**
@@ -253,7 +235,6 @@ public final class MaterialResolver {
 
       List<CraftMacroStep> steps = new ArrayList<>();
       List<ItemTarget> external = new ArrayList<>();
-      List<Integer> externalCredited = new ArrayList<>();
       List<String> failures = new ArrayList<>();
       // ONE shared reserved map across ALL targets: held stock a prior target earmarks is invisible (not
       // free) to later targets, so shared held logs/planks are reserved/credited exactly once across the set.
@@ -265,7 +246,6 @@ public final class MaterialResolver {
       // ONE shared planned-overshoot ledger too (threaded like `reserved`): a later target's slot may
       // draw on an earlier target's rounding leftovers instead of emitting a fresh craft/external.
       java.util.Map<Item, Integer> surplus = new java.util.HashMap<>();
-      List<String> passDiag = new ArrayList<>();
 
       ResolverResult.Status worst = ResolverResult.Status.READY;
       for (BudgetTarget bt : targets) {
@@ -284,7 +264,7 @@ public final class MaterialResolver {
          java.util.Set<Item> resolving = new java.util.HashSet<>();
          ResolverResult.Status sub = resolveInto(
                controller, mgr, registries, bt.item(), bt.count(), null, 0,
-               steps, external, externalCredited, failures, reserved, plannedDelta, surplus, passDiag,
+               steps, external, failures, reserved, plannedDelta, surplus,
                false, resolving, 0);
          if (sub == ResolverResult.Status.UNOBTAINABLE) {
             worst = ResolverResult.Status.UNOBTAINABLE;
@@ -297,33 +277,24 @@ public final class MaterialResolver {
       // COLLECT phase sees ONE entry per raw pool with the summed count (e.g. log×2 + log×1 -> log×3),
       // matching the single-entry shape the executor's COLLECT loop expects. Net counts already account for
       // shared held stock once (shared reserved map above); this only merges identical raw pools.
-      CoalescedExternals merged = coalesceExternals(external, externalCredited);
+      List<ItemTarget> merged = coalesceExternals(external);
 
       int deficit = 0;
       for (CraftMacroStep step : steps) {
          deficit += Math.max(0, step.craftsNeeded());
       }
-      for (ItemTarget t : merged.targets()) {
+      for (ItemTarget t : merged) {
          deficit += Math.max(0, t.getTargetCount());
       }
 
-      String header = "resolveBudget requirements=" + describeBudgetTargetList(targets);
       if (worst == ResolverResult.Status.UNOBTAINABLE) {
-         String reason = unobtainableReason(describeBudgetTargets(targets), failures, merged.targets());
-         logResolvedPlan(controller, header, ResolverResult.Status.UNOBTAINABLE,
-               steps, merged.targets(), merged.creditedHeld(), deficit);
-         emitArithmeticDiag(passDiag);
-         return new ResolverResult(ResolverResult.Status.UNOBTAINABLE, steps, merged.targets(), deficit, reason);
+         String reason = unobtainableReason(describeBudgetTargets(targets), failures, merged);
+         return new ResolverResult(ResolverResult.Status.UNOBTAINABLE, steps, merged, deficit, reason);
       }
-      if (steps.isEmpty() && merged.targets().isEmpty()) {
-         logResolvedPlan(controller, header, ResolverResult.Status.READY, List.of(), List.of(), List.of(), 0);
-         emitArithmeticDiag(passDiag);
+      if (steps.isEmpty() && merged.isEmpty()) {
          return new ResolverResult(ResolverResult.Status.READY, List.of(), List.of(), 0, "");
       }
-      logResolvedPlan(controller, header, ResolverResult.Status.NEEDS_WORK,
-            steps, merged.targets(), merged.creditedHeld(), deficit);
-      emitArithmeticDiag(passDiag);
-      return new ResolverResult(ResolverResult.Status.NEEDS_WORK, steps, merged.targets(), deficit, "");
+      return new ResolverResult(ResolverResult.Status.NEEDS_WORK, steps, merged, deficit, "");
    }
 
    /**
@@ -386,54 +357,29 @@ public final class MaterialResolver {
       return String.join(" and ", names);
    }
 
-   /** Diag echo of a requirement set, e.g. {@code [chest x1, crafting_table x1]}. */
-   private static String describeBudgetTargetList(List<BudgetTarget> targets) {
-      StringBuilder sb = new StringBuilder("[");
-      for (BudgetTarget bt : targets) {
-         if (bt == null || bt.item() == null) {
-            continue;
-         }
-         if (sb.length() > 1) {
-            sb.append(", ");
-         }
-         sb.append(itemName(bt.item())).append(" x").append(bt.count());
-      }
-      return sb.append(']').toString();
-   }
-
-   /** A coalesced external list plus the parallel per-entry creditedHeld diag values. */
-   private record CoalescedExternals(List<ItemTarget> targets, List<Integer> creditedHeld) {}
-
    /**
     * Merge a NET external list by summing counts of same-pool targets (e.g. a "log" from the output target
     * and a "log" from the crafting-table target -> a single "log" with the summed count). Pools by catalogue
     * name when present (the resolver names pooled raw inputs, e.g. "log"), else by the exact match-set
     * signature. Counts are already net of shared held stock (single shared reserved map), so this is a pure
-    * presentation merge, not a re-net. First-seen order preserved. The parallel creditedHeld values measure
-    * held stock over the SAME credit membership for same-key entries, so they merge by max, not sum.
+    * presentation merge, not a re-net. First-seen order is preserved.
     */
-   private static CoalescedExternals coalesceExternals(List<ItemTarget> external, List<Integer> credited) {
+   private static List<ItemTarget> coalesceExternals(List<ItemTarget> external) {
       java.util.LinkedHashMap<String, ItemTarget> byKey = new java.util.LinkedHashMap<>();
       java.util.LinkedHashMap<String, Integer> sum = new java.util.LinkedHashMap<>();
-      java.util.LinkedHashMap<String, Integer> creditMax = new java.util.LinkedHashMap<>();
-      for (int i = 0; i < external.size(); i++) {
-         ItemTarget t = external.get(i);
+      for (ItemTarget t : external) {
          if (ItemTarget.nullOrEmpty(t) || t.getTargetCount() <= 0) {
             continue;
          }
          String key = externalCoalesceKey(t);
          byKey.putIfAbsent(key, t);
          sum.merge(key, t.getTargetCount(), Integer::sum);
-         int c = (i < credited.size()) ? credited.get(i) : 0;
-         creditMax.merge(key, c, Integer::max);
       }
       List<ItemTarget> mergedTargets = new ArrayList<>(byKey.size());
-      List<Integer> mergedCredited = new ArrayList<>(byKey.size());
       for (java.util.Map.Entry<String, ItemTarget> e : byKey.entrySet()) {
          mergedTargets.add(new ItemTarget(e.getValue(), sum.get(e.getKey())));
-         mergedCredited.add(creditMax.get(e.getKey()));
       }
-      return new CoalescedExternals(mergedTargets, mergedCredited);
+      return mergedTargets;
    }
 
    /** Stable pooling key for coalescing external targets: catalogue name if present, else match-set signature. */
@@ -481,8 +427,6 @@ public final class MaterialResolver {
     *                   {@link #pooledThreshold}) so raw held pool stock — including stock reserved under
     *                   OVERLAPPING match sets by other slots — and earlier-executing steps' planned
     *                   deltas count, while {@code need} (the shortfall to produce) drives crafts.
-    * @param externalCredited parallel list to {@code external}: held count over each emitted external's
-    *                   CREDIT membership (diag; see {@link #creditedHeldFor}).
     * @param plannedDelta per-item planned production-minus-consumption ledger, threaded exactly like
     *                   {@code reserved}; written ONLY at step emission here (production {@code +crafts*yield},
     *                   attributed slot consumption {@code -n}; table-bound output steps are skipped — the
@@ -491,7 +435,6 @@ public final class MaterialResolver {
     * @param surplus    per-pass planned rounding overshoot per crafted item, threaded exactly like
     *                   {@code reserved}; FILLED only here (right after step emission) and DRAWN only by
     *                   {@link #resolvePooledSlot}'s surplus draw.
-    * @param passDiag   per-pass poolCredit/stepEmit arithmetic diag lines (change-gated at emission).
     * @param agnosticAncestry true when this resolve descends from a multi-variant AGNOSTIC pooled slot
     *                   (e.g. a chest's #planks): raw externals keep the WIDE pool naming ("log"). False
     *                   for a variant-locked descent (get oak_planks, a sign's [oak_planks] slot): raw
@@ -515,12 +458,10 @@ public final class MaterialResolver {
          int satisfyThreshold,
          List<CraftMacroStep> steps,
          List<ItemTarget> external,
-         List<Integer> externalCredited,
          List<String> failures,
          java.util.Map<Item, Integer> reserved,
          java.util.Map<Item, Integer> plannedDelta,
          java.util.Map<Item, Integer> surplus,
-         List<String> passDiag,
          boolean agnosticAncestry,
          java.util.Set<Item> resolving,
          int depth) {
@@ -538,8 +479,7 @@ public final class MaterialResolver {
       reserve(reserved, want, free);
 
       if (depth >= MAX_DEPTH) {
-         addExternal(controller, external, externalCredited,
-               new Item[]{want}, externalNameFor(want, agnosticAncestry), shortfall);
+         addExternal(external, externalNameFor(want, agnosticAncestry), shortfall);
          return ResolverResult.Status.NEEDS_WORK;
       }
 
@@ -553,12 +493,11 @@ public final class MaterialResolver {
       // genuinely-raw items, so the raw-material branch below is preserved and now also (correctly) catches
       // an all-circular item, routing it to a raw external at the TRUE requested shortfall.
       Optional<CraftingRecipe> recipeOpt =
-            selectFundedRecipe(controller, reserved, mgr, registries, want, shortfall, resolving, passDiag);
+            selectFundedRecipe(controller, reserved, mgr, registries, want, shortfall, resolving);
       if (recipeOpt.isEmpty()) {
          // No NON-CIRCULAR recipe produces `want` -> treat it as a raw material. Route to external
          // acquisition at the exact shortfall (no ceilDiv yield-rounding inflation, since no craft is emitted).
-         addExternal(controller, external, externalCredited,
-               new Item[]{want}, externalNameFor(want, agnosticAncestry), shortfall);
+         addExternal(external, externalNameFor(want, agnosticAncestry), shortfall);
          return ResolverResult.Status.NEEDS_WORK;
       }
 
@@ -629,8 +568,8 @@ public final class MaterialResolver {
             Item[] pool = (slot.kind == SlotKind.AGNOSTIC && slot.matchSet.length > 1) ? slot.matchSet : null;
             ResolverResult.Status sub = resolvePooledSlot(
                   controller, mgr, registries, slot.matchSet, pool, slot.demand,
-                  steps, external, externalCredited, failures, reserved, plannedDelta, surplus, consumed,
-                  passDiag, agnosticAncestry, resolving, depth + 1);
+                  steps, external, failures, reserved, plannedDelta, surplus, consumed,
+                  agnosticAncestry, resolving, depth + 1);
             if (sub == ResolverResult.Status.UNOBTAINABLE) {
                worst = ResolverResult.Status.UNOBTAINABLE;
             }
@@ -688,16 +627,13 @@ public final class MaterialResolver {
             }
          }
       }
-      passDiag.add("stepEmit output=" + itemName(want) + " u=" + produced
-            + " targetCount=" + threshold + " kind=" + stepKind);
       // SINGLE surplus-fill site: record this step's planned rounding overshoot so later slots in the
       // SAME pass can draw it (resolvePooledSlot's surplus draw) instead of emitting fresh work. Every
       // caller passes an exact (already-consumed) need except the ceilDiv-rounded paths, whose callers
       // deliberately pass the true residual so the overshoot is recorded HERE and nowhere else.
       int overshoot = produced - shortfall;
       if (overshoot > 0) {
-         int total = surplus.merge(want, overshoot, Integer::sum);
-         passDiag.add("surplusCredit(" + itemName(want) + ") +" + overshoot + " -> " + total);
+         surplus.merge(want, overshoot, Integer::sum);
       }
       return worst;
    }
@@ -809,19 +745,14 @@ public final class MaterialResolver {
          int demand,
          List<CraftMacroStep> steps,
          List<ItemTarget> external,
-         List<Integer> externalCredited,
          List<String> failures,
          java.util.Map<Item, Integer> reserved,
          java.util.Map<Item, Integer> plannedDelta,
          java.util.Map<Item, Integer> surplus,
          java.util.Map<Item, Integer> slotConsumed,
-         List<String> passDiag,
          boolean agnosticAncestry,
          java.util.Set<Item> resolving,
          int depth) {
-
-      String poolName = poolLabel(accepted);
-
       // Free held stock pooled across the accepted set.
       int pooledFree = 0;
       for (Item it : accepted) {
@@ -833,7 +764,6 @@ public final class MaterialResolver {
          // slot's consumption attribution). Sits BEFORE the hoisted partial drain below, so the
          // satisfied-via-held path never double-drains.
          drainPooledReservation(controller, reserved, accepted, demand, slotConsumed);
-         passDiag.add("poolDrain pool=" + poolName + " drained=" + demand);
          return ResolverResult.Status.NEEDS_WORK;
       }
 
@@ -852,10 +782,6 @@ public final class MaterialResolver {
       // credited directly via pooledFree (no representative selection reads the pool any more), and
       // the credit loop reads only RAW-INPUT freeCounts, which draining the pool never touches.
       drainPooledReservation(controller, reserved, accepted, pooledFree, slotConsumed);
-      if (pooledFree > 0) {
-         passDiag.add("poolDrain pool=" + poolName + " drained=" + pooledFree);
-      }
-
       // SURPLUS DRAW: net this slot's shortfall against PLANNED rounding overshoot already recorded by
       // earlier steps of this same pass (e.g. the sign's 2-plank stick input drawing the plank step's
       // 2 leftover planks). Draws only ATTRIBUTION (the parent craft will consume the drawn planned
@@ -878,7 +804,6 @@ public final class MaterialResolver {
          }
       }
       if (drawn > 0) {
-         passDiag.add("surplusDraw pool=" + poolName + " drawn=" + drawn);
          shortfall -= drawn;
          if (shortfall <= 0) {
             // Satisfied via surplus — AFTER the hoisted drain, never through the demand-draining
@@ -889,8 +814,7 @@ public final class MaterialResolver {
 
       if (depth >= MAX_DEPTH) {
          // pooledFree already drained/credited by the hoist; route the surplus-netted residual externally.
-         addExternal(controller, external, externalCredited,
-               accepted, externalNameForPool(accepted, agnosticAncestry), shortfall);
+         addExternal(external, externalNameForPool(accepted, agnosticAncestry), shortfall);
          return ResolverResult.Status.NEEDS_WORK;
       }
 
@@ -913,8 +837,7 @@ public final class MaterialResolver {
             // iron_block<->iron_ingot). Both mean the residual must be GATHERED, not crafted: route the
             // surplus-netted residual to a raw external at its exact count. pooledFree already
             // drained/credited by the hoist.
-            addExternal(controller, external, externalCredited,
-                  accepted, externalNameForPool(accepted, agnosticAncestry), shortfall);
+            addExternal(external, externalNameForPool(accepted, agnosticAncestry), shortfall);
             return ResolverResult.Status.NEEDS_WORK;
          }
          // SMELT DIVERT (PRIMARY, load-bearing): a smeltable ingot whose every surviving (non-circular)
@@ -931,9 +854,7 @@ public final class MaterialResolver {
          // empty). See Decision 2 of masterplan/ingot-smelt-sourcing-plan.md.
          if (cooking.isSmeltingResult(mgr, it, registries)
                && allCandidatesUnfundedSingleIngredient(controller, mgr, registries, reserved, it, resolving)) {
-            passDiag.add("rawProbe smeltDivert output=" + itemName(it));
-            addExternal(controller, external, externalCredited,
-                  accepted, externalNameForPool(accepted, agnosticAncestry), shortfall);
+            addExternal(external, externalNameForPool(accepted, agnosticAncestry), shortfall);
             return ResolverResult.Status.NEEDS_WORK;
          }
       }
@@ -967,7 +888,7 @@ public final class MaterialResolver {
             break;
          }
          Optional<CraftingRecipe> variantRecipe =
-               selectFundedRecipe(controller, reserved, mgr, registries, variant, residual, resolving, passDiag);
+               selectFundedRecipe(controller, reserved, mgr, registries, variant, residual, resolving);
          if (variantRecipe.isEmpty()) {
             continue; // no NON-CIRCULAR recipe for this variant on this chain; another variant or the
                       // residual path handles it (the raw-detection probe above already routed an
@@ -985,14 +906,14 @@ public final class MaterialResolver {
          // credit-loop step followed by a residual step on the SAME pool — or a step on an OVERLAPPING
          // pool — can never under-threshold (instant-satisfied churn). outputPool itself stays null
          // for LOCKED slots — strict single-output counting at the executor gate is unchanged.
-         int threshold = pooledThreshold(controller, plannedDelta, accepted, u, poolName, passDiag);
+         int threshold = pooledThreshold(controller, plannedDelta, accepted, u);
          // need = min(residual, u): when craftsForV came from ceilDiv (rounding overshoot exists) the
          // inner resolveInto sees the true residual and records the overshoot at the single
          // surplus-fill site; when convertible-limited, u <= residual and overshoot is 0.
          int consumedHere = Math.min(residual, u);
          ResolverResult.Status sub = resolveInto(
                controller, mgr, registries, variant, consumedHere, outputPool, threshold,
-               steps, external, externalCredited, failures, reserved, plannedDelta, surplus, passDiag,
+               steps, external, failures, reserved, plannedDelta, surplus,
                descentAncestry, resolving, depth);
          if (sub == ResolverResult.Status.UNOBTAINABLE) {
             worst = ResolverResult.Status.UNOBTAINABLE;
@@ -1024,23 +945,22 @@ public final class MaterialResolver {
       }
       if (producible != null) {
          Optional<CraftingRecipe> producibleRecipe =
-               selectFundedRecipe(controller, reserved, mgr, registries, producible, residual, resolving, passDiag);
+               selectFundedRecipe(controller, reserved, mgr, registries, producible, residual, resolving);
          if (producibleRecipe.isEmpty()) {
             // Defensive: the presence probe above and selectFundedRecipe share the same RecipeManager
             // filter, so this cannot happen in practice — but a datapack reload mutating the recipe
             // list mid-tick could make them disagree. Treat as a raw material rather than NPE
             // (mirrors the isEmpty() guard at the funded-recipe selection above).
-            addExternal(controller, external, externalCredited,
-                  accepted, externalNameForPool(accepted, agnosticAncestry), residual);
+            addExternal(external, externalNameForPool(accepted, agnosticAncestry), residual);
             return worst;
          }
          int yield = Math.max(1, recipes.outputCountOf(producibleRecipe.get(), registries));
          int u = ceilDiv(residual, yield) * yield;
          // Unconditional predicted-held threshold: same LOCKED-pool symmetry rationale as the credit loop.
-         int threshold = pooledThreshold(controller, plannedDelta, accepted, u, poolName, passDiag);
+         int threshold = pooledThreshold(controller, plannedDelta, accepted, u);
          ResolverResult.Status sub = resolveInto(
                controller, mgr, registries, producible, residual, outputPool, threshold,
-               steps, external, externalCredited, failures, reserved, plannedDelta, surplus, passDiag,
+               steps, external, failures, reserved, plannedDelta, surplus,
                descentAncestry, resolving, depth);
          if (sub == ResolverResult.Status.UNOBTAINABLE) {
             worst = ResolverResult.Status.UNOBTAINABLE;
@@ -1054,8 +974,7 @@ public final class MaterialResolver {
 
       // Defensive (unreachable in the all-craftable branch): no producible variant -> acquire externally.
       // pooledFree was already drained/credited above.
-      addExternal(controller, external, externalCredited,
-            accepted, externalNameForPool(accepted, agnosticAncestry), residual);
+      addExternal(external, externalNameForPool(accepted, agnosticAncestry), residual);
       return worst;
    }
 
@@ -1082,8 +1001,7 @@ public final class MaterialResolver {
          RegistryAccess registries,
          Item want,
          int shortfall,
-         java.util.Set<Item> resolving,
-         List<String> passDiag) {
+         java.util.Set<Item> resolving) {
       List<CraftingRecipe> candidates = recipes.recipesForResult(mgr, want, registries);
       if (candidates.isEmpty()) {
          return Optional.empty();
@@ -1094,8 +1012,6 @@ public final class MaterialResolver {
       CraftingRecipe bestAny = null;
       boolean bestAnyFits = false;
       int bestAnyYield = 0;
-      int chosenFundable = 0;
-      int chosenCraftsNeeded = 0;
       for (CraftingRecipe candidate : candidates) {
          // CYCLE GUARD: skip a recipe that would re-enter an item already being resolved on this chain.
          // Following it would loop (iron_block<->iron_ingot, nugget<->ingot) and ultimately fabricate an
@@ -1112,8 +1028,6 @@ public final class MaterialResolver {
          // When I IS held (freeCount>0) the candidate survives and funded decompression proceeds.
          Optional<Item> unpackIng = recipes.storageUnpackIngredient(mgr, want, registries, candidate);
          if (unpackIng.isPresent() && freeCount(controller, reserved, unpackIng.get()) == 0) {
-            passDiag.add("recipeSelect skip unfundedUnpack output=" + itemName(want)
-                  + " via=" + itemName(unpackIng.get()));
             continue;
          }
          // SMELT-DIVERT GUARD (secondary, belt-and-suspenders; mirrors the resolvePooledSlot raw-probe
@@ -1124,14 +1038,11 @@ public final class MaterialResolver {
          // this empties the candidate set, selectFundedRecipe returns empty and the caller's
          // raw-material branch routes `want` to a smelt external named by its own id. freeCount==0 keeps
          // funded compression (held inputs) intact; isSmeltingResult restricts it to smeltable ingots.
-         // The single consumed ingredient is resolved ONCE here and reused for both the funding test and
-         // the diag string (no second singleConsumedIngredient scan).
+         // Resolve the single consumed ingredient once for the funding test.
          if (cooking.isSmeltingResult(mgr, want, registries)) {
             Optional<Item> smeltDivertIng = recipes.singleConsumedIngredient(candidate);
             if (smeltDivertIng.isPresent()
                   && freeCount(controller, reserved, smeltDivertIng.get()) == 0) {
-               passDiag.add("recipeSelect skip smeltDivert output=" + itemName(want)
-                     + " via=" + itemName(smeltDivertIng.get()));
                continue;
             }
          }
@@ -1146,17 +1057,11 @@ public final class MaterialResolver {
             bestT0 = candidate;
             bestT0Fits = fits;
             bestT0Yield = yield;
-            chosenFundable = fundable;
-            chosenCraftsNeeded = craftsNeeded;
          }
          if (betterWithinTier(fits, yield, bestAny != null, bestAnyFits, bestAnyYield)) {
             bestAny = candidate;
             bestAnyFits = fits;
             bestAnyYield = yield;
-            if (bestT0 == null) {
-               chosenFundable = fundable;
-               chosenCraftsNeeded = craftsNeeded;
-            }
          }
       }
       CraftingRecipe chosen = (bestT0 != null) ? bestT0 : bestAny;
@@ -1164,17 +1069,7 @@ public final class MaterialResolver {
          // Every candidate was circular relative to the active chain -> no usable recipe. Empty here is
          // interchangeable with "no recipe exists" for the caller: `want` is treated as a raw material and
          // routed to a gather at its exact shortfall (the de-craft-loop fix).
-         passDiag.add("recipeSelect output=" + itemName(want) + " shortfall=" + shortfall
-               + " candidates=" + candidates.size() + " allCircular -> raw external");
          return Optional.empty();
-      }
-      if (candidates.size() > 1) {
-         // Multi-recipe outputs (stick) log WHY a recipe won; single-recipe outputs stay quiet.
-         passDiag.add("recipeSelect output=" + itemName(want) + " shortfall=" + shortfall
-               + " candidates=" + candidates.size()
-               + " tier=" + ((bestT0 != null) ? 0 : 1)
-               + " yield=" + ((bestT0 != null) ? bestT0Yield : bestAnyYield)
-               + " fundable=" + chosenFundable + " craftsNeeded=" + chosenCraftsNeeded);
       }
       return Optional.of(chosen);
    }
@@ -1340,17 +1235,14 @@ public final class MaterialResolver {
     */
    private static int pooledThreshold(
          PlayerEngineController controller, java.util.Map<Item, Integer> plannedDelta,
-         Item[] accepted, int u, String poolName, List<String> passDiag) {
+         Item[] accepted, int u) {
       int held = 0;
       int delta = 0;
       for (Item it : accepted) {
          held += controller.getItemStorage().getItemCount(it);
          delta += plannedDelta.getOrDefault(it, 0);
       }
-      int threshold = u + Math.max(0, held + delta);
-      passDiag.add("poolThreshold pool=" + poolName + " heldRaw=" + held + " delta=" + delta
-            + " u=" + u + " -> " + threshold);
-      return threshold;
+      return u + Math.max(0, held + delta);
    }
 
    // -- helpers ------------------------------------------------------------------------------------
@@ -1582,61 +1474,15 @@ public final class MaterialResolver {
       return candidate;
    }
 
-   /**
-    * Append an external acquisition plus its parallel creditedHeld diag value (held count over the
-    * emission's CREDIT membership; see {@link #creditedHeldFor}).
-    */
+   /** Append an external acquisition. */
    private static void addExternal(
-         PlayerEngineController controller,
          List<ItemTarget> external,
-         List<Integer> externalCredited,
-         Item[] creditSet,
          String name,
          int count) {
       external.add(new ItemTarget(name, count));
-      externalCredited.add(creditedHeldFor(controller, creditSet, name));
    }
 
-   /**
-    * Held count over an emitted external's CREDIT membership — every held item the resolver's arithmetic
-    * can credit against the demand whose remainder this external is. For the wide "log" external
-    * (agnostic ancestry) the credit loop converts held stock of ANY species, including non-natural
-    * wood/stripped variants, so the membership is the broad {@link ItemHelper#LOG} set; otherwise it is
-    * the emitting slot's own accepted set. Dispatch membership ⊆ credit membership always (in diag:
-    * {@code heldMatching <= creditedHeld}), so a gained dispatched item always lowers the owed net —
-    * the anti-escalation coherence invariant made observable.
-    */
-   private static int creditedHeldFor(PlayerEngineController controller, Item[] creditSet, String externalName) {
-      Item[] membership = "log".equals(externalName) ? ItemHelper.LOG : creditSet;
-      int sum = 0;
-      for (Item it : membership) {
-         if (it != null) {
-            sum += controller.getItemStorage().getItemCount(it);
-         }
-      }
-      return sum;
-   }
-
-   /** Compact pool label for poolCredit/stepEmit diag lines ("log", "planks", else the first variant). */
-   private static String poolLabel(Item[] accepted) {
-      for (Item it : accepted) {
-         if (isLog(it)) {
-            return "log";
-         }
-      }
-      boolean allPlanks = accepted.length > 0;
-      for (Item it : accepted) {
-         if (!isPlank(it)) {
-            allPlanks = false;
-            break;
-         }
-      }
-      if (allPlanks) {
-         return "planks";
-      }
-      return (accepted.length > 0) ? itemName(accepted[0]) : "unknown";
-   }
-
+   /** True when {@code item} belongs to the broad log family. */
    private static boolean isLog(Item item) {
       for (Item l : ItemHelper.LOG) {
          if (l == item) {
@@ -1676,80 +1522,4 @@ public final class MaterialResolver {
       return ItemHelper.stripItemName(item);
    }
 
-   // -- TEMPORARY DIAGNOSTIC (sentinel [[CRAFT-RESOLVER-DIAG]]) -------------------------------------
-   // Logs the final resolved plan so the next single playtest is definitive. REMOVE after the craft
-   // macro wedge fix is confirmed. See debug-instrumentation/craft-resolver-diag-2026-06-06.md.
-   // The header carries the request shape ("resolve target=chest x1" for single-target resolves, or
-   // "resolveBudget requirements=[chest x1, crafting_table x1]" for requirement-set passes); each
-   // external line exposes net (owed) vs creditedHeld (held stock over the credit membership) so the
-   // anti-escalation coherence invariant (heldMatching <= creditedHeld) is directly assertable in a log.
-   private static void logResolvedPlan(
-         PlayerEngineController controller, String header, ResolverResult.Status status,
-         List<CraftMacroStep> steps, List<ItemTarget> external, List<Integer> externalCredited, int deficit) {
-      Debug.logInternal("[[CRAFT-RESOLVER-DIAG]] " + header
-            + " status=" + status + " deficit=" + deficit
-            + " steps=" + steps.size() + " externals=" + external.size());
-      // Held wood inventory: counts of every log and plank variant the bot currently holds. Makes the next
-      // playtest definitive about whether the chosen craft variant matches the wood actually on hand
-      // (e.g. plan output=oak_planks while held logs=[spruce_log x2] => variant mismatch, the wedge cause).
-      logHeldWood(controller, "logs", ItemHelper.LOG);
-      logHeldWood(controller, "planks", ItemHelper.PLANKS);
-      for (int i = 0; i < steps.size(); i++) {
-         CraftMacroStep s = steps.get(i);
-         String om;
-         if (s.outputMatches() == null) {
-            om = "null";
-         } else {
-            StringBuilder sb = new StringBuilder();
-            for (Item it : s.outputMatches()) {
-               sb.append(itemName(it)).append(',');
-            }
-            om = "[" + s.outputMatches().length + ":" + sb + "]";
-         }
-         Debug.logInternal("[[CRAFT-RESOLVER-DIAG]]   step#" + i + " kind=" + s.kind()
-               + " output=" + itemName(s.recipeTarget().getOutputItem())
-               + " threshold(targetCount)=" + s.recipeTarget().getTargetCount()
-               + " yield=" + s.recipeTarget().getRecipe().outputCount()
-               + " craftsNeeded=" + s.craftsNeeded()
-               + " outputMatches=" + om);
-      }
-      for (int i = 0; i < external.size(); i++) {
-         ItemTarget t = external.get(i);
-         int credited = (i < externalCredited.size()) ? externalCredited.get(i) : 0;
-         Debug.logInternal("[[CRAFT-RESOLVER-DIAG]]   external#" + i + " " + t
-               + " net=" + t.getTargetCount() + " creditedHeld=" + credited);
-      }
-   }
-
-   /**
-    * Emit the per-pass poolCredit/stepEmit arithmetic lines, change-gated on the whole pass signature so
-    * a steady-state resolve loop logs transitions instead of ~1000 identical lines (the diag-volume
-    * lesson from the 2026-06-09 playtest).
-    */
-   private void emitArithmeticDiag(List<String> passDiag) {
-      String sig = String.join(";", passDiag);
-      if (sig.equals(this.lastArithmeticDiagSig)) {
-         return;
-      }
-      this.lastArithmeticDiagSig = sig;
-      for (String line : passDiag) {
-         Debug.logInternal("[[CRAFT-RESOLVER-DIAG]] " + line);
-      }
-   }
-
-   /** Log the held count of each variant in {@code family} that the bot currently holds (>0 only). */
-   private static void logHeldWood(PlayerEngineController controller, String label, Item[] family) {
-      StringBuilder sb = new StringBuilder();
-      for (Item it : family) {
-         if (it == null) {
-            continue;
-         }
-         int held = controller.getItemStorage().getItemCount(it);
-         if (held > 0) {
-            sb.append(itemName(it)).append('=').append(held).append(' ');
-         }
-      }
-      Debug.logInternal("[[CRAFT-RESOLVER-DIAG]]   held " + label + ": "
-            + (sb.length() == 0 ? "(none)" : sb.toString().trim()));
-   }
 }

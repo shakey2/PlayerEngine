@@ -13,6 +13,7 @@ public final class EllieGPSBoundedSnapshotSelfTest {
         completeSnapshotsAreDefensive();
         oversizedSnapshotsRefuseBeforeCopying();
         unavailableAndInvalidRequestsFailClosed();
+        StructureWaypointServiceSelfTest.runAll();
     }
 
     private static void completeSnapshotsAreDefensive() {

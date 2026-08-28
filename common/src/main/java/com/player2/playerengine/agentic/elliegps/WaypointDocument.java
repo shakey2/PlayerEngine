@@ -28,12 +28,23 @@ public final class WaypointDocument {
             if (farm == null || !farm.isSupportedVersion()) {
                 throw new IllegalArgumentException("farm waypoint data version is unsupported");
             }
+        } else if (WaypointTypes.IN_PROGRESS_BUILD.equals(record.type)
+                || WaypointTypes.MY_STRUCTURE.equals(record.type)) {
+            StructureWaypointData structure = record.structureData();
+            if (structure == null || !structure.isSupportedVersion()) {
+                throw new IllegalArgumentException("structure waypoint data version is unsupported");
+            }
         } else {
             throw new IllegalArgumentException("waypoint type is not indexable");
         }
         this.id = record.id;
-        this.name = kindToken(record) + " at " + posString(record);
-        this.description = record.description == null ? "" : record.description;
+        StructureWaypointData structure = record.structureData();
+        this.name = structure == null
+                ? kindToken(record) + " at " + posString(record)
+                : structure.canonicalNameSnapshot();
+        this.description = structure == null
+                ? (record.description == null ? "" : record.description)
+                : structure.shortDescriptionSnapshot();
         this.keywords = typeAwareKeywords(record);
         this.categoryTags = List.of(
                 record.type == null ? "" : record.type,
@@ -104,6 +115,19 @@ public final class WaypointDocument {
                         addIdTokens(tokens, crop.plantingItemId());
                     }
                 }
+            }
+        } else if (WaypointTypes.IN_PROGRESS_BUILD.equals(record.type)
+                || WaypointTypes.MY_STRUCTURE.equals(record.type)) {
+            StructureWaypointData structure = record.structureData();
+            if (structure != null && structure.isSupportedVersion()) {
+                tokens.add("structure");
+                tokens.add("schematic");
+                tokens.add(record.type);
+                tokens.add(structure.catalogId());
+                tokens.add(structure.canonicalNameSnapshot());
+                tokens.add(structure.shortDescriptionSnapshot());
+                tokens.add(structure.cardinalRotation());
+                addIdTokens(tokens, structure.catalogId());
             }
         }
         return List.copyOf(tokens);

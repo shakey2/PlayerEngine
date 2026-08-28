@@ -3,10 +3,14 @@ package com.player2.playerengine;
 import com.player2.playerengine.player2api.AgentConversationData;
 import com.player2.playerengine.player2api.AgentSideEffects;
 import com.player2.playerengine.retrieval.RagIndex;
+import com.player2.playerengine.schematics.SchematicCatalogService;
 import com.player2.playerengine.structureprotection.StructureProtectionEvents;
 import com.google.common.base.Suppliers;
 import com.player2.playerengine.automaton.KeepName;
 import com.player2.playerengine.automaton.command.defaults.DefaultCommands;
+import com.player2.playerengine.commands.EnchantChooseCommand;
+import com.player2.playerengine.commands.EnchantPreviewCommand;
+import com.player2.playerengine.commands.SchematicBuildCommand;
 import com.player2.playerengine.automaton.entity.CustomFishingBobberEntity;
 import com.player2.playerengine.player2api.Player2ClientApiBridge;
 import com.player2.playerengine.modintelligence.ModIntelligenceService;
@@ -14,6 +18,25 @@ import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
 import com.player2.playerengine.player2api.network.Player2DisconnectHandler;
 import com.player2.playerengine.player2api.network.Player2ServerNetworking;
 import com.player2.playerengine.player2api.network.TtsClientPreferenceStore;
+import com.player2.playerengine.player2api.network.CommandLocaleHintPacket;
+import com.player2.playerengine.player2api.network.CommandLocaleHintStore;
+import com.player2.playerengine.automaton.api.enchanting.CompanionEnchantingPortProvider;
+import com.player2.playerengine.automaton.api.enchanting.CompanionEnchantingCommitRequest;
+import com.player2.playerengine.automaton.api.enchanting.CompanionEnchantingSnapshot;
+import com.player2.playerengine.automaton.api.enchanting.CompanionEnchantingStatePort;
+import com.player2.playerengine.automaton.api.entity.LivingEntityInventory;
+import com.player2.playerengine.enchanting.EnchantingPlatform;
+import com.player2.playerengine.enchanting.EnchantingEntityTracking;
+import com.player2.playerengine.enchanting.EnchantingKernel;
+import com.player2.playerengine.enchanting.EnchantingReloadGeneration;
+import com.player2.playerengine.enchanting.session.EnchantingOfferManager;
+import com.player2.playerengine.enchanting.session.EnchantingOutcome;
+import com.player2.playerengine.enchanting.session.PendingEnchantOffer;
+import com.player2.playerengine.enchanting.visual.EnchantingActivityLeaseManager;
+import com.player2.playerengine.enchanting.visual.EnchantingActivityPacket;
+import com.player2.playerengine.tasks.enchanting.EnchantApplyTask;
+import com.player2.playerengine.tasks.enchanting.EnchantPreviewTask;
+import dev.architectury.event.events.common.LifecycleEvent;
 import dev.architectury.event.events.common.PlayerEvent;
 import dev.architectury.event.events.common.TickEvent;
 import java.util.UUID;
@@ -28,6 +51,7 @@ import dev.architectury.registry.registries.DeferredRegister;
 import dev.architectury.registry.registries.Registrar;
 import dev.architectury.registry.registries.RegistrarManager;
 import dev.architectury.registry.registries.RegistrySupplier;
+import dev.architectury.registry.ReloadListenerRegistry;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
@@ -44,8 +68,18 @@ import com.player2.playerengine.util.ExecutorShutdown;
 import com.player2.playerengine.player2api.Event;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.RandomSource;
 import dev.architectury.networking.NetworkManager;
 import io.netty.buffer.Unpooled;
 
@@ -73,10 +107,31 @@ public final class PlayerEngine {
     * clears the turn-taking cooldown (idempotent) and cancels the fallback timer.
     */
    public static final ResourceLocation TTS_MESSAGE_DONE_PACKET_ID = id("message_done");
+   public static final ResourceLocation COMMAND_LOCALE_HINT_PACKET_ID = id("command_locale_hint");
    public static final TagKey<Item> EMPTY_BUCKETS = TagKey.create(Registries.ITEM, id("empty_buckets"));
    public static final TagKey<Item> WATER_BUCKETS = TagKey.create(Registries.ITEM, id("water_buckets"));
    private static ThreadPoolExecutor threadPool;
    private static final AtomicBoolean backgroundExecutorsShutDown = new AtomicBoolean(false);
+   private static final AtomicBoolean enchantingLifecycleRegistered = new AtomicBoolean(false);
+   private static final AtomicBoolean schematicRecoveryLifecycleRegistered = new AtomicBoolean(false);
+   private static final SchematicCatalogService SCHEMATIC_CATALOG = new SchematicCatalogService();
+   private static final EnchantingOfferManager ENCHANTING_OFFER_MANAGER =
+         new EnchantingOfferManager(new EnchantingOfferManager.AdmissionProvider() {
+            @Override
+            public EnchantingOfferManager.Admission admit(PlayerEngineController controller) {
+               return admitEnchanting(controller);
+            }
+
+            @Override
+            public EnchantingOfferManager.Admission admitClaim(PlayerEngineController controller,
+                                                               PendingEnchantOffer expectedOffer) {
+               return admitEnchantingClaim(controller, expectedOffer);
+            }
+         });
+   private static final java.util.Map<MinecraftServer, EnchantingActivityLeaseManager<ServerPlayer>> ENCHANTING_LEASES =
+         java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>());
+   private static volatile EnchantingPlatform enchantingPlatform;
+   public static final ResourceLocation ENCHANTING_ACTIVITY_PACKET_ID = id("enchanting_activity");
 
    public static final DeferredRegister<EntityType<?>> ENTITY_TYPES = DeferredRegister.create(MOD_ID,
          Registries.ENTITY_TYPE);
@@ -98,6 +153,10 @@ public final class PlayerEngine {
 
    public static ThreadPoolExecutor getExecutor() {
       return threadPool;
+   }
+
+   public static SchematicCatalogService getSchematicCatalog() {
+      return SCHEMATIC_CATALOG;
    }
 
    /**
@@ -127,6 +186,7 @@ public final class PlayerEngine {
       if (!backgroundExecutorsShutDown.compareAndSet(false, true)) {
          return;
       }
+      com.player2.playerengine.agentic.resume.minecraft.TaskChainRecoveryRuntimeManager.shutdownAll();
       ConversationManager.shutdownAndResetLLMCompleters();
       // Use the manager's reset so integrated-server restart in the same JVM gets a fresh
       // executor instead of being left with a terminated thread.
@@ -148,12 +208,21 @@ public final class PlayerEngine {
       PlayerEngineStorageMigration.runOnce();
       copyToolOverridesReadmeIfAbsent();
       RagIndex.initialize();
+      ReloadListenerRegistry.register(
+            PackType.SERVER_DATA,
+            (ResourceManagerReloadListener) SCHEMATIC_CATALOG::reload,
+            id("schematic_catalog"));
       MCCommands.onInit();
+       EnchantPreviewCommand.installDefaultManager(ENCHANTING_OFFER_MANAGER);
+       EnchantChooseCommand.installDefaultManager(ENCHANTING_OFFER_MANAGER);
+       registerEnchantingLifecycle();
+       registerSchematicRecoveryLifecycle();
       TickEvent.SERVER_POST.register(PlayerEngineController::staticServerTick);
       // Bodylang TTS-timed gestures: drive the per-bot fallback timers on the server tick thread so a
       // missing prompter ACK (bot-to-bot / ambient / prompter-moved-away / client-crash) still fires
       // unfired gestures and clears the cooldown (Workstream 4).
       TickEvent.SERVER_POST.register(PlayerEngine::tickTtsFallbackTimers);
+      TickEvent.SERVER_POST.register(PlayerEngine::tickEnchanting);
       ConversationManager.init();
       ModIntelligenceService.registerEventHandlers();
       NetworkManager.registerReceiver(NetworkManager.Side.C2S,
@@ -194,10 +263,20 @@ public final class PlayerEngine {
                      new ResourceLocation("playerengine", "response_stt"), buf2));
             });
       NetworkManager.registerReceiver(NetworkManager.Side.C2S,
-            TTS_PREFERENCE_PACKET_ID,
+             TTS_PREFERENCE_PACKET_ID,
+             (buf, context) -> {
+                boolean enabled = buf.readBoolean();
+                TtsClientPreferenceStore.setTtsEnabled(context.getPlayer().getUUID(), enabled);
+             });
+      NetworkManager.registerReceiver(NetworkManager.Side.C2S,
+            COMMAND_LOCALE_HINT_PACKET_ID,
             (buf, context) -> {
-               boolean enabled = buf.readBoolean();
-               TtsClientPreferenceStore.setTtsEnabled(context.getPlayer().getUUID(), enabled);
+               try {
+                  CommandLocaleHintStore.accept(
+                        context.getPlayer().getUUID(), CommandLocaleHintPacket.read(buf));
+               } catch (RuntimeException invalidHint) {
+                  LOGGER.debug("Command locale hint rejected code=CLIENT_LOCALE_UNSUPPORTED");
+               }
             });
       // segment_done (C2S): per-boundary gesture trigger. Honored ONLY from the bot's PROMPTER client.
       // Payload: readUtf(botUuid), readVarInt(segIndex). segIndex indexes the VALID-ONLY boundary list.
@@ -278,6 +357,290 @@ public final class PlayerEngine {
                   botData.reportPartialSpeechToModel();
                }
             });
+   }
+
+   private static void registerEnchantingLifecycle() {
+      if (!enchantingLifecycleRegistered.compareAndSet(false, true)) {
+         return;
+      }
+      EnchantingReloadGeneration.registerReloadInvalidator(ENCHANTING_OFFER_MANAGER::invalidateForReload);
+      LifecycleEvent.SERVER_STARTED.register(PlayerEngine::startEnchantingServer);
+      LifecycleEvent.SERVER_STOPPED.register(PlayerEngine::stopEnchantingServer);
+   }
+
+   private static void registerSchematicRecoveryLifecycle() {
+      if (!schematicRecoveryLifecycleRegistered.compareAndSet(false, true)) {
+         return;
+      }
+      LifecycleEvent.SERVER_STARTED.register(SchematicBuildCommand::onServerStarted);
+   }
+
+   private static void startEnchantingServer(MinecraftServer server) {
+      if (server == null) return;
+      EnchantingReloadGeneration.onServerStarted(server);
+      ensureEnchantingLeaseManager(server);
+   }
+
+   private static void stopEnchantingServer(MinecraftServer server) {
+      if (server == null) return;
+      try {
+         ENCHANTING_OFFER_MANAGER.teardown(server);
+      } catch (RuntimeException ignored) {
+         // Session teardown is fail-closed; reload generation still stops below.
+      }
+      EnchantingActivityLeaseManager<ServerPlayer> leases = ENCHANTING_LEASES.remove(server);
+      if (leases != null) {
+         leases.clear(enchantingWorldGameTime(server));
+      }
+      EnchantingReloadGeneration.onServerStopped(server);
+   }
+
+   private static void tickEnchanting(MinecraftServer server) {
+      if (server == null) return;
+      long nowTick = enchantingWorldGameTime(server);
+      ENCHANTING_OFFER_MANAGER.tick(server, nowTick);
+      EnchantingActivityLeaseManager<ServerPlayer> leases = ENCHANTING_LEASES.get(server);
+      if (leases != null) leases.tick(nowTick);
+   }
+
+   private static long enchantingWorldGameTime(MinecraftServer server) {
+      if (server == null || server.overworld() == null) return 0L;
+      return server.overworld().getGameTime();
+   }
+
+   public static EnchantingOfferManager enchantingOfferManager() {
+      return ENCHANTING_OFFER_MANAGER;
+   }
+
+   private static EnchantingOfferManager.Admission admitEnchanting(PlayerEngineController controller) {
+      return admitEnchantingBound(controller, null);
+   }
+
+   private static EnchantingOfferManager.Admission admitEnchantingClaim(
+         PlayerEngineController controller, PendingEnchantOffer expectedOffer) {
+      if (expectedOffer == null) {
+         return EnchantingOfferManager.Admission.rejected(EnchantingOutcome.Kind.OFFER_INVALID);
+      }
+      return admitEnchantingBound(controller, expectedOffer);
+   }
+
+   private static EnchantingOfferManager.Admission admitEnchantingBound(
+         PlayerEngineController controller, PendingEnchantOffer expectedOffer) {
+      if (controller == null || controller.getWorld() == null || controller.getEntity() == null
+            || controller.getEntity().isRemoved() || !controller.getEntity().isAlive()) {
+         return EnchantingOfferManager.Admission.rejected(EnchantingOutcome.Kind.STATE_UNAVAILABLE);
+      }
+      if (expectedOffer != null) {
+         if (!controller.admitCompanionEnchantingClaim(expectedOffer)) {
+            return EnchantingOfferManager.Admission.rejected(
+                  controller.isCompanionEnchantingRecoveryQuarantined()
+                        ? EnchantingOutcome.Kind.BUSY : EnchantingOutcome.Kind.STATE_UNAVAILABLE);
+         }
+      } else if (!controller.admitCompanionEnchantingMutation()) {
+         return EnchantingOfferManager.Admission.rejected(
+               controller.isCompanionEnchantingRecoveryQuarantined()
+                     ? EnchantingOutcome.Kind.BUSY : EnchantingOutcome.Kind.STATE_UNAVAILABLE);
+      }
+      MinecraftServer server = controller.getWorld().getServer();
+      if (server == null || !EnchantingReloadGeneration.isActive(server,
+            EnchantingReloadGeneration.current(server))) {
+         return EnchantingOfferManager.Admission.rejected(EnchantingOutcome.Kind.STATE_UNAVAILABLE);
+      }
+      if (!(controller.getEntity() instanceof CompanionEnchantingPortProvider provider)) {
+         return EnchantingOfferManager.Admission.rejected(EnchantingOutcome.Kind.STATE_UNAVAILABLE);
+      }
+      CompanionEnchantingStatePort statePort;
+      CompanionEnchantingSnapshot snapshot;
+      try {
+         statePort = provider.enchantingStatePort();
+         snapshot = statePort == null ? null : statePort.snapshot();
+      } catch (RuntimeException failure) {
+         return EnchantingOfferManager.Admission.rejected(EnchantingOutcome.Kind.STATE_UNAVAILABLE);
+      }
+      if (statePort == null || snapshot == null
+            || snapshot.availability() != CompanionEnchantingSnapshot.Availability.AVAILABLE) {
+         return EnchantingOfferManager.Admission.rejected(EnchantingOutcome.Kind.STATE_UNAVAILABLE);
+      }
+      EnchantingPlatform platform = resolveEnchantingPlatform();
+      if (platform == null) {
+         return EnchantingOfferManager.Admission.rejected(EnchantingOutcome.Kind.STATE_UNAVAILABLE);
+      }
+       int targetSlot = expectedOffer == null
+             ? controller.getInventory().selectedSlot : expectedOffer.targetSlot();
+       EnchantingOutcome.Kind targetFailure = expectedOffer == null
+             ? EnchantingOutcome.Kind.NO_ITEM : EnchantingOutcome.Kind.OFFER_INVALID;
+       if (targetSlot < 0 || targetSlot >= LivingEntityInventory.getHotbarSize()
+             || targetSlot >= controller.getInventory().getContainerSize()) {
+          return EnchantingOfferManager.Admission.rejected(targetFailure);
+       }
+       ItemStack target = controller.getInventory().getItem(targetSlot);
+       if ((expectedOffer != null && !EnchantingKernel.matchesOfferTarget(expectedOffer.targetStack(), target))
+             || !platform.isEnchantable(target)) {
+          return EnchantingOfferManager.Admission.rejected(targetFailure);
+       }
+      UUID ownerUuid = controller.getCompanionOwnerUuid();
+      if (ownerUuid == null || controller.getCompanionCharacterId() == null) {
+         return EnchantingOfferManager.Admission.rejected(EnchantingOutcome.Kind.STATE_UNAVAILABLE);
+      }
+      String characterId = controller.getCompanionCharacterId().value();
+      String canonicalKey = CompanionEnchantingCommitRequest.formatCanonicalKey(
+            controller.getWorld().dimension().location().toString(), ownerUuid, characterId);
+      String dispatchOriginUsername = ConversationManager.getOrCreateEventQueueData(controller)
+            .getChainInitiatorUsername();
+      if (dispatchOriginUsername != null) {
+         if (dispatchOriginUsername.isBlank()) dispatchOriginUsername = null;
+         else if (dispatchOriginUsername.length() > Event.MAX_DISPATCH_ORIGIN_USERNAME_LENGTH) {
+            return EnchantingOfferManager.Admission.rejected(EnchantingOutcome.Kind.STATE_UNAVAILABLE);
+         }
+      }
+      long reloadGeneration = EnchantingReloadGeneration.current(server);
+      EnchantingActivityLeaseManager<ServerPlayer> leases = ensureEnchantingLeaseManager(server);
+      EnchantingOfferManager.OfferValidator offerValidator = offer -> {
+         ServerLevel level = server.getLevel(offer.dimension());
+         return level != null && controller.getWorld() == level && controller.getEntity() != null
+               && !controller.getEntity().isRemoved() && controller.getEntity().isAlive()
+               && controller.getEntity().getUUID().equals(offer.bodyUuid())
+               && offer.targetSlot() >= 0
+               && offer.targetSlot() < LivingEntityInventory.getHotbarSize()
+               && offer.targetSlot() < controller.getInventory().getContainerSize()
+               && EnchantingKernel.matchesOfferTarget(
+                     offer.targetStack(), controller.getInventory().getItem(offer.targetSlot()))
+               && level.hasChunkAt(offer.tablePosition())
+               && level.getBlockState(offer.tablePosition()).is(net.minecraft.world.level.block.Blocks.ENCHANTING_TABLE);
+      };
+      EnchantingOfferManager.EnchantingPreviewPort previewPort = new EnchantingOfferManager.EnchantingPreviewPort() {
+         @Override
+         public EnchantPreviewTask createTask(PlayerEngineController owner, EnchantingOfferManager.PreviewContext context) {
+            return new EnchantPreviewTask(ENCHANTING_OFFER_MANAGER, context);
+         }
+
+         @Override
+         public void onPreviewPublished(PlayerEngineController owner, PendingEnchantOffer offer,
+                                        EnchantingOutcome.Message outcome) {
+            AgentConversationData data = ConversationManager.getOrCreateEventQueueData(owner);
+            long nowTick = owner.getWorld() == null ? 0L : owner.getWorld().getGameTime();
+            if (!ENCHANTING_OFFER_MANAGER.dispatch(offer.token(), nowTick, (receipt, payload) -> data.onEvent(payload))) {
+               throw new IllegalStateException("ordinary event queue unavailable");
+            }
+         }
+
+         @Override
+         public void startPreviewLease(PlayerEngineController owner, net.minecraft.core.BlockPos tablePosition) {
+            long now = owner.getWorld().getGameTime();
+            long expires = now > Long.MAX_VALUE - PendingEnchantOffer.PHYSICAL_TASK_DEADLINE_TICKS
+                  ? Long.MAX_VALUE : now + PendingEnchantOffer.PHYSICAL_TASK_DEADLINE_TICKS;
+            leases.start(owner.getWorld().dimension().location(), tablePosition,
+                  owner.getEntity().getId(), now, expires);
+         }
+
+         @Override
+         public boolean stopPreviewLease(PlayerEngineController owner, net.minecraft.core.BlockPos tablePosition) {
+            if (owner.getEntity() != null && owner.getWorld() != null) {
+               return leases.stop(owner.getWorld().dimension().location(), tablePosition,
+                     owner.getEntity().getId(), owner.getWorld().getGameTime());
+            }
+            return false;
+         }
+
+         @Override
+         public boolean previewPresentationDegraded(PlayerEngineController owner,
+                                                     net.minecraft.core.BlockPos tablePosition) {
+            if (owner == null || owner.getWorld() == null) return true;
+            return leases.consumePresentationDegradation(owner.getWorld().dimension().location(), tablePosition);
+         }
+      };
+      EnchantingOfferManager.EnchantingApplyPort applyPort = new EnchantingOfferManager.EnchantingApplyPort() {
+         @Override
+         public EnchantApplyTask createTask(PlayerEngineController owner, EnchantingOfferManager.Claim claim) {
+            return new EnchantApplyTask(ENCHANTING_OFFER_MANAGER, claim);
+         }
+
+         @Override
+         public void onRecoveryPending(PlayerEngineController owner, PendingEnchantOffer offer,
+                                       EnchantingOutcome.Message outcome) {
+            owner.reportAgenticProgress(outcome.player(), true);
+         }
+
+         @Override
+         public void startApplyLease(PlayerEngineController owner, PendingEnchantOffer offer) {
+            long now = owner.getWorld().getGameTime();
+            long expires = now > Long.MAX_VALUE - PendingEnchantOffer.PHYSICAL_TASK_DEADLINE_TICKS
+                  ? Long.MAX_VALUE : now + PendingEnchantOffer.PHYSICAL_TASK_DEADLINE_TICKS;
+            leases.start(offer.dimension().location(), offer.tablePosition(),
+                  owner.getEntity().getId(), now, expires);
+         }
+
+         @Override
+         public boolean stopApplyLease(PlayerEngineController owner, PendingEnchantOffer offer) {
+            if (owner.getEntity() != null && owner.getWorld() != null) {
+               return leases.stop(offer.dimension().location(), offer.tablePosition(),
+                     owner.getEntity().getId(), owner.getWorld().getGameTime());
+            }
+            return false;
+         }
+
+         @Override
+         public EnchantingOutcome.Message onCommitted(PlayerEngineController owner, PendingEnchantOffer offer,
+                                                       EnchantingOutcome.Message outcome) {
+            boolean packetDegraded = offer.previewPresentationDegraded()
+                  || leases.consumePresentationDegradation(offer.dimension().location(), offer.tablePosition());
+            if (owner == null || owner.getWorld() == null || owner.getEntity() == null
+                  || owner.getWorld().getServer() != offer.server()
+                  || !owner.getEntity().getUUID().equals(offer.bodyUuid())
+                  || !owner.getWorld().dimension().equals(offer.dimension())
+                  || !owner.getWorld().hasChunkAt(offer.tablePosition())
+                  || !owner.getWorld().getBlockState(offer.tablePosition()).is(
+                        net.minecraft.world.level.block.Blocks.ENCHANTING_TABLE)) {
+               return EnchantingOutcome.message(EnchantingOutcome.Kind.COMMITTED_VISUAL_DEGRADED);
+            }
+            owner.getWorld().playSound(null, offer.tablePosition(), SoundEvents.ENCHANTMENT_TABLE_USE,
+                  SoundSource.BLOCKS, 1.0F, RandomSource.create().nextFloat() * 0.1F + 0.9F);
+            return outcome.kind() == EnchantingOutcome.Kind.COMMITTED_VISUAL_DEGRADED || packetDegraded
+                  ? EnchantingOutcome.message(EnchantingOutcome.Kind.COMMITTED_VISUAL_DEGRADED)
+                  : EnchantingOutcome.message(EnchantingOutcome.Kind.COMMITTED);
+         }
+      };
+      return new EnchantingOfferManager.Admission(canonicalKey, server, ownerUuid, characterId,
+            controller.getEntity().getUUID(), controller.getWorld().dimension(), controller.getEntity().blockPosition(),
+            targetSlot, target.copy(), reloadGeneration, controller.getWorld().getGameTime(), statePort, snapshot,
+            platform, () -> controller.getWorld().getGameTime(), offerValidator, dispatchOriginUsername,
+            previewPort, applyPort, null);
+   }
+
+   private static EnchantingPlatform resolveEnchantingPlatform() {
+      EnchantingPlatform current = enchantingPlatform;
+      if (current != null) return current;
+      try {
+         EnchantingPlatform platform = com.player2.playerengine.enchanting.EnchantingPlatformLoader.get();
+         enchantingPlatform = platform;
+         return platform;
+      } catch (RuntimeException ignored) {
+         return null;
+      }
+   }
+
+   private static EnchantingActivityLeaseManager<ServerPlayer> ensureEnchantingLeaseManager(MinecraftServer server) {
+      synchronized (ENCHANTING_LEASES) {
+         return ENCHANTING_LEASES.computeIfAbsent(server, ignored -> new EnchantingActivityLeaseManager<>(
+               lease -> {
+                  ServerLevel level = null;
+                  for (ServerLevel candidate : server.getAllLevels()) {
+                     if (candidate.dimension().location().equals(lease.dimension())) { level = candidate; break; }
+                  }
+                  if (level == null) return java.util.List.of();
+                  Entity leasedEntity = level.getEntity(lease.entityId());
+                  if (leasedEntity == null || leasedEntity.isRemoved() || !leasedEntity.isAlive()) {
+                     return java.util.List.of();
+                  }
+                  return EnchantingEntityTracking.tracking(level, leasedEntity);
+               },
+               (recipient, packet) -> {
+                  FriendlyByteBuf output = new FriendlyByteBuf(Unpooled.buffer());
+                  packet.write(output);
+                  recipient.connection.send(NetworkManager.toPacket(
+                        NetworkManager.Side.S2C, ENCHANTING_ACTIVITY_PACKET_ID, output));
+               }));
+      }
    }
 
    // --- Bodylang TTS-timed gestures: prompter resolution + fallback timer (Workstream 4) ---

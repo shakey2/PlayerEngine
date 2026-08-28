@@ -46,6 +46,15 @@ import net.minecraft.world.entity.LivingEntity;
  */
 public class LocateStorageCommand extends Command {
 
+    /** Model-only recovery guidance shared by the storage retrieval metadata contract. */
+    public static final String MODEL_STORAGE_ITEM_GUIDANCE =
+            " If the user names a generic item whose material or variant is unspecified (for example"
+                    + " 'a sword' or 'a pickaxe'), do not infer a tier. If coordinates are unknown, run"
+                    + " locate_storage first, then run scan_storage <coords> light and use the exact registry"
+                    + " IDs in the live scan result. An absent requested exact registry ID does not mean the"
+                    + " container is empty; do not mine or craft a substitute unless the user explicitly"
+                    + " asked for that substitute or fallback.";
+
     public LocateStorageCommand() throws CommandException {
         super(
                 "locate_storage",
@@ -53,7 +62,8 @@ public class LocateStorageCommand extends Command {
                         + " (chest, trapped chest, barrel, shulker box): the container the prompting"
                         + " user is looking at, the one nearest the user, and the one nearest you."
                         + " Takes no arguments, never moves you. Feed the returned coordinates to"
-                        + " scan_storage / withdraw_from_storage / deposit_to_storage.");
+                        + " scan_storage / withdraw_from_storage / deposit_to_storage."
+                        + MODEL_STORAGE_ITEM_GUIDANCE);
     }
 
     @Override

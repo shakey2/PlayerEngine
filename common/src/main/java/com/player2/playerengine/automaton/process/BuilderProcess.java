@@ -21,6 +21,7 @@ import com.player2.playerengine.PlayerEngine;
 import com.player2.playerengine.automaton.Baritone;
 import com.player2.playerengine.automaton.api.entity.IInventoryProvider;
 import com.player2.playerengine.automaton.api.entity.LivingEntityInventory;
+import com.player2.playerengine.automaton.api.entity.LivingEntityPlacementContext;
 import com.player2.playerengine.automaton.api.pathing.goals.Goal;
 import com.player2.playerengine.automaton.api.pathing.goals.GoalBlock;
 import com.player2.playerengine.automaton.api.pathing.goals.GoalComposite;
@@ -308,17 +309,24 @@ public final class BuilderProcess extends BaritoneProcessHelper implements IBuil
                float originalPitch = var12.getXRot();
                var12.setYRot(rot.getYaw());
                var12.setXRot(rot.getPitch());
-               BlockPlaceContext meme = new BlockPlaceContext(
-                  new UseOnContext(this.ctx.world(), null, InteractionHand.MAIN_HAND, stack, (BlockHitResult)result) {
-                     public boolean isSecondaryUseActive() {
-                        return false;
-                     }
-                  }
-               );
-               BlockState wouldBePlaced = ((BlockItem)stack.getItem()).getBlock().getStateForPlacement(meme);
-               var12.setYRot(originalYaw);
-               var12.setXRot(originalPitch);
-               if (wouldBePlaced != null && meme.canPlace() && this.valid(wouldBePlaced, desired, true)) {
+               boolean validPlacement;
+               try {
+                  validPlacement = LivingEntityPlacementContext.withEntity(var12, () -> {
+                     BlockPlaceContext placementContext = new BlockPlaceContext(
+                        new UseOnContext(this.ctx.world(), null, InteractionHand.MAIN_HAND, stack, (BlockHitResult)result) {
+                           public boolean isSecondaryUseActive() {
+                              return false;
+                           }
+                        }
+                     );
+                     BlockState wouldBePlaced = ((BlockItem)stack.getItem()).getBlock().getStateForPlacement(placementContext);
+                     return wouldBePlaced != null && placementContext.canPlace() && this.valid(wouldBePlaced, desired, true);
+                  });
+               } finally {
+                  var12.setYRot(originalYaw);
+                  var12.setXRot(originalPitch);
+               }
+               if (validPlacement) {
                   return OptionalInt.of(i);
                }
             }
@@ -735,25 +743,28 @@ public final class BuilderProcess extends BaritoneProcessHelper implements IBuil
          if (!stack.isEmpty() && stack.getItem() instanceof BlockItem) {
             BlockState placementState = null;
             try {
-                placementState = ((BlockItem) stack.getItem())
-                        .getBlock()
-                        .getStateForPlacement(
-                                new BlockPlaceContext(
-                                        new UseOnContext(
-                                                this.ctx.world(),
-                                                null,
-                                                InteractionHand.MAIN_HAND,
-                                                stack,
-                                                new BlockHitResult(
-                                                        new Vec3(this.ctx.entity().getX(), this.ctx.entity().getY(), this.ctx.entity().getZ()), Direction.UP, this.ctx.feetPos(), false
-                                                )
-                                        ) {
-                                            public boolean isSecondaryUseActive() {
-                                                return false;
-                                            }
-                                        }
+                placementState = LivingEntityPlacementContext.withEntity(
+                        this.ctx.entity(),
+                        () -> ((BlockItem) stack.getItem())
+                                .getBlock()
+                                .getStateForPlacement(
+                                        new BlockPlaceContext(
+                                                new UseOnContext(
+                                                        this.ctx.world(),
+                                                        null,
+                                                        InteractionHand.MAIN_HAND,
+                                                        stack,
+                                                        new BlockHitResult(
+                                                                new Vec3(this.ctx.entity().getX(), this.ctx.entity().getY(), this.ctx.entity().getZ()), Direction.UP, this.ctx.feetPos(), false
+                                                        )
+                                                ) {
+                                                    public boolean isSecondaryUseActive() {
+                                                        return false;
+                                                    }
+                                                }
+                                        )
                                 )
-                        );
+                );
             } catch (Exception ignored){}
             if (placementState != null) {
                result.add(placementState);

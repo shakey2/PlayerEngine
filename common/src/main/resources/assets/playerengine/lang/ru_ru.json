@@ -291,6 +291,11 @@
   "message.playerengine.deposit.fail.timeout": "истекло время ожидания",
 
   "message.playerengine.elliegps.disabled": "EllieGPS отключён (ellieGpsEnabled=false в настройках).",
+  "message.playerengine.elliegps.character_identity_unavailable": "Для хранилища EllieGPS персонажа нужны действительные владелец и персонаж компаньона.",
+  "message.playerengine.elliegps.scoped_migration_unavailable": "Хранилище EllieGPS персонажа недоступно, потому что миграция путевых точек этого мира не завершена.",
+  "message.playerengine.elliegps.global_source_unavailable": "Общее устаревшее глобальное хранилище EllieGPS недоступно: сохранённые данные не удалось загрузить.",
+  "message.playerengine.elliegps.runtime_closed": "EllieGPS остановился до завершения этой операции с путевой точкой.",
+  "message.playerengine.elliegps.scope_mismatch": "Восстановление EllieGPS остановлено: сохранённые владелец и персонаж больше не соответствуют этому компаньону.",
   "message.playerengine.elliegps.quarantine_note": "EllieGPS: предыдущий файл waypoints.json был повреждён и помещён в карантин; хранилище начато пустым.",
   "message.playerengine.elliegps.waypoint_registered": "путевая точка зарегистрирована в %s: %s типов предметов, %s ключевых слов",
   "message.playerengine.elliegps.waypoint_registered_no_snapshot": "путевая точка зарегистрирована у %s: %s типов предметов, %s ключевых слов (снимок пропущен: ячеек больше порогового значения)",
@@ -331,5 +336,15 @@
   "message.playerengine.elliegps.audit_failed": "не удалось проверить путевую точку — %s",
   "message.playerengine.elliegps.compare_failed": "не удалось сравнить путевую точку — %s",
   "message.playerengine.elliegps.waypoint_stale_missing": "путевая точка устарела: контейнер в %1$s отсутствует; чтобы удалить её, используйте delete_waypoint %2$s.",
-  "message.playerengine.elliegps.no_snapshot_stored": "снимок не сохранён; выполните audit_waypoint, чтобы его записать."
+  "message.playerengine.elliegps.no_snapshot_stored": "снимок не сохранён; выполните audit_waypoint, чтобы его записать.",
+  "message.playerengine.command_locale.pack_fallback": "Подсказки команд для %1$s недоступны (%2$s). Для этой задачи используются подсказки на английском.",
+  "message.playerengine.command_locale.kill_switch": "Локализованные подсказки команд отключены на сервере. Для этой задачи вместо %s используются подсказки на английском.",
+  "message.playerengine.command_locale.retrieval_blocked": "Подсказки команд для %1$s стали недоступны (%2$s). Агентное планирование остановлено до отправки запроса модели.",
+  "message.playerengine.rag.reset_learned_rows_owner_all_tools_success": "Записи обученных псевдонимов по языку команд и инструменту удалены для владельца %1$s (все инструменты). Количество: %2$d.",
+  "message.playerengine.rag.reset_learned_rows_owner_tool_success": "Записи обученных псевдонимов по языку команд и инструменту удалены для владельца %1$s и инструмента %2$s. Количество: %3$d.",
+  "message.playerengine.rag.reset_learned_rows_all_owners_all_tools_success": "Записи обученных псевдонимов по языку команд и инструменту удалены для всех владельцев и инструментов. Количество: %1$d.",
+  "message.playerengine.rag.reset_learned_rows_all_owners_tool_success": "Записи обученных псевдонимов по языку команд и инструменту удалены для инструмента %1$s у всех владельцев. Количество: %2$d.",
+  "message.playerengine.rag.retrieve_status": "RAG язык=%1$s запрошен=%2$s статус=%3$s пакет=%4$s канон=%5$s нормализация=%6$d изучено=%7$d отключение=%8$s уверенность=%9$s",
+  "message.playerengine.rag.retrieve_row": "%1$d. %2$s: источник=%3$s, точное совпадение=%4$s, оценка=%5$s, канонический ранг=%6$s, дополнительный ранг=%7$s",
+  "message.playerengine.rag.retrieve_empty": "Результатов поиска команд нет."
 }

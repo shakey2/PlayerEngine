@@ -9,6 +9,8 @@ import com.player2.playerengine.tasks.deferred.DeferredProgress;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.Item;
 
+import java.util.Objects;
+
 /**
  * Furnace-family adapter for the generic {@link DeferredProcess} abstraction.
  *
@@ -56,6 +58,7 @@ import net.minecraft.world.item.Item;
  */
 public final class DeferredCookProcess implements DeferredProcess {
 
+    private final String stationDimensionId;
     private final BlockPos stationPos;
     private final CookKind cookKind;
     private final Item inputItem;
@@ -77,6 +80,8 @@ public final class DeferredCookProcess implements DeferredProcess {
 
     /** Running count of consecutive polls where the chunk was not simulated while incomplete. */
     private int consecutiveNotSimulatedPolls = 0;
+    private FurnaceStateReader.AccessStatus lastAccessStatus =
+            FurnaceStateReader.AccessStatus.WORLD_UNAVAILABLE;
 
     /**
      * @param stationPos          furnace block position (authoritative on resume).
@@ -94,6 +99,7 @@ public final class DeferredCookProcess implements DeferredProcess {
      * @param controller          the active controller (provides the world / chunk source / BE).
      */
     public DeferredCookProcess(
+            String stationDimensionId,
             BlockPos stationPos,
             CookKind cookKind,
             Item inputItem,
@@ -107,6 +113,7 @@ public final class DeferredCookProcess implements DeferredProcess {
             int stallPolls,
             int timeoutSeconds,
             PlayerEngineController controller) {
+        this.stationDimensionId = Objects.requireNonNull(stationDimensionId, "stationDimensionId");
         this.stationPos = stationPos.immutable();
         this.cookKind = cookKind;
         this.inputItem = inputItem;
@@ -155,7 +162,8 @@ public final class DeferredCookProcess implements DeferredProcess {
     @Override
     public DeferredProgress poll(PlayerEngineController controller) {
         long gameTime = controller.getWorld() != null ? controller.getWorld().getGameTime() : 0L;
-        FurnaceState s = reader.read(stationPos);
+        FurnaceState s = reader.read(stationDimensionId, stationPos);
+        lastAccessStatus = s.accessStatus();
 
         if (!s.present()) {
             // Confirmed gone (or chunk inaccessible). Reset the stall counter — a missing furnace
@@ -183,6 +191,11 @@ public final class DeferredCookProcess implements DeferredProcess {
         }
 
         return progress;
+    }
+
+    /** True when the last poll intentionally avoided a dimension-unavailable or unloaded destination. */
+    public boolean waitingForContext() {
+        return lastAccessStatus.waitingContext();
     }
 
     @Override

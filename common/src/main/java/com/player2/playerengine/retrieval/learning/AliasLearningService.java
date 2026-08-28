@@ -5,12 +5,14 @@ import com.player2.playerengine.player2api.Player2NpcPersistencePaths;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
 import com.player2.playerengine.player2api.config.Player2ServerRuntimeConfig;
 import com.player2.playerengine.retrieval.RagIndex;
+import com.player2.playerengine.retrieval.RetrievalTurnSnapshot;
 import com.player2.playerengine.retrieval.SeedToolMetadata;
 import com.player2.playerengine.retrieval.ToolDocument;
 import com.player2.playerengine.retrieval.overlay.OverlayEntry;
 import com.player2.playerengine.retrieval.overlay.ToolOverlay;
 import com.player2.playerengine.retrieval.overlay.ToolOverlayLoader;
-import com.player2.playerengine.retrieval.overlay.ToolOverlayWriter;
+import com.player2.playerengine.retrieval.locale.SupportedCommandLocales;
+import com.player2.playerengine.retrieval.locale.UnicodeRetrievalTokenizer;
 import net.minecraft.server.MinecraftServer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -45,7 +47,8 @@ public final class AliasLearningService {
             UUID botUuid,
             String utterance,
             AliasLearnSuggestion suggestion,
-            String triggerReason) {
+            String triggerReason,
+            RetrievalTurnSnapshot retrievalSnapshot) {
         if (suggestion == null) {
             return;
         }
@@ -60,7 +63,8 @@ public final class AliasLearningService {
                 suggestion.addExamples(),
                 suggestion.confidence(),
                 triggerReason,
-                System.currentTimeMillis());
+                System.currentTimeMillis(),
+                retrievalSnapshot);
         AliasLearningPendingStore.put(candidate);
     }
 
@@ -77,6 +81,13 @@ public final class AliasLearningService {
         }
         AliasLearningCandidate candidate = pending.get();
         AliasLearningPendingStore.remove(botUuid, acceptedCommandId, candidate.candidateId());
+        if (ownerUuid == null || !ownerUuid.equals(candidate.ownerUuid())) {
+            AliasLearningAudit.append(server, candidate.ownerUuid(), candidate.botUuid(),
+                    candidate.ownerUtterance(), candidate.toolId(), candidate.addKeywords(),
+                    candidate.addExamples(), candidate.confidence(), candidate.triggerReason(),
+                    AliasLearningOutcome.SKIPPED_OWNER_MISMATCH, null);
+            return;
+        }
         commitCandidate(server, candidate, acceptedCommandId, commandExecutor);
     }
 
@@ -95,7 +106,7 @@ public final class AliasLearningService {
         });
     }
 
-    private static void commitCandidate(
+    private static synchronized void commitCandidate(
             MinecraftServer server,
             AliasLearningCandidate candidate,
             String acceptedCommandId,
@@ -115,22 +126,35 @@ public final class AliasLearningService {
                     AliasLearningOutcome.SKIPPED_COMMAND_MISMATCH, acceptedCommandId);
             return;
         }
-        if (commandExecutor.get(candidate.toolId()) == null) {
+        if (commandExecutor == null || commandExecutor.get(candidate.toolId()) == null) {
             AliasLearningAudit.append(server, candidate.ownerUuid(), candidate.botUuid(),
                     candidate.ownerUtterance(), candidate.toolId(), candidate.addKeywords(),
                     candidate.addExamples(), candidate.confidence(), candidate.triggerReason(),
                     AliasLearningOutcome.SKIPPED_INVALID_TOOL, null);
             return;
         }
-
-        Path learnedFile = Player2NpcPersistencePaths.toolLearnedOverridesFile(server, candidate.ownerUuid());
-        ToolOverlay overlay = ToolOverlayLoader.loadLearnedFromFile(learnedFile).orElse(new ToolOverlay());
-        overlay.schemaVersion = ToolOverlay.SUPPORTED_SCHEMA_VERSION;
-        if (overlay.tools == null) {
-            overlay.tools = new LinkedHashMap<>();
+        RetrievalTurnSnapshot snapshot = candidate.retrievalSnapshot();
+        if (!permitsLocalizedLearning(candidate.ownerUuid(), snapshot)) {
+            AliasLearningAudit.append(server, candidate.ownerUuid(), candidate.botUuid(),
+                    candidate.ownerUtterance(), candidate.toolId(), candidate.addKeywords(),
+                    candidate.addExamples(), candidate.confidence(), candidate.triggerReason(),
+                    AliasLearningOutcome.LEARNING_SUPPRESSED_FALLBACK, null);
+            return;
         }
 
-        Set<String> existing = collectExistingKeywords(server, candidate.ownerUuid(), candidate.toolId());
+        Path ownerDirectory = Player2NpcPersistencePaths.ownerDirectory(server, candidate.ownerUuid());
+        LearnedAliasStoreV2.ReadResult loaded = LearnedAliasStoreV2.load(ownerDirectory, candidate.ownerUuid());
+        if (!loaded.available() || loaded.data().learnedRevision() != snapshot.learnedRevision()) {
+            AliasLearningAudit.append(server, candidate.ownerUuid(), candidate.botUuid(),
+                    candidate.ownerUtterance(), candidate.toolId(), candidate.addKeywords(),
+                    candidate.addExamples(), candidate.confidence(), candidate.triggerReason(),
+                    AliasLearningOutcome.SKIPPED_STALE_REVISION, null);
+            return;
+        }
+
+        LearnedAliasStoreV2.Data current = loaded.data();
+        Set<String> existing = collectExistingKeywords(
+                server, candidate.ownerUuid(), snapshot.activeRetrievalLocale(), candidate.toolId(), current);
         List<String> newKeywords = filterNew(candidate.addKeywords(), existing, MAX_KEYWORDS_PER_EVENT);
         List<String> newExamples = filterNewExamples(candidate.addExamples(), existing);
 
@@ -142,15 +166,23 @@ public final class AliasLearningService {
             return;
         }
 
-        OverlayEntry entry = overlay.tools.computeIfAbsent(candidate.toolId(), k -> new OverlayEntry());
-        if (entry.addKeywords == null) {
-            entry.addKeywords = new ArrayList<>();
+        LearnedAliasStoreV2.Partition previous = current.partitions().stream()
+                .filter(partition -> partition.locale().equals(snapshot.activeRetrievalLocale())
+                        && partition.toolId().equals(candidate.toolId()))
+                .findFirst().orElse(new LearnedAliasStoreV2.Partition(
+                        snapshot.activeRetrievalLocale(), candidate.toolId(), List.of(), List.of()));
+        boolean createsPartition = current.partitions().stream().noneMatch(partition ->
+                partition.locale().equals(snapshot.activeRetrievalLocale())
+                        && partition.toolId().equals(candidate.toolId()));
+        if (createsPartition && current.partitions().size() >= LearnedAliasStoreV2.MAX_PARTITIONS) {
+            AliasLearningAudit.append(server, candidate.ownerUuid(), candidate.botUuid(),
+                    candidate.ownerUtterance(), candidate.toolId(), candidate.addKeywords(),
+                    candidate.addExamples(), candidate.confidence(), candidate.triggerReason(),
+                    AliasLearningOutcome.SKIPPED_CAP_REACHED, null);
+            return;
         }
-        if (entry.addExamples == null) {
-            entry.addExamples = new ArrayList<>();
-        }
-        int kwCap = MAX_LEARNED_KEYWORDS_PER_TOOL - entry.addKeywords.size();
-        int exCap = MAX_LEARNED_EXAMPLES_PER_TOOL - entry.addExamples.size();
+        int kwCap = MAX_LEARNED_KEYWORDS_PER_TOOL - previous.keywords().size();
+        int exCap = MAX_LEARNED_EXAMPLES_PER_TOOL - previous.examples().size();
         if (kwCap <= 0 && exCap <= 0) {
             AliasLearningAudit.append(server, candidate.ownerUuid(), candidate.botUuid(),
                     candidate.ownerUtterance(), candidate.toolId(), candidate.addKeywords(),
@@ -159,14 +191,24 @@ public final class AliasLearningService {
             return;
         }
 
-        for (int i = 0; i < Math.min(newKeywords.size(), kwCap); i++) {
-            entry.addKeywords.add(newKeywords.get(i));
-        }
-        for (int i = 0; i < Math.min(newExamples.size(), exCap); i++) {
-            entry.addExamples.add(newExamples.get(i));
-        }
-
-        if (!ToolOverlayWriter.writeAtomic(learnedFile, overlay)) {
+        List<String> committedKeywords = newKeywords.subList(0, Math.min(newKeywords.size(), Math.max(0, kwCap)));
+        List<String> committedExamples = newExamples.subList(0, Math.min(newExamples.size(), Math.max(0, exCap)));
+        ArrayList<LearnedAliasStoreV2.Partition> partitions = new ArrayList<>();
+        current.partitions().stream()
+                .filter(partition -> !(partition.locale().equals(snapshot.activeRetrievalLocale())
+                        && partition.toolId().equals(candidate.toolId())))
+                .forEach(partitions::add);
+        ArrayList<String> keywords = new ArrayList<>(previous.keywords());
+        keywords.addAll(committedKeywords);
+        ArrayList<String> examples = new ArrayList<>(previous.examples());
+        examples.addAll(committedExamples);
+        partitions.add(new LearnedAliasStoreV2.Partition(
+                snapshot.activeRetrievalLocale(), candidate.toolId(), keywords, examples));
+        LearnedAliasStoreV2.Data updated = new LearnedAliasStoreV2.Data(
+                candidate.ownerUuid(), Math.addExact(current.learnedRevision(), 1L), partitions);
+        try {
+            LearnedAliasStoreV2.writeAtomic(ownerDirectory, updated);
+        } catch (IOException writeFailure) {
             AliasLearningAudit.append(server, candidate.ownerUuid(), candidate.botUuid(),
                     candidate.ownerUtterance(), candidate.toolId(), candidate.addKeywords(),
                     candidate.addExamples(), candidate.confidence(), candidate.triggerReason(),
@@ -176,13 +218,26 @@ public final class AliasLearningService {
 
         RagIndex.invalidateOwner(candidate.ownerUuid());
         AliasLearningAudit.append(server, candidate.ownerUuid(), candidate.botUuid(),
-                candidate.ownerUtterance(), candidate.toolId(), newKeywords, newExamples,
+                candidate.ownerUtterance(), candidate.toolId(), committedKeywords, committedExamples,
                 Math.min(candidate.confidence(), 0.7), candidate.triggerReason(),
                 AliasLearningOutcome.COMMITTED, null);
         LOGGER.info("[B5] committed learned aliases for tool={} owner={}", candidate.toolId(), candidate.ownerUuid());
     }
 
-    private static Set<String> collectExistingKeywords(MinecraftServer server, UUID ownerUuid, String toolId) {
+    /** Pure pre-I/O fence shared by production commits and fallback-isolation self-tests. */
+    static boolean permitsLocalizedLearning(UUID ownerUuid, RetrievalTurnSnapshot snapshot) {
+        return ownerUuid != null && snapshot != null
+                && ownerUuid.equals(snapshot.ownerUuid())
+                && snapshot.learningAllowed()
+                && !snapshot.killSwitchState()
+                && !snapshot.isEnglishFallback()
+                && snapshot.activeRetrievalLocale().equals(snapshot.resolvedPreferenceLocale())
+                && SupportedCommandLocales.isSupported(snapshot.activeRetrievalLocale());
+    }
+
+    private static Set<String> collectExistingKeywords(MinecraftServer server, UUID ownerUuid,
+                                                       String locale, String toolId,
+                                                       LearnedAliasStoreV2.Data learned) {
         Set<String> existing = new HashSet<>();
         ToolDocument seed = SeedToolMetadata.byId(toolId);
         if (seed != null) {
@@ -190,8 +245,12 @@ public final class AliasLearningService {
         }
         ToolOverlayLoader.loadGlobal().ifPresent(o -> addOverlayKeywords(existing, o, toolId));
         ToolOverlayLoader.loadPerOwner(server, ownerUuid).ifPresent(o -> addOverlayKeywords(existing, o, toolId));
-        ToolOverlayLoader.loadLearnedPerOwner(server, ownerUuid)
-                .ifPresent(o -> addOverlayKeywords(existing, o, toolId));
+        if (learned != null) learned.partitions().stream()
+                .filter(partition -> partition.locale().equals(locale) && partition.toolId().equals(toolId))
+                .forEach(partition -> {
+                    partition.keywords().forEach(value -> existing.add(value.toLowerCase(Locale.ROOT)));
+                    partition.examples().forEach(value -> existing.add(value.toLowerCase(Locale.ROOT)));
+                });
         return existing;
     }
 
@@ -205,9 +264,9 @@ public final class AliasLearningService {
     private static List<String> filterNew(List<String> tokens, Set<String> existing, int max) {
         List<String> out = new ArrayList<>();
         for (String t : tokens) {
-            if (t == null || t.isBlank()) continue;
-            String lower = t.toLowerCase(Locale.ROOT);
-            if (existing.contains(lower)) continue;
+            if (!safeLearnedPhrase(t)) continue;
+            String lower = t.trim().toLowerCase(Locale.ROOT);
+            if (!existing.add(lower)) continue;
             out.add(lower);
             if (out.size() >= max) break;
         }
@@ -217,15 +276,26 @@ public final class AliasLearningService {
     private static List<String> filterNewExamples(List<String> examples, Set<String> existing) {
         List<String> out = new ArrayList<>();
         for (String ex : examples) {
-            if (ex == null || ex.isBlank()) continue;
-            if (existing.contains(ex.toLowerCase(Locale.ROOT))) continue;
-            out.add(ex.trim());
+            if (!safeLearnedPhrase(ex)) continue;
+            String trimmed = ex.trim();
+            if (!existing.add(trimmed.toLowerCase(Locale.ROOT))) continue;
+            out.add(trimmed);
             if (out.size() >= MAX_EXAMPLES_PER_EVENT) break;
         }
         return out;
     }
 
-    public static int resetLearned(MinecraftServer server, UUID ownerUuid, String toolIdOrNull) {
+    private static boolean safeLearnedPhrase(String value) {
+        if (value == null || value.isBlank() || value.codePointCount(0, value.length()) > 160) return false;
+        try {
+            UnicodeRetrievalTokenizer.requireSafeUnicode(value);
+            return true;
+        } catch (RuntimeException unsafe) {
+            return false;
+        }
+    }
+
+    public static synchronized int resetLearned(MinecraftServer server, UUID ownerUuid, String toolIdOrNull) {
         Path ownersRoot = Player2NpcPersistencePaths.ownersRoot(
                 server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT));
         if (!Files.isDirectory(ownersRoot)) {
@@ -243,9 +313,7 @@ public final class AliasLearningService {
                 if (ownerUuid != null && !ownerUuid.equals(uuid)) {
                     continue;
                 }
-                if (resetOwnerLearned(server, uuid, toolIdOrNull)) {
-                    count++;
-                }
+                count += resetOwnerLearned(server, uuid, toolIdOrNull);
             }
         } catch (IOException e) {
             LOGGER.warn("[B5] reset scan failed: {}", e.getMessage());
@@ -258,36 +326,24 @@ public final class AliasLearningService {
         return count;
     }
 
-    private static boolean resetOwnerLearned(MinecraftServer server, UUID ownerUuid, String toolIdOrNull) {
-        Path file = Player2NpcPersistencePaths.toolLearnedOverridesFile(server, ownerUuid);
-        if (!Files.exists(file)) {
-            return false;
+    private static int resetOwnerLearned(MinecraftServer server, UUID ownerUuid, String toolIdOrNull) {
+        Path ownerDirectory = Player2NpcPersistencePaths.ownerDirectory(server, ownerUuid);
+        LearnedAliasStoreV2.ReadResult loaded = LearnedAliasStoreV2.load(ownerDirectory, ownerUuid);
+        if (!loaded.available()) return 0;
+        String normalizedTool = toolIdOrNull == null || toolIdOrNull.isBlank()
+                ? null : toolIdOrNull.toLowerCase(Locale.ROOT);
+        int removed = LearnedAliasStoreV2.reset(loaded.data(), normalizedTool);
+        if (removed == 0) return 0;
+        LearnedAliasStoreV2.Data reset = LearnedAliasStoreV2.resetData(loaded.data(), normalizedTool);
+        LearnedAliasStoreV2.Data revised = new LearnedAliasStoreV2.Data(
+                ownerUuid, Math.addExact(loaded.data().learnedRevision(), 1L), reset.partitions());
+        try {
+            LearnedAliasStoreV2.writeAtomic(ownerDirectory, revised);
+            RagIndex.invalidateOwner(ownerUuid);
+            return removed;
+        } catch (IOException failure) {
+            return 0;
         }
-        if (toolIdOrNull == null || toolIdOrNull.isBlank()) {
-            try {
-                Files.deleteIfExists(file);
-                return true;
-            } catch (IOException e) {
-                return false;
-            }
-        }
-        Optional<ToolOverlay> overlay = ToolOverlayLoader.loadLearnedFromFile(file);
-        if (overlay.isEmpty()) {
-            return false;
-        }
-        ToolOverlay o = overlay.get();
-        if (o.tools == null || o.tools.remove(toolIdOrNull.toLowerCase(Locale.ROOT)) == null) {
-            return false;
-        }
-        if (o.tools.isEmpty()) {
-            try {
-                Files.deleteIfExists(file);
-            } catch (IOException ignored) {
-            }
-        } else {
-            ToolOverlayWriter.writeAtomic(file, o);
-        }
-        return true;
     }
 
     public static List<String> auditTail(MinecraftServer server, int limit) {

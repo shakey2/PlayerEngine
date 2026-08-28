@@ -39,6 +39,9 @@ import net.minecraft.world.phys.Vec3;
  */
 public class ScanStorageCommand extends Command {
 
+    /** Model-only exact-ID and no-substitute guidance shared with locate/withdraw metadata. */
+    public static final String MODEL_STORAGE_ITEM_GUIDANCE = LocateStorageCommand.MODEL_STORAGE_ITEM_GUIDANCE;
+
     public ScanStorageCommand() throws CommandException {
         super(
                 "scan_storage",
@@ -49,7 +52,8 @@ public class ScanStorageCommand extends Command {
                         + " output; only when exact slot positions are needed); targeted = live counts for"
                         + " specific items only, e.g. scan_storage 120 64 -33 targeted iron_ingot 60, oak_planks."
                         + " Items are registry ids (namespace optional), comma-separated, with an optional"
-                        + " wanted count after the name.",
+                        + " wanted count after the name."
+                        + MODEL_STORAGE_ITEM_GUIDANCE,
                 new Arg<>(Integer.class, "x"),
                 new Arg<>(Integer.class, "y"),
                 new Arg<>(Integer.class, "z"),

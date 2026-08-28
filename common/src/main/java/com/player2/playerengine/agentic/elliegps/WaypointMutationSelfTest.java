@@ -6,12 +6,14 @@ import net.minecraft.network.chat.Component;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 /** Deterministic executable checks for checked mutations, rollback, snapshots, and search. */
 public final class WaypointMutationSelfTest {
@@ -25,6 +27,8 @@ public final class WaypointMutationSelfTest {
         upsertCoversCheckedEdgesAndRollback();
         replaceCoversCheckedEdgesAndRollback();
         deleteCoversCheckedEdgesAndRollback();
+        deleteIfExpectedUsesAtomicGenerationAndProjection();
+        proposalBoundDeleteReceiptsAreIdempotent();
         markStaleCoversCheckedEdgesAndRollback();
         storeReturnsDeepDefensiveSnapshots();
         allMutationStatusesHaveBoundedFeedbackSurfaces();
@@ -35,6 +39,9 @@ public final class WaypointMutationSelfTest {
         searchFailsClosedAboveAuthoritativeCap();
         searchOrderContractsRejectInvalidOrigins();
         searchUnavailableAndCountErrorsAreExplicit();
+        StructureWaypointDataSelfTest.runAll();
+        StructureWaypointServiceSelfTest.runAll();
+        StructureWaypointSelectorSelfTest.runAll();
     }
 
     private static void upsertCoversCheckedEdgesAndRollback() {
@@ -308,6 +315,131 @@ public final class WaypointMutationSelfTest {
                 "failed delete removed the authoritative record");
         assertEquals(syncsBeforeFailure, rollback.index.syncCalls,
                 "failed delete attempted to synchronize the index");
+    }
+
+    private static void deleteIfExpectedUsesAtomicGenerationAndProjection() {
+        Fixture fixture = fixture("delete-if-expected");
+        WaypointRecord original = inventory(OVERWORLD, 33, 64, 0, "compare and delete");
+        fixture.store.upsert(original);
+        WaypointRecord expected = fixture.store.byId(original.id);
+        long generation = fixture.store.mutationGeneration();
+
+        EllieGPSStore.ExpectedDeleteResult wrongGeneration = fixture.store.deleteIfExpected(
+                original.id, expected, generation - 1L);
+        assertEquals(EllieGPSStore.ExpectedDeleteStatus.EXPECTED_CONFLICT,
+                wrongGeneration.status(), "CAS delete rejects a stale generation");
+        assertNotNull(fixture.store.byId(original.id), "stale CAS delete removed the record");
+
+        WaypointRecord changed = expected.copy();
+        changed.description = "changed after the read";
+        fixture.store.upsert(changed);
+        EllieGPSStore.ExpectedDeleteResult staleProjection = fixture.store.deleteIfExpected(
+                original.id, expected, generation);
+        assertEquals(EllieGPSStore.ExpectedDeleteStatus.EXPECTED_CONFLICT,
+                staleProjection.status(), "CAS delete rejects a stale full projection");
+        assertEquals("changed after the read", fixture.store.byId(original.id).description,
+                "stale projection CAS changed the authoritative record");
+
+        WaypointRecord current = fixture.store.byId(original.id);
+        EllieGPSStore.ExpectedDeleteResult deleted = fixture.store.deleteIfExpected(
+                original.id, current, fixture.store.mutationGeneration());
+        assertEquals(EllieGPSStore.ExpectedDeleteStatus.DELETED, deleted.status(),
+                "CAS delete commits the exact current projection");
+        assertNull(fixture.store.byId(original.id), "CAS delete retained the record");
+        assertTrue(fixture.persistence.lastSerialized != null
+                        && !fixture.persistence.lastSerialized.contains(original.id.toString()),
+                "CAS delete did not persist the deletion atomically");
+
+        Fixture indexDegraded = fixture("delete-if-expected-index-degraded");
+        WaypointRecord indexRecord = inventory(OVERWORLD, 35, 64, 0, "index degraded");
+        indexDegraded.store.upsert(indexRecord);
+        indexDegraded.index.healthy = false;
+        indexDegraded.index.syncResult = WaypointIndexUpdateStatus.INDEX_FAILED;
+        EllieGPSStore.ExpectedDeleteResult degradedDelete = indexDegraded.store.deleteIfExpected(
+                indexRecord.id, indexDegraded.store.byId(indexRecord.id),
+                indexDegraded.store.mutationGeneration());
+        assertEquals(EllieGPSStore.ExpectedDeleteStatus.DELETED_INDEX_DEGRADED,
+                degradedDelete.status(), "CAS delete reports durable index degradation");
+        assertNull(indexDegraded.store.byId(indexRecord.id),
+                "index-degraded CAS delete retained the authoritative record");
+
+        Fixture failed = fixture("delete-if-expected-failure");
+        WaypointRecord survives = inventory(OVERWORLD, 34, 64, 0, "durable failure");
+        failed.store.upsert(survives);
+        failed.persistence.failNext = true;
+        EllieGPSStore.ExpectedDeleteResult failedDelete = failed.store.deleteIfExpected(
+                survives.id, failed.store.byId(survives.id), failed.store.mutationGeneration());
+        assertEquals(EllieGPSStore.ExpectedDeleteStatus.FAILED_JSON_COMMIT,
+                failedDelete.status(), "CAS delete reports persistence failure");
+        assertNotNull(failed.store.byId(survives.id),
+                "failed CAS delete lost the authoritative record");
+    }
+
+    private static void proposalBoundDeleteReceiptsAreIdempotent() {
+        Fixture fixture = fixture("proposal-delete-receipt");
+        WaypointRecord record = inventory(OVERWORLD, 36, 64, 0, "proposal delete");
+        fixture.store.upsert(record);
+        WaypointRecord expected = fixture.store.byId(record.id);
+        long generation = fixture.store.mutationGeneration();
+        UUID proposalId = UUID.nameUUIDFromBytes(
+                "proposal-delete".getBytes(StandardCharsets.UTF_8));
+        String digest = EllieGPSStore.exactRecordDigest(expected);
+        WaypointRecord unrelated = inventory(
+                OVERWORLD, 38, 64, 0, "unrelated generation drift");
+        fixture.store.upsert(unrelated);
+        EllieGPSStore.ExpectedDeleteResult deleted = fixture.store.deleteIfExpected(
+                proposalId, record.id, expected, generation, digest);
+        assertEquals(EllieGPSStore.ExpectedDeleteStatus.DELETED, deleted.status(),
+                "proposal-bound delete survives unrelated generation drift");
+        assertNotNull(fixture.store.byId(unrelated.id),
+                "proposal-bound delete removed an unrelated waypoint");
+        int writesAfterDelete = fixture.persistence.writeCount;
+        EllieGPSStore.ExpectedDeleteResult replay = fixture.store.observeExpectedDelete(
+                proposalId, record.id, generation, digest);
+        assertEquals(EllieGPSStore.ExpectedDeleteStatus.ALREADY_DELETED, replay.status(),
+                "exact proposal replay observes the prior delete");
+        assertEquals(writesAfterDelete, fixture.persistence.writeCount,
+                "exact proposal replay rewrote persistence");
+        assertEquals(EllieGPSStore.ExpectedDeleteStatus.NOT_FOUND,
+                fixture.store.observeExpectedDelete(
+                        UUID.nameUUIDFromBytes(
+                                "other-proposal".getBytes(StandardCharsets.UTF_8)),
+                        record.id, generation, digest).status(),
+                "altered proposal cannot claim a delete receipt");
+        assertEquals(EllieGPSStore.ExpectedDeleteStatus.NOT_FOUND,
+                fixture.store.observeExpectedDelete(
+                        proposalId, record.id, generation + 1L, digest).status(),
+                "altered generation cannot claim a delete receipt");
+        assertEquals(EllieGPSStore.ExpectedDeleteStatus.NOT_FOUND,
+                fixture.store.observeExpectedDelete(
+                        proposalId, record.id, generation, "f".repeat(64)).status(),
+                "altered digest cannot claim a delete receipt");
+
+        Fixture degraded = fixture("proposal-delete-receipt-degraded");
+        WaypointRecord degradedRecord = inventory(OVERWORLD, 37, 64, 0, "degraded proposal");
+        degraded.store.upsert(degradedRecord);
+        degraded.index.syncResult = WaypointIndexUpdateStatus.INDEX_FAILED;
+        UUID degradedProposal = UUID.nameUUIDFromBytes(
+                "degraded-proposal".getBytes(StandardCharsets.UTF_8));
+        WaypointRecord degradedExpected = degraded.store.byId(degradedRecord.id);
+        long degradedGeneration = degraded.store.mutationGeneration();
+        String degradedDigest = EllieGPSStore.exactRecordDigest(degradedExpected);
+        assertEquals(EllieGPSStore.ExpectedDeleteStatus.DELETED_INDEX_DEGRADED,
+                degraded.store.deleteIfExpected(
+                        degradedProposal, degradedRecord.id, degradedExpected,
+                        degradedGeneration, degradedDigest).status(),
+                "proposal delete preserves index degradation");
+        assertEquals(EllieGPSStore.ExpectedDeleteStatus.ALREADY_DELETED_INDEX_DEGRADED,
+                degraded.store.observeExpectedDelete(
+                        degradedProposal, degradedRecord.id, degradedGeneration,
+                        degradedDigest).status(),
+                "degraded proposal replay preserves index degradation");
+        assertTrue(degraded.store.pruneExpectedDeleteReceipt(
+                        degradedProposal, degradedRecord.id, degradedGeneration, degradedDigest),
+                "acknowledged delete receipt can be pruned idempotently");
+        assertTrue(degraded.store.pruneExpectedDeleteReceipt(
+                        degradedProposal, degradedRecord.id, degradedGeneration, degradedDigest),
+                "delete receipt prune is idempotent");
     }
 
     private static void markStaleCoversCheckedEdgesAndRollback() {
@@ -612,11 +744,18 @@ public final class WaypointMutationSelfTest {
         assertEquals(WaypointSearchStatus.FAILED_STORE_UNAVAILABLE, unavailable.status(),
                 "missing active store was represented as a successful empty search");
 
-        WaypointCountResult invalidContext = new EllieGPSWaypointCountingService()
-                .estimateNearbyWaypointItemsChecked(null, null, 16.0, OVERWORLD);
-        assertEquals(WaypointSearchStatus.FAILED_SEARCH_ERROR, invalidContext.status(),
-                "invalid required count context was represented as an indexed zero");
-        assertEquals(0, invalidContext.count(), "failed checked count returned a fabricated count");
+        Fixture fixture = fixture("invalid-count-context");
+        try (EllieGPSRuntimeState runtime = new EllieGPSRuntimeState(fixture.store.worldRoot())) {
+            EllieGPSAccess access = new EllieGPSAccess(
+                    EllieGPSStorageScope.global(), fixture.store.location(), fixture.store, runtime);
+            WaypointCountResult invalidContext = new EllieGPSWaypointCountingService()
+                    .estimateNearbyWaypointItemsChecked(
+                            access, null, null, 16.0, OVERWORLD);
+            assertEquals(WaypointSearchStatus.FAILED_SEARCH_ERROR, invalidContext.status(),
+                    "invalid required count context was represented as an indexed zero");
+            assertEquals(0, invalidContext.count(),
+                    "failed checked count returned a fabricated count");
+        }
         assertTrue(WaypointReportFormatter.searchFailedModel().length()
                         <= WaypointReportFormatter.MAX_MODEL_LENGTH,
                 "search-error model feedback exceeds the total cap");
@@ -777,6 +916,7 @@ public final class WaypointMutationSelfTest {
     private static final class RecordingPersistence implements WaypointPersistenceBackend {
         private int writeCount;
         private boolean failNext;
+        private String lastSerialized;
 
         @Override
         public void persist(Path storeFile, String serializedStore) throws IOException {
@@ -785,6 +925,7 @@ public final class WaypointMutationSelfTest {
                 throw new IOException("injected JSON persistence failure");
             }
             writeCount++;
+            lastSerialized = serializedStore;
         }
     }
 

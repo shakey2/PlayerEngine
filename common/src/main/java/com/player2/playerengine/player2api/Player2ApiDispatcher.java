@@ -31,16 +31,33 @@ public final class Player2ApiDispatcher {
                 throw new IllegalStateException(
                         "Dedicated client-proxy mode requires the billing player to be online.");
             }
-            return Player2ClientApiBridge.sendJson(billing.onlinePayer(), clientId, method, endpoint, body);
+            long startedNanos = System.nanoTime();
+            Map<String, JsonElement> response = Player2ClientApiBridge.sendJson(
+                    billing.onlinePayer(), clientId, method, endpoint, body);
+            Player2ResponseModelLogger.logSuccessfulResponse(method, endpoint, response,
+                    Player2ResponseModelLogger.elapsedMillisSince(startedNanos),
+                    Player2ResponseModelLogger.Transport.DEDICATED_PROXY);
+            return response;
         }
 
         if (billing.useStoredToken() && billing.storedTokenUsername() != null) {
-            return Player2HTTPUtils.sendRequestWithStoredToken(billing.storedTokenUsername(), clientId, endpoint,
-                    method, body);
+            long startedNanos = System.nanoTime();
+            Map<String, JsonElement> response = Player2HTTPUtils.sendRequestWithStoredToken(
+                    billing.storedTokenUsername(), clientId, endpoint, method, body);
+            Player2ResponseModelLogger.logSuccessfulResponse(method, endpoint, response,
+                    Player2ResponseModelLogger.elapsedMillisSince(startedNanos),
+                    Player2ResponseModelLogger.Transport.STORED_TOKEN);
+            return response;
         }
 
         if (billing.onlinePayer() != null) {
-            return Player2HTTPUtils.sendRequest(billing.onlinePayer(), clientId, endpoint, method, body);
+            long startedNanos = System.nanoTime();
+            Map<String, JsonElement> response = Player2HTTPUtils.sendRequest(
+                    billing.onlinePayer(), clientId, endpoint, method, body);
+            Player2ResponseModelLogger.logSuccessfulResponse(method, endpoint, response,
+                    Player2ResponseModelLogger.elapsedMillisSince(startedNanos),
+                    Player2ResponseModelLogger.Transport.DIRECT);
+            return response;
         }
 
         throw new IllegalStateException(
@@ -52,8 +69,18 @@ public final class Player2ApiDispatcher {
             String endpoint, JsonObject body) throws Exception {
         var cfg = Player2ServerConfigHolder.get();
         if (cfg.isDedicatedClientProxy()) {
-            return Player2ClientApiBridge.sendJson(player, clientId, method, endpoint, body);
+            long startedNanos = System.nanoTime();
+            Map<String, JsonElement> response = Player2ClientApiBridge.sendJson(player, clientId, method, endpoint, body);
+            Player2ResponseModelLogger.logSuccessfulResponse(method, endpoint, response,
+                    Player2ResponseModelLogger.elapsedMillisSince(startedNanos),
+                    Player2ResponseModelLogger.Transport.DEDICATED_PROXY);
+            return response;
         }
-        return Player2HTTPUtils.sendRequest(player, clientId, endpoint, method, body);
+        long startedNanos = System.nanoTime();
+        Map<String, JsonElement> response = Player2HTTPUtils.sendRequest(player, clientId, endpoint, method, body);
+        Player2ResponseModelLogger.logSuccessfulResponse(method, endpoint, response,
+                Player2ResponseModelLogger.elapsedMillisSince(startedNanos),
+                Player2ResponseModelLogger.Transport.DIRECT);
+        return response;
     }
 }

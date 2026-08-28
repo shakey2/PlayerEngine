@@ -15,7 +15,6 @@ import com.player2.playerengine.tasks.movement.GetWithinRangeOfBlockTask;
 import com.player2.playerengine.tasks.resources.MineAndCollectTask;
 import com.player2.playerengine.util.ItemTarget;
 import com.player2.playerengine.util.RecipeTarget;
-import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.util.helpers.LookHelper;
 import com.player2.playerengine.util.helpers.MaterialAvailability;
 import com.player2.playerengine.util.time.TimerGame;
@@ -87,9 +86,6 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
    private String dispatchPinKey;
    private int dispatchPinAbsolute;
    private int heldAtPin;
-
-   /** Change-gate for the DISPATCH arithmetic diag line (log transitions, not identical repeats). */
-   private String lastDispatchDiag = "";
 
    // -- WS3 convergence / bounded-failure guard ----------------------------------------------------
    // Track the TIERED remainingDeficit across resolves so a recompute loop provably terminates: a
@@ -249,7 +245,6 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
       this.dispatchPinKey = null;
       this.dispatchPinAbsolute = 0;
       this.heldAtPin = 0;
-      this.lastDispatchDiag = "";
    }
 
    @Override
@@ -326,7 +321,7 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
                if (this.requirementsContainTable()) {
                   // Collapse arm 3: the SAME craftMacroTableReachable evaluation that gates the on-demand
                   // add below is true this tick, so the collapse and the add site can never disagree.
-                  this.collapseTableRequirement("reachable table adopted");
+                  this.collapseTableRequirement();
                }
                this.phase = CraftMacroPhase.MOVE_TO_TABLE;
                return null;
@@ -344,8 +339,6 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
                this.craftingTablePos = ownPlaced;
                this.adoptedForeignTable = false;
                this.setDebugState("Walking to placed crafting table " + ownPlaced.toShortString());
-               Debug.logInternal("[[CRAFT-RESOLVER-DIAG]] FIND_OR_PLACE_TABLE: reusing own placed table at "
-                     + ownPlaced.toShortString() + " (walk, do not place another)");
                this.phase = CraftMacroPhase.MOVE_TO_TABLE;
                return null;
             }
@@ -368,9 +361,6 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
                this.adoptedForeignTable = true;
                this.tableApproachStallTicks = 0;
                this.setDebugState("Walking to existing crafting table " + reusable.toShortString());
-               Debug.logInternal("[[CRAFT-RESOLVER-DIAG]] FIND_OR_PLACE_TABLE: reusing pre-existing table at "
-                     + reusable.toShortString() + " within "
-                     + mod.getModSettings().getCraftingTableReuseRadius() + " blocks (walk, do not place another)");
                this.phase = CraftMacroPhase.MOVE_TO_TABLE;
                return null;
             }
@@ -378,7 +368,6 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
                this.setDebugState("Placing crafting table");
                this.tablePlacedByTask = true;
                this.adoptedForeignTable = false;
-               Debug.logInternal("[[CRAFT-RESOLVER-DIAG]] FIND_OR_PLACE_TABLE: placing crafting table from inventory");
                // INSTANCE-CHURN fix: create the PlaceBlockNearbyTask ONCE and reuse the same instance every
                // tick. The task framework keeps the FIRST-returned instance running as Task.sub (isEqual
                // matches on the block array), so a fresh instance assigned here each tick would never tick
@@ -408,9 +397,6 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
                }
                this.tableRequirementAdds++;
                this.requirements.add(new MaterialResolver.BudgetTarget(Items.CRAFTING_TABLE, 1));
-               Debug.logInternal("[[CRAFT-RESOLVER-DIAG]] REQUIREMENT-ADD crafting_table (add #"
-                     + this.tableRequirementAdds + ") requirements=" + this.describeRequirements()
-                     + " sig=" + this.requirementSetSig());
             }
             // beginIngredientRecovery re-resolves first (over the requirement set, table included) and
             // routes to COLLECT (externals owed), CRAFT_2X2 (inventory steps owed, incl. the table's
@@ -442,9 +428,6 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
                   // FIND_OR_PLACE_TABLE. The MAX_TABLE_REQUIREMENT_ADDS cap on the place path still bounds
                   // this, so we cannot loop adopt->fail->adopt forever.
                   if (this.adoptedForeignTable && this.craftingTablePos != null) {
-                     Debug.logInternal("[[CRAFT-RESOLVER-DIAG]] MOVE_TO_TABLE: adopted pre-existing table "
-                           + this.craftingTablePos.toShortString()
-                           + " unreachable within approach bound -> place own table instead");
                      // allowedFailures=0 -> the single bounded-approach failure (~15s) marks it unreachable
                      // immediately (unreachable() is numberOfFailures > allowed -> 1 > 0), so the scanner /
                      // canReach filter won't re-adopt this same table on the next FIND_OR_PLACE_TABLE tick.
@@ -560,13 +543,8 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
       this.collectStallTicks = 0;
       this.collectNoGainTicks = 0;
       this.lastCollectHeld = -1;
-      // [[CRAFT-RESOLVER-DIAG]] Requirement-set entry snapshot: which requirements drive this COLLECT
-      // episode and what the one owed-truth says is still externally owed. NOTE: the dispatch pin is
       // deliberately NOT reset here — it persists across COLLECT re-entries and retires only on key
       // change (requirement-set signature / external switch) or task restart.
-      Debug.logInternal("[[CRAFT-RESOLVER-DIAG]] enterCollectPhase: requirements=" + this.describeRequirements()
-            + " sig=" + this.requirementSetSig() + " externals=" + this.resolvedExternals()
-            + " pin=" + (this.dispatchPinKey == null ? "none" : this.dispatchPinKey + "@" + this.dispatchPinAbsolute));
       // Issue A: refresh the pickup-settle interval from config and start "settled" so the first collect
       // tick (nothing mined yet) is never blocked; it only gates AFTER a gather has been issued.
       this.collectSettleTimer.setInterval(mod.getModSettings().getMineCollectSettleSeconds());
@@ -619,7 +597,7 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
       // genuinely unreachable: the held count is flat, no drop is incoming, and no reachable source remains.
       // This keeps the bound as a true no-reachable-target backstop (the genuinely-no-source case is still
       // bounded by this counter AND by MineOrCollect's bounded wander) while letting a normal multi-log
-      // gather across spread-out logs complete. Keep [[CRAFT-RESOLVER-DIAG]] intact.
+      // gather across spread-out logs complete.
       int held = this.totalExternalHeld(mod, externals);
       boolean progressing = held > this.lastCollectHeld
          || this.matchingDropsInFlight(mod)
@@ -640,10 +618,6 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
          this.collectNoGainTicks++;
       }
       this.lastCollectHeld = held;
-      Debug.logInternal("[[CRAFT-RESOLVER-DIAG]] COLLECT stall: held=" + held + " progressing="
-         + progressing + " collectStallTicks=" + this.collectStallTicks
-         + " collectNoGainTicks=" + this.collectNoGainTicks);
-
       // HELD-VS-RESERVED fix: drive collection off the resolver's NET externalNeeded() list, NOT a raw
       // getItemCount(matches) >= targetCount per target. The resolver already nets held-as-input stock
       // against reservations, so any target still PRESENT in externalNeeded() is genuinely still owed even
@@ -686,44 +660,29 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
          // per-unit STOP/START churn) and the gather finishes exactly when the requirement is met — the
          // same resolve empties externalNeeded() and COLLECT exits below. Inventory LOSS is the only
          // legitimate riser (the heldMatching < heldAtPin re-pin); a recomputed RISE without loss is
-         // genuine drift, clamped and logged as DISPATCH-DRIFT (the standing regression tripwire).
+         // genuine drift and is clamped to the existing pin.
          int heldMatching = mod.getItemStorage().getItemCount(target.getMatches());
          int recomputed = heldMatching + target.getTargetCount();
          String key = externalKeyOf(target) + "|" + this.requirementSetSig();
-         String pinEvent;
          if (!key.equals(this.dispatchPinKey)) {
             this.dispatchPinKey = key;
             this.dispatchPinAbsolute = recomputed;
             this.heldAtPin = heldMatching;
-            pinEvent = "NEW";
          } else if (heldMatching < this.heldAtPin) {
             // Inventory shrank (theft, death, despawn, or a craft consumed matching stock): the ONLY
             // legitimate riser under an unchanged key. Re-pin freely.
             this.dispatchPinAbsolute = recomputed;
             this.heldAtPin = heldMatching;
-            pinEvent = "REPIN(inventory shrank)";
          } else if (recomputed > this.dispatchPinAbsolute) {
             // Must never fire for 1:1 recipe families post-membership-coherence. Clamp to the pin —
             // bounded and truthful either way (the next resolve still owes any remainder).
-            pinEvent = "CLAMPED(DISPATCH-DRIFT)";
-         } else {
-            if (recomputed < this.dispatchPinAbsolute) {
-               // The requirement legitimately shrank: re-pin downward silently.
-               this.dispatchPinAbsolute = recomputed;
-               this.heldAtPin = heldMatching;
-            }
-            pinEvent = "HELD";
+         } else if (recomputed < this.dispatchPinAbsolute) {
+            // The requirement legitimately shrank: re-pin downward silently.
+            this.dispatchPinAbsolute = recomputed;
+            this.heldAtPin = heldMatching;
          }
          // Copy ctor preserves catalogueName + matches, so TaskCatalogue routing stays named (F1).
          ItemTarget absoluteTarget = new ItemTarget(target, this.dispatchPinAbsolute);
-         String dispatchDiag = "[[CRAFT-RESOLVER-DIAG]] DISPATCH external=" + target
-               + " net=" + target.getTargetCount() + " heldMatching=" + heldMatching
-               + " absolute=" + this.dispatchPinAbsolute + " pin=" + pinEvent
-               + " requirements=" + this.describeRequirements();
-         if (!dispatchDiag.equals(this.lastDispatchDiag)) {
-            this.lastDispatchDiag = dispatchDiag;
-            Debug.logInternal(dispatchDiag);
-         }
          this.setDebugState("Collecting " + absoluteTarget);
          ResourceTask gather = TaskCatalogue.getItemTask(absoluteTarget);
          if (gather == null) {
@@ -875,9 +834,9 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
          return;
       }
       if (mod.getItemStorage().hasItem(Items.CRAFTING_TABLE)) {
-         this.collapseTableRequirement("table item held");
+         this.collapseTableRequirement();
       } else if (this.ownPlacedTableBlock(mod) != null) {
-         this.collapseTableRequirement("own placed table standing");
+         this.collapseTableRequirement();
       }
    }
 
@@ -887,10 +846,8 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
     * the needing step's arithmetic ("has table in inventory? yes -> place it") comes out correct. The
     * requirement-set signature change also retires the old dispatch pin automatically (key change).
     */
-   private void collapseTableRequirement(String why) {
+   private void collapseTableRequirement() {
       this.requirements.removeIf(bt -> bt.item() == Items.CRAFTING_TABLE);
-      Debug.logInternal("[[CRAFT-RESOLVER-DIAG]] REQUIREMENT-COLLAPSE crafting_table (" + why
-            + ") -> requirements=" + this.describeRequirements() + " sig=" + this.requirementSetSig());
    }
 
    /** Ordered {@code item:count} signature of the live requirement set (part of the dispatch pin key). */
@@ -903,18 +860,6 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
          sb.append(ItemHelper.stripItemName(bt.item())).append(':').append(bt.count());
       }
       return sb.toString();
-   }
-
-   /** Human-readable requirement set for diag/reason lines, e.g. {@code [chest x1, crafting_table x1]}. */
-   private String describeRequirements() {
-      StringBuilder sb = new StringBuilder("[");
-      for (MaterialResolver.BudgetTarget bt : this.requirements) {
-         if (sb.length() > 1) {
-            sb.append(", ");
-         }
-         sb.append(ItemHelper.stripItemName(bt.item())).append(" x").append(bt.count());
-      }
-      return sb.append(']').toString();
    }
 
    /**
@@ -1052,7 +997,6 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
          this.tablePlacedByTask = true;
          this.adoptedForeignTable = false;
          this.pendingTablePlaceTask = null;
-         Debug.logInternal("[[CRAFT-RESOLVER-DIAG]] adopted just-placed crafting table at " + placed.toShortString());
       }
    }
 
@@ -1102,10 +1046,6 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
       this.tableCraftsRemaining = this.tableCraftsStillNeeded(mod);
       boolean reachable = this.craftMacroTableReachable(mod);
       this.phase = reachable ? CraftMacroPhase.MOVE_TO_TABLE : CraftMacroPhase.FIND_OR_PLACE_TABLE;
-      Debug.logInternal("[[CRAFT-RESOLVER-DIAG]] advanceToFinalTableCraft: output="
-            + this.plan.outputItem().getDescription().getString()
-            + " tableReachable=" + reachable + " -> phase=" + this.phase
-            + " craftsRemaining=" + this.tableCraftsRemaining);
    }
 
    /**
@@ -1507,7 +1447,7 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
       // engage exactly as before (a genuinely impossible craft still stops with a meaningful reason).
       // It only suppresses termination while there is genuinely something obtainable left to gather.
       List<ItemTarget> owedExternals = this.resolvedExternals();
-      boolean obtainableGatherOwed = !owedExternals.isEmpty()
+      boolean obtainableGatherOwed = !acquisitionInFlight && !owedExternals.isEmpty()
             && (this.reachableSourceForAnyExternal(mod, owedExternals) || this.matchingDropsInFlight(mod));
       // BUG 1 fix: SEPARATE "resolve for decisions" (this method must still run every tick to drive step
       // selection) from "convergence accounting" (only count a no-progress event when an action was

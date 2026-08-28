@@ -291,6 +291,11 @@
   "message.playerengine.deposit.fail.timeout": "waktu habis",
 
   "message.playerengine.elliegps.disabled": "EllieGPS dinonaktifkan (ellieGpsEnabled=false di pengaturan).",
+  "message.playerengine.elliegps.character_identity_unavailable": "Penyimpanan EllieGPS khusus karakter memerlukan pemilik dan karakter pendamping yang valid.",
+  "message.playerengine.elliegps.scoped_migration_unavailable": "Penyimpanan EllieGPS khusus karakter tidak tersedia karena migrasi waypoint dunia ini belum selesai.",
+  "message.playerengine.elliegps.global_source_unavailable": "Penyimpanan global lama EllieGPS bersama tidak tersedia karena data tersimpan tidak dapat dimuat.",
+  "message.playerengine.elliegps.runtime_closed": "EllieGPS berhenti sebelum operasi waypoint ini selesai.",
+  "message.playerengine.elliegps.scope_mismatch": "Pemulihan EllieGPS berhenti karena pemilik dan karakter tersimpan tidak lagi cocok dengan pendamping ini.",
   "message.playerengine.elliegps.quarantine_note": "EllieGPS: waypoints.json sebelumnya rusak dan dikarantina; penyimpanan dimulai kosong.",
   "message.playerengine.elliegps.waypoint_registered": "waypoint terdaftar di %s: %s jenis barang, %s kata kunci",
   "message.playerengine.elliegps.waypoint_registered_no_snapshot": "waypoint terdaftar di %s: %s jenis item, %s kata kunci (snapshot dilewati: slot > ambang batas)",

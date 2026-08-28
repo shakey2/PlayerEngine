@@ -7,6 +7,7 @@ import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
 import com.player2.playerengine.commands.base.CommandException;
+import com.player2.playerengine.executor.RollbackPolicy;
 import com.player2.playerengine.tasks.ResourceTask;
 import com.player2.playerengine.tasks.entity.GiveItemToPlayerTask;
 import com.player2.playerengine.util.ItemTarget;
@@ -15,6 +16,7 @@ import com.player2.playerengine.util.helpers.ItemHelper;
 import com.player2.playerengine.util.helpers.StorageHelper;
 import java.util.HashSet;
 import java.util.Set;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 
 public class GiveCommand extends Command {
@@ -84,7 +86,14 @@ public class GiveCommand extends Command {
             }
 
             Debug.logMessage("USER: " + username + " : ITEM: " + item + " x " + count);
-            mod.runUserTask(new GiveItemToPlayerTask(username, target), () -> this.finish());
+            String recipient = username;
+            GiveItemToPlayerTask task = new GiveItemToPlayerTask(recipient, target);
+            mod.runUserTaskTracked(
+                  buildStepId(recipient, target),
+                  "give_items",
+                  task,
+                  RollbackPolicy.NONE,
+                  () -> this.finishFromOutcome(mod, recipient, task));
          } else {
             Set<String> validNames = new HashSet<>(TaskCatalogue.resourceNames());
 
@@ -101,5 +110,70 @@ public class GiveCommand extends Command {
             this.finish();
          }
       }
+   }
+
+   private void finishFromOutcome(
+         PlayerEngineController mod, String recipient, GiveItemToPlayerTask task) {
+      int delivered = task.totalDelivered();
+      int requested = task.totalRequested();
+      switch (task.outcome()) {
+         case SUCCEEDED -> this.finishWithInfo(
+               "item delivery completed: dropped " + delivered + " of " + requested
+                     + " requested items for " + recipient);
+         case TARGET_UNAVAILABLE -> {
+            mod.reportAgenticProgress(Component.translatable(
+                  "message.playerengine.give.target_unavailable",
+                  recipient, delivered, requested), true);
+            this.finishWithError(
+                  "give failed after dropping " + delivered + " of " + requested
+                        + " requested items because " + recipient + " is no longer nearby");
+         }
+         case ITEM_UNAVAILABLE -> {
+            mod.reportAgenticProgress(Component.translatable(
+                  "message.playerengine.give.item_unavailable",
+                  recipient, delivered, requested), true);
+            this.finishWithError(
+                  "give failed after dropping " + delivered + " of " + requested
+                        + " requested items because the remaining items could not be obtained");
+         }
+         case TRANSFER_FAILED -> {
+            mod.reportAgenticProgress(Component.translatable(
+                  "message.playerengine.give.transfer_failed",
+                  recipient, delivered, requested), true);
+            this.finishWithError(
+                  "give failed after dropping " + delivered + " of " + requested
+                        + " requested items because the remaining inventory-to-world transfer could not complete safely");
+         }
+         case CANCELLED -> {
+            mod.reportAgenticProgress(Component.translatable(
+                  "message.playerengine.give.cancelled",
+                  recipient, delivered, requested), true);
+            this.finishWithNote(
+                  "item delivery stopped after dropping " + delivered + " of " + requested
+                        + " requested items for " + recipient + "; do not assume the remainder was dropped");
+         }
+         case RUNNING -> {
+            mod.reportAgenticProgress(Component.translatable(
+                  "message.playerengine.give.cancelled",
+                  recipient, delivered, requested), true);
+            this.finishWithError(
+                  "give stopped before recording a terminal outcome; do not assume any remaining items were dropped");
+         }
+      }
+   }
+
+   private static String buildStepId(String recipient, ItemTarget target) {
+      String itemId;
+      if (target.isCatalogueItem()) {
+         itemId = target.getCatalogueName();
+      } else if (target.getMatches().length == 1) {
+         itemId = ItemHelper.stripItemName(target.getMatches()[0]);
+      } else {
+         itemId = "multi";
+      }
+      if (itemId.length() > 64) {
+         itemId = itemId.substring(0, 64);
+      }
+      return "give:" + recipient + ":" + itemId + "x" + target.getTargetCount();
    }
 }

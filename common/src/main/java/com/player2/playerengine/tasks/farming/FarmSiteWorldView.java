@@ -1,6 +1,6 @@
 package com.player2.playerengine.tasks.farming;
 
-import com.player2.playerengine.agentic.elliegps.EllieGPSStore;
+import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
 import com.player2.playerengine.agentic.elliegps.FarmWaypointData;
 import com.player2.playerengine.agentic.elliegps.WaypointRecord;
 import com.player2.playerengine.agentic.elliegps.WaypointTypes;
@@ -156,7 +156,12 @@ public interface FarmSiteWorldView {
 
     /** Creates the production view over the live level and current player-placement store. */
     static FarmSiteWorldView live(ServerLevel level) {
-        return new ServerWorldView(level, PlayerPlacedBlockStore.get());
+        return new ServerWorldView(level, PlayerPlacedBlockStore.get(), null);
+    }
+
+    /** Creates a production view retaining the caller's captured EllieGPS access lease. */
+    static FarmSiteWorldView live(ServerLevel level, EllieGPSAccess access) {
+        return new ServerWorldView(level, PlayerPlacedBlockStore.get(), access);
     }
 
     static String stateFingerprint(BlockState state) {
@@ -218,11 +223,16 @@ public interface FarmSiteWorldView {
     final class ServerWorldView implements FarmSiteWorldView {
         private final ServerLevel level;
         private final PlayerPlacedBlockStore protectionStore;
+        private final EllieGPSAccess waypointAccess;
         private final String dimensionId;
 
-        private ServerWorldView(ServerLevel level, PlayerPlacedBlockStore protectionStore) {
+        private ServerWorldView(
+                ServerLevel level,
+                PlayerPlacedBlockStore protectionStore,
+                EllieGPSAccess waypointAccess) {
             this.level = Objects.requireNonNull(level, "level");
             this.protectionStore = protectionStore;
+            this.waypointAccess = waypointAccess;
             this.dimensionId = level.dimension().location().toString();
         }
 
@@ -285,17 +295,16 @@ public interface FarmSiteWorldView {
         public WorldObservation observeWorld(BlockPos requestedCenter) {
             assertServerThread();
             BlockPos center = requestedCenter.immutable();
-            EllieGPSStore waypointStore = EllieGPSStore.get();
             boolean protectionAvailable = protectionStore != null
                     && PlayerPlacedBlockStore.get() == protectionStore;
-            WaypointRecord existing = waypointStore == null
+            WaypointRecord existing = waypointAccess == null || !waypointAccess.isUsable()
                     ? null
-                    : waypointStore.byPosition(dimensionId, center);
+                    : waypointAccess.byPosition(dimensionId, center);
             FarmWaypointData existingFarm = existing == null ? null : existing.farmData();
             return new WorldObservation(
                     level.dimensionType().ultraWarm(),
                     protectionAvailable,
-                    waypointStore != null,
+                    waypointAccess != null && waypointAccess.isUsable(),
                     existing != null
                             && (!WaypointTypes.FARM.equals(existing.type)
                             || existingFarm == null

@@ -2,7 +2,6 @@ package com.player2.playerengine.retrieval;
 
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -48,21 +47,22 @@ final class RetrievalConfidenceCalculator {
     }
 
     private static double queryTokenCoverage(String goal, String topToolId, ToolMetadataRegistry registry) {
-        String[] queryTokens = RetrievalTokenizer.tokenize(goal);
-        if (queryTokens.length == 0) {
+        Set<String> queryTokens = new HashSet<>();
+        for (String token : RetrievalTokenizer.tokenize(goal)) {
+            queryTokens.add(token);
+        }
+        if (queryTokens.isEmpty()) {
             return 1.0;
         }
         ToolDocument doc = registry.getDocument(topToolId);
         if (doc == null) {
             return 0.0;
         }
-        String searchable = doc.indexedText().toLowerCase(Locale.ROOT);
-        Set<String> seen = new HashSet<>();
-        for (String t : queryTokens) {
-            if (searchable.contains(t)) {
-                seen.add(t);
-            }
+        Set<String> searchableTokens = new HashSet<>();
+        for (String token : RetrievalTokenizer.tokenize(doc.indexedText())) {
+            searchableTokens.add(token);
         }
-        return (double) seen.size() / queryTokens.length;
+        searchableTokens.retainAll(queryTokens);
+        return (double) searchableTokens.size() / queryTokens.size();
     }
 }

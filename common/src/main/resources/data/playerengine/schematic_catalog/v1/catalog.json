@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "generationContract": {
+    "catalogId": "playerengine:reviewed-schematics-v1",
+    "matchingPolicy": "schematic-match-v1"
+  },
+  "entries": [
+    {
+      "schematicId": "maximum_level_enchanting_station/compact_two_tier",
+      "familyId": "maximum_level_enchanting_station",
+      "variantId": "compact_two_tier",
+      "defaultVariant": true,
+      "semanticRevision": 1,
+      "availability": "BUILD_AND_REPAIR",
+      "canonicalName": "Maximum-Level Enchanting Station — Compact Two-Tier",
+      "playerNameKey": "schematic.playerengine.maximum_level_enchanting_station.compact_two_tier.name",
+      "description": "An enchanting table with 15 bookshelves arranged in a compact two-tier layout behind and beside it. Provides maximum enchanting power in a smaller footprint.",
+      "shortDescriptions": {
+        "inProgress": "Unfinished maximum-level enchanting station, compact two-tier, 15 bookshelves.",
+        "completed": "Maximum-level enchanting station, compact two-tier, 15 bookshelves."
+      },
+      "shortDescriptionKeys": {
+        "inProgress": "schematic.playerengine.maximum_level_enchanting_station.compact_two_tier.in_progress_description",
+        "completed": "schematic.playerengine.maximum_level_enchanting_station.compact_two_tier.completed_description"
+      },
+      "dimensions": { "width": 5, "height": 2, "depth": 3 },
+      "front": "+Z",
+      "navigationAnchor": { "x": 0, "y": 0, "z": 1 },
+      "requiredAirCells": [
+        { "x": -1, "y": 0, "z": -1 },
+        { "x": 0, "y": 0, "z": -1 },
+        { "x": 1, "y": 0, "z": -1 },
+        { "x": -1, "y": 0, "z": 0 },
+        { "x": 1, "y": 0, "z": 0 },
+        { "x": 0, "y": 0, "z": 1 },
+        { "x": -1, "y": 1, "z": -1 },
+        { "x": 0, "y": 1, "z": -1 },
+        { "x": 1, "y": 1, "z": -1 },
+        { "x": -1, "y": 1, "z": 0 },
+        { "x": 1, "y": 1, "z": 0 },
+        { "x": 0, "y": 1, "z": 1 }
+      ],
+      "actionClearanceCells": [
+        { "x": -1, "y": 0, "z": 1 },
+        { "x": 0, "y": 0, "z": 1 },
+        { "x": 1, "y": 0, "z": 1 },
+        { "x": -1, "y": 1, "z": 1 },
+        { "x": 0, "y": 1, "z": 1 },
+        { "x": 1, "y": 1, "z": 1 }
+      ],
+      "resource": "playerengine:structures/maximum_level_enchanting_station/compact_two_tier.nbt",
+      "payloadSha256": "cf37db0d55669e2acd6e262360dc093bc13d0ae4a2145319a8fd8befeaf26eea",
+      "aliases": [
+        "maximum level enchanting station",
+        "max level enchanting setup",
+        "level 30 enchanting setup",
+        "15 bookshelf enchanting setup",
+        "compact maximum level enchanting station",
+        "compact level 30 enchanting setup",
+        "two tier enchanting setup",
+        "two layer enchanting setup"
+      ],
+      "nonIntents": [
+        "enchant my item",
+        "find an enchanting table",
+        "locate an enchanting table",
+        "get bookshelves"
+      ],
+      "confusables": [
+        "enchanting room",
+        "library",
+        "bookshelf wall",
+        "enchanting table"
+      ],
+      "contentFacts": [
+        "one enchanting table",
+        "15 bookshelves",
+        "two construction layers",
+        "vanilla enchanting power 15",
+        "third-tier level 30 enchanting"
+      ],
+      "semanticFingerprintSha256": "00dcb8b3c5be64c5bb9cec47c99fb5962d4adaec65f64cae2cdaa748a4bb6098",
+      "allowedRotations": ["NORTH", "EAST", "SOUTH", "WEST"]
+    }
+  ]
+}

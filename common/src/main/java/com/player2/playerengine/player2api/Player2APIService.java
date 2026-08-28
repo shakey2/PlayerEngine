@@ -36,8 +36,10 @@ import net.minecraft.world.entity.Entity;
 import org.apache.logging.log4j.Logger;
 import org.apache.logging.log4j.LogManager;
 
-public class Player2APIService {
+   public class Player2APIService {
    private static final Logger LOGGER = LogManager.getLogger();
+   /** Chat-completion content is model-facing after extraction; keep it within the egress backstop. */
+   public static final int MAX_CHAT_COMPLETION_CONTENT_CHARS = LogEgressGuard.MAX_MODEL_MESSAGE_CHARS;
 
    private String clientId;
    private PlayerEngineController controller;
@@ -93,26 +95,16 @@ public class Player2APIService {
       JsonObject requestBody = new JsonObject();
       JsonArray messagesArray = LogEgressGuard.cappedMessages(
             conversationHistory.getListJSON(), "Player2APIService.completeConversation");
-      String lastMessageForDebug = LogEgressGuard.capForModel(
-            conversationHistory.getListJSON().get(conversationHistory.getListJSON().size() - 1).toString(), "debug");
-
       requestBody.add("messages", messagesArray);
       LogEgressGuard.applyChatCompletionRequestCaps(requestBody, "Player2APIService.completeConversation");
-      LOGGER.info("Called complete conversation (string) HTTP request, last msg={}", lastMessageForDebug);
+      LOGGER.info("Player2 chat completion started taskClass={} messages={} responseMode=json",
+            taskClass, messagesArray.size());
       Map<String, JsonElement> responseMap = sendChatCompletionRequest(requestBody, taskClass);
-      if (responseMap.containsKey("choices")) {
-         JsonArray choices = responseMap.get("choices").getAsJsonArray();
-         if (choices.size() != 0) {
-            JsonObject messageObject = choices.get(0).getAsJsonObject().getAsJsonObject("message");
-            if (messageObject != null && messageObject.has("content")) {
-               String content = messageObject.get("content").getAsString();
-               LOGGER.info("Finished complete conversation HTTP request last msg={}", lastMessageForDebug);
-               return Utils.parseCleanedJson(content);
-            }
-         }
-      }
-
-      throw new Exception("Invalid response format: " + responseMap.toString());
+      String content = extractResponseContent(responseMap, taskClass, "json");
+      JsonObject parsed = Utils.parseCleanedJson(content);
+      LOGGER.info("Player2 chat completion finished taskClass={} responseMode=json outcome=success",
+            taskClass);
+      return parsed;
    }
 
    /**
@@ -126,22 +118,97 @@ public class Player2APIService {
 
       requestBody.add("messages", messagesArray);
       LogEgressGuard.applyChatCompletionRequestCaps(requestBody, "Player2APIService.completeConversationToString");
-      String lastMessageForDebug = LogEgressGuard.capForModel(
-            conversationHistory.getListJSON().get(conversationHistory.getListJSON().size() - 1).toString(), "debug");
-      LOGGER.info("Called complete conversation (string) HTTP request, last msg={}", lastMessageForDebug);
+      LOGGER.info("Player2 chat completion started taskClass={} messages={} responseMode=text",
+            taskClass, messagesArray.size());
       Map<String, JsonElement> responseMap = sendChatCompletionRequest(requestBody, taskClass);
-      if (responseMap.containsKey("choices")) {
-         JsonArray choices = responseMap.get("choices").getAsJsonArray();
-         if (choices.size() != 0) {
-            JsonObject messageObject = choices.get(0).getAsJsonObject().getAsJsonObject("message");
-            if (messageObject != null && messageObject.has("content")) {
-               LOGGER.info("Finished complete conversation HTTP request last msg={}", lastMessageForDebug);
-               return messageObject.get("content").getAsString();
-            }
-         }
+      return extractTextResponse(responseMap, taskClass);
+   }
+
+   static String extractTextResponse(
+         Map<String, JsonElement> responseMap,
+         AiTaskClass taskClass
+   ) throws InvalidTextResponseException {
+      return extractResponseContent(responseMap, taskClass, "text");
+   }
+
+   private static String extractResponseContent(
+         Map<String, JsonElement> responseMap,
+         AiTaskClass taskClass,
+         String responseMode
+   ) throws InvalidTextResponseException {
+      JsonElement choicesElement = responseMap == null ? null : responseMap.get("choices");
+      if (choicesElement == null || !choicesElement.isJsonArray()) {
+         throw invalidTextResponse(taskClass, responseMode, TextResponseFailure.MISSING_CHOICES);
+      }
+      JsonArray choices = choicesElement.getAsJsonArray();
+      if (choices.size() == 0) {
+         throw invalidTextResponse(taskClass, responseMode, TextResponseFailure.EMPTY_CHOICES);
+      }
+      if (!choices.get(0).isJsonObject()) {
+         throw invalidTextResponse(taskClass, responseMode, TextResponseFailure.INVALID_CHOICE);
+      }
+      JsonElement messageElement = choices.get(0).getAsJsonObject().get("message");
+      if (messageElement == null) {
+         throw invalidTextResponse(taskClass, responseMode, TextResponseFailure.MISSING_MESSAGE);
+      }
+      if (!messageElement.isJsonObject()) {
+         throw invalidTextResponse(taskClass, responseMode, TextResponseFailure.INVALID_MESSAGE);
+      }
+      JsonObject messageObject = messageElement.getAsJsonObject();
+      JsonElement content = messageObject.get("content");
+      if (content == null || content.isJsonNull()) {
+         throw invalidTextResponse(taskClass, responseMode, TextResponseFailure.MISSING_CONTENT);
+      }
+      if (!content.isJsonPrimitive() || !content.getAsJsonPrimitive().isString()) {
+         throw invalidTextResponse(taskClass, responseMode, TextResponseFailure.INVALID_CONTENT);
+      }
+      String contentText = content.getAsString();
+      if (contentText.isEmpty()) {
+         throw invalidTextResponse(taskClass, responseMode, TextResponseFailure.EMPTY_CONTENT);
+      }
+      if (contentText.length() > MAX_CHAT_COMPLETION_CONTENT_CHARS) {
+         throw invalidTextResponse(taskClass, responseMode, TextResponseFailure.CONTENT_TOO_LARGE);
+      }
+      LOGGER.info("Player2 chat completion content validated taskClass={} responseMode={} outcome=success",
+            taskClass, responseMode);
+      return contentText;
+   }
+
+   private static InvalidTextResponseException invalidTextResponse(
+         AiTaskClass taskClass,
+         String responseMode,
+         TextResponseFailure failure
+   ) {
+      LOGGER.warn("Player2 chat completion finished taskClass={} responseMode={} outcome={}",
+            taskClass, responseMode, failure);
+      return new InvalidTextResponseException(failure);
+   }
+
+   public enum TextResponseFailure {
+      MISSING_CHOICES,
+      EMPTY_CHOICES,
+      INVALID_CHOICE,
+      MISSING_MESSAGE,
+      INVALID_MESSAGE,
+      MISSING_CONTENT,
+      INVALID_CONTENT,
+      EMPTY_CONTENT,
+      CONTENT_TOO_LARGE
+   }
+
+   public static final class InvalidTextResponseException extends Exception {
+      public static final String SENTINEL = "LLM_JSON_RESPONSE_SHAPE_FAILURE";
+
+      private final TextResponseFailure failure;
+
+      private InvalidTextResponseException(TextResponseFailure failure) {
+         super(SENTINEL + ": " + failure.name());
+         this.failure = failure;
       }
 
-      throw new Exception("Invalid response format: " + responseMap.toString());
+      public TextResponseFailure failure() {
+         return this.failure;
+      }
    }
 
    /**

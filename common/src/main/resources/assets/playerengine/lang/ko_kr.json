@@ -292,6 +292,11 @@
   "message.playerengine.deposit.fail.timeout": "시간 초과",
 
   "message.playerengine.elliegps.disabled": "EllieGPS가 비활성화되어 있습니다 (설정에서 ellieGpsEnabled=false).",
+  "message.playerengine.elliegps.character_identity_unavailable": "캐릭터별 EllieGPS 저장소를 사용하려면 유효한 동료 소유자와 캐릭터가 필요합니다.",
+  "message.playerengine.elliegps.scoped_migration_unavailable": "이 세계의 웨이포인트 마이그레이션이 완료되지 않아 캐릭터별 EllieGPS 저장소를 사용할 수 없습니다.",
+  "message.playerengine.elliegps.global_source_unavailable": "저장된 데이터를 불러올 수 없어 공유 레거시 EllieGPS 전역 저장소를 사용할 수 없습니다.",
+  "message.playerengine.elliegps.runtime_closed": "이 웨이포인트 작업이 끝나기 전에 EllieGPS가 중지되었습니다.",
+  "message.playerengine.elliegps.scope_mismatch": "저장된 소유자와 캐릭터가 이 동료와 더 이상 일치하지 않아 EllieGPS 복구를 중지했습니다.",
   "message.playerengine.elliegps.quarantine_note": "EllieGPS: 이전 waypoints.json 파일이 손상되어 격리되었습니다. 저장소가 비어 있는 상태로 시작되었습니다.",
   "message.playerengine.elliegps.waypoint_registered": "%s 위치에 웨이포인트 등록됨: 아이템 종류 %s개, 키워드 %s개",
   "message.playerengine.elliegps.waypoint_registered_no_snapshot": "%s 위치에 웨이포인트 등록됨: 아이템 종류 %s개, 키워드 %s개 (스냅샷 생략됨: 슬롯 수 > 임계값)",

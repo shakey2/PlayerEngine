@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 2,
+  "normalizationVersion": 1,
+  "vectors": [
+    {"vectorId":"whitespace-collapse","input":"  Place\u00a0the   sign ","expectedPrimary":"place the sign","expectedDerivedForms":[],"accepted":true},
+    {"vectorId":"apostrophe-canonicalization","input":"l\u2019objet","expectedPrimary":"l'objet","expectedDerivedForms":[],"accepted":true},
+    {"vectorId":"hyphen-canonicalization","input":"suis\u2013moi","expectedPrimary":"suis-moi","expectedDerivedForms":[],"accepted":true},
+    {"vectorId":"accent-fold","input":"récupère","expectedPrimary":"récupère","expectedDerivedForms":["recupere"],"accepted":true},
+    {"vectorId":"bidi-rejected","input":"ضع\u202e","expectedFailure":"PACK_SCHEMA_INVALID","expectedDiagnostic":"PACK_TEXT_UNSAFE","accepted":false},
+    {"vectorId":"format-rejected","input":"ضع\u200b","expectedFailure":"PACK_SCHEMA_INVALID","expectedDiagnostic":"PACK_TEXT_UNSAFE","accepted":false},
+    {"vectorId":"surrogate-rejected","input":"bad\uD800","expectedFailure":"PACK_SCHEMA_INVALID","expectedDiagnostic":"PACK_TEXT_UNSAFE","accepted":false}
+  ]
+}

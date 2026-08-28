@@ -5,6 +5,7 @@ import com.player2.playerengine.util.Debug;
 import java.util.function.Consumer;
 
 public abstract class Command {
+   private static final int MAX_FEEDBACK_LABEL_LENGTH = 160;
    protected final ArgParser parser;
    private final String name;
    private final String description;
@@ -12,6 +13,7 @@ public abstract class Command {
    private Runnable onFinish = null;
    private Consumer<CommandException> onError = null;
    private Consumer<String> onFinishWithNote = null;
+   private Consumer<Boolean> onDurablyReported = null;
    private boolean ended = false;
 
    public Command(String name, String description, ArgBase... args) {
@@ -54,13 +56,38 @@ public abstract class Command {
          Consumer<CommandException> onError,
          Consumer<String> onFinishWithNote)
          throws CommandException {
+      this.run(mod, line, onFinish, onError, onFinishWithNote, null);
+   }
+
+   public void run(
+         PlayerEngineController mod,
+         String line,
+         Runnable onFinish,
+         Consumer<CommandException> onError,
+         Consumer<String> onFinishWithNote,
+         Consumer<Boolean> onDurablyReported)
+         throws CommandException {
       this.onFinish = onFinish;
       this.onError = onError;
       this.onFinishWithNote = onFinishWithNote;
+      this.onDurablyReported = onDurablyReported;
       this.ended = false;
       this.mod = mod;
       this.parser.loadArgs(line, true);
       this.call(mod, this.parser);
+   }
+
+   /** Resolves execution without generic feedback because a receipt-aware durable outbox owns it. */
+   protected void finishDurablyReported(boolean successful) {
+      if (this.ended) return;
+      this.ended = true;
+      if (this.onDurablyReported != null) {
+         this.onDurablyReported.accept(successful);
+      } else if (successful && this.onFinish != null) {
+         this.onFinish.run();
+      } else if (!successful && this.onError != null) {
+         this.onError.accept(new CommandException("durable terminal outcome reported externally"));
+      }
    }
 
    protected void finish() {
@@ -159,5 +186,34 @@ public abstract class Command {
 
    public String getDescription() {
       return this.description;
+   }
+
+   /**
+    * Returns the bounded label used in model-facing terminal feedback and command lifecycle logs.
+    * The default preserves the historical executed-line label. Commands whose arguments may contain
+    * natural-language or otherwise sensitive external text must override this and return a fixed,
+    * query-free label such as {@code @build}.
+    */
+   public String feedbackLabel(String executedLine) {
+      String label = executedLine == null
+            ? ""
+            : executedLine.replace('\n', ' ').replace('\r', ' ').strip();
+      if (label.isEmpty()) {
+         label = "@" + this.name;
+      }
+      return boundFeedbackLabel(label);
+   }
+
+   /** Bounds a fallback label even when no registered command instance could be resolved. */
+   public static String boundFeedbackLabel(String proposed) {
+      String label = proposed == null
+            ? ""
+            : proposed.replace('\n', ' ').replace('\r', ' ').strip();
+      if (label.isEmpty()) {
+         label = "@command";
+      }
+      return label.length() <= MAX_FEEDBACK_LABEL_LENGTH
+            ? label
+            : label.substring(0, MAX_FEEDBACK_LABEL_LENGTH);
    }
 }

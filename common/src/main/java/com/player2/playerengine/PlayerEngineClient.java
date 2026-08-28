@@ -3,8 +3,11 @@ package com.player2.playerengine;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.player2.playerengine.client.ClientTtsPlaybackQueue;
 import com.player2.playerengine.client.PlayerEngineClientConfigCache;
 import com.player2.playerengine.player2api.network.Player2ServerNetworking;
+import com.player2.playerengine.player2api.network.CommandLocaleHintClientLifecycle;
+import com.player2.playerengine.player2api.network.CommandLocaleHintPacket;
 import com.player2.playerengine.player2api.utils.AudioUtils;
 import com.player2.playerengine.automaton.KeepName;
 import com.player2.playerengine.automaton.client.CustomFishingBobberRenderer;
@@ -15,21 +18,28 @@ import dev.architectury.networking.NetworkManager;
 import dev.architectury.registry.client.level.entity.EntityRendererRegistry;
 import io.netty.buffer.Unpooled;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
 import com.player2.playerengine.player2api.ChatclefConfigPersistantState;
 import com.player2.playerengine.player2api.utils.STTUtils;
+import com.player2.playerengine.enchanting.visual.EnchantingActivityClientState;
+import com.player2.playerengine.enchanting.visual.EnchantingActivityPacket;
 import dev.architectury.event.events.client.ClientLifecycleEvent;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
+import java.util.UUID;
 
 @KeepName
 public final class PlayerEngineClient {
    public static final Logger LOGGER = LogManager.getLogger(PlayerEngine.MOD_NAME);
    private static final int MAX_PAYLOAD_BYTES = 1_048_576;
+   private static final ClientTtsPlaybackQueue TTS_PLAYBACK_QUEUE = new ClientTtsPlaybackQueue();
+   private static UUID localeHintPlayerId;
+   private static ClientLevel lastEnchantingLevel;
 
    public static boolean isTtsEnabled() {
       return ChatclefConfigPersistantState.isTtsEnabled();
@@ -62,8 +72,15 @@ public final class PlayerEngineClient {
       STTUtils.onInitialize();
       ChatclefConfigPersistantState.preload();
       ClientLifecycleEvent.CLIENT_STOPPING.register(client -> {
-         STTUtils.shutdown();
-         ChatclefConfigPersistantState.shutdown();
+         if (localeHintPlayerId != null) {
+            CommandLocaleHintClientLifecycle.onDisconnect(localeHintPlayerId);
+            localeHintPlayerId = null;
+         }
+          TTS_PLAYBACK_QUEUE.shutdown();
+          STTUtils.shutdown();
+          EnchantingActivityClientState.onDisconnect();
+          lastEnchantingLevel = null;
+          ChatclefConfigPersistantState.shutdown();
       });
       NetworkManager.registerReceiver(NetworkManager.Side.S2C,
             new ResourceLocation("playerengine", "stream_tts"), (buf, context) -> {
@@ -97,8 +114,12 @@ public final class PlayerEngineClient {
                   buf.readUtf(); // actionName — resolved server-side from pendingSegmentActions; not needed client-side
                }
 
-               CompletableFuture.runAsync(
-                     () -> playChunksSequentially(clientId, token, speed, voiceIds, botUuid, chunks, boundaryChunkIndex));
+               boolean accepted = TTS_PLAYBACK_QUEUE.submit(
+                     () -> playTtsMessage(clientId, token, speed, voiceIds, botUuid, chunks, boundaryChunkIndex));
+               if (!accepted) {
+                  LOGGER.warn("Client: TTS playback queue rejected message for bot={}", botUuid);
+                  sendTtsMessageDone(botUuid, true);
+               }
             });
 
       NetworkManager.registerReceiver(NetworkManager.Side.S2C,
@@ -109,7 +130,18 @@ public final class PlayerEngineClient {
                String method = buf.readUtf();
                String endpoint = buf.readUtf();
                byte[] payload = buf.readByteArray(MAX_PAYLOAD_BYTES);
-               CompletableFuture.runAsync(() -> handlePlayer2ProxyRequest(requestId, clientId, method, endpoint, payload));
+                CompletableFuture.runAsync(() -> handlePlayer2ProxyRequest(requestId, clientId, method, endpoint, payload));
+             });
+
+      NetworkManager.registerReceiver(NetworkManager.Side.S2C,
+            PlayerEngine.ENCHANTING_ACTIVITY_PACKET_ID,
+            (buf, context) -> {
+               try {
+                  EnchantingActivityClientState.handleOnClientThread(
+                        Minecraft.getInstance(), EnchantingActivityPacket.read(buf));
+               } catch (RuntimeException ignored) {
+                  // Presentation packets are fail-closed and never mutate gameplay state.
+               }
             });
 
       NetworkManager.registerReceiver(NetworkManager.Side.S2C, Player2ServerNetworking.SYNC_SERVER_PLAYER2,
@@ -126,6 +158,42 @@ public final class PlayerEngineClient {
             });
 
       ClientTickEvent.CLIENT_POST.register(client -> {
+         ClientLevel currentEnchantingLevel = client.level;
+         if (currentEnchantingLevel != lastEnchantingLevel) {
+            if (lastEnchantingLevel != null) {
+               EnchantingActivityClientState.onLevelReplaced(lastEnchantingLevel);
+            }
+            lastEnchantingLevel = currentEnchantingLevel;
+         }
+         if (currentEnchantingLevel != null) {
+            EnchantingActivityClientState.forLevel(currentEnchantingLevel).cleanup(
+                  currentEnchantingLevel.getGameTime(), new EnchantingActivityClientState.ClientView() {
+                     @Override
+                     public ResourceLocation currentDimension() {
+                        return currentEnchantingLevel.dimension().location();
+                     }
+
+                     @Override
+                     public boolean validTable(net.minecraft.core.BlockPos position) {
+                        return currentEnchantingLevel.isInWorldBounds(position)
+                              && currentEnchantingLevel.hasChunkAt(position)
+                              && currentEnchantingLevel.getBlockState(position).is(
+                                    net.minecraft.world.level.block.Blocks.ENCHANTING_TABLE)
+                              && currentEnchantingLevel.getBlockEntity(position)
+                                    instanceof net.minecraft.world.level.block.entity.EnchantmentTableBlockEntity;
+                     }
+
+                     @Override
+                     public boolean liveEntityWithinRadius(int entityId, net.minecraft.core.BlockPos position) {
+                        net.minecraft.world.entity.Entity entity = currentEnchantingLevel.getEntity(entityId);
+                        return entity instanceof net.minecraft.world.entity.LivingEntity living
+                              && !entity.isRemoved() && living.isAlive()
+                              && living.distanceToSqr(position.getX() + 0.5D,
+                                    position.getY() + 0.5D, position.getZ() + 0.5D) <= 9.0D;
+                     }
+                  });
+         }
+         syncCommandLocaleHint(client);
          heartbeatTickCounter++;
          if (heartbeatTickCounter % 1200 != 0) {
             return;
@@ -151,6 +219,33 @@ public final class PlayerEngineClient {
             }
          });
       });
+   }
+
+   private static void syncCommandLocaleHint(Minecraft client) {
+      if (client.player == null || client.getConnection() == null) {
+         if (localeHintPlayerId != null) {
+            CommandLocaleHintClientLifecycle.onDisconnect(localeHintPlayerId);
+            localeHintPlayerId = null;
+         }
+         return;
+      }
+      UUID playerId = client.player.getUUID();
+      if (localeHintPlayerId != null && !localeHintPlayerId.equals(playerId)) {
+         CommandLocaleHintClientLifecycle.onDisconnect(localeHintPlayerId);
+      }
+      localeHintPlayerId = playerId;
+      CommandLocaleHintPacket packet = CommandLocaleHintClientLifecycle.onMinecraftLanguageChanged(
+            playerId, client.getLanguageManager().getSelected());
+      if (packet == null) return;
+      FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+      packet.write(buffer);
+      try {
+         client.getConnection().send(NetworkManager.toPacket(
+               NetworkManager.Side.C2S, PlayerEngine.COMMAND_LOCALE_HINT_PACKET_ID, buffer));
+         CommandLocaleHintClientLifecycle.onHintSent(playerId, packet);
+      } catch (RuntimeException ignored) {
+         LOGGER.debug("Client command locale hint send deferred code=SEND_UNAVAILABLE");
+      }
    }
 
    private static void handlePlayer2ProxyRequest(String requestId, String clientId, String method, String endpoint,
@@ -183,7 +278,7 @@ public final class PlayerEngineClient {
    // via SYNC_SERVER_PLAYER2 and read from PlayerEngineClientConfigCache at the pause site below.
 
    /**
-    * Sequential per-chunk TTS playback on a single {@link CompletableFuture} worker thread (Workstream 3).
+    * Sequential per-chunk TTS playback inside the client-wide message FIFO (Workstream 3).
     *
     * <p>Per-request constants ({@code clientId}, resolved {@code tokenToUse}, {@code speed},
     * {@code voiceIds}) are hoisted out of the loop — only the chunk text varies. For chunk {@code k}:
@@ -201,7 +296,26 @@ public final class PlayerEngineClient {
     *
     * <p>1.20.1 buf class: {@code FriendlyByteBuf} (not {@code RegistryFriendlyByteBuf}).
     */
-   private static void playChunksSequentially(String clientId, String token, double speed, String[] voiceIds,
+   private static CompletableFuture<Void> playTtsMessage(String clientId, String token, double speed, String[] voiceIds,
+         String botUuid, String[] chunks, int[] boundaryChunkIndex) {
+      boolean degraded = true;
+      try {
+         degraded = playChunksSequentially(clientId, token, speed, voiceIds, botUuid, chunks, boundaryChunkIndex);
+      } catch (RuntimeException failure) {
+         LOGGER.warn("Client: unexpected TTS playback failure for bot={}: {}",
+               botUuid, failure.getClass().getSimpleName());
+      }
+      CompletableFuture<Void> completion = sendTtsMessageDone(botUuid, degraded);
+      completion.whenComplete((unused, failure) -> {
+         if (failure != null) {
+            LOGGER.warn("Client: TTS completion dispatch failed for bot={}: {}",
+                  botUuid, failure.getClass().getSimpleName());
+         }
+      });
+      return completion;
+   }
+
+   private static boolean playChunksSequentially(String clientId, String token, double speed, String[] voiceIds,
          String botUuid, String[] chunks, int[] boundaryChunkIndex) {
       // Resolve the token ONCE for the whole message (per-request constant), as the legacy single-shot
       // handler did — not per chunk.
@@ -211,11 +325,13 @@ public final class PlayerEngineClient {
                ? Player2HTTPUtils.awaitToken(Minecraft.getInstance().player, clientId)
                : token;
       } catch (Exception e) {
+         if (e instanceof InterruptedException) {
+            Thread.currentThread().interrupt();
+         }
          LOGGER.warn("Client: TTS token resolution failed for clientId={}: {}", clientId, e.getMessage());
-         // No audio can play; still signal end-of-message (degraded) so the server clears the cooldown
-         // and reports the partial outcome. Boundaries are driven by the server fallback timer.
-         sendTtsMessageDone(botUuid, true);
-         return;
+         // No audio can play. The outer message wrapper still emits one degraded completion so the
+         // server clears the cooldown; boundaries remain driven by the server fallback timer.
+         return true;
       }
 
       boolean degraded = false;
@@ -233,11 +349,19 @@ public final class PlayerEngineClient {
          byte[] audio = null;
          try {
             audio = nextAudio != null ? nextAudio.get() : null;
+         } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            LOGGER.debug("Client: TTS playback interrupted for clientId={}", clientId);
+            return true;
          } catch (Exception e) {
             // Synthesis failed: skip this chunk's audio, but still fire its boundary gesture below and
             // flag the trailing message_done degraded. Never abort the loop.
             degraded = true;
             LOGGER.warn("Client: TTS chunk {} fetch failed for clientId={}: {}", k, clientId, e.getMessage());
+         }
+         if (nextAudio != null && audio == null) {
+            // AudioUtils reports an exhausted local+web fetch path as null rather than throwing.
+            degraded = true;
          }
          // Prefetch chunk k+1 NOW (before playing k) so it synthesizes during k's playback — gapless.
          if (k + 1 < chunks.length) {
@@ -262,8 +386,7 @@ public final class PlayerEngineClient {
          }
       }
 
-      // End-of-message: the sole client-driven cooldown clear. degraded reflects any chunk failure.
-      sendTtsMessageDone(botUuid, degraded);
+      return degraded;
    }
 
    /**
@@ -307,21 +430,34 @@ public final class PlayerEngineClient {
     * {@code writeUtf(botUuid); writeBoolean(degraded)} — {@code degraded=false} on a clean run.
     * 1.20.1 buf class: {@code FriendlyByteBuf}.
     */
-   private static void sendTtsMessageDone(String botUuid, boolean degraded) {
+   private static CompletableFuture<Void> sendTtsMessageDone(String botUuid, boolean degraded) {
+      CompletableFuture<Void> dispatched = new CompletableFuture<>();
       Minecraft mc = Minecraft.getInstance();
       if (mc.getConnection() == null || mc.player == null) {
-         return;
+         dispatched.complete(null);
+         return dispatched;
       }
-      mc.execute(() -> {
-         if (mc.getConnection() == null || mc.player == null) {
-            return;
-         }
-         FriendlyByteBuf doneBuf = new FriendlyByteBuf(Unpooled.buffer());
-         doneBuf.writeUtf(botUuid);
-         doneBuf.writeBoolean(degraded);
-         mc.getConnection().send(NetworkManager.toPacket(NetworkManager.Side.C2S,
-               PlayerEngine.TTS_MESSAGE_DONE_PACKET_ID, doneBuf));
-      });
+      try {
+         mc.execute(() -> {
+            try {
+               if (mc.getConnection() != null && mc.player != null) {
+                  FriendlyByteBuf doneBuf = new FriendlyByteBuf(Unpooled.buffer());
+                  doneBuf.writeUtf(botUuid);
+                  doneBuf.writeBoolean(degraded);
+                  mc.getConnection().send(NetworkManager.toPacket(NetworkManager.Side.C2S,
+                        PlayerEngine.TTS_MESSAGE_DONE_PACKET_ID, doneBuf));
+               }
+               // All segment_done tasks for this message were enqueued earlier by the same FIFO
+               // worker, so this client-thread completion is their ordered dispatch fence too.
+               dispatched.complete(null);
+            } catch (RuntimeException failure) {
+               dispatched.completeExceptionally(failure);
+            }
+         });
+      } catch (RuntimeException failure) {
+         dispatched.completeExceptionally(failure);
+      }
+      return dispatched;
    }
 
    private static void sendProxyResponse(String requestId, boolean success, String payloadText) {

@@ -1,6 +1,11 @@
 package com.player2.playerengine.player2api;
 
+import com.player2.playerengine.state.CompanionCharacterId;
+import com.player2.playerengine.agentic.elliegps.EllieGPSStorageLocation;
+import com.player2.playerengine.agentic.elliegps.EllieGPSStorageScope;
+import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.UUID;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.storage.LevelResource;
@@ -21,6 +26,8 @@ public final class Player2NpcPersistencePaths {
     public static final String TOOL_OVERRIDES_FILE_NAME = "tool_overrides.json";
     /** Per-owner learned overlay (B5); separate from manual {@link #TOOL_OVERRIDES_FILE_NAME}. */
     public static final String TOOL_LEARNED_OVERRIDES_FILE_NAME = "tool_learned_overrides.json";
+    /** Versioned per-owner learned alias store used by the locale-aware retrieval lane. */
+    public static final String TOOL_LEARNED_OVERRIDES_V2_FILE_NAME = "tool_learned_overrides_v2.json";
     public static final String LEARN_AUDIT_FILE_NAME = "learn_audit.jsonl";
 
     private Player2NpcPersistencePaths() {
@@ -32,6 +39,35 @@ public final class Player2NpcPersistencePaths {
 
     public static Path ownersRoot(Path worldRoot) {
         return persistentDataRoot(worldRoot).resolve("owners");
+    }
+
+    /** Canonical validated directory for one owner-plus-character identity. */
+    public static Path characterDirectory(Path worldRoot, UUID ownerUuid, CompanionCharacterId characterId) {
+        try {
+            Path trustedRoot = Objects.requireNonNull(worldRoot, "worldRoot")
+                    .toAbsolutePath().normalize();
+            Path ownerDirectory = ownersRoot(trustedRoot)
+                    .resolve(Objects.requireNonNull(ownerUuid, "ownerUuid").toString());
+            return CompanionCharacterId.resolveContainedChild(
+                    trustedRoot, ownerDirectory, characterId);
+        } catch (IOException unsafePath) {
+            throw new IllegalArgumentException("unsafe companion character path", unsafePath);
+        }
+    }
+
+    public static Path characterDirectory(MinecraftServer server, UUID ownerUuid,
+                                          CompanionCharacterId characterId) {
+        return characterDirectory(server.getWorldPath(LevelResource.ROOT), ownerUuid, characterId);
+    }
+
+    /** Durable desired-policy file; never shares authority with inventory.dat or entity NBT. */
+    public static Path behaviorFile(Path worldRoot, UUID ownerUuid, CompanionCharacterId characterId) {
+        return characterDirectory(worldRoot, ownerUuid, characterId).resolve("behavior.json");
+    }
+
+    public static Path behaviorFile(MinecraftServer server, UUID ownerUuid,
+                                    CompanionCharacterId characterId) {
+        return behaviorFile(server.getWorldPath(LevelResource.ROOT), ownerUuid, characterId);
     }
 
     public static Path botBlacklistFile(Path worldRoot, UUID ownerUuid) {
@@ -52,6 +88,14 @@ public final class Player2NpcPersistencePaths {
 
     public static Path userSettingsFile(Path worldRoot, UUID ownerUuid) {
         return ownersRoot(worldRoot).resolve(ownerUuid.toString()).resolve(USER_SETTINGS_FILE_NAME);
+    }
+
+    public static Path ownerDirectory(Path worldRoot, UUID ownerUuid) {
+        return ownersRoot(worldRoot).resolve(ownerUuid.toString());
+    }
+
+    public static Path ownerDirectory(MinecraftServer server, UUID ownerUuid) {
+        return ownerDirectory(server.getWorldPath(LevelResource.ROOT), ownerUuid);
     }
 
     public static Path playerBudgetFile(Path worldRoot, UUID ownerUuid) {
@@ -106,6 +150,14 @@ public final class Player2NpcPersistencePaths {
         return toolLearnedOverridesFile(server.getWorldPath(LevelResource.ROOT), ownerUuid);
     }
 
+    public static Path toolLearnedOverridesV2File(Path worldRoot, UUID ownerUuid) {
+        return ownerDirectory(worldRoot, ownerUuid).resolve(TOOL_LEARNED_OVERRIDES_V2_FILE_NAME);
+    }
+
+    public static Path toolLearnedOverridesV2File(MinecraftServer server, UUID ownerUuid) {
+        return toolLearnedOverridesV2File(server.getWorldPath(LevelResource.ROOT), ownerUuid);
+    }
+
     public static Path learnAuditFile(Path worldRoot) {
         return persistentDataRoot(worldRoot).resolve(LEARN_AUDIT_FILE_NAME);
     }
@@ -120,6 +172,13 @@ public final class Player2NpcPersistencePaths {
 
     /** Directory name for EllieGPS per-world data. */
     public static final String ELLIEGPS_DIR_NAME = "elliegps";
+    public static final String ELLIEGPS_WAYPOINTS_FILE_NAME = "waypoints.json";
+    public static final String ELLIEGPS_INDEX_DIR_NAME = "index";
+    public static final String ELLIEGPS_MIGRATION_ID = "elliegps-owner-character-v1";
+    public static final String ELLIEGPS_MIGRATION_RECEIPT_FILE_NAME =
+            ELLIEGPS_MIGRATION_ID + ".json";
+    public static final String ELLIEGPS_MIGRATION_WORKSPACE_DIR_NAME =
+            ELLIEGPS_MIGRATION_ID + ".in-progress";
 
     /**
      * Root EllieGPS directory: {@code <worldRoot>/player2npc/persistentdata/elliegps/}.
@@ -140,7 +199,7 @@ public final class Player2NpcPersistencePaths {
      * Written via atomic tmp-rename on every mutation; always the recovery source.
      */
     public static Path ellieGpsWaypointsFile(Path worldRoot) {
-        return ellieGpsRoot(worldRoot).resolve("waypoints.json");
+        return ellieGpsRoot(worldRoot).resolve(ELLIEGPS_WAYPOINTS_FILE_NAME);
     }
 
     public static Path ellieGpsWaypointsFile(MinecraftServer server) {
@@ -155,11 +214,98 @@ public final class Player2NpcPersistencePaths {
      * is a derived cache; it is always rebuildable from {@link #ellieGpsWaypointsFile}.
      */
     public static Path ellieGpsIndexDir(Path worldRoot) {
-        return ellieGpsRoot(worldRoot).resolve("index");
+        return ellieGpsRoot(worldRoot).resolve(ELLIEGPS_INDEX_DIR_NAME);
     }
 
     public static Path ellieGpsIndexDir(MinecraftServer server) {
         return ellieGpsIndexDir(server.getWorldPath(LevelResource.ROOT));
+    }
+
+    /**
+     * Resolves the complete typed EllieGPS location.  Global paths deliberately use the unchanged
+     * legacy helpers; scoped paths are rooted under the validated owner/character directory.
+     */
+    public static EllieGPSStorageLocation ellieGpsStorageLocation(
+            Path worldRoot,
+            EllieGPSStorageScope scope) {
+        Objects.requireNonNull(worldRoot, "worldRoot");
+        Objects.requireNonNull(scope, "scope");
+        Path root = scope.isGlobal()
+                ? ellieGpsRoot(worldRoot)
+                : characterDirectory(
+                        worldRoot,
+                        scope.ownerUuid(),
+                        scope.characterId()).resolve(ELLIEGPS_DIR_NAME);
+        return new EllieGPSStorageLocation(
+                scope,
+                worldRoot,
+                root.resolve(ELLIEGPS_WAYPOINTS_FILE_NAME),
+                root.resolve(ELLIEGPS_INDEX_DIR_NAME));
+    }
+
+    public static EllieGPSStorageLocation ellieGpsStorageLocation(
+            MinecraftServer server,
+            EllieGPSStorageScope scope) {
+        return ellieGpsStorageLocation(server.getWorldPath(LevelResource.ROOT), scope);
+    }
+
+    /** Explicit scoped-root helper for migration/path-policy callers. */
+    public static Path ellieGpsScopedRoot(
+            Path worldRoot,
+            UUID ownerUuid,
+            CompanionCharacterId characterId) {
+        return characterDirectory(worldRoot, ownerUuid, characterId).resolve(ELLIEGPS_DIR_NAME);
+    }
+
+    public static Path ellieGpsScopedWaypointsFile(
+            Path worldRoot,
+            UUID ownerUuid,
+            CompanionCharacterId characterId) {
+        return ellieGpsScopedRoot(worldRoot, ownerUuid, characterId)
+                .resolve(ELLIEGPS_WAYPOINTS_FILE_NAME);
+    }
+
+    public static Path ellieGpsScopedIndexDir(
+            Path worldRoot,
+            UUID ownerUuid,
+            CompanionCharacterId characterId) {
+        return ellieGpsScopedRoot(worldRoot, ownerUuid, characterId)
+                .resolve(ELLIEGPS_INDEX_DIR_NAME);
+    }
+
+    /** World-local completion receipt; migration code owns its contents and atomic writes. */
+    public static Path ellieGpsMigrationReceiptFile(Path worldRoot) {
+        return persistentDataRoot(worldRoot)
+                .resolve("migrations")
+                .resolve(ELLIEGPS_MIGRATION_RECEIPT_FILE_NAME);
+    }
+
+    public static Path ellieGpsMigrationReceiptFile(MinecraftServer server) {
+        return ellieGpsMigrationReceiptFile(server.getWorldPath(LevelResource.ROOT));
+    }
+
+    /** World-local crash/retry workspace; migration code owns its contents. */
+    public static Path ellieGpsMigrationWorkspaceDir(Path worldRoot) {
+        return persistentDataRoot(worldRoot)
+                .resolve("migrations")
+                .resolve(ELLIEGPS_MIGRATION_WORKSPACE_DIR_NAME);
+    }
+
+    public static Path ellieGpsMigrationWorkspaceDir(MinecraftServer server) {
+        return ellieGpsMigrationWorkspaceDir(server.getWorldPath(LevelResource.ROOT));
+    }
+
+    /** Naming aliases retained for migration callers that refer to these as paths/roots. */
+    public static Path ellieGpsMigrationReceiptPath(Path worldRoot) {
+        return ellieGpsMigrationReceiptFile(worldRoot);
+    }
+
+    public static Path ellieGpsMigrationInProgressDir(Path worldRoot) {
+        return ellieGpsMigrationWorkspaceDir(worldRoot);
+    }
+
+    public static Path ellieGpsMigrationReceipt(Path worldRoot) {
+        return ellieGpsMigrationReceiptFile(worldRoot);
     }
 
     // -------------------------------------------------------------------------
@@ -180,9 +326,7 @@ public final class Player2NpcPersistencePaths {
      * to one {@code (ownerUuid, companionId)} pair.
      */
     public static Path memoryDir(Path worldRoot, UUID ownerUuid, String companionId) {
-        return ownersRoot(worldRoot)
-                .resolve(ownerUuid.toString())
-                .resolve(companionId)
+        return characterDirectory(worldRoot, ownerUuid, CompanionCharacterId.of(companionId))
                 .resolve(MEMORY_DIR_NAME);
     }
 
@@ -238,9 +382,7 @@ public final class Player2NpcPersistencePaths {
      * directory). Holds the single current {@code CompanionMood} record; missing/corrupt → neutral.
      */
     public static Path moodFile(Path worldRoot, UUID ownerUuid, String characterId) {
-        return ownersRoot(worldRoot)
-                .resolve(ownerUuid.toString())
-                .resolve(characterId)
+        return characterDirectory(worldRoot, ownerUuid, CompanionCharacterId.of(characterId))
                 .resolve(MOOD_FILE_NAME);
     }
 
@@ -253,9 +395,7 @@ public final class Player2NpcPersistencePaths {
      * {@code <worldRoot>/player2npc/persistentdata/owners/<ownerUuid>/<characterId>/additional_prompt.txt}.
      */
     public static Path additionalPromptFile(Path worldRoot, UUID ownerUuid, String characterId) {
-        return ownersRoot(worldRoot)
-                .resolve(ownerUuid.toString())
-                .resolve(characterId)
+        return characterDirectory(worldRoot, ownerUuid, CompanionCharacterId.of(characterId))
                 .resolve(ADDITIONAL_PROMPT_FILE_NAME);
     }
 

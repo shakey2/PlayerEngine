@@ -23,9 +23,28 @@ public final class PlantFarmTaskSelfTest {
 
     public static void runAll() {
         committedAutomaticCandidateCannotSwitch();
+        completedRequestMayFillFinalSlot();
         transientDetachPreservesDurableCursorAndReceipt();
         issuedMutationRequiresTerminalReconciliation();
         terminalOutcomeResolutionIsExactOnce();
+    }
+
+    private static void completedRequestMayFillFinalSlot() {
+        require(PlantFarmTask.scanCapacityFailure(0, 0, false) == PlantFarmReason.NONE,
+                "filling the final open slot is completion, not an all-farms-full failure");
+        require(PlantFarmTask.scanCapacityFailure(0, 0, true) == PlantFarmReason.NONE,
+                "filling an exact farm's final slot is completion, not an exact-full failure");
+        require(PlantFarmTask.scanCapacityFailure(0, 1, false)
+                        == PlantFarmReason.ALL_RECORDED_FARMS_FULL,
+                "a genuinely outstanding automatic request still reports all farms full");
+        require(PlantFarmTask.scanCapacityFailure(0, 1, true)
+                        == PlantFarmReason.EXACT_FARM_FULL,
+                "a genuinely outstanding exact request still reports that farm full");
+        require(PlantFarmTask.scanCapacityFailure(4, 5, false)
+                        == PlantFarmReason.INSUFFICIENT_OPEN_SLOTS,
+                "a nonzero capacity shortfall remains distinct from a full farm");
+        require(PlantFarmTask.scanCapacityFailure(5, 5, false) == PlantFarmReason.NONE,
+                "capacity that fits the outstanding request remains valid");
     }
 
     private static void committedAutomaticCandidateCannotSwitch() {

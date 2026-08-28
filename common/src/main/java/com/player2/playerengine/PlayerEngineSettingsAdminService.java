@@ -68,6 +68,7 @@ public final class PlayerEngineSettingsAdminService {
             "enableDeferredSmelt",
             "enableSmithing",
             "ellieGpsEnabled",
+            "ellieGpsUseCharacterScopedStorage",
             "ellieGpsUseModelDescription",
             "dontThrowAwayCustomNameItems",
             "dontThrowAwayEnchantedItems",
@@ -293,8 +294,10 @@ public final class PlayerEngineSettingsAdminService {
         values.put("mineCollectSettleSeconds", milliseconds(settings.getMineCollectSettleSeconds()));
         values.put("wanderBoundDefaultSeconds", String.valueOf(settings.getWanderBoundDefaultSeconds()));
         values.put("wanderNoImprovementSeconds", String.valueOf(settings.getWanderNoImprovementSeconds()));
-        values.put("ellieGpsEnabled", String.valueOf(settings.getEllieGpsEnabled()));
-        values.put("ellieGpsSnapshotSlotThreshold", String.valueOf(settings.getEllieGpsSnapshotSlotThreshold()));
+         values.put("ellieGpsEnabled", String.valueOf(settings.getEllieGpsEnabled()));
+         values.put("ellieGpsUseCharacterScopedStorage",
+                 String.valueOf(settings.getEllieGpsUseCharacterScopedStorage()));
+         values.put("ellieGpsSnapshotSlotThreshold", String.valueOf(settings.getEllieGpsSnapshotSlotThreshold()));
         values.put("ellieGpsUseModelDescription", String.valueOf(settings.getEllieGpsUseModelDescription()));
         values.put("throwawayItems", formatItems(settings.adminThrowawayItems()));
         values.put("dontThrowAwayCustomNameItems", String.valueOf(settings.getDontThrowAwayCustomNameItems()));

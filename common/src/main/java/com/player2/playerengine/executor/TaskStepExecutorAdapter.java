@@ -1,6 +1,7 @@
 package com.player2.playerengine.executor;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildKeyedStepExecutor;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TrackedTaskOutcomeProvider;
 import com.player2.playerengine.util.Debug;
@@ -10,7 +11,14 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 
 import java.util.Optional;
+import java.util.LinkedHashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /**
  * Minimal implementation of IStepExecutorAdapter wired to UserTaskChain.
@@ -44,12 +52,32 @@ public class TaskStepExecutorAdapter implements IStepExecutorAdapter {
     private Task activeTask;
     /** Most recently completed (terminal) execution; never null after the first step finishes. */
     private StepExecution lastCompletedExecution;
+    /** Bounded-by-run keyed executions used by durable continuation; server-thread only. */
+    private final Map<ExecutionKey, StepExecution> keyedExecutions = new LinkedHashMap<>();
+    /** Attempts detached into ticket ownership; their old UserTaskChain callback must never terminalize them. */
+    private final Set<ExecutionKey> suspendedHandoffs = new HashSet<>();
     /** Consumed when the UserTaskChain onFinish callback runs after a cancel/stop. */
     private volatile String pendingFinishReason;
     private final CompletionTracker completionTracker = new CompletionTracker();
+    /** Stable bridge identity for one controller/server-start registration. */
+    private final SchematicBuildKeyedStepExecutor schematicBuildKeyedExecutor;
 
     public TaskStepExecutorAdapter(PlayerEngineController mod) {
         this.mod = mod;
+        // The generic adapter cannot mint a schematic checkpoint authority. Recovery admission
+        // supplies the private server-owned capability after its CAS root is selected.
+        this.schematicBuildKeyedExecutor = SchematicBuildKeyedStepExecutor.incomplete();
+    }
+
+    /**
+     * Exposes this controller-owned adapter to the schematic recovery boundary. Generic
+     * {@link #submitKeyed(UUID, String, UUID, String, Task, RollbackPolicy, Consumer)} keeps its
+     * historical top-level replacement semantics. Schematic callers receive an already-bound
+     * capability from recovery admission; this placeholder is deliberately rejected by the
+     * factory registry and never invokes {@code UserTaskChain.runTaskReplacing} for a child.
+     */
+    public SchematicBuildKeyedStepExecutor asSchematicBuildKeyedStepExecutor() {
+        return schematicBuildKeyedExecutor;
     }
 
     /**
@@ -78,7 +106,42 @@ public class TaskStepExecutorAdapter implements IStepExecutorAdapter {
     public StepExecution submit(String stepId, String stepKind,
                                 Task task, RollbackPolicy rollbackPolicy,
                                 Runnable onComplete) {
-        Runnable completion = once(onComplete);
+        return submitInternal(null, stepId, null, stepKind, task, rollbackPolicy,
+                ignored -> java.util.Objects.requireNonNull(onComplete, "onComplete").run());
+    }
+
+    @Override
+    public StepExecution submitKeyed(
+            UUID operationId,
+            String stepId,
+            UUID attemptId,
+            String stepKind,
+            Task task,
+            RollbackPolicy rollbackPolicy,
+            Consumer<DurableStepOutcome> onComplete) {
+        java.util.Objects.requireNonNull(operationId, "operationId");
+        java.util.Objects.requireNonNull(attemptId, "attemptId");
+        java.util.Objects.requireNonNull(onComplete, "onComplete");
+        return submitInternal(operationId, stepId, attemptId, stepKind, task, rollbackPolicy,
+                execution -> onComplete.accept(DurableStepOutcome.from(execution)));
+    }
+
+    private StepExecution submitInternal(
+            UUID operationId,
+            String stepId,
+            UUID attemptId,
+            String stepKind,
+            Task task,
+            RollbackPolicy rollbackPolicy,
+            Consumer<StepExecution> terminalSink) {
+        AtomicReference<StepExecution> completionExecution = new AtomicReference<>();
+        Runnable completion = once(() -> {
+            StepExecution completed = completionExecution.get();
+            if (completed == null) {
+                throw new IllegalStateException("tracked completion fired without its execution");
+            }
+            terminalSink.accept(completed);
+        });
         // UserTaskChain drains a superseded task's callback after the authoritative replacement is
         // installed. A stale callback can synchronously submit the old command's next tracked task.
         // Reject it before touching activeExecution/completionTracker/pendingFinishReason; otherwise
@@ -86,22 +149,13 @@ public class TaskStepExecutorAdapter implements IStepExecutorAdapter {
         // correctly refuses to install it.
         if (rejectsReentrantTrackedSubmission()) {
             StepExecution rejected = sealStaleReentrantSubmission(
-                    stepId, stepKind, task, mod);
+                    stepId, stepKind, task, mod, operationId, attemptId);
+            completionExecution.set(rejected);
+            registerKeyed(rejected);
             this.lastCompletedExecution = rejected;
             completion.run();
             return rejected;
         }
-        // A task synchronously emitted by the configured idle command is policy work. If real user
-        // ownership already exists, reject the incoming idle step before touching A's execution,
-        // completion token, pending finish reason, or task reference.
-        if (rejectsConfiguredIdleTrackedSubmission()) {
-            StepExecution rejected = sealConfiguredIdleTrackedSubmission(
-                    stepId, stepKind, task, mod);
-            this.lastCompletedExecution = rejected;
-            completion.run();
-            return rejected;
-        }
-
         pendingFinishReason = null;
         Runnable supersededCompletion = null;
 
@@ -128,7 +182,9 @@ public class TaskStepExecutorAdapter implements IStepExecutorAdapter {
             supersededCompletion = completionTracker.capture(activeExecution);
         }
 
-        StepExecution exec = new StepExecution(stepId, stepKind);
+        StepExecution exec = new StepExecution(stepId, stepKind, operationId, attemptId);
+        completionExecution.set(exec);
+        registerKeyed(exec);
         this.activeExecution = exec;
         this.activeTask = task;
         this.completionTracker.install(exec, completion);
@@ -147,6 +203,11 @@ public class TaskStepExecutorAdapter implements IStepExecutorAdapter {
         exec.transitionTo(StepState.RUNNING, "submitted_to_chain");
 
         mod.getUserTaskChain().runTaskReplacing(mod, task, () -> {
+            ExecutionKey durableKey = executionKey(exec);
+            if (durableKey != null && suspendedHandoffs.remove(durableKey)) {
+                completionTracker.detach(exec);
+                return;
+            }
             if (exec.isTerminal()) {
                 finishCompletion(exec, completion);
                 return;
@@ -216,40 +277,29 @@ public class TaskStepExecutorAdapter implements IStepExecutorAdapter {
             String stepKind,
             Task task,
             PlayerEngineController mod) {
-        Task checked = java.util.Objects.requireNonNull(task, "task");
-        checked.controller = mod;
-        checked.reset();
-        checked.stop(null);
-        StepExecution rejected = new StepExecution(stepId, stepKind);
-        rejected.transitionTo(StepState.BLOCKED,
-                StopReason.CANCELLED_SUPERSEDED.name() + ":stale_reentrant_submission");
-        return rejected;
+        return sealStaleReentrantSubmission(stepId, stepKind, task, mod, null, null);
     }
 
-    private static StepExecution sealConfiguredIdleTrackedSubmission(
+    private static StepExecution sealStaleReentrantSubmission(
             String stepId,
             String stepKind,
             Task task,
-            PlayerEngineController mod) {
+            PlayerEngineController mod,
+            UUID operationId,
+            UUID attemptId) {
         Task checked = java.util.Objects.requireNonNull(task, "task");
         checked.controller = mod;
         checked.reset();
         checked.stop(null);
-        StepExecution rejected = new StepExecution(stepId, stepKind);
+        StepExecution rejected = new StepExecution(stepId, stepKind, operationId, attemptId);
         rejected.transitionTo(StepState.BLOCKED,
-                StopReason.CANCELLED_SUPERSEDED.name()
-                        + ":configured_idle_preserved_active_task");
+                StopReason.CANCELLED_SUPERSEDED.name() + ":stale_reentrant_submission");
         return rejected;
     }
 
     /** Overridable package seam keeps the real submit preflight deterministic in detached tests. */
     boolean rejectsReentrantTrackedSubmission() {
         return mod.getUserTaskChain().rejectsReentrantTrackedSubmission();
-    }
-
-    /** Overridable package seam; production delegates through the controller to UserTaskChain. */
-    boolean rejectsConfiguredIdleTrackedSubmission() {
-        return mod.rejectsConfiguredIdleTrackedSubmission();
     }
 
     @Override
@@ -270,6 +320,72 @@ public class TaskStepExecutorAdapter implements IStepExecutorAdapter {
         return Optional.ofNullable(activeExecution);
     }
 
+    @Override
+    public Optional<StepExecution> getExecution(UUID operationId, String stepId, UUID attemptId) {
+        if (operationId == null || stepId == null || attemptId == null) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(keyedExecutions.get(new ExecutionKey(operationId, stepId, attemptId)));
+    }
+
+    @Override
+    public Optional<DurableStepOutcome> suspendKeyed(
+            UUID operationId, String stepId, UUID attemptId, String reasonToken) {
+        if (operationId == null || stepId == null || attemptId == null) {
+            return Optional.empty();
+        }
+        ExecutionKey key = new ExecutionKey(operationId, stepId, attemptId);
+        StepExecution execution = keyedExecutions.get(key);
+        if (execution == null || execution != activeExecution
+                || execution.getState() != StepState.RUNNING) {
+            return Optional.empty();
+        }
+        String reason = boundedReason(reasonToken);
+        execution.transitionTo(StepState.SUSPENDED, reason);
+        suspendedHandoffs.add(key);
+        completionTracker.detach(execution);
+        activeExecution = null;
+        activeTask = null;
+        pendingFinishReason = null;
+        return Optional.of(DurableStepOutcome.from(execution));
+    }
+
+    @Override
+    public void forgetDurableOperation(UUID operationId) {
+        if (operationId == null) return;
+        if (activeExecution != null
+                && activeExecution.getOperationId().filter(operationId::equals).isPresent()) {
+            completionTracker.detach(activeExecution);
+            activeExecution = null;
+            activeTask = null;
+            pendingFinishReason = null;
+        }
+        keyedExecutions.entrySet().removeIf(entry -> entry.getKey().operationId().equals(operationId));
+        suspendedHandoffs.removeIf(key -> key.operationId().equals(operationId));
+    }
+
+    private void registerKeyed(StepExecution execution) {
+        if (!execution.isDurableKeyed()) {
+            return;
+        }
+        ExecutionKey key = new ExecutionKey(
+                execution.getOperationId().orElseThrow(),
+                execution.getStepId(),
+                execution.getAttemptId().orElseThrow());
+        StepExecution previous = keyedExecutions.putIfAbsent(key, execution);
+        if (previous != null && previous != execution) {
+            throw new IllegalStateException("duplicate durable execution key");
+        }
+    }
+
+    private static ExecutionKey executionKey(StepExecution execution) {
+        if (execution == null || !execution.isDurableKeyed()) return null;
+        return new ExecutionKey(
+                execution.getOperationId().orElseThrow(),
+                execution.getStepId(),
+                execution.getAttemptId().orElseThrow());
+    }
+
     /** Seeds one running ownership slot for the detached real-submit regression test. */
     void seedActiveExecutionForSelfTest(
             StepExecution execution,
@@ -280,6 +396,7 @@ public class TaskStepExecutorAdapter implements IStepExecutorAdapter {
         }
         this.activeExecution = execution;
         this.activeTask = java.util.Objects.requireNonNull(task, "task");
+        registerKeyed(execution);
         this.completionTracker.install(execution, once(completion));
     }
 
@@ -414,9 +531,19 @@ public class TaskStepExecutorAdapter implements IStepExecutorAdapter {
         boolean isActive(Object token) {
             return activeToken == token && activeCompletion != null;
         }
+
+        void detach(Object token) {
+            if (activeToken == token) {
+                activeToken = null;
+                activeCompletion = null;
+            }
+        }
     }
 
     record TerminalDecision(StepState state, String detail) {
+    }
+
+    private record ExecutionKey(UUID operationId, String stepId, UUID attemptId) {
     }
 
     private void handleRollbackStub(StepExecution exec, RollbackPolicy policy) {

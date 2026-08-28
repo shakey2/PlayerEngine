@@ -1,0 +1,324 @@
+package com.player2.playerengine.chains;
+
+import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.state.CompanionDefaultExecutionStatus;
+import com.player2.playerengine.state.CompanionDefaultState;
+import com.player2.playerengine.state.CompanionDefaultStateView;
+import com.player2.playerengine.state.CompanionDefaultStatePolicy;
+import com.player2.playerengine.state.HeroGuardView;
+import com.player2.playerengine.state.HeroGuardTether;
+import com.player2.playerengine.tasks.base.Task;
+import com.player2.playerengine.tasks.base.TaskChain;
+import com.player2.playerengine.tasks.base.TaskRunner;
+import com.player2.playerengine.tasks.state.DefaultStateExecutor;
+import com.player2.playerengine.tasks.state.FollowOwnerStateExecutor;
+import com.player2.playerengine.tasks.state.HeroStateExecutor;
+import com.player2.playerengine.tasks.state.IdleStateExecutor;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Function;
+
+/** Priority-1 callback-free baseline policy chain. Foreground callback ownership stays in UserTaskChain. */
+public final class DefaultStateChain extends TaskChain {
+    public static final float DEFAULT_STATE_PRIORITY = 1.0F;
+
+    private final TaskRunner runner;
+    private final Function<CompanionDefaultState, DefaultStateExecutor> executorFactory;
+    private UUID ownerUuid;
+    private CompanionDefaultState desiredState = CompanionDefaultState.IDLE;
+    /** Explicit fence: revision zero is valid persisted data, so it cannot double as an unbound sentinel. */
+    private long desiredRevision;
+    private Optional<HeroGuardTether> heroGuard = Optional.empty();
+    private long executorRevision = -1L;
+    private DefaultStateExecutor executor;
+    private Task movementTask;
+    private boolean bound;
+    private boolean lifecycleActive;
+    private boolean executorStarted;
+    private boolean safetySuspended;
+    private boolean foregroundReleasePending;
+    private boolean policyConflict;
+    private boolean policyApplied;
+
+    public enum PolicyApplyResult {
+        APPLIED,
+        IGNORED_STALE,
+        IDEMPOTENT,
+        REJECTED_EQUAL_REVISION_CONFLICT
+    }
+
+    public DefaultStateChain(TaskRunner runner) {
+        this(runner, null);
+    }
+
+    /** Package-visible deterministic executor seam used only by the scheduler contract self-test. */
+    DefaultStateChain(TaskRunner runner,
+                      Function<CompanionDefaultState, DefaultStateExecutor> executorFactory) {
+        super(runner);
+        this.runner = Objects.requireNonNull(runner, "runner");
+        this.executorFactory = executorFactory;
+    }
+
+    public synchronized void bind(UUID ownerUuid, CompanionDefaultState desiredState, long revision) {
+        CompanionDefaultStatePolicy policy = desiredState == CompanionDefaultState.HERO
+                ? CompanionDefaultStatePolicy.hero(revision, HeroGuardTether.pending())
+                : CompanionDefaultStatePolicy.empty(desiredState, revision);
+        bind(ownerUuid, policy);
+    }
+
+    public synchronized void bind(UUID ownerUuid, CompanionDefaultStatePolicy policy) {
+        this.ownerUuid = Objects.requireNonNull(ownerUuid, "ownerUuid");
+        this.bound = true;
+        this.lifecycleActive = true;
+        applyPersistedPolicy(policy);
+    }
+
+    /** Applies an already-persisted exact revision; this method never allocates or writes a revision. */
+    public synchronized CompanionDefaultExecutionStatus applyDesiredState(
+            CompanionDefaultState desiredState, long revision) {
+        Optional<HeroGuardTether> tether = desiredState == CompanionDefaultState.HERO
+                ? (this.heroGuard.isPresent() ? this.heroGuard : Optional.of(HeroGuardTether.pending()))
+                : Optional.empty();
+        return switch (applyPersistedPolicy(new CompanionDefaultStatePolicy(desiredState, revision, tether))) {
+            case APPLIED, IDEMPOTENT -> observedStatus();
+            case IGNORED_STALE, REJECTED_EQUAL_REVISION_CONFLICT -> observedStatus();
+        };
+    }
+
+    /** Applies a complete persisted policy with strict revision/equality fences. */
+    public synchronized PolicyApplyResult applyPersistedPolicy(CompanionDefaultStatePolicy policy) {
+        Objects.requireNonNull(policy, "policy");
+        if (!this.policyApplied) {
+            this.policyConflict = false;
+            stopExecutor(false);
+            this.desiredState = policy.desiredState();
+            this.desiredRevision = policy.persistenceRevision();
+            this.heroGuard = policy.heroGuard();
+            this.policyApplied = true;
+            this.executor = createExecutor(policy.desiredState(), policy);
+            this.executorRevision = this.executor == null ? -1L : policy.persistenceRevision();
+            return PolicyApplyResult.APPLIED;
+        }
+        if (policy.persistenceRevision() < this.desiredRevision) return PolicyApplyResult.IGNORED_STALE;
+        CompanionDefaultStatePolicy current = currentPolicy();
+        if (policy.persistenceRevision() == this.desiredRevision) {
+            if (policy.equals(current)) {
+                if (this.policyConflict) {
+                    // The accepted policy was left intact while the conflicting equal-revision
+                    // apply stopped its executor. An identity-matched reconcile clears that
+                    // runtime fault and reconstructs the exact accepted policy without a write.
+                    this.policyConflict = false;
+                    stopExecutor(false);
+                    this.executor = createExecutor(policy.desiredState(), policy);
+                    this.executorRevision = this.executor == null ? -1L : policy.persistenceRevision();
+                }
+                return PolicyApplyResult.IDEMPOTENT;
+            }
+            this.policyConflict = true;
+            stopExecutor(false);
+            return PolicyApplyResult.REJECTED_EQUAL_REVISION_CONFLICT;
+        }
+        this.policyConflict = false;
+        stopExecutor(false);
+        this.desiredState = policy.desiredState();
+        this.desiredRevision = policy.persistenceRevision();
+        this.heroGuard = policy.heroGuard();
+        this.executor = createExecutor(policy.desiredState(), policy);
+        this.executorRevision = this.executor == null ? -1L : policy.persistenceRevision();
+        return PolicyApplyResult.APPLIED;
+    }
+
+    public synchronized CompanionDefaultStatePolicy currentPolicy() {
+        return new CompanionDefaultStatePolicy(this.desiredState, this.desiredRevision, this.heroGuard);
+    }
+
+    public synchronized void detach() {
+        stopExecutor(true);
+        this.bound = false;
+        this.lifecycleActive = false;
+        this.policyApplied = false;
+        this.ownerUuid = null;
+    }
+
+    public synchronized CompanionDefaultStateView currentView() {
+        CompanionDefaultExecutionStatus status = observedStatus();
+        Optional<String> reason = this.executor == null ? Optional.empty()
+                : this.executor.controlledReasonToken();
+        Optional<HeroGuardView> hero = this.heroGuard.map(tether -> this.executor == null
+                ? HeroGuardView.inactive(tether)
+                : this.executor.heroGuardView().orElse(HeroGuardView.inactive(tether)));
+        boolean pending = this.desiredState == CompanionDefaultState.HERO
+                && this.heroGuard.map(tether -> tether.anchorState() == HeroGuardTether.AnchorState.PENDING)
+                .orElse(false);
+        if (hero.isPresent() && this.policyConflict) {
+            status = CompanionDefaultExecutionStatus.APPLY_FAILED;
+            reason = Optional.of("POLICY_REVISION_CONFLICT");
+            hero = hero.map(view -> view.withActivity(
+                    HeroGuardView.HeroGuardActivity.APPLY_FAILED,
+                    Optional.of("POLICY_REVISION_CONFLICT")));
+        } else if (pending) {
+            status = this.bound ? CompanionDefaultExecutionStatus.APPLY_PENDING
+                    : CompanionDefaultExecutionStatus.UNLOADED;
+            reason = Optional.of("HERO_ANCHOR_PENDING");
+            hero = hero.map(view -> view.withActivity(
+                    HeroGuardView.HeroGuardActivity.PENDING_ANCHOR,
+                    Optional.of("HERO_ANCHOR_PENDING")));
+        } else if (hero.isPresent() && (status == CompanionDefaultExecutionStatus.DEFERRED_FOREGROUND
+                || status == CompanionDefaultExecutionStatus.PREEMPTED_SAFETY)) {
+            HeroGuardView.HeroGuardActivity activity = status
+                    == CompanionDefaultExecutionStatus.DEFERRED_FOREGROUND
+                    ? HeroGuardView.HeroGuardActivity.DEFERRED_FOREGROUND
+                    : HeroGuardView.HeroGuardActivity.PREEMPTED_SAFETY;
+            hero = hero.map(view -> view.withActivity(activity, Optional.empty()));
+            reason = Optional.empty();
+        } else if (hero.isPresent() && (status == CompanionDefaultExecutionStatus.UNLOADED
+                || status == CompanionDefaultExecutionStatus.STOPPED)) {
+            hero = hero.map(view -> view.withActivity(HeroGuardView.HeroGuardActivity.INACTIVE,
+                    Optional.empty()));
+            reason = Optional.empty();
+        }
+        return new CompanionDefaultStateView(this.desiredState, status,
+                this.desiredRevision, reason, hero);
+    }
+
+    public synchronized boolean isHeroActuallyExecuting() {
+        return heroExecutionGate(this.desiredState, this.executorStarted,
+                this.lifecycleActive, this.runner.isActive(), this.runner.isCurrentChain(this),
+                this.desiredRevision, this.executorRevision, observedStatus());
+    }
+
+    static boolean heroExecutionGate(CompanionDefaultState desiredState, boolean executorStarted,
+                                     boolean lifecycleActive, boolean runnerActive, boolean isCurrentWinner,
+                                     long persistedDesiredRevision, long runningExecutorRevision,
+                                     CompanionDefaultExecutionStatus observedStatus) {
+        return desiredState == CompanionDefaultState.HERO && executorStarted && lifecycleActive && runnerActive
+                && persistedDesiredRevision == runningExecutorRevision
+                && isCurrentWinner && observedStatus == CompanionDefaultExecutionStatus.ACTIVE_HERO;
+    }
+
+    public synchronized long desiredRevision() { return this.desiredRevision; }
+
+    /** Scheduler observation seam needed for safety -> foreground transitions while default is not cached. */
+    public synchronized void observeSchedulerWinner(TaskChain winner) {
+        if (winnerRequiresFreshEpoch(winner)) this.foregroundReleasePending = true;
+    }
+
+    static boolean winnerRequiresFreshEpoch(TaskChain winner) {
+        return winner instanceof UserTaskChain;
+    }
+
+    @Override
+    protected synchronized void onTick() {
+        if (!isActive() || this.executor == null) return;
+        if (this.foregroundReleasePending) {
+            stopExecutor(false);
+            this.executor = createExecutor(this.desiredState, currentPolicy());
+            this.executorRevision = this.executor == null ? -1L : this.desiredRevision;
+            this.foregroundReleasePending = false;
+        }
+        if (!this.executorStarted) {
+            this.executor.start();
+            this.executorStarted = true;
+        } else if (this.safetySuspended) {
+            this.executor.resume();
+        }
+        this.safetySuspended = false;
+        Task proposed = this.executor.tick();
+        tickMovementTask(proposed);
+    }
+
+    @Override
+    protected synchronized void onStop() {
+        stopExecutor(true);
+        this.lifecycleActive = false;
+    }
+
+    @Override
+    public synchronized void onInterrupt(TaskChain other) {
+        clearMovementTask();
+        if (this.executor == null || !this.executorStarted) return;
+        if (other instanceof UserTaskChain) {
+            // Foreground completion starts a fresh runtime executor while retaining persisted HERO policy.
+            this.executor.stop();
+            this.executorStarted = false;
+            this.safetySuspended = false;
+            this.executor = createExecutor(this.desiredState, currentPolicy());
+            this.executorRevision = this.executor == null ? -1L : this.desiredRevision;
+            this.foregroundReleasePending = false;
+        } else {
+            // Safety work is transient. Preserve executor epoch metadata while quiescing movement/dig state.
+            this.executor.suspend();
+            this.safetySuspended = true;
+        }
+    }
+
+    @Override public synchronized float getPriority() { return DEFAULT_STATE_PRIORITY; }
+
+    @Override
+    public synchronized boolean isActive() {
+        return this.bound && this.lifecycleActive && this.executor != null && this.runner.isActive();
+    }
+
+    @Override public String getName() { return "Default State Chain"; }
+
+    private CompanionDefaultExecutionStatus observedStatus() {
+        if (!this.bound) return CompanionDefaultExecutionStatus.UNLOADED;
+        if (this.policyConflict) return CompanionDefaultExecutionStatus.APPLY_FAILED;
+        if (!this.lifecycleActive || !this.runner.isActive()) return CompanionDefaultExecutionStatus.STOPPED;
+        if (this.runner.isCurrentChain(this)) {
+            return this.executor == null || !this.executorStarted
+                    ? CompanionDefaultExecutionStatus.APPLY_PENDING : this.executor.status();
+        }
+        if (this.controller != null && this.controller.getUserTaskChain().hasActiveForegroundTask()) {
+            return CompanionDefaultExecutionStatus.DEFERRED_FOREGROUND;
+        }
+        if (this.runner.getCurrentTaskChain() != null) {
+            return CompanionDefaultExecutionStatus.PREEMPTED_SAFETY;
+        }
+        return CompanionDefaultExecutionStatus.APPLY_PENDING;
+    }
+
+    private DefaultStateExecutor createExecutor(CompanionDefaultState state, CompanionDefaultStatePolicy policy) {
+        if (this.executorFactory != null) return this.executorFactory.apply(state);
+        if (this.controller == null) return null;
+        return switch (state) {
+            case IDLE -> new IdleStateExecutor(this.controller);
+            case HERO -> new HeroStateExecutor(this.controller, policy.heroGuard().orElseThrow());
+            case FOLLOW_OWNER -> new FollowOwnerStateExecutor(this.controller,
+                    Objects.requireNonNull(this.ownerUuid, "ownerUuid"));
+        };
+    }
+
+    private void tickMovementTask(Task proposed) {
+        if (this.movementTask != null && (this.movementTask.isFinished() || this.movementTask.stopped())) {
+            clearMovementTask();
+        }
+        if (proposed == null) {
+            clearMovementTask();
+            return;
+        }
+        if (this.movementTask == null || !this.movementTask.equals(proposed)) {
+            clearMovementTask();
+            this.movementTask = proposed;
+            this.movementTask.reset();
+        }
+        this.movementTask.tick(this);
+    }
+
+    private void clearMovementTask() {
+        if (this.movementTask != null && !this.movementTask.stopped()) this.movementTask.stop();
+        this.movementTask = null;
+    }
+
+    private void stopExecutor(boolean lifecycleStop) {
+        clearMovementTask();
+        if (this.executor != null && this.executorStarted) this.executor.stop();
+        this.executorStarted = false;
+        this.safetySuspended = false;
+        this.executor = null;
+        this.executorRevision = -1L;
+        this.foregroundReleasePending = false;
+        if (lifecycleStop) this.lifecycleActive = false;
+    }
+}

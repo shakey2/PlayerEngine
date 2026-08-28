@@ -291,6 +291,11 @@
   "message.playerengine.deposit.fail.timeout": "已超时",
 
   "message.playerengine.elliegps.disabled": "EllieGPS 已禁用 (设置中 ellieGpsEnabled=false)。",
+  "message.playerengine.elliegps.character_identity_unavailable": "角色专属 EllieGPS 存储需要有效的伙伴所有者和角色。",
+  "message.playerengine.elliegps.scoped_migration_unavailable": "由于此世界的路径点迁移未完成，角色专属 EllieGPS 存储不可用。",
+  "message.playerengine.elliegps.global_source_unavailable": "由于无法加载已保存的数据，共享的旧版 EllieGPS 全局存储不可用。",
+  "message.playerengine.elliegps.runtime_closed": "此路径点操作完成前 EllieGPS 已停止。",
+  "message.playerengine.elliegps.scope_mismatch": "由于保存的所有者和角色已不再与此伙伴匹配，EllieGPS 恢复已停止。",
   "message.playerengine.elliegps.quarantine_note": "EllieGPS：此前的 waypoints.json 已损坏并被隔离；存储已从空白状态开始。",
   "message.playerengine.elliegps.waypoint_registered": "在 %s 处注册路径点：%s 种物品类型，%s 个关键词",
   "message.playerengine.elliegps.waypoint_registered_no_snapshot": "路径点已在 %s 注册：%s 种物品类型，%s 个关键词（快照已省略：格数 > 阈值）",
@@ -331,5 +336,15 @@
   "message.playerengine.elliegps.audit_failed": "无法审计路径点：%s",
   "message.playerengine.elliegps.compare_failed": "无法比较路径点：%s",
   "message.playerengine.elliegps.waypoint_stale_missing": "路径点已过时：%1$s 处没有容器；使用 delete_waypoint %2$s 将其移除。",
-  "message.playerengine.elliegps.no_snapshot_stored": "未存储快照；运行 audit_waypoint 记录一个。"
+  "message.playerengine.elliegps.no_snapshot_stored": "未存储快照；运行 audit_waypoint 记录一个。",
+  "message.playerengine.command_locale.pack_fallback": "%1$s 的命令指引不可用（%2$s）。此任务将使用英语指引。",
+  "message.playerengine.command_locale.kill_switch": "服务器已禁用本地化命令指引。此任务将使用英语指引，而不是 %s。",
+  "message.playerengine.command_locale.retrieval_blocked": "%1$s 的命令指引已不可用（%2$s）。智能体规划已在发送模型请求前停止。",
+  "message.playerengine.rag.reset_learned_rows_owner_all_tools_success": "已为所有者 %1$s 移除 %2$d 个按语言和工具划分的已学习条目（全部工具）。",
+  "message.playerengine.rag.reset_learned_rows_owner_tool_success": "已为所有者 %1$s 的工具 %2$s 移除 %3$d 个按语言和工具划分的已学习条目。",
+  "message.playerengine.rag.reset_learned_rows_all_owners_all_tools_success": "已为所有所有者和工具移除 %1$d 个按语言和工具划分的已学习条目。",
+  "message.playerengine.rag.reset_learned_rows_all_owners_tool_success": "已为所有所有者的工具 %1$s 移除 %2$d 个按语言和工具划分的已学习条目。",
+  "message.playerengine.rag.retrieve_status": "RAG 语言=%1$s 请求=%2$s 状态=%3$s 包=%4$s 规范=%5$s 归一化=%6$d 已学习=%7$d 禁用开关=%8$s 置信度=%9$s",
+  "message.playerengine.rag.retrieve_row": "%1$d. %2$s 来源=%3$s 精确=%4$s 分数=%5$s 规范排名=%6$s 次级排名=%7$s",
+  "message.playerengine.rag.retrieve_empty": "没有命令检索结果。"
 }

@@ -1,7 +1,7 @@
 package com.player2.playerengine.tasks.farming;
 
 import com.player2.playerengine.PlayerEngineController;
-import com.player2.playerengine.agentic.elliegps.EllieGPSStore;
+import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
 import com.player2.playerengine.agentic.elliegps.WaypointTypes;
 import com.player2.playerengine.commands.BlockScanner;
 import com.player2.playerengine.containeraccess.ContainerResolver;
@@ -119,6 +119,15 @@ public final class PlantableSourcePlanner {
             Item plantingItem,
             BlockPos origin,
             String dimensionId) {
+        return freezeMarked(null, controller, plantingItem, origin, dimensionId);
+    }
+
+    public static MarkedManifest freezeMarked(
+            EllieGPSAccess access,
+            PlayerEngineController controller,
+            Item plantingItem,
+            BlockPos origin,
+            String dimensionId) {
         Objects.requireNonNull(controller, "controller");
         Objects.requireNonNull(plantingItem, "plantingItem");
         BlockPos frozenOrigin = Objects.requireNonNull(origin, "origin").immutable();
@@ -129,6 +138,7 @@ public final class PlantableSourcePlanner {
         Vec3 originVec = Vec3.atCenterOf(frozenOrigin);
         return new MarkedManifest(capped(
                 MarkedChestItemLocator.candidateCoordinates(
+                        access,
                         controller,
                         plantingItem,
                         originVec,
@@ -142,6 +152,24 @@ public final class PlantableSourcePlanner {
      * the logical acquisition checkpoint and prevent candidates from reappearing in later rounds.
      */
     public static WorldRoundManifest freezeWorldRound(
+            PlayerEngineController controller,
+            Item plantingItem,
+            BlockPos scanOrigin,
+            String dimensionId,
+            Set<BlockPos> attemptedNaturalGrass,
+            Set<BlockPos> attemptedVillageCrops,
+            Set<BlockPos> attemptedVillageChests,
+            int naturalScanCursor,
+            int cropScanCursor,
+            int villageChestScanCursor) {
+        return freezeWorldRound(
+                null, controller, plantingItem, scanOrigin, dimensionId,
+                attemptedNaturalGrass, attemptedVillageCrops, attemptedVillageChests,
+                naturalScanCursor, cropScanCursor, villageChestScanCursor);
+    }
+
+    public static WorldRoundManifest freezeWorldRound(
+            EllieGPSAccess access,
             PlayerEngineController controller,
             Item plantingItem,
             BlockPos scanOrigin,
@@ -167,10 +195,10 @@ public final class PlantableSourcePlanner {
         }
 
         RegisteredFarmExclusionSnapshot farms =
-                RegisteredFarmExclusionSnapshot.capture(dimensionId);
+                RegisteredFarmExclusionSnapshot.capture(access, dimensionId);
         PlayerPlacedBlockStore playerPlaced = PlayerPlacedBlockStore.get();
         MarkedChestItemLocator.MarkedPositionSnapshot markedPositions =
-                MarkedChestItemLocator.markedPositions(dimensionId);
+                MarkedChestItemLocator.markedPositions(access, dimensionId);
         boolean guardsAvailable = farms.available()
                 && playerPlaced != null
                 && markedPositions.available();
@@ -329,13 +357,26 @@ public final class PlantableSourcePlanner {
 
     /** All exclusion stores required before any unmarked world-source action. */
     public static boolean worldGuardsAvailable(String dimensionId) {
+        return false;
+    }
+
+    public static boolean worldGuardsAvailable(EllieGPSAccess access, String dimensionId) {
         return PlayerPlacedBlockStore.get() != null
-                && RegisteredFarmExclusionSnapshot.capture(dimensionId).available()
-                && MarkedChestItemLocator.markedPositions(dimensionId).available();
+                && RegisteredFarmExclusionSnapshot.capture(access, dimensionId).available()
+                && MarkedChestItemLocator.markedPositions(access, dimensionId).available();
     }
 
     /** Fresh action-time gate for a frozen grass/crop candidate. */
     public static boolean isLiveBreakCandidate(
+            ServerLevel level,
+            Item plantingItem,
+            String dimensionId,
+            BreakCandidate candidate) {
+        return isLiveBreakCandidate(null, level, plantingItem, dimensionId, candidate);
+    }
+
+    public static boolean isLiveBreakCandidate(
+            EllieGPSAccess access,
             ServerLevel level,
             Item plantingItem,
             String dimensionId,
@@ -347,7 +388,7 @@ public final class PlantableSourcePlanner {
         }
         PlayerPlacedBlockStore playerPlaced = PlayerPlacedBlockStore.get();
         RegisteredFarmExclusionSnapshot farms =
-                RegisteredFarmExclusionSnapshot.capture(dimensionId);
+                RegisteredFarmExclusionSnapshot.capture(access, dimensionId);
         if (protectionDenied(
                 playerPlaced,
                 farms,
@@ -373,6 +414,14 @@ public final class PlantableSourcePlanner {
             ServerLevel level,
             String dimensionId,
             ChestCandidate candidate) {
+        return isLiveVillageChestCandidate(null, level, dimensionId, candidate);
+    }
+
+    public static boolean isLiveVillageChestCandidate(
+            EllieGPSAccess access,
+            ServerLevel level,
+            String dimensionId,
+            ChestCandidate candidate) {
         if (level == null || candidate == null
                 || !level.hasChunkAt(candidate.position())
                 || !level.getBlockState(candidate.position()).is(Blocks.CHEST)
@@ -383,13 +432,12 @@ public final class PlantableSourcePlanner {
         }
         PlayerPlacedBlockStore playerPlaced = PlayerPlacedBlockStore.get();
         RegisteredFarmExclusionSnapshot farms =
-                RegisteredFarmExclusionSnapshot.capture(dimensionId);
-        EllieGPSStore store = EllieGPSStore.get();
-        return store != null
-                && !store.hasTypeAtPosition(
+                RegisteredFarmExclusionSnapshot.capture(access, dimensionId);
+        return access != null
+                && !access.hasTypeAtPosition(
                 WaypointTypes.INVENTORY, dimensionId, candidate.position())
                 && (candidate.secondaryPosition() == null
-                || !store.hasTypeAtPosition(
+            || !access.hasTypeAtPosition(
                 WaypointTypes.INVENTORY, dimensionId, candidate.secondaryPosition()))
                 && !protectionDenied(
                 playerPlaced,

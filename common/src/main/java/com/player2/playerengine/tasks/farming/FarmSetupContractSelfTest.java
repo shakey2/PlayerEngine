@@ -49,6 +49,7 @@ public final class FarmSetupContractSelfTest {
         resumeMutationBudgetsStayCumulative();
         failedPhasesStayOperational();
         boundedWaterSourceScan();
+        com.player2.playerengine.agentic.elliegps.StructureWaypointSelectorSelfTest.runAll();
         FarmTaskOutcome initial = FarmTaskOutcome.initial();
         require(!initial.terminal() && !initial.successful(), "initial state is active");
         require(initial.reason() == FarmTaskReason.NONE, "initial reason");

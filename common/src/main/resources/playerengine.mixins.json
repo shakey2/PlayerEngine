@@ -8,15 +8,21 @@
     "defaultRequire": 1
   },
   "client": [
+    "client.EnchantingTableBlockEntityMixin"
   ],
   "mixins": [
+    "ChunkMapEntityMapAccessor",
+    "ChunkMapTrackedEntityAccessor",
+    "MinecraftServerReloadGenerationMixin",
     "ClientBlockBreakMixin",
     "ClientConnectionAccessor",
     "EntityAccessor",
     "EntityAnimationSwungMixin",
+    "BlockItemPlacementAccessor",
     "LivingEntityMixin",
     "MixinAbstractFurnaceBlockEntity",
     "MixinBlockPlaceContext",
+    "MixinExperienceOrb",
     "PersistentProjectileEntityAccessor",
     "PlayerCollidesWithEntityMixin",
     "PlayerDamageMixin",

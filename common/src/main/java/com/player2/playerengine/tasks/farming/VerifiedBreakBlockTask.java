@@ -1,5 +1,8 @@
 package com.player2.playerengine.tasks.farming;
 
+import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
+import com.player2.playerengine.agentic.elliegps.EllieGPSRouter;
+import com.player2.playerengine.agentic.elliegps.EllieGPSRouteFailureReporter;
 import com.player2.playerengine.automaton.api.entity.LivingEntityInventory;
 import com.player2.playerengine.automaton.api.utils.Rotation;
 import com.player2.playerengine.automaton.api.utils.input.Input;
@@ -47,6 +50,7 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
     private final FarmBreakToolRequirement repairToolRequirement;
     private final SourceGuard sourceGuard;
 
+    private EllieGPSAccess ellieGpsAccess;
     private String dimension;
     private BlockState expectedBefore;
     private boolean terminal;
@@ -135,6 +139,18 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
             Item plantingItem,
             String dimensionId,
             PlantableSourcePlanner.SourceKind sourceKind) {
+        return forUnprotectedSource(
+                target, stance, expectedState, plantingItem, dimensionId, sourceKind, null);
+    }
+
+    static VerifiedBreakBlockTask forUnprotectedSource(
+            BlockPos target,
+            BlockPos stance,
+            BlockState expectedState,
+            Item plantingItem,
+            String dimensionId,
+            PlantableSourcePlanner.SourceKind sourceKind,
+            EllieGPSAccess ellieGpsAccess) {
         BlockState frozenExpected = Objects.requireNonNull(
                 expectedState, "expectedState");
         SourceGuard guard = new SourceGuard(
@@ -142,7 +158,7 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
                 dimensionId,
                 Objects.requireNonNull(sourceKind, "sourceKind"),
                 frozenExpected);
-        return new VerifiedBreakBlockTask(
+        VerifiedBreakBlockTask task = new VerifiedBreakBlockTask(
                 target,
                 stance,
                 BlockState::isAir,
@@ -155,6 +171,8 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
                 "unprotected-source:" + guard.identity(),
                 null,
                 guard);
+        task.ellieGpsAccess = ellieGpsAccess;
+        return task;
     }
 
     /**
@@ -208,6 +226,14 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
         selectedRepairStack = null;
         preAttemptTargetDrift = false;
         transientReceiptDetached = false;
+
+        if (sourceGuard != null && ellieGpsAccess == null && controller != null
+                && controller.getWorld() != null) {
+            EllieGPSRouter.RouteResult route = EllieGPSRouter.forServer(
+                    controller.getWorld().getServer()).resolve(controller);
+            EllieGPSRouteFailureReporter.reportOnce(controller, route);
+            ellieGpsAccess = route.available() ? route.access() : null;
+        }
 
         if (PlayerPlacedBlockStore.get() == null) {
             fail(FarmTaskReason.STORE_UNAVAILABLE);
@@ -529,7 +555,7 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
 
     private boolean sourceGuardPermits() {
         return sourceGuard == null || sourceGuard.permits(
-                controller.getWorld(), target);
+                ellieGpsAccess, controller.getWorld(), target);
     }
 
     /** Package-visible operation-policy seam used by harvest/setup stance regressions. */
@@ -751,9 +777,11 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
         }
 
         private boolean permits(
+                EllieGPSAccess ellieGpsAccess,
                 net.minecraft.server.level.ServerLevel level,
                 BlockPos target) {
             return PlantableSourcePlanner.isLiveBreakCandidate(
+                    ellieGpsAccess,
                     level,
                     plantingItem,
                     dimensionId,

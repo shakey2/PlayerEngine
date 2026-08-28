@@ -19,6 +19,8 @@ public final class RetrievalHit {
 
     private final String toolId;
     private final double score;
+    private final RetrievalEvidenceKind evidenceKind;
+    private final boolean exactAuthority;
     /** Per-slot 1-indexed ranks; width {@link RetrieverRegistry#WIDTH}; absent = MAX_VALUE. */
     private final int[] retrieverRanks;
 
@@ -28,9 +30,17 @@ public final class RetrievalHit {
      * absent sentinel {@link Integer#MAX_VALUE}.
      */
     public RetrievalHit(String toolId, double score, int[] retrieverRanks) {
+        this(toolId, score, retrieverRanks, RetrievalEvidenceKind.CANONICAL_SPARSE, false);
+    }
+
+    /** Source-aware constructor used by the composed production retriever. */
+    public RetrievalHit(String toolId, double score, int[] retrieverRanks,
+                        RetrievalEvidenceKind evidenceKind, boolean exactAuthority) {
         this.toolId = toolId;
         this.score = score;
         this.retrieverRanks = normalize(retrieverRanks);
+        this.evidenceKind = evidenceKind == null ? RetrievalEvidenceKind.CANONICAL_SPARSE : evidenceKind;
+        this.exactAuthority = exactAuthority;
     }
 
     /**
@@ -39,12 +49,15 @@ public final class RetrievalHit {
      * ({@code LexicalIndex}, {@code MinHashIndex}, …) bind to this unchanged.
      */
     public RetrievalHit(String toolId, double score, int bm25Rank, int minHashRank) {
-        this.toolId = toolId;
-        this.score = score;
+        this(toolId, score, ranksForLegacy(bm25Rank, minHashRank),
+                RetrievalEvidenceKind.CANONICAL_SPARSE, false);
+    }
+
+    private static int[] ranksForLegacy(int bm25Rank, int minHashRank) {
         int[] r = RetrieverRegistry.emptyRanks();
         r[RetrieverRegistry.SLOT_LEXICAL] = bm25Rank;
         r[RetrieverRegistry.SLOT_MINHASH] = minHashRank;
-        this.retrieverRanks = r;
+        return r;
     }
 
     private static int[] normalize(int[] src) {
@@ -62,6 +75,12 @@ public final class RetrievalHit {
     public String id() { return toolId; }
 
     public double score() { return score; }
+
+    /** Highest-authority source that admitted this candidate in the composed lane. */
+    public RetrievalEvidenceKind evidenceKind() { return evidenceKind; }
+
+    /** True only for canonical/curated full-query exact authority. */
+    public boolean exactAuthority() { return exactAuthority; }
 
     /** The full per-slot rank array (width {@link RetrieverRegistry#WIDTH}). */
     public int[] retrieverRanks() { return retrieverRanks; }

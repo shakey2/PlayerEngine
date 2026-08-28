@@ -256,7 +256,7 @@ public class AuthenticationManager {
                     completeAuth(player, clientId, p2Key, authFuture);
                 }
             } catch (HttpApiException e) {
-                if (!e.getMessage().contains("authorization_pending")) {
+                if (!e.isAuthorizationPending()) {
                     LOGGER.error("Error during polling for {}", authKey, e);
                     authFuture.completeExceptionally(e);
                     ongoingAuths.remove(authKey);

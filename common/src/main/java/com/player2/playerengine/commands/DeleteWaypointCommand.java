@@ -1,7 +1,8 @@
 package com.player2.playerengine.commands;
 
 import com.player2.playerengine.PlayerEngineController;
-import com.player2.playerengine.agentic.elliegps.EllieGPSStore;
+import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
+import com.player2.playerengine.agentic.elliegps.EllieGPSRouter;
 import com.player2.playerengine.agentic.elliegps.WaypointRecord;
 import com.player2.playerengine.agentic.elliegps.WaypointMutationResult;
 import com.player2.playerengine.agentic.elliegps.WaypointMutationStatus;
@@ -49,12 +50,9 @@ public class DeleteWaypointCommand extends Command {
             this.finishWithError(WaypointReportFormatter.ellieGpsDisabledModel());
             return;
         }
-
-        // One-time operator note if the store was quarantined (Decision 14)
-        EllieGPSStore quarantineStore = EllieGPSStore.get();
-        if (quarantineStore != null && quarantineStore.consumeQuarantineNote()) {
-            mod.reportAgenticProgress(WaypointReportFormatter.quarantineNoteComponent(), true);
-        }
+        ServerLevel level = mod.getWorld();
+        EllieGPSAccess access = resolveAccess(mod, level);
+        if (access == null) return;
 
         // Guard 2: parse coordinates
         String[] u = parser.getArgUnits();
@@ -73,16 +71,7 @@ public class DeleteWaypointCommand extends Command {
         }
         BlockPos pos = new BlockPos(x, y, z);
 
-        // Guard 3: store available
-        EllieGPSStore store = EllieGPSStore.get();
-        if (store == null) {
-            fail(mod, StorageAccessCode.CONTAINER_UNREACHABLE,
-                    "EllieGPS store not available (no world loaded)");
-            return;
-        }
-
         // Dimension is the bot's current dimension (no cross-dimension addressing)
-        ServerLevel level = mod.getWorld();
         if (level == null) {
             fail(mod, StorageAccessCode.CONTAINER_UNREACHABLE, "no world available");
             return;
@@ -91,7 +80,7 @@ public class DeleteWaypointCommand extends Command {
         String posStr = ContainerResolver.formatPos(pos);
 
         // Look up by position in current dimension (matches canonical OR secondary)
-        WaypointRecord record = store.byPosition(dimensionId, pos);
+        WaypointRecord record = access.byPosition(dimensionId, pos);
         if (record == null) {
             // Player path: translatable Component; model path: English String (separate for AI truthfulness)
             mod.reportAgenticProgress(
@@ -102,7 +91,7 @@ public class DeleteWaypointCommand extends Command {
 
         // Delete from the authoritative store before reporting success.
         String deletedId = record.id;
-        WaypointMutationResult mutation = store.delete(deletedId);
+        WaypointMutationResult mutation = access.delete(deletedId);
         switch (mutation.status()) {
             case COMMITTED, COMMITTED_INDEX_DEGRADED -> {
                 // Continue below; JSON is authoritative even if the derived index degraded.
@@ -170,5 +159,15 @@ public class DeleteWaypointCommand extends Command {
                 true);
         // Model path: English token:detail for AI truthfulness
         this.finishWithError(WaypointReportFormatter.boundModel(code.token() + ": " + bounded));
+    }
+
+    private EllieGPSAccess resolveAccess(PlayerEngineController mod, ServerLevel level) {
+        EllieGPSRouter.RouteResult route = level == null
+                ? new EllieGPSRouter.RouteResult(null, EllieGPSRouter.RouteReason.RUNTIME_CLOSED)
+                : EllieGPSRouter.forServer(level.getServer()).resolve(mod);
+        if (route.available()) return route.access();
+        mod.reportAgenticProgress(Component.translatable(route.playerTranslationKey()), true);
+        this.finishWithError(route.modelPhrase());
+        return null;
     }
 }

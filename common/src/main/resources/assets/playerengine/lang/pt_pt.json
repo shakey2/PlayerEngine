@@ -291,6 +291,11 @@
   "message.playerengine.deposit.fail.timeout": "tempo esgotado",
 
   "message.playerengine.elliegps.disabled": "O EllieGPS está desativado (ellieGpsEnabled=false nas definições).",
+  "message.playerengine.elliegps.character_identity_unavailable": "O armazenamento EllieGPS específico por personagem requer um proprietário e personagem de companheiro válidos.",
+  "message.playerengine.elliegps.scoped_migration_unavailable": "O armazenamento EllieGPS específico por personagem está indisponível porque a migração de pontos de rota deste mundo não terminou.",
+  "message.playerengine.elliegps.global_source_unavailable": "O armazenamento global legado partilhado do EllieGPS está indisponível porque não foi possível carregar os dados guardados.",
+  "message.playerengine.elliegps.runtime_closed": "O EllieGPS parou antes de esta operação de ponto de rota terminar.",
+  "message.playerengine.elliegps.scope_mismatch": "A recuperação do EllieGPS parou porque o proprietário e a personagem guardados já não correspondem a este companheiro.",
   "message.playerengine.elliegps.quarantine_note": "EllieGPS: o waypoints.json anterior estava corrompido e foi colocado em quarentena; o armazenamento foi iniciado vazio.",
   "message.playerengine.elliegps.waypoint_registered": "ponto de referência registado em %s: %s tipos de itens, %s palavras-chave",
   "message.playerengine.elliegps.waypoint_registered_no_snapshot": "ponto de referência registado em %s: %s tipos de itens, %s palavras-chave (resumo omitido: ranhuras > limite)",

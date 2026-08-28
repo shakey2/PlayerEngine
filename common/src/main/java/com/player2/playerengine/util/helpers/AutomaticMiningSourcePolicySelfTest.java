@@ -17,7 +17,9 @@ public final class AutomaticMiningSourcePolicySelfTest {
 
    public static void main(String[] args) {
       assert AutomaticMiningSourcePolicy.blocksFor(Items.CHEST).length == 0;
-      assertOnly(Blocks.OAK_LOG, AutomaticMiningSourcePolicy.blocksFor(Items.CHEST, Items.OAK_LOG));
+      assert AutomaticMiningSourcePolicy.blocksFor(Items.BRICKS).length == 0;
+      assertOnly(Blocks.OAK_LOG, AutomaticMiningSourcePolicy.blocksFor(
+            Items.CHEST, Items.BRICKS, Items.OAK_LOG));
 
       // The policy is deliberately narrow: other storage blocks are unchanged.
       assertOnly(Blocks.TRAPPED_CHEST, AutomaticMiningSourcePolicy.blocksFor(Items.TRAPPED_CHEST));
@@ -25,12 +27,24 @@ public final class AutomaticMiningSourcePolicySelfTest {
 
       // Physical item-to-block conversion stays intact; only automatic acquisition is filtered.
       assertOnly(Blocks.CHEST, ItemHelper.itemsToBlocks(new net.minecraft.world.item.Item[]{Items.CHEST}));
+      assertOnly(Blocks.BRICKS, ItemHelper.itemsToBlocks(new net.minecraft.world.item.Item[]{Items.BRICKS}));
+
+      assert AutomaticMiningSourcePolicy.isProtectedAcquisitionBlock(Blocks.CHEST);
+      assert AutomaticMiningSourcePolicy.isProtectedAcquisitionBlock(Blocks.BRICKS);
+      assert !AutomaticMiningSourcePolicy.isProtectedAcquisitionBlock(Blocks.BARREL);
 
       assert AutomaticMiningSourcePolicy.isProtectedAgenticMineTarget("chest");
       assert AutomaticMiningSourcePolicy.isProtectedAgenticMineTarget("minecraft:chest");
       assert AutomaticMiningSourcePolicy.isProtectedAgenticMineTarget("#minecraft:chests");
       assert AutomaticMiningSourcePolicy.isProtectedAgenticMineTarget("#forge:chests/wooden");
       assert AutomaticMiningSourcePolicy.isProtectedAgenticMineTarget("#c:chests/wooden");
+      assert !AutomaticMiningSourcePolicy.isProtectedAgenticMineTarget("bricks");
+      assert !AutomaticMiningSourcePolicy.isProtectedAgenticMineTarget("minecraft:bricks");
+      assert !AutomaticMiningSourcePolicy.isProtectedAgenticMineTarget("#minecraft:bricks");
+      assert AutomaticMiningSourcePolicy.isProtectedAutomaticRecoveryMineTarget("bricks");
+      assert AutomaticMiningSourcePolicy.isProtectedAutomaticRecoveryMineTarget("minecraft:bricks");
+      assert AutomaticMiningSourcePolicy.isProtectedAutomaticRecoveryMineTarget("#minecraft:bricks");
+      assert AutomaticMiningSourcePolicy.isProtectedAutomaticRecoveryMineTarget("#forge:chests/wooden");
       assert !AutomaticMiningSourcePolicy.isProtectedAgenticMineTarget("minecraft:trapped_chest");
       assert !AutomaticMiningSourcePolicy.isProtectedAgenticMineTarget("minecraft:oak_log");
       System.out.println("AutomaticMiningSourcePolicySelfTest: PASS");

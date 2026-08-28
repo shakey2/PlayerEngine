@@ -1,12 +1,16 @@
 package com.player2.playerengine.tasks.smithing.resolver;
 
 import com.mojang.logging.LogUtils;
+import com.player2.playerengine.agentic.resume.RecoveryRecipeEvidence;
 import com.player2.playerengine.tasks.smithing.resolver.SmithingRecipeAccess.SmithingResolution;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -18,37 +22,35 @@ import net.minecraft.world.item.crafting.SmithingTransformRecipe;
 import org.slf4j.Logger;
 
 /**
- * MC 1.20.1 body of {@link SmithingRecipeAccess}.
+ * MC 1.21.1 body of {@link SmithingRecipeAccess}.
  *
- * <h3>1.20.1 version characteristics (confirmed against decompiled-sources/1.20.1)</h3>
+ * <h3>1.21.1 version characteristics (confirmed against decompiled-sources/1.21.1)</h3>
  * <ul>
  *   <li>{@code RecipeManager.getAllRecipesFor(RecipeType.SMITHING)} returns
- *       {@code List<SmithingRecipe>} directly — no {@code RecipeHolder} wrapper
- *       ({@code RecipeManager.java:116}).</li>
- *   <li>{@code SmithingTransformRecipe.getResultItem(RegistryAccess)} takes a plain
- *       {@code RegistryAccess} ({@code SmithingTransformRecipe.java:47}).</li>
+ *       {@code List<RecipeHolder<SmithingRecipe>>} — each recipe is wrapped in a
+ *       {@link RecipeHolder} ({@code RecipeManager.java:107}; {@code RecipeType.SMITHING} is
+ *       typed {@code RecipeType<SmithingRecipe>}, {@code RecipeType.java:14}). Each holder is
+ *       unwrapped via {@link RecipeHolder#value()} before reaching the concrete recipe. This is
+ *       the sole structural divergence from the 1.20.1 sibling, which receives an unwrapped
+ *       {@code List<SmithingRecipe>}.</li>
+ *   <li>{@code SmithingTransformRecipe.getResultItem(HolderLookup.Provider)} takes a
+ *       {@code HolderLookup.Provider} ({@code SmithingTransformRecipe.java:36}), NOT a plain
+ *       {@code RegistryAccess} as in 1.20.1. Passing a {@code RegistryAccess} satisfies the
+ *       1.21.1 parameter because {@code RegistryAccess extends HolderLookup.Provider}; the call
+ *       site is unchanged in source text but binds to the 1.21.1 signature here.</li>
  *   <li>{@code Ingredient.getItems()} returns {@code ItemStack[]}
- *       ({@code Ingredient.java:57-60}).</li>
+ *       ({@code Ingredient.java:96-105}) — same accessor name and return type as 1.20.1, so the
+ *       accepted-item enumeration ({@link #ingredientToItems}) is identical to the 1.20.1 sibling.</li>
  *   <li>The {@code template}, {@code base}, {@code addition} fields on
- *       {@code SmithingTransformRecipe} are package-private ({@code SmithingTransformRecipe.java:17-19})
+ *       {@code SmithingTransformRecipe} are package-private ({@code SmithingTransformRecipe.java:13-15})
  *       — not directly accessible from this package. They are accessed here via reflection with
  *       {@code setAccessible(true)}. The fields are resolved by <strong>type + declaration order</strong>
  *       (the three {@code Ingredient}-typed fields, in order: template, base, addition), NOT by name:
- *       at runtime the Fabric 1.20.1 environment remaps these package-private field names to
+ *       at runtime the Fabric 1.21.1 environment remaps these package-private field names to
  *       intermediary names, so {@code getDeclaredField("template")} throws {@code NoSuchFieldException}.
  *       Selecting by type + order survives that remapping (the remapper preserves field types and
  *       declaration order).</li>
  * </ul>
- *
- * <h3>Loader-immune field reflection (shared approach across branches)</h3>
- * The field-reflection strategy is <strong>loader-immune</strong> and identical in approach to the
- * 1.21.1 sibling: it selects the {@code Ingredient}-typed fields by type and declaration order
- * rather than by mojmap name. Name-based reflection works on a mojmap runtime (Forge 1.20.1,
- * NeoForge 1.21.1) but FAILS on a Fabric runtime (any MC version), which remaps package-private
- * field names to intermediary. Because this branch builds and ships a Fabric 1.20.1 jar, the
- * type+order strategy is required for smithing resolution to work there. The remapper preserves
- * field types and declaration order, so the approach works on Forge AND Fabric. The only intended
- * divergence from the 1.21.1 sibling is the recipe-list API (see below), NOT this reflection block.
  *
  * <h3>SmithingTrimRecipe exclusion</h3>
  * The {@code instanceof SmithingTransformRecipe} guard skips all trim recipes before the
@@ -65,8 +67,25 @@ import org.slf4j.Logger;
  * empty stacks are filtered, duplicates are removed, and the items are placed in the
  * corresponding role list.
  *
- * <p>The 1.21.1 sibling must unwrap {@code RecipeHolder<SmithingRecipe>.value()} and use
- * the Holder-based accepted-item enumeration — both divergences stay in the per-branch impl.
+ * <h3>Why reflection (and not the public {@code is*Ingredient} predicates)</h3>
+ * The resolver needs the <em>enumerated accepted items</em> ({@code List<Item>}) for each of the
+ * three roles, not a boolean test. The 1.21.1 public surface does NOT expose that:
+ * <ul>
+ *   <li>{@code SmithingRecipe.isTemplateIngredient/isBaseIngredient/isAdditionIngredient(ItemStack)}
+ *       are test-only predicates (each delegates to {@code Ingredient.test(stack)},
+ *       {@code SmithingTransformRecipe.java:40-53}) — they cannot enumerate the accepted items, and
+ *       there is no candidate-stack source to feed them.</li>
+ *   <li>{@code Recipe.getIngredients()} is a {@code default} returning an empty
+ *       {@code NonNullList.create()} ({@code Recipe.java:48-50}) and {@code SmithingTransformRecipe}
+ *       does NOT override it — so it yields zero stacks for transform recipes and cannot be used to
+ *       reconstruct the role lists.</li>
+ * </ul>
+ * Reflection over the three package-private {@code Ingredient} fields is therefore the only
+ * mechanism that produces the per-role {@code List<Item>} this resolver returns. Do not "simplify"
+ * this to the {@code is*Ingredient} predicates — that path cannot build the enumeration.
+ *
+ * <p>The 1.20.1 sibling receives the recipe list unwrapped (no {@code RecipeHolder}) and calls
+ * {@code getResultItem(RegistryAccess)} — both divergences stay in the per-branch impl.
  *
  * <p>Stateless and thread-safe — safe to use as a {@code private static final} singleton.
  */
@@ -90,21 +109,17 @@ public final class SmithingRecipeAccessImpl implements SmithingRecipeAccess {
             // Resolve the three role ingredients by TYPE + declaration order, NOT by name.
             //
             // The mojmap names (template, base, addition) are correct at dev time and in
-            // decompiled-sources/1.20.1 (SmithingTransformRecipe.java:17-19), but at runtime the
-            // Fabric 1.20.1 environment remaps these package-private fields to intermediary names
+            // decompiled-sources/1.21.1 (SmithingTransformRecipe.java:13-15), but at runtime the
+            // Fabric 1.21.1 environment remaps these package-private fields to intermediary names
             // (e.g. field_xxxxx). getDeclaredField("template") therefore throws
-            // NoSuchFieldException against the running Fabric JVM. (Forge 1.20.1 runs mojmap, so
-            // name-based lookup would work there — but this branch also builds and ships a Fabric
-            // jar, so the strategy must be loader-immune.) Enumerating getDeclaredFields() and
-            // selecting the Ingredient-typed fields in declaration order is immune to that
-            // remapping: the remapper preserves field types and declaration order.
+            // NoSuchFieldException against the running JVM (observed at startup). Enumerating
+            // getDeclaredFields() and selecting the Ingredient-typed fields in declaration order is
+            // immune to that remapping: the remapper preserves field types and declaration order.
             //
-            // SmithingTransformRecipe declares exactly five instance fields, in order
-            // (SmithingTransformRecipe.java:16-20):
-            //   [0] ResourceLocation id   [1] Ingredient template   [2] Ingredient base
-            //   [3] Ingredient addition   [4] ItemStack result
-            // The non-Ingredient id/result fields are skipped by the type filter, so the
-            // Ingredient-typed fields in declaration order are template, base, addition.
+            // SmithingTransformRecipe declares exactly four instance fields, in order
+            // (SmithingTransformRecipe.java:13-16):
+            //   [0] Ingredient template   [1] Ingredient base   [2] Ingredient addition   [3] ItemStack result
+            // so the Ingredient-typed fields in declaration order are template, base, addition.
             List<Field> ingredientFields = new ArrayList<>(3);
             for (Field f : SmithingTransformRecipe.class.getDeclaredFields()) {
                 if (f.getType() == Ingredient.class) {
@@ -138,13 +153,49 @@ public final class SmithingRecipeAccessImpl implements SmithingRecipeAccess {
         REFLECTION_OK = ok;
     }
 
+    @Override
+    public List<RecoveryRecipeEvidence> recoveryEvidenceForResult(
+            RecipeManager mgr, Item output, RegistryAccess registries, long resourceReloadEpoch) {
+        if (!REFLECTION_OK) return List.of();
+        List<RecoveryRecipeEvidence> result = new ArrayList<>();
+        for (SmithingRecipe recipe : mgr.getAllRecipesFor(RecipeType.SMITHING)) {
+            if (!(recipe instanceof SmithingTransformRecipe transform)) continue;
+            ItemStack outputStack = transform.getResultItem(registries);
+            if (outputStack.isEmpty() || outputStack.getItem() != output
+                    || outputStack.getCount() < 1) {
+                continue;
+            }
+            Optional<SmithingResolution> resolved = extractResolution(transform, outputStack);
+            if (resolved.isEmpty()) continue;
+            try {
+                SmithingResolution value = resolved.get();
+                result.add(RecoveryRecipeEvidence.create(
+                        recipe.getId().toString(),
+                        "minecraft:smithing",
+                        List.of(
+                                ingredientVector("template", 0, value.template()),
+                                ingredientVector("base", 1, value.base()),
+                                ingredientVector("addition", 2, value.addition())),
+                        List.of(new RecoveryRecipeEvidence.OutputVector(
+                                itemId(outputStack.getItem()), outputStack.getCount())),
+                        resourceReloadEpoch,
+                        Map.of("operation", "transform")));
+            } catch (IllegalArgumentException unsupported) {
+                // Unbounded role alternatives cannot become durable recovery evidence.
+            }
+        }
+        result.sort(Comparator.comparing(RecoveryRecipeEvidence::recipeId));
+        return List.copyOf(result);
+    }
+
     /**
      * Resolves a smithing transform recipe for the given output {@link Item}.
      *
      * <p>Iterates {@code mgr.getAllRecipesFor(RecipeType.SMITHING)} (returns
-     * {@code List<SmithingRecipe>} in 1.20.1 — no unwrap needed), skips non-transform
-     * recipes via {@code instanceof SmithingTransformRecipe}, matches by
-     * {@code getResultItem(RegistryAccess).getItem() == output}, and returns the first
+     * {@code List<RecipeHolder<SmithingRecipe>>} in 1.21.1 — unwrapped per holder via
+     * {@code holder.value()}), skips non-transform recipes via
+     * {@code instanceof SmithingTransformRecipe}, matches by
+     * {@code getResultItem(registries).getItem() == output}, and returns the first
      * match. Returns {@link Optional#empty()} on no match or if reflection is unavailable.
      */
     @Override
@@ -159,7 +210,8 @@ public final class SmithingRecipeAccessImpl implements SmithingRecipeAccess {
             return Optional.empty();
         }
 
-        // 1.20.1: getAllRecipesFor returns List<SmithingRecipe> directly (RecipeManager.java:116).
+        // 1.21.1: getAllRecipesFor(RecipeType<SmithingRecipe>) returns
+        // List<RecipeHolder<SmithingRecipe>> (RecipeManager.java:107). Unwrap each holder.
         List<SmithingRecipe> recipes = mgr.getAllRecipesFor(RecipeType.SMITHING);
         for (SmithingRecipe recipe : recipes) {
             // Skip SmithingTrimRecipe and any future non-transform subtype.
@@ -168,7 +220,8 @@ public final class SmithingRecipeAccessImpl implements SmithingRecipeAccess {
             }
 
             // Match by Item identity (non-negotiable #3).
-            // getResultItem(RegistryAccess) — 1.20.1 signature (SmithingTransformRecipe.java:47).
+            // getResultItem(HolderLookup.Provider) — 1.21.1 signature (SmithingTransformRecipe.java:36);
+            // RegistryAccess satisfies it (RegistryAccess extends HolderLookup.Provider).
             // Call is intentionally inside this per-branch impl.
             ItemStack result = transform.getResultItem(registries);
             if (result.isEmpty() || result.getItem() != output) {
@@ -221,15 +274,16 @@ public final class SmithingRecipeAccessImpl implements SmithingRecipeAccess {
      * Maps an {@link Ingredient} to a deduplicated {@code List<Item>} of its accepted items,
      * filtering out AIR and empty stacks.
      *
-     * <p>In 1.20.1 {@code Ingredient.getItems()} returns {@code ItemStack[]}
-     * (confirmed {@code Ingredient.java:57-60}). This call is intentionally inside the
-     * per-branch impl; the 1.21.1 sibling uses Holder-based enumeration instead.
+     * <p>In 1.21.1 {@code Ingredient.getItems()} returns {@code ItemStack[]}
+     * (confirmed {@code Ingredient.java:96-105}) — same accessor and return type as 1.20.1, so
+     * this enumeration is identical to the 1.20.1 sibling. This call is intentionally inside the
+     * per-branch impl.
      */
     private static List<Item> ingredientToItems(Ingredient ingredient) {
         if (ingredient == null) {
             return List.of();
         }
-        // 1.20.1: Ingredient.getItems() returns ItemStack[] (Ingredient.java:57-60).
+        // 1.21.1: Ingredient.getItems() returns ItemStack[] (Ingredient.java:96-105).
         ItemStack[] stacks = ingredient.getItems();
         List<Item> items = new ArrayList<>(stacks.length);
         for (ItemStack stack : stacks) {
@@ -245,5 +299,18 @@ public final class SmithingRecipeAccessImpl implements SmithingRecipeAccess {
             }
         }
         return List.copyOf(items);
+    }
+
+    private static RecoveryRecipeEvidence.IngredientVector ingredientVector(
+            String role, int slot, List<Item> items) {
+        List<String> ids = new ArrayList<>(items.size());
+        for (Item item : items) ids.add(itemId(item));
+        return new RecoveryRecipeEvidence.IngredientVector(role, slot, ids, 1L);
+    }
+
+    private static String itemId(Item item) {
+        var id = BuiltInRegistries.ITEM.getKey(item);
+        if (id == null) throw new IllegalArgumentException("unregistered recipe item");
+        return id.toString();
     }
 }

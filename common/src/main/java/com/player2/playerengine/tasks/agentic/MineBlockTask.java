@@ -3,7 +3,15 @@ package com.player2.playerengine.tasks.agentic;
 import com.player2.playerengine.agentic.AgenticRunRegistry;
 import com.player2.playerengine.agentic.AgenticRunRegistry.DegradationLevel;
 import com.player2.playerengine.agentic.MaterialReservationService;
+import com.player2.playerengine.agentic.resume.MineBlockRecoveryAdapter;
+import com.player2.playerengine.agentic.resume.MineBlockRecoveryAdapter.HarvestStatus;
+import com.player2.playerengine.agentic.resume.RecoverySchema;
+import com.player2.playerengine.agentic.resume.TypedValue;
+import com.player2.playerengine.agentic.resume.minecraft.LiveTaskCheckpointCapture;
+import com.player2.playerengine.agentic.resume.minecraft.LiveTaskCheckpointSource;
 import com.player2.playerengine.tasks.base.Task;
+import com.player2.playerengine.tasks.base.TaskSuspensionCause;
+import com.player2.playerengine.tasks.base.TransientlyResumableTask;
 import com.player2.playerengine.tasks.construction.DestroyBlockTask;
 import com.player2.playerengine.tasks.movement.PickupDroppedItemTask;
 import com.player2.playerengine.util.ItemTarget;
@@ -11,10 +19,13 @@ import com.player2.playerengine.util.MiningRequirement;
 import com.player2.playerengine.util.helpers.ItemHelper;
 import com.player2.playerengine.util.helpers.StorageHelper;
 import com.player2.playerengine.util.helpers.WorldHelper;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -47,7 +58,8 @@ import net.minecraft.world.phys.Vec3;
  *   <li>Common-module only; byte-identical across branches.</li>
  * </ul>
  */
-public final class MineBlockTask extends Task {
+public final class MineBlockTask extends Task implements TransientlyResumableTask,
+        LiveTaskCheckpointSource<MineBlockRecoveryAdapter.Checkpoint> {
 
     private enum Phase {
         RESOLVING,
@@ -73,6 +85,14 @@ public final class MineBlockTask extends Task {
         PARTIAL_RANGE_EXHAUSTED,
         PARTIAL_DROPS_LOST,
         FAILED
+    }
+
+    /** Typed gate for a reconstructed exact-position receipt before any fresh scan may run. */
+    public enum RecoveredTargetAvailability {
+        READY,
+        WAITING_CONTEXT,
+        DEADLINE_UNAVAILABLE,
+        DIMENSION_UNAVAILABLE
     }
 
     /**
@@ -105,6 +125,11 @@ public final class MineBlockTask extends Task {
     private final MineBlockParams params;
     private final AgenticRunRegistry.AgenticRunState runState;
     private final MaterialReservationService ledger;
+    private final int durableMaximumBlocks;
+    private final int priorMutatedBlocks;
+    private final long priorCreditedUnits;
+    private final long recoveryHardDeadlineEpochMs;
+    private long recoveryRemainingActiveTicks;
 
     /** Recorded once, on the terminal path; null while the task is still running or was interrupted. */
     private Outcome outcome;
@@ -159,6 +184,7 @@ public final class MineBlockTask extends Task {
 
     /** Position currently being broken. */
     private BlockPos activePos;
+    private String activeBlockId;
     private DestroyBlockTask breakChild;
     private PickupDroppedItemTask pickupChild;
 
@@ -169,14 +195,114 @@ public final class MineBlockTask extends Task {
     private boolean usedWrongTool;
 
     private ToolAcquisitionTask acquireChild;
+    private final List<MineBlockRecoveryAdapter.HarvestReceipt> harvestReceipts = new ArrayList<>();
+    private int pendingHarvestSequence = -1;
+    private boolean resumeStartPending;
+    private boolean recoveredPendingHarvest;
 
     public MineBlockTask(
             MineBlockParams params,
             AgenticRunRegistry.AgenticRunState runState,
             MaterialReservationService ledger) {
+        this(params, runState, ledger, params.maxBlocks(), 0);
+    }
+
+    /** Recovered-root constructor retaining the original target bound across repeated handoffs. */
+    public MineBlockTask(
+            MineBlockParams params,
+            AgenticRunRegistry.AgenticRunState runState,
+            MaterialReservationService ledger,
+            int durableMaximumBlocks,
+            int priorMutatedBlocks) {
+        this(params, runState, ledger, durableMaximumBlocks, priorMutatedBlocks, null);
+    }
+
+    /** Recovered-root constructor retaining one exact pending break/pickup boundary. */
+    public MineBlockTask(
+            MineBlockParams params,
+            AgenticRunRegistry.AgenticRunState runState,
+            MaterialReservationService ledger,
+            int durableMaximumBlocks,
+            int priorMutatedBlocks,
+            MineBlockRecoveryAdapter.HarvestReceipt pendingHarvest) {
+        this(params, runState, ledger, durableMaximumBlocks, priorMutatedBlocks,
+                pendingHarvest, Long.MAX_VALUE);
+    }
+
+    /** Recovered-root constructor retaining the original whole-operation wall-clock deadline. */
+    public MineBlockTask(
+            MineBlockParams params,
+            AgenticRunRegistry.AgenticRunState runState,
+            MaterialReservationService ledger,
+            int durableMaximumBlocks,
+            int priorMutatedBlocks,
+            MineBlockRecoveryAdapter.HarvestReceipt pendingHarvest,
+            long recoveryHardDeadlineEpochMs) {
+        this(params, runState, ledger, durableMaximumBlocks, priorMutatedBlocks,
+                pendingHarvest, recoveryHardDeadlineEpochMs, Long.MAX_VALUE);
+    }
+
+    /** Recovered-root constructor retaining both wall-clock and active-tick budgets. */
+    public MineBlockTask(
+            MineBlockParams params,
+            AgenticRunRegistry.AgenticRunState runState,
+            MaterialReservationService ledger,
+            int durableMaximumBlocks,
+            int priorMutatedBlocks,
+            MineBlockRecoveryAdapter.HarvestReceipt pendingHarvest,
+            long recoveryHardDeadlineEpochMs,
+            long recoveryRemainingActiveTicks) {
+        this(params, runState, ledger, durableMaximumBlocks, priorMutatedBlocks, 0L,
+                pendingHarvest, recoveryHardDeadlineEpochMs, recoveryRemainingActiveTicks);
+    }
+
+    /** Recovered-root constructor retaining cumulative credited output across repeated handoffs. */
+    public MineBlockTask(
+            MineBlockParams params,
+            AgenticRunRegistry.AgenticRunState runState,
+            MaterialReservationService ledger,
+            int durableMaximumBlocks,
+            int priorMutatedBlocks,
+            long priorCreditedUnits,
+            MineBlockRecoveryAdapter.HarvestReceipt pendingHarvest,
+            long recoveryHardDeadlineEpochMs,
+            long recoveryRemainingActiveTicks) {
         this.params = params;
         this.runState = runState;
         this.ledger = ledger;
+        if (durableMaximumBlocks < 1 || priorMutatedBlocks < 0
+                || priorMutatedBlocks > durableMaximumBlocks) {
+            throw new IllegalArgumentException("invalid recovered mine bounds");
+        }
+        this.durableMaximumBlocks = durableMaximumBlocks;
+        this.priorMutatedBlocks = priorMutatedBlocks;
+        RecoverySchema.requireUnits(priorCreditedUnits, "mine prior credited units");
+        if (priorCreditedUnits > 0L && priorMutatedBlocks == 0) {
+            throw new IllegalArgumentException("mine credited units require a prior mutation");
+        }
+        this.priorCreditedUnits = priorCreditedUnits;
+        if (recoveryHardDeadlineEpochMs <= 0L) {
+            throw new IllegalArgumentException("invalid recovered mine deadline");
+        }
+        if (recoveryRemainingActiveTicks < 0L) {
+            throw new IllegalArgumentException("invalid recovered mine active-tick budget");
+        }
+        this.recoveryHardDeadlineEpochMs = recoveryHardDeadlineEpochMs;
+        this.recoveryRemainingActiveTicks = recoveryRemainingActiveTicks;
+        if (pendingHarvest != null) {
+            if (pendingHarvest.status() != HarvestStatus.BROKEN_PENDING_CREDIT
+                    && pendingHarvest.status() != HarvestStatus.OUTPUT_OBSERVED) {
+                throw new IllegalArgumentException("recovered mine receipt is not pending");
+            }
+            this.harvestReceipts.add(pendingHarvest);
+            this.pendingHarvestSequence = 0;
+            this.activePos = new BlockPos(
+                    pendingHarvest.position().x(), pendingHarvest.position().y(),
+                    pendingHarvest.position().z());
+            this.activeBlockId = pendingHarvest.blockId();
+            this.resumeStartPending = true;
+            this.recoveredPendingHarvest = true;
+        }
     }
 
     @Override
@@ -189,10 +315,64 @@ public final class MineBlockTask extends Task {
         return outcome;
     }
 
+    /** Durable state contains exact world facts, never child tasks or drop entity identity. */
+    public MineBlockRecoveryAdapter.Checkpoint durableRecoveryCheckpoint(
+            UUID operationId, long hardDeadlineEpochMs, long remainingActiveTickBudget) {
+        return new MineBlockRecoveryAdapter.Checkpoint(
+                MineBlockRecoveryAdapter.CHECKPOINT_VERSION,
+                operationId,
+                params.blockId(),
+                durableMaximumBlocks,
+                Math.round(params.radius() * 1000.0),
+                Math.round(params.timeoutSeconds() * 1000.0),
+                params.toolAcquireMaxContainers(),
+                params.toolAcquireClimbBudget(),
+                phase.name().toLowerCase(Locale.ROOT),
+                priorMutatedBlocks,
+                priorCreditedUnits,
+                List.copyOf(harvestReceipts),
+                hardDeadlineEpochMs,
+                Math.min(remainingActiveTickBudget, recoveryRemainingActiveTicks));
+    }
+
+    @Override
+    public LiveTaskCheckpointCapture<MineBlockRecoveryAdapter.Checkpoint>
+            captureLiveRecoveryCheckpoint(
+                    UUID operationId,
+                    long hardDeadlineEpochMs,
+                    long remainingActiveTickBudget) {
+        if (!resumeStartPending && !finished && !isTerminalPhase()) {
+            return LiveTaskCheckpointCapture.failed("mine_not_quiesced");
+        }
+        String ambiguity = reconcileLiveHarvestEvidence();
+        if (ambiguity != null) {
+            return LiveTaskCheckpointCapture.failed(ambiguity);
+        }
+        if (harvestReceipts.stream().anyMatch(receipt ->
+                receipt.status() == HarvestStatus.AMBIGUOUS)) {
+            return LiveTaskCheckpointCapture.failed("mine_receipt_ambiguous");
+        }
+        return LiveTaskCheckpointCapture.captured(durableRecoveryCheckpoint(
+                operationId, hardDeadlineEpochMs, remainingActiveTickBudget));
+    }
+
     @Override
     protected void onStart() {
-        this.startMs = System.currentTimeMillis();
-        this.phase = Phase.RESOLVING;
+        boolean resuming = resumeStartPending;
+        resumeStartPending = false;
+        if (resuming && startMs == 0L) {
+            startMs = System.currentTimeMillis();
+        }
+        if (!resuming) {
+            this.startMs = System.currentTimeMillis();
+            this.phase = Phase.RESOLVING;
+        } else if (pendingHarvestSequence >= 0) {
+            this.phase = Phase.COLLECTING;
+        } else {
+            this.phase = Phase.RESOLVING;
+            this.activePos = null;
+            this.activeBlockId = null;
+        }
         setDebugState(phase.name());
         report("mining " + describeTarget(), false);
     }
@@ -201,6 +381,19 @@ public final class MineBlockTask extends Task {
     protected Task onTick() {
         if (finished) {
             return null;
+        }
+        if (recoveryRemainingActiveTicks <= 0L) {
+            terminateFailed("mine_timeout");
+            return null;
+        }
+        if (recoveredPendingHarvest && !reconcileRecoveredPendingHarvest()) {
+            if (recoveryRemainingActiveTicks != Long.MAX_VALUE) {
+                recoveryRemainingActiveTicks--;
+            }
+            return null;
+        }
+        if (recoveryRemainingActiveTicks != Long.MAX_VALUE) {
+            recoveryRemainingActiveTicks--;
         }
 
         // Overall timeout: partial-success if any block was mined, else a hard failure.
@@ -233,6 +426,86 @@ public final class MineBlockTask extends Task {
             default:
                 return null;
         }
+    }
+
+    /** Revalidates the exact break target before a reconstructed task may scan or mutate elsewhere. */
+    private boolean reconcileRecoveredPendingHarvest() {
+        if (pendingHarvestSequence < 0 || pendingHarvestSequence >= harvestReceipts.size()
+                || activePos == null || activeBlockId == null) {
+            terminateFailed("mine_pending_checkpoint_invalid");
+            return false;
+        }
+        MineBlockRecoveryAdapter.HarvestReceipt receipt = harvestReceipts.get(pendingHarvestSequence);
+        String currentDimension = controller == null || controller.getWorld() == null
+                ? null : controller.getWorld().dimension().location().toString();
+        boolean loaded = controller != null && controller.getWorld() != null
+                && controller.getWorld().hasChunkAt(activePos);
+        RecoveredTargetAvailability availability = classifyRecoveredTargetAvailability(
+                currentDimension, receipt.position().dimensionId(), loaded,
+                recoveryHardDeadlineEpochMs, System.currentTimeMillis(),
+                recoveryRemainingActiveTicks);
+        if (availability == RecoveredTargetAvailability.WAITING_CONTEXT) {
+            setDebugState("WAITING_PENDING_MINE_CHUNK");
+            return false;
+        }
+        if (availability == RecoveredTargetAvailability.DEADLINE_UNAVAILABLE) {
+            terminateFailed("mine_timeout");
+            return false;
+        }
+        if (availability == RecoveredTargetAvailability.DIMENSION_UNAVAILABLE) {
+            terminateFailed("mine_pending_checkpoint_invalid");
+            return false;
+        }
+        var live = controller.getWorld().getBlockState(activePos);
+        ResourceLocation liveId = BuiltInRegistries.BLOCK.getKey(live.getBlock());
+        if (liveId != null && activeBlockId.equals(liveId.toString())) {
+            harvestReceipts.remove(pendingHarvestSequence);
+            pendingHarvestSequence = -1;
+            activePos = null;
+            activeBlockId = null;
+            recoveredPendingHarvest = false;
+            phase = Phase.RESOLVING;
+            return false;
+        }
+        if (!live.isAir()) {
+            terminateFailed("mine_pending_block_drift");
+            return false;
+        }
+        minedTotal = Math.max(minedTotal, 1);
+        recoveredPendingHarvest = false;
+        phase = Phase.COLLECTING;
+        return true;
+    }
+
+    /** Pure deadline/dimension gate used by deterministic recovery tests. */
+    public static RecoveredTargetAvailability classifyRecoveredTargetAvailability(
+            String currentDimension,
+            String receiptDimension,
+            boolean targetLoaded,
+            long hardDeadlineEpochMs,
+            long nowEpochMs) {
+        return classifyRecoveredTargetAvailability(
+                currentDimension, receiptDimension, targetLoaded,
+                hardDeadlineEpochMs, nowEpochMs, Long.MAX_VALUE);
+    }
+
+    public static RecoveredTargetAvailability classifyRecoveredTargetAvailability(
+            String currentDimension,
+            String receiptDimension,
+            boolean targetLoaded,
+            long hardDeadlineEpochMs,
+            long nowEpochMs,
+            long remainingActiveTicks) {
+        if (receiptDimension == null || receiptDimension.isBlank()
+                || currentDimension != null && !receiptDimension.equals(currentDimension)) {
+            return RecoveredTargetAvailability.DIMENSION_UNAVAILABLE;
+        }
+        if (targetLoaded && currentDimension != null) {
+            return RecoveredTargetAvailability.READY;
+        }
+        return nowEpochMs >= hardDeadlineEpochMs || remainingActiveTicks <= 0L
+                ? RecoveredTargetAvailability.DEADLINE_UNAVAILABLE
+                : RecoveredTargetAvailability.WAITING_CONTEXT;
     }
 
     // ---------------------------------------------------------------------------------- RESOLVING
@@ -371,6 +644,9 @@ public final class MineBlockTask extends Task {
             return null;
         }
         this.activePos = nearest.get();
+        ResourceLocation activeId = BuiltInRegistries.BLOCK.getKey(
+                this.controller.getWorld().getBlockState(activePos).getBlock());
+        this.activeBlockId = activeId != null ? activeId.toString() : null;
         this.phase = Phase.BREAKING;
         setDebugState(phase.name() + "@" + activePos.toShortString());
         return null;
@@ -449,6 +725,7 @@ public final class MineBlockTask extends Task {
         this.settleStartMs = -1L;
         this.pickupStartMs = -1L;
         minedTotal++;
+        beginHarvestReceipt();
         updateProgress();
         setDebugState(phase.name());
         return null;
@@ -461,6 +738,7 @@ public final class MineBlockTask extends Task {
         // we never fabricate items. Count it and skip the pickup loop for this block.
         if (usedWrongTool) {
             minedNoDrops++; // minedTotal already counted at break.
+            finishHarvestReceipt(HarvestStatus.NO_OUTPUT_WRONG_TOOL, null, 0L);
             usedWrongTool = false;
             clearPickupState();
             activePos = null;
@@ -493,7 +771,9 @@ public final class MineBlockTask extends Task {
                     return null;
                 }
                 // minedTotal already counted at break.
+                finishHarvestReceipt(HarvestStatus.AMBIGUOUS, null, 0L);
                 activePos = null;
+                activeBlockId = null;
                 updateProgress();
                 this.phase = Phase.FINDING_BLOCK;
                 setDebugState(phase.name());
@@ -510,6 +790,7 @@ public final class MineBlockTask extends Task {
             pickupPreCount = this.controller.getItemStorage().getItemCount(item);
             pickupExpected = count;
             pickupTarget = target;
+            observeHarvestOutput(item, count);
             pickupChild = new PickupDroppedItemTask(new ItemTarget(item, count), true);
             report("collecting " + ItemHelper.stripItemName(item) + " drop", false);
             setDebugState(phase.name() + ":pickup");
@@ -533,8 +814,13 @@ public final class MineBlockTask extends Task {
             int delta = this.controller.getItemStorage().getItemCount(pickupItem) - pickupPreCount;
             boolean targetGone = pickupTarget != null && pickupTarget.isRemoved();
             if (delta > 0 && (targetGone || delta >= pickupExpected)) {
+                finishHarvestReceipt(
+                        HarvestStatus.CREDITED,
+                        itemId(pickupItem),
+                        Math.min(delta, pickupExpected));
                 clearPickupState();
                 activePos = null;
+                activeBlockId = null;
                 settleStartMs = -1L; // stale-timer guard for the next break.
                 updateProgress();
                 this.phase = Phase.FINDING_BLOCK;
@@ -563,8 +849,13 @@ public final class MineBlockTask extends Task {
                 if (!pickupChild.stopped()) {
                     pickupChild.stop(this);
                 }
+                finishHarvestReceipt(
+                        HarvestStatus.LOST_OUTPUT,
+                        itemId(pickupItem),
+                        Math.max(1, pickupExpected));
                 clearPickupState();
                 activePos = null;
+                activeBlockId = null;
                 settleStartMs = -1L; // stale-timer guard for the next break.
                 lostDrops++;
                 // Best-effort per-block progress line (report() is throttle- and terminal-gated; the
@@ -585,8 +876,13 @@ public final class MineBlockTask extends Task {
         // CLEAN_SUCCESS while a drop was genuinely missed — a DESIGN.md §3 truthfulness bug). Treat it as
         // a true loss, mirroring the budget-expiry path: count it and emit the same best-effort line.
         boolean gone = pickupTarget != null && pickupTarget.isRemoved();
+        finishHarvestReceipt(
+                HarvestStatus.LOST_OUTPUT,
+                itemId(pickupItem),
+                Math.max(1, pickupExpected));
         clearPickupState();
         activePos = null;
+        activeBlockId = null;
         settleStartMs = -1L; // stale-timer guard for the next break.
         lostDrops++;
         report("broke " + describeTarget() + " but the drop is unreachable ("
@@ -606,6 +902,127 @@ public final class MineBlockTask extends Task {
         pickupExpected = -1;
         pickupTarget = null;
         pickupStartMs = -1L;
+    }
+
+    private void beginHarvestReceipt() {
+        if (activePos == null || activeBlockId == null || this.controller.getWorld() == null) {
+            pendingHarvestSequence = -1;
+            return;
+        }
+        int sequence = priorMutatedBlocks + harvestReceipts.size();
+        if (sequence >= com.player2.playerengine.agentic.resume.RecoverySchema.MAX_RECEIPTS) {
+            pendingHarvestSequence = -1;
+            return;
+        }
+        String dimension = this.controller.getWorld().dimension().location().toString();
+        boolean loaded = this.controller.getWorld().hasChunkAt(activePos);
+        boolean observedBroken = loaded
+                && this.controller.getWorld().getBlockState(activePos).isAir();
+        harvestReceipts.add(new MineBlockRecoveryAdapter.HarvestReceipt(
+                sequence,
+                new TypedValue.CoordinateValue(
+                        dimension, activePos.getX(), activePos.getY(), activePos.getZ()),
+                activeBlockId,
+                observedBroken ? HarvestStatus.BROKEN_PENDING_CREDIT : HarvestStatus.AMBIGUOUS,
+                null,
+                0L));
+        pendingHarvestSequence = observedBroken ? harvestReceipts.size() - 1 : -1;
+    }
+
+    /** Reconciles only facts visible from the exact active position and tracked pickup baseline. */
+    private String reconcileLiveHarvestEvidence() {
+        if (breakChild != null && activePos != null && activeBlockId != null) {
+            if (controller == null || controller.getWorld() == null
+                    || !controller.getWorld().hasChunkAt(activePos)) {
+                return "mine_active_chunk_unavailable";
+            }
+            var liveState = controller.getWorld().getBlockState(activePos);
+            ResourceLocation liveId = BuiltInRegistries.BLOCK.getKey(liveState.getBlock());
+            if (liveId != null && activeBlockId.equals(liveId.toString())) {
+                // The side effect never crossed the world boundary. Discard only transient break state.
+                breakChild = null;
+                activePos = null;
+                activeBlockId = null;
+                phase = Phase.FINDING_BLOCK;
+            } else if (liveState.isAir()) {
+                if (pendingHarvestSequence < 0) {
+                    minedTotal++;
+                    beginHarvestReceipt();
+                }
+                phase = Phase.COLLECTING;
+            } else {
+                return "mine_active_block_drift";
+            }
+        }
+
+        if (pendingHarvestSequence < 0 || pendingHarvestSequence >= harvestReceipts.size()) {
+            return null;
+        }
+        MineBlockRecoveryAdapter.HarvestReceipt receipt =
+                harvestReceipts.get(pendingHarvestSequence);
+        if (controller == null || controller.getWorld() == null) {
+            return "mine_live_state_unavailable";
+        }
+        BlockPos receiptPos = new BlockPos(
+                receipt.position().x(), receipt.position().y(), receipt.position().z());
+        String receiptDimension = receipt.position().dimensionId();
+        String currentDimension = controller.getWorld().dimension().location().toString();
+        if (!receiptDimension.equals(currentDimension)) {
+            return "mine_active_chunk_unavailable";
+        }
+        if (!controller.getWorld().hasChunkAt(receiptPos)) {
+            if (recoveredPendingHarvest) return null;
+            return "mine_active_chunk_unavailable";
+        }
+        ResourceLocation liveId = BuiltInRegistries.BLOCK.getKey(
+                controller.getWorld().getBlockState(receiptPos).getBlock());
+        if (liveId != null && receipt.blockId().equals(liveId.toString())) {
+            if (recoveredPendingHarvest) {
+                harvestReceipts.remove(pendingHarvestSequence);
+                pendingHarvestSequence = -1;
+                activePos = null;
+                activeBlockId = null;
+                recoveredPendingHarvest = false;
+                phase = Phase.RESOLVING;
+                return null;
+            }
+            return "mine_break_not_observed";
+        }
+        if (receipt.status() == HarvestStatus.OUTPUT_OBSERVED && pickupItem != null) {
+            int delta = controller.getItemStorage().getItemCount(pickupItem) - pickupPreCount;
+            boolean targetGone = pickupTarget != null && pickupTarget.isRemoved();
+            if (delta > 0 && (targetGone || delta >= pickupExpected)) {
+                finishHarvestReceipt(
+                        HarvestStatus.CREDITED,
+                        itemId(pickupItem),
+                        Math.min(delta, pickupExpected));
+                clearPickupState();
+            }
+        }
+        return null;
+    }
+
+    private void observeHarvestOutput(Item item, int units) {
+        replacePendingHarvest(HarvestStatus.OUTPUT_OBSERVED, itemId(item), Math.max(1, units), false);
+    }
+
+    private void finishHarvestReceipt(HarvestStatus status, String outputItemId, long outputUnits) {
+        replacePendingHarvest(status, outputItemId, outputUnits, true);
+    }
+
+    private void replacePendingHarvest(
+            HarvestStatus status, String outputItemId, long outputUnits, boolean terminal) {
+        if (pendingHarvestSequence < 0 || pendingHarvestSequence >= harvestReceipts.size()) return;
+        MineBlockRecoveryAdapter.HarvestReceipt current = harvestReceipts.get(pendingHarvestSequence);
+        harvestReceipts.set(pendingHarvestSequence,
+                current.withStatus(status, outputItemId, outputUnits));
+        if (terminal) pendingHarvestSequence = -1;
+    }
+
+    private static String itemId(Item item) {
+        if (item == null) return null;
+        ResourceLocation id = BuiltInRegistries.ITEM.getKey(item);
+        return id != null ? id.toString() : null;
     }
 
     // ----------------------------------------------------------------------------------- SETTLING
@@ -743,8 +1160,45 @@ public final class MineBlockTask extends Task {
         }
     }
 
+    @Override
+    public boolean prepareForTransientResume(TaskSuspensionCause cause) {
+        java.util.Objects.requireNonNull(cause, "cause");
+        if (finished || isTerminalPhase()) return false;
+        String ambiguity = reconcileLiveHarvestEvidence();
+        if (ambiguity != null) return false;
+        resumeStartPending = true;
+        breakChild = null;
+        acquireChild = null;
+        pickupChild = null;
+        quiesceMovement();
+        return true;
+    }
+
+    @Override
+    public void onTransientResumeAbandoned() {
+        resumeStartPending = false;
+        if (!finished && !isTerminalPhase()) {
+            terminateFailed("cancelled");
+        }
+        quiesceMovement();
+    }
+
+    @Override
+    public void afterChildrenStopped() {
+        breakChild = null;
+        acquireChild = null;
+        pickupChild = null;
+        quiesceMovement();
+    }
+
     private boolean isTerminalPhase() {
         return phase == Phase.DONE || phase == Phase.PARTIAL || phase == Phase.FAILED;
+    }
+
+    private void quiesceMovement() {
+        if (controller == null || controller.getBaritone() == null) return;
+        controller.getBaritone().getPathingBehavior().forceCancel();
+        controller.getBaritone().getInputOverrideHandler().clearAllKeys();
     }
 
     @Override

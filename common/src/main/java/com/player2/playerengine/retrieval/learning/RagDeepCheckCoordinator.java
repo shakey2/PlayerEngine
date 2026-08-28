@@ -6,7 +6,8 @@ import com.player2.playerengine.player2api.Player2PayerResolution;
 import com.player2.playerengine.retrieval.RetrievalConfidenceThresholds;
 import com.player2.playerengine.retrieval.RetrievalHit;
 import com.player2.playerengine.retrieval.RetrievalResult;
-import com.player2.playerengine.retrieval.ToolRetriever;
+import com.player2.playerengine.retrieval.RetrievalTurnSnapshot;
+import com.player2.playerengine.retrieval.ToolRetrievalService;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -34,7 +35,23 @@ public final class RagDeepCheckCoordinator {
     ) {}
 
     public static RetryMergeResult maybeImproveRetrieval(
-            ToolRetriever retriever,
+            ToolRetrievalService retriever,
+            String goalText,
+            int topK,
+            Set<String> categoryFilter,
+            RetrievalConfidenceThresholds thresholds,
+            RetrievalResult firstPass,
+            Player2APIService apiService,
+            CommandExecutor commandExecutor,
+            Player2PayerResolution.ApiBillingContext billing,
+            boolean allowDeepCheck) {
+        return maybeImproveRetrieval(retriever, null, goalText, topK, categoryFilter, thresholds,
+                firstPass, apiService, commandExecutor, billing, allowDeepCheck);
+    }
+
+    public static RetryMergeResult maybeImproveRetrieval(
+            ToolRetrievalService retriever,
+            RetrievalTurnSnapshot snapshot,
             String goalText,
             int topK,
             Set<String> categoryFilter,
@@ -50,6 +67,7 @@ public final class RagDeepCheckCoordinator {
 
         RagDeepCheckPipeline.ApplyResult applied = RagDeepCheckPipeline.apply(
                 retriever,
+                snapshot,
                 goalText,
                 topK,
                 categoryFilter,

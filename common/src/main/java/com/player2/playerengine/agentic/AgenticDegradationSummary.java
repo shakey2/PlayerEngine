@@ -2,6 +2,7 @@ package com.player2.playerengine.agentic;
 
 import com.player2.playerengine.agentic.AgenticRunRegistry.AgenticRunState;
 import com.player2.playerengine.agentic.AgenticRunRegistry.DegradationLevel;
+import com.player2.playerengine.automaton.api.experience.CompanionExperienceRewardFeedback;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -78,6 +79,9 @@ public final class AgenticDegradationSummary {
             if (clause != null && !clause.isBlank()) {
                 clauses.add(clause);
             }
+        }
+        for (CompanionExperienceRewardFeedback feedback : s.getSmeltExperienceDegradations()) {
+            clauses.add(feedback.modelNote());
         }
 
         // --- Smith (smithing-table upgrade: smith_items) ---

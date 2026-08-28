@@ -4,10 +4,17 @@ import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TrackedTaskOutcomeProvider;
 
 import java.util.function.BooleanSupplier;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Deterministic tests for the tracked-task terminal outcome adapter. */
 public final class TaskStepExecutorAdapterSelfTest {
     private TaskStepExecutorAdapterSelfTest() {
+    }
+
+    public static void main(String[] args) {
+        runAll();
+        System.out.println("TaskStepExecutorAdapterSelfTest: all checks passed");
     }
 
     public static void runAll() {
@@ -15,7 +22,8 @@ public final class TaskStepExecutorAdapterSelfTest {
         runningViewExcludesPendingAndTerminalExecutions();
         supersededCompletionLifecycle();
         staleReentrantSubmissionCannotSupersedeAuthoritativeExecution();
-        configuredIdlePreflightPreservesAuthoritativeExecution();
+        keyedCompletionUsesExactOperationStepAttempt();
+        keyedHandoffRemainsSuspendedAndSuppressesTerminalOwnership();
         unreapedTerminalOutcomeIsPreservedBeforeReplacement();
         forcedSubmissionOwnsTaskAndCallback();
         assertDecision(new FakeTrackedTask(true, true, "none"),
@@ -39,6 +47,61 @@ public final class TaskStepExecutorAdapterSelfTest {
         completion.run();
         if (calls[0] != 1) {
             throw new AssertionError("superseded completion callback was not exactly-once");
+        }
+    }
+
+    private static void keyedCompletionUsesExactOperationStepAttempt() {
+        UUID operationId = UUID.randomUUID();
+        UUID attemptId = UUID.randomUUID();
+        ChainPreflightHarness adapter = new ChainPreflightHarness(() -> true);
+        AtomicReference<DurableStepOutcome> outcome = new AtomicReference<>();
+        StepExecution rejected = adapter.submitKeyed(
+                operationId,
+                "durable-step",
+                attemptId,
+                "mine_block",
+                new FakeTrackedTask(false, false, "none"),
+                RollbackPolicy.NONE,
+                outcome::set);
+        if (adapter.getExecution(operationId, "durable-step", attemptId).orElse(null) != rejected) {
+            throw new AssertionError("exact keyed lookup did not return its execution");
+        }
+        if (adapter.getExecution(operationId, "durable-step", UUID.randomUUID()).isPresent()) {
+            throw new AssertionError("stale attempt ID resolved another execution");
+        }
+        DurableStepOutcome completed = outcome.get();
+        if (completed == null
+                || !completed.operationId().equals(operationId)
+                || !completed.stepId().equals("durable-step")
+                || !completed.attemptId().equals(attemptId)
+                || completed.state() != StepState.BLOCKED) {
+            throw new AssertionError("keyed terminal callback lost stable identity: " + completed);
+        }
+    }
+
+    private static void keyedHandoffRemainsSuspendedAndSuppressesTerminalOwnership() {
+        UUID operationId = UUID.randomUUID();
+        UUID attemptId = UUID.randomUUID();
+        StepExecution execution = new StepExecution(
+                "handoff-step", "mine_block", operationId, attemptId);
+        execution.transitionTo(StepState.RUNNING, "installed_authoritatively");
+        FakeTrackedTask task = new FakeTrackedTask(false, false, "none", "handoff-task");
+        task.reset();
+        int[] callbacks = {0};
+        TaskStepExecutorAdapter adapter = new TaskStepExecutorAdapter(null);
+        adapter.seedActiveExecutionForSelfTest(execution, task, () -> callbacks[0]++);
+
+        DurableStepOutcome suspended = adapter.suspendKeyed(
+                operationId, "handoff-step", attemptId, "recoverable_handoff").orElseThrow();
+        if (suspended.state() != StepState.SUSPENDED
+                || adapter.getActiveExecution().isPresent()
+                || callbacks[0] != 0
+                || adapter.getExecution(operationId, "handoff-step", attemptId).orElse(null) != execution) {
+            throw new AssertionError("durable handoff did not preserve exact suspended ownership");
+        }
+        adapter.forgetDurableOperation(operationId);
+        if (adapter.getExecution(operationId, "handoff-step", attemptId).isPresent()) {
+            throw new AssertionError("terminal cleanup retained durable attempt bookkeeping");
         }
     }
 
@@ -147,56 +210,6 @@ public final class TaskStepExecutorAdapterSelfTest {
         }
     }
 
-    private static void configuredIdlePreflightPreservesAuthoritativeExecution() {
-        StepExecution authoritativeA = new StepExecution("A", "setup_farm");
-        authoritativeA.transitionTo(StepState.RUNNING, "installed_authoritatively");
-        FakeTrackedTask taskA = new FakeTrackedTask(false, false, "none", "task-A");
-        taskA.reset();
-        int[] aCallbacks = {0};
-        int[] bCallbacks = {0};
-
-        TaskStepExecutorAdapter adapter = new TaskStepExecutorAdapter(null) {
-            @Override
-            boolean rejectsReentrantTrackedSubmission() {
-                return false;
-            }
-
-            @Override
-            boolean rejectsConfiguredIdleTrackedSubmission() {
-                return true;
-            }
-        };
-        adapter.seedActiveExecutionForSelfTest(
-                authoritativeA, taskA, () -> aCallbacks[0]++);
-
-        FakeTrackedTask incomingIdleB =
-                new FakeTrackedTask(false, false, "none", "idle-B");
-        StepExecution rejectedB = adapter.submit(
-                "B", "setup_farm", incomingIdleB, RollbackPolicy.NONE,
-                () -> bCallbacks[0]++);
-
-        if (adapter.getRunningExecution().orElse(null) != authoritativeA
-                || authoritativeA.getState() != StepState.RUNNING
-                || !adapter.ownsActiveSlotForSelfTest(authoritativeA, taskA)
-                || taskA.stopped() || aCallbacks[0] != 0) {
-            throw new AssertionError(
-                    "configured idle B mutated authoritative task/execution/callback A");
-        }
-        if (!incomingIdleB.stopped() || rejectedB.getState() != StepState.BLOCKED
-                || !rejectedB.getLastLogEntry().contains(
-                        "configured_idle_preserved_active_task")
-                || bCallbacks[0] != 1) {
-            throw new AssertionError(
-                    "configured idle B did not terminalize only its own submission exactly once");
-        }
-
-        adapter.finishActiveCompletionForSelfTest(authoritativeA);
-        if (aCallbacks[0] != 1
-                || adapter.ownsActiveSlotForSelfTest(authoritativeA, taskA)) {
-            throw new AssertionError("authoritative A completion was not retained and usable");
-        }
-    }
-
     private static void unreapedTerminalOutcomeIsPreservedBeforeReplacement() {
         assertUnreapedDecision(new FakeTrackedTask(true, true, "none"),
                 StepState.SUCCEEDED, "task_finished_successfully");
@@ -275,30 +288,38 @@ public final class TaskStepExecutorAdapterSelfTest {
         }
     }
 
+    private static void require(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+
+    private static <T extends Throwable> void expectThrows(
+            Class<T> type,
+            Runnable action,
+            String message) {
+        try {
+            action.run();
+        } catch (Throwable thrown) {
+            if (type.isInstance(thrown)) return;
+            throw new AssertionError(message + ": wrong exception " + thrown, thrown);
+        }
+        throw new AssertionError(message);
+    }
+
     /**
      * Cross-package harness for lifecycle tests that must drive the real adapter submit path while
      * sourcing both preflight decisions from a detached UserTaskChain.
      */
     public static final class ChainPreflightHarness extends TaskStepExecutorAdapter {
         private final BooleanSupplier reentrantGate;
-        private final BooleanSupplier configuredIdleGate;
 
-        public ChainPreflightHarness(
-                BooleanSupplier reentrantGate,
-                BooleanSupplier configuredIdleGate) {
+        public ChainPreflightHarness(BooleanSupplier reentrantGate) {
             super(null);
             this.reentrantGate = reentrantGate;
-            this.configuredIdleGate = configuredIdleGate;
         }
 
         @Override
         boolean rejectsReentrantTrackedSubmission() {
             return reentrantGate.getAsBoolean();
-        }
-
-        @Override
-        boolean rejectsConfiguredIdleTrackedSubmission() {
-            return configuredIdleGate.getAsBoolean();
         }
 
         public void seedAuthoritative(

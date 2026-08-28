@@ -1,7 +1,7 @@
 package com.player2.playerengine.tasks.agentic;
 
 import com.player2.playerengine.PlayerEngineController;
-import com.player2.playerengine.agentic.elliegps.EllieGPSStore;
+import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
 import com.player2.playerengine.agentic.elliegps.InventoryWaypointData;
 import com.player2.playerengine.agentic.elliegps.WaypointItemCategorizer;
 import com.player2.playerengine.agentic.elliegps.WaypointRecord;
@@ -48,6 +48,17 @@ public final class MarkedChestItemLocator {
             Vec3 origin,
             double radiusBlocks,
             String dimensionId) {
+        return List.of();
+    }
+
+    /** Lease-aware inventory-waypoint lookup. */
+    public static List<BlockPos> candidateCoordinates(
+            EllieGPSAccess access,
+            PlayerEngineController controller,
+            Item item,
+            Vec3 origin,
+            double radiusBlocks,
+            String dimensionId) {
         try {
             if (item == null || origin == null || !validDimension(dimensionId)
                     || !Double.isFinite(radiusBlocks) || radiusBlocks < 0.0D) {
@@ -72,6 +83,7 @@ public final class MarkedChestItemLocator {
             }
 
             WaypointSearchResult search = WaypointSearchService.find(
+                    access,
                     query,
                     dimensionId,
                     Set.of(WaypointTypes.INVENTORY),
@@ -111,16 +123,22 @@ public final class MarkedChestItemLocator {
      * never cause a marked chest to be treated as an unmarked world source.
      */
     public static MarkedPositionSnapshot markedPositions(String dimensionId) {
+        return new MarkedPositionSnapshot(false, Set.of());
+    }
+
+    /** Captures marked positions from the explicit route lease. */
+    public static MarkedPositionSnapshot markedPositions(
+            EllieGPSAccess access,
+            String dimensionId) {
         if (!validDimension(dimensionId)) {
             return new MarkedPositionSnapshot(false, Set.of());
         }
-        EllieGPSStore store = EllieGPSStore.get();
-        if (store == null) {
+        if (access == null) {
             return new MarkedPositionSnapshot(false, Set.of());
         }
         try {
             LinkedHashSet<BlockPos> positions = new LinkedHashSet<>();
-            EllieGPSStore.BoundedSnapshot snapshot = store.boundedSnapshot(
+            var snapshot = access.boundedSnapshot(
                     WaypointSearchService.MAX_AUTHORITATIVE_RECORDS);
             if (!snapshot.available() || !snapshot.complete()) {
                 return new MarkedPositionSnapshot(false, Set.of());

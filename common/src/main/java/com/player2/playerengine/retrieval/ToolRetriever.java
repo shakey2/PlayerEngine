@@ -35,7 +35,7 @@ import java.util.Set;
  *   <li>Call {@link #retrieve} to query the index.</li>
  * </ol>
  */
-public final class ToolRetriever {
+public final class ToolRetriever implements ToolRetrievalService {
 
     private static final Logger LOGGER = LogManager.getLogger(ToolRetriever.class);
 
@@ -120,7 +120,7 @@ public final class ToolRetriever {
      * fused via RRF. No category filter is applied.
      */
     public List<RetrievalHit> retrieve(String goal, int topK) {
-        return retrieve(goal, topK, null);
+        return retrieve(goal, topK, (Set<String>) null);
     }
 
     /**

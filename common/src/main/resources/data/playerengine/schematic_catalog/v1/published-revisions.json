@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "catalogReleaseSequence": 1,
+  "parentLedgerSha256": "314ee78c3852052bd5a6614b71e684dcb4d6cecc086e172811aa3dd6b714ad8b",
+  "revisions": [
+    {
+      "schematicId": "maximum_level_enchanting_station/compact_two_tier",
+      "semanticRevision": 1,
+      "semanticFingerprintSha256": "00dcb8b3c5be64c5bb9cec47c99fb5962d4adaec65f64cae2cdaa748a4bb6098",
+      "reviewEvidenceSha256": "ed69d1fde21de9a8df1b82738c1b3cee8a69e373a2474090f0c166597f37af13",
+      "retainedTranslationKeys": [
+        "schematic.playerengine.maximum_level_enchanting_station.compact_two_tier.name",
+        "schematic.playerengine.maximum_level_enchanting_station.compact_two_tier.in_progress_description",
+        "schematic.playerengine.maximum_level_enchanting_station.compact_two_tier.completed_description"
+      ],
+      "minecraftLines": {
+        "1.20.1": {
+          "resource": "playerengine:structures/maximum_level_enchanting_station/compact_two_tier.nbt",
+          "payloadSha256": "cf37db0d55669e2acd6e262360dc093bc13d0ae4a2145319a8fd8befeaf26eea"
+        },
+        "1.21.1": {
+          "resource": "playerengine:structure/maximum_level_enchanting_station/compact_two_tier.nbt",
+          "payloadSha256": "0e35d4a77c847b44eb542bf42f91a3f8cb8f90f3c1a2144675c6c3fa9d896c9e"
+        }
+      }
+    }
+  ]
+}

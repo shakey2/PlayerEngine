@@ -292,6 +292,11 @@
   "message.playerengine.deposit.fail.timeout": "tempo scaduto",
 
   "message.playerengine.elliegps.disabled": "EllieGPS è disattivato (ellieGpsEnabled=false nelle impostazioni).",
+  "message.playerengine.elliegps.character_identity_unavailable": "Lo storage EllieGPS specifico per personaggio richiede un proprietario e un personaggio validi.",
+  "message.playerengine.elliegps.scoped_migration_unavailable": "Lo storage EllieGPS specifico per personaggio non è disponibile perché la migrazione dei waypoint di questo mondo non è completata.",
+  "message.playerengine.elliegps.global_source_unavailable": "Lo storage globale legacy condiviso di EllieGPS non è disponibile perché i dati salvati non possono essere caricati.",
+  "message.playerengine.elliegps.runtime_closed": "EllieGPS si è fermato prima del termine di questa operazione waypoint.",
+  "message.playerengine.elliegps.scope_mismatch": "Il recupero EllieGPS si è fermato perché il proprietario e il personaggio salvati non corrispondono più a questo compagno.",
   "message.playerengine.elliegps.quarantine_note": "EllieGPS: il precedente waypoints.json era corrotto ed è stato messo in quarantena; l'archivio è stato avviato vuoto.",
   "message.playerengine.elliegps.waypoint_registered": "waypoint registrato a %s: %s tipi di oggetti, %s parole chiave",
   "message.playerengine.elliegps.waypoint_registered_no_snapshot": "waypoint registrato a %s: %s tipi di oggetti, %s parole chiave (snapshot omesso: slot > soglia)",

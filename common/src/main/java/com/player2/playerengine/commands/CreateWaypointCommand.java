@@ -1,7 +1,8 @@
 package com.player2.playerengine.commands;
 
 import com.player2.playerengine.PlayerEngineController;
-import com.player2.playerengine.agentic.elliegps.EllieGPSStore;
+import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
+import com.player2.playerengine.agentic.elliegps.EllieGPSRouter;
 import com.player2.playerengine.agentic.elliegps.InventoryWaypointData;
 import com.player2.playerengine.agentic.elliegps.WaypointIngestionService;
 import com.player2.playerengine.agentic.elliegps.WaypointMutationResult;
@@ -76,11 +77,9 @@ public class CreateWaypointCommand extends Command {
             return;
         }
 
-        // One-time operator note if the store was quarantined (Decision 14): surfaced by the
-        // first EllieGPS command that runs, then never again (the consume clears the flag).
-        EllieGPSStore quarantineStore = EllieGPSStore.get();
-        if (quarantineStore != null && quarantineStore.consumeQuarantineNote()) {
-            mod.reportAgenticProgress(WaypointReportFormatter.quarantineNoteComponent(), true);
+        EllieGPSAccess access = resolveAccess(mod);
+        if (access == null) {
+            return;
         }
 
         // Guard 2: parse coordinates
@@ -155,19 +154,15 @@ public class CreateWaypointCommand extends Command {
         final boolean structureOverride = (verdict == WaypointOriginEvidence.Verdict.REJECT_STRUCTURE);
 
         // Find the existing record (for createdGameTime preservation on refresh)
-        EllieGPSStore storeSnapshot = EllieGPSStore.get();
         String dimensionId = level.dimension().location().toString();
-        final WaypointRecord existingRecord = (storeSnapshot != null)
-                ? storeSnapshot.byPosition(dimensionId, canonicalPos)
-                : null;
+        final WaypointRecord existingRecord = access.byPosition(dimensionId, canonicalPos);
 
         // Guard 5: LIGHT scan via ScanContainerTask
         ScanContainerTask task = new ScanContainerTask(queriedPos, ScanMode.LIGHT, List.of());
         mod.runUserTask(task, () -> {
             if (task.result().isPresent()) {
                 ContainerSnapshot snapshot = task.result().get();
-                EllieGPSStore liveStore = EllieGPSStore.get();
-                if (liveStore == null) {
+                if (!access.isUsable()) {
                     mod.reportAgenticProgress(
                             Component.translatable("message.playerengine.elliegps.store_unavailable"),
                             true);
@@ -181,8 +176,8 @@ public class CreateWaypointCommand extends Command {
                         mod, snapshot, WaypointRecord.ORIGIN_EXPLICIT_CREATE, existingRecord);
 
                 WaypointMutationResult mutation = existingRecord != null
-                        ? liveStore.replace(existingRecord.id, record)
-                        : liveStore.upsert(record);
+                        ? access.replace(existingRecord.id, record)
+                        : access.upsert(record);
                 switch (mutation.status()) {
                     case COMMITTED, COMMITTED_INDEX_DEGRADED, NO_CHANGE,
                             NO_CHANGE_INDEX_DEGRADED -> {
@@ -201,7 +196,7 @@ public class CreateWaypointCommand extends Command {
                 boolean indexDegraded = mutation.status() == WaypointMutationStatus.COMMITTED_INDEX_DEGRADED
                         || mutation.status() == WaypointMutationStatus.NO_CHANGE_INDEX_DEGRADED;
                 boolean polishScheduled = WaypointIngestionService.schedulePolishAfterCommit(
-                        mod, authoritative);
+                        access, mod, authoritative);
 
                 InventoryWaypointData invData = authoritative.inventoryData();
                 boolean snapshotOmitted = (invData == null || invData.snapshot == null);
@@ -301,6 +296,19 @@ public class CreateWaypointCommand extends Command {
             case COMMITTED, COMMITTED_INDEX_DEGRADED, NO_CHANGE, NO_CHANGE_INDEX_DEGRADED ->
                     throw new IllegalArgumentException("not a failure status: " + status);
         }
+    }
+
+    private EllieGPSAccess resolveAccess(PlayerEngineController mod) {
+        ServerLevel level = mod == null ? null : mod.getWorld();
+        EllieGPSRouter.RouteResult route = level == null
+                ? new EllieGPSRouter.RouteResult(null, EllieGPSRouter.RouteReason.RUNTIME_CLOSED)
+                : EllieGPSRouter.forServer(level.getServer()).resolve(mod);
+        if (route.available()) {
+            return route.access();
+        }
+        mod.reportAgenticProgress(Component.translatable(route.playerTranslationKey()), true);
+        this.finishWithError(route.modelPhrase());
+        return null;
     }
 
     /** Dual-audience failure (player chat + model finishWithError). */

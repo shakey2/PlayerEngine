@@ -3,7 +3,18 @@ package com.player2.playerengine.tasks.farming;
 import com.player2.playerengine.TaskCatalogue;
 import com.player2.playerengine.agentic.AgenticRunRegistry.AgenticRunState;
 import com.player2.playerengine.agentic.AgenticRunRegistry.DegradationLevel;
-import com.player2.playerengine.agentic.elliegps.EllieGPSStore;
+import com.player2.playerengine.agentic.resume.SetupFarmRecoveryAdapter;
+import com.player2.playerengine.agentic.resume.TypedValue;
+import com.player2.playerengine.agentic.resume.RecoveryFaultInjector;
+import com.player2.playerengine.agentic.resume.RecoveryIds;
+import com.player2.playerengine.agentic.resume.minecraft.FarmMutationFaultBoundary;
+import com.player2.playerengine.agentic.resume.minecraft.LiveTaskCheckpointCapture;
+import com.player2.playerengine.agentic.resume.minecraft.LiveTaskCheckpointSource;
+import com.player2.playerengine.agentic.resume.minecraft.RecoverableTaskInterruptSource;
+import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
+import com.player2.playerengine.agentic.elliegps.EllieGPSLeaseConsumer;
+import com.player2.playerengine.agentic.elliegps.EllieGPSRouter;
+import com.player2.playerengine.agentic.elliegps.EllieGPSRouteFailureReporter;
 import com.player2.playerengine.agentic.elliegps.FarmObservationResult;
 import com.player2.playerengine.agentic.elliegps.FarmObservationStatus;
 import com.player2.playerengine.agentic.elliegps.FarmWaypointData;
@@ -27,7 +38,9 @@ import com.player2.playerengine.tasks.base.TrackedTaskOutcomeProvider;
 import com.player2.playerengine.tasks.base.TransientlyResumableTask;
 import com.player2.playerengine.tasks.movement.GetToBlockTask;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -41,12 +54,19 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Predicate;
 
 /** Finite, tracked composition of deterministic site selection and verified physical farm setup. */
 public final class SetupFarmTask extends Task
-        implements TrackedTaskOutcomeProvider, TransientlyResumableTask {
+        implements TrackedTaskOutcomeProvider, TransientlyResumableTask,
+        EllieGPSLeaseConsumer,
+        LiveTaskCheckpointSource<SetupFarmRecoveryAdapter.Checkpoint>,
+        RecoverableTaskInterruptSource {
+
+    private static final int MAX_DETAILED_RECOVERY_EVIDENCE = 16;
 
     public record Progress(
             FarmTaskPhase phase,
@@ -65,6 +85,14 @@ public final class SetupFarmTask extends Task
                 center = center.immutable();
             }
         }
+    }
+
+    /** Typed context gate for inherited world evidence during reconstructed execution. */
+    public enum RecoveredMutationAvailability {
+        READY,
+        WAITING_CONTEXT,
+        WATCHDOG_UNAVAILABLE,
+        DIMENSION_UNAVAILABLE
     }
 
     enum ResourceStage {
@@ -186,6 +214,7 @@ public final class SetupFarmTask extends Task
     private final String commandDimension;
     private final BlockPos exactCenter;
     private final AgenticRunState runState;
+    private final FarmMutationFaultBoundary recoveryFaultBoundary;
     private FarmTaskWatchdog watchdog = new FarmTaskWatchdog();
 
     private FarmTaskPhase phase = FarmTaskPhase.PRECHECK;
@@ -197,6 +226,7 @@ public final class SetupFarmTask extends Task
     private Task resourceChild;
     private Task mutationChild;
     private Task pendingMutationReceipt;
+    private FarmMutationFaultBoundary.Kind pendingMutationBoundary;
     private int pendingMutationReceiptTicks;
     private boolean acquisitionProtectionPushed;
     private boolean terminal;
@@ -208,6 +238,8 @@ public final class SetupFarmTask extends Task
     private boolean commitAttempted;
     private boolean preparedCommitAttempted;
     private PreparedFarmHandle preparedFarmHandle;
+    /** Route lease captured at task start and retained across every tick/resume. */
+    private EllieGPSAccess ellieGpsAccess;
     private boolean sourcePlaced;
     private boolean resumeTillAfterResources;
     private int resourceTicks;
@@ -246,6 +278,23 @@ public final class SetupFarmTask extends Task
             new FarmHoeAcquisitionTask.Checkpoint();
     private FarmRepairToolAcquisitionTask.Checkpoint repairToolCheckpoint =
             new FarmRepairToolAcquisitionTask.Checkpoint();
+    private final List<SetupFarmRecoveryAdapter.MutationReceipt> durableMutationReceipts =
+            new ArrayList<>();
+    private final List<SetupFarmRecoveryAdapter.MutationReceipt> recoveredMutationReceipts =
+            new ArrayList<>();
+    private final List<SetupFarmRecoveryAdapter.PlannedMutation> plannedMutationManifests =
+            new ArrayList<>();
+    private final Set<Integer> revokedRecoveredMutationSequences = new java.util.LinkedHashSet<>();
+    private final Set<UUID> revokedPlannedMutationEffects = new java.util.LinkedHashSet<>();
+    private int recoveredCompactMutationUnits;
+    private String recoveredFootprintFingerprint;
+    private SetupFarmRecoveryAdapter.PendingMutationIntent durablePendingMutation;
+    private int nextDurableMutationSequence;
+    private boolean recoveredMutationEvidenceReconciled;
+    private boolean durableMutationEvidenceOverflow;
+    private RecoverableTaskInterruptSource.Signal pendingRecoverableInterrupt;
+    private long recoveryHardDeadlineEpochMs = Long.MAX_VALUE;
+    private long recoveryRemainingActiveTicks = Long.MAX_VALUE;
 
     public SetupFarmTask(BlockPos commandAnchor, String commandDimension) {
         this(commandAnchor, commandDimension, null, null);
@@ -263,6 +312,89 @@ public final class SetupFarmTask extends Task
             String commandDimension,
             BlockPos exactCenter,
             AgenticRunState runState) {
+        this(commandAnchor, commandDimension, exactCenter, runState,
+                RecoveryIds.newAttemptId(), RecoveryFaultInjector.NONE);
+    }
+
+    /** Recovery reconstruction/test seam; ordinary construction remains inert via {@code NONE}. */
+    public SetupFarmTask(
+            BlockPos commandAnchor,
+            String commandDimension,
+            BlockPos exactCenter,
+            AgenticRunState runState,
+            UUID durableAttemptId,
+            RecoveryFaultInjector recoveryFaults) {
+        this(commandAnchor, commandDimension, exactCenter, runState, durableAttemptId,
+                recoveryFaults, List.of(), null);
+    }
+
+    /** Full recovery seam carrying settled world evidence and a split-effect mutation intent. */
+    public SetupFarmTask(
+            BlockPos commandAnchor,
+            String commandDimension,
+            BlockPos exactCenter,
+            AgenticRunState runState,
+            UUID durableAttemptId,
+            RecoveryFaultInjector recoveryFaults,
+            List<SetupFarmRecoveryAdapter.MutationReceipt> recoveredReceipts,
+            SetupFarmRecoveryAdapter.PendingMutationIntent pendingMutation) {
+        this(commandAnchor, commandDimension, exactCenter, runState, durableAttemptId,
+                recoveryFaults, recoveredReceipts, pendingMutation,
+                Long.MAX_VALUE, Long.MAX_VALUE);
+    }
+
+    /** Full recovery seam retaining the original wall-clock and active-tick deadlines. */
+    public SetupFarmTask(
+            BlockPos commandAnchor,
+            String commandDimension,
+            BlockPos exactCenter,
+            AgenticRunState runState,
+            UUID durableAttemptId,
+            RecoveryFaultInjector recoveryFaults,
+            List<SetupFarmRecoveryAdapter.MutationReceipt> recoveredReceipts,
+            SetupFarmRecoveryAdapter.PendingMutationIntent pendingMutation,
+            long recoveryHardDeadlineEpochMs,
+            long recoveryRemainingActiveTicks) {
+        this(commandAnchor, commandDimension, exactCenter, runState, durableAttemptId,
+                recoveryFaults, recoveredReceipts, pendingMutation,
+                recoveryHardDeadlineEpochMs, recoveryRemainingActiveTicks, List.of());
+    }
+
+    /** Full recovery seam retaining outstanding exact-target write-ahead manifests. */
+    public SetupFarmTask(
+            BlockPos commandAnchor,
+            String commandDimension,
+            BlockPos exactCenter,
+            AgenticRunState runState,
+            UUID durableAttemptId,
+            RecoveryFaultInjector recoveryFaults,
+            List<SetupFarmRecoveryAdapter.MutationReceipt> recoveredReceipts,
+            SetupFarmRecoveryAdapter.PendingMutationIntent pendingMutation,
+            long recoveryHardDeadlineEpochMs,
+            long recoveryRemainingActiveTicks,
+            List<SetupFarmRecoveryAdapter.PlannedMutation> recoveredPlannedMutations) {
+        this(commandAnchor, commandDimension, exactCenter, runState, durableAttemptId,
+                recoveryFaults, recoveredReceipts, pendingMutation,
+                recoveryHardDeadlineEpochMs, recoveryRemainingActiveTicks,
+                recoveredPlannedMutations,
+                SetupFarmRecoveryAdapter.mutationSequenceHighWater(
+                        recoveredReceipts, pendingMutation));
+    }
+
+    /** Recovery seam preserving a sequence high-water that may exceed the compact settled count. */
+    public SetupFarmTask(
+            BlockPos commandAnchor,
+            String commandDimension,
+            BlockPos exactCenter,
+            AgenticRunState runState,
+            UUID durableAttemptId,
+            RecoveryFaultInjector recoveryFaults,
+            List<SetupFarmRecoveryAdapter.MutationReceipt> recoveredReceipts,
+            SetupFarmRecoveryAdapter.PendingMutationIntent pendingMutation,
+            long recoveryHardDeadlineEpochMs,
+            long recoveryRemainingActiveTicks,
+            List<SetupFarmRecoveryAdapter.PlannedMutation> recoveredPlannedMutations,
+            int recoveredMutationSequenceHighWater) {
         this.commandAnchor = Objects.requireNonNull(commandAnchor, "commandAnchor").immutable();
         String checkedDimension = Objects.requireNonNull(commandDimension, "commandDimension").strip();
         if (checkedDimension.isEmpty()) {
@@ -271,10 +403,214 @@ public final class SetupFarmTask extends Task
         this.commandDimension = checkedDimension;
         this.exactCenter = exactCenter == null ? null : exactCenter.immutable();
         this.runState = runState;
+        this.recoveryFaultBoundary = new FarmMutationFaultBoundary(
+                Objects.requireNonNull(durableAttemptId, "durableAttemptId"),
+                Objects.requireNonNull(recoveryFaults, "recoveryFaults"));
+        List<SetupFarmRecoveryAdapter.MutationReceipt> recoveredReceiptCopy = List.copyOf(
+                Objects.requireNonNull(recoveredReceipts, "recoveredReceipts"));
+        for (SetupFarmRecoveryAdapter.MutationReceipt receipt : recoveredReceiptCopy) {
+            if (SetupFarmRecoveryAdapter.isCompactSnapshot(receipt)) {
+                if (this.exactCenter == null) {
+                    throw new IllegalArgumentException("compact farm snapshot requires exact center");
+                }
+                SetupFarmRecoveryAdapter.requireCompactSnapshotTarget(
+                        new TypedValue.CoordinateValue(this.commandDimension,
+                                this.exactCenter.getX(), this.exactCenter.getY(),
+                                this.exactCenter.getZ()),
+                        receipt);
+            }
+            if (SetupFarmRecoveryAdapter.isCompactSnapshot(receipt)) {
+                if (recoveredCompactMutationUnits != 0 || recoveredFootprintFingerprint != null) {
+                    throw new IllegalArgumentException("duplicate compact farm snapshot");
+                }
+                recoveredCompactMutationUnits =
+                        SetupFarmRecoveryAdapter.compactSnapshotMutationUnits(receipt);
+                recoveredFootprintFingerprint = receipt.postStateFingerprint();
+            } else {
+                this.recoveredMutationReceipts.add(receipt);
+            }
+        }
+        this.plannedMutationManifests.addAll(List.copyOf(
+                Objects.requireNonNull(recoveredPlannedMutations, "recoveredPlannedMutations")));
+        this.durablePendingMutation = pendingMutation;
+        if (recoveryHardDeadlineEpochMs <= 0L || recoveryRemainingActiveTicks < 0L) {
+            throw new IllegalArgumentException("invalid recovered farm budget");
+        }
+        this.recoveryHardDeadlineEpochMs = recoveryHardDeadlineEpochMs;
+        this.recoveryRemainingActiveTicks = recoveryRemainingActiveTicks;
+        int derivedHighWater = SetupFarmRecoveryAdapter.mutationSequenceHighWater(
+                recoveredReceiptCopy, pendingMutation);
+        if (recoveredMutationSequenceHighWater < derivedHighWater
+                || recoveredMutationSequenceHighWater
+                > SetupFarmRecoveryAdapter.MAX_FARM_MUTATION_SEQUENCE) {
+            throw new IllegalArgumentException("recovered farm sequence high-water drift");
+        }
+        this.nextDurableMutationSequence = recoveredMutationSequenceHighWater;
+    }
+
+    /** Exact-center durable checkpoint; unavailable until a center has been frozen. */
+    public Optional<SetupFarmRecoveryAdapter.Checkpoint> durableRecoveryCheckpoint(
+            UUID operationId, long hardDeadlineEpochMs, long remainingActiveTickBudget) {
+        BlockPos center = resolvedCenter();
+        if (center == null) return Optional.empty();
+        int settledMutationUnits = Math.addExact(recoveredCompactMutationUnits,
+                Math.addExact(recoveredMutationReceipts.size(), durableMutationReceipts.size()));
+        int planned = clearTotal + fillTotal + tillTotal;
+        if ((sitePlan != null && sitePlan.waterRequired()) || sourcePlaced) planned++;
+        planned = Math.max(planned, plannedMutationManifests.size()
+                + settledMutationUnits
+                + (durablePendingMutation == null ? 0 : 1));
+        boolean compact = recoveredFootprintFingerprint != null
+                || requiresCompactRecoveryEvidence(
+                plannedMutationManifests.size(), settledMutationUnits,
+                durablePendingMutation != null);
+        List<SetupFarmRecoveryAdapter.MutationReceipt> checkpointReceipts;
+        if (compact) {
+            if (controller != null && controller.getWorld() != null
+                    && !plannedManifestPrefixesAreValid(controller.getWorld())) {
+                return Optional.empty();
+            }
+            String footprint = controller != null && controller.getWorld() != null
+                    ? recoveryFootprintFingerprint(controller.getWorld(), center)
+                    : recoveredFootprintFingerprint;
+            if (footprint == null) return Optional.empty();
+            checkpointReceipts = List.of(new SetupFarmRecoveryAdapter.MutationReceipt(
+                    SetupFarmRecoveryAdapter.SNAPSHOT_SEQUENCE_BASE + settledMutationUnits,
+                    RecoveryIds.semanticId("playerengine:farm_footprint_snapshot",
+                            recoveryFaultBoundary.attemptId().toString(),
+                            Integer.toString(settledMutationUnits), footprint),
+                    SetupFarmRecoveryAdapter.MutationKind.RECOVERED,
+                    new TypedValue.CoordinateValue(commandDimension,
+                            center.getX(), center.getY(), center.getZ()),
+                    footprint, footprint));
+        } else {
+            checkpointReceipts = List.copyOf(durableMutationReceipts);
+        }
+        long wholeRemaining = Math.max(0L,
+                (long) FarmPlotPolicy.WHOLE_SETUP_TICKS - watchdog.wholeTicks());
+        return Optional.of(new SetupFarmRecoveryAdapter.Checkpoint(
+                SetupFarmRecoveryAdapter.CHECKPOINT_VERSION,
+                operationId,
+                new TypedValue.CoordinateValue(
+                        commandDimension,
+                        commandAnchor.getX(), commandAnchor.getY(), commandAnchor.getZ()),
+                new TypedValue.CoordinateValue(
+                        commandDimension, center.getX(), center.getY(), center.getZ()),
+                preparedFarmHandle != null ? preparedFarmHandle.id() : null,
+                phase.name().toLowerCase(java.util.Locale.ROOT),
+                sourcePlaced,
+                planned,
+                List.copyOf(plannedMutationManifests),
+                checkpointReceipts,
+                durablePendingMutation,
+                hardDeadlineEpochMs,
+                Math.min(Math.min(remainingActiveTickBudget, wholeRemaining),
+                        recoveryRemainingActiveTicks)));
+    }
+
+    /** Pure capacity gate retaining detailed receipts only while the 8KiB codec bound is safe. */
+    public static boolean requiresCompactRecoveryEvidence(
+            int outstandingManifestUnits,
+            int settledMutationUnits,
+            boolean pendingMutation) {
+        if (outstandingManifestUnits < 0
+                || outstandingManifestUnits
+                > SetupFarmRecoveryAdapter.MAX_PLANNED_MUTATIONS_PER_FARM_PLAN
+                || settledMutationUnits < 0
+                || settledMutationUnits > SetupFarmRecoveryAdapter.MAX_FARM_MUTATION_UNITS) {
+            throw new IllegalArgumentException("farm recovery evidence count out of bounds");
+        }
+        return outstandingManifestUnits + settledMutationUnits
+                + (pendingMutation ? 1 : 0) > MAX_DETAILED_RECOVERY_EVIDENCE;
+    }
+
+    /** Claims a unique receipt sequence while enforcing the independent 1,425-unit mutation cap. */
+    public static int claimDurableMutationSequence(
+            int sequenceHighWater,
+            int settledMutationUnits) {
+        if (sequenceHighWater < 0
+                || sequenceHighWater >= SetupFarmRecoveryAdapter.MAX_FARM_MUTATION_SEQUENCE) {
+            throw new IllegalArgumentException("farm mutation sequence capacity exhausted");
+        }
+        if (settledMutationUnits < 0
+                || settledMutationUnits >= SetupFarmRecoveryAdapter.MAX_FARM_MUTATION_UNITS) {
+            throw new IllegalArgumentException("farm mutation unit capacity exhausted");
+        }
+        return sequenceHighWater;
+    }
+
+    /** Exact next free sequence retained across compact recovery checkpoints. */
+    public int mutationSequenceHighWater() {
+        return nextDurableMutationSequence;
+    }
+
+    private boolean plannedManifestPrefixesAreValid(Level world) {
+        Map<TypedValue.CoordinateValue, List<SetupFarmRecoveryAdapter.PlannedMutation>> chains =
+                new LinkedHashMap<>();
+        for (SetupFarmRecoveryAdapter.PlannedMutation manifest : plannedMutationManifests) {
+            chains.computeIfAbsent(manifest.target(), ignored -> new ArrayList<>()).add(manifest);
+        }
+        for (Map.Entry<TypedValue.CoordinateValue,
+                List<SetupFarmRecoveryAdapter.PlannedMutation>> entry : chains.entrySet()) {
+            TypedValue.CoordinateValue target = entry.getKey();
+            BlockPos position = new BlockPos(target.x(), target.y(), target.z());
+            if (!world.hasChunkAt(position)) return false;
+            String live = durableStateFingerprint(world.getBlockState(position));
+            if (plannedMutationPrefix(entry.getValue(), live) < 0) return false;
+        }
+        return true;
+    }
+
+    @Override
+    public LiveTaskCheckpointCapture<SetupFarmRecoveryAdapter.Checkpoint>
+            captureLiveRecoveryCheckpoint(
+                    UUID operationId,
+                    long hardDeadlineEpochMs,
+                    long remainingActiveTickBudget) {
+        try {
+            return captureLiveRecoveryCheckpointSafely(
+                    operationId, hardDeadlineEpochMs, remainingActiveTickBudget);
+        } catch (FarmMutationFaultBoundary.InjectedFarmMutationFault fault) {
+            retainControlledRecoverySignal(fault);
+            return LiveTaskCheckpointCapture.failed(
+                    RecoverableTaskInterruptSource.TEST_RECOVERABLE_INTERRUPT);
+        }
+    }
+
+    private LiveTaskCheckpointCapture<SetupFarmRecoveryAdapter.Checkpoint>
+            captureLiveRecoveryCheckpointSafely(
+                    UUID operationId,
+                    long hardDeadlineEpochMs,
+                    long remainingActiveTickBudget) {
+        if (!terminal && !resumeStartPending) {
+            return LiveTaskCheckpointCapture.failed("farm_not_quiesced");
+        }
+        if (!terminal && !reconcileMutationReceiptBeforeSuspend()) {
+            return LiveTaskCheckpointCapture.failed("farm_mutation_in_flight");
+        }
+        if (!terminal && !refreshDurablePendingMutation()) {
+            return LiveTaskCheckpointCapture.failed("farm_pending_mutation_drift");
+        }
+        if (durableMutationEvidenceOverflow) {
+            return LiveTaskCheckpointCapture.failed("farm_mutation_receipt_capacity_exhausted");
+        }
+        return durableRecoveryCheckpoint(
+                operationId, hardDeadlineEpochMs, remainingActiveTickBudget)
+                .<LiveTaskCheckpointCapture<SetupFarmRecoveryAdapter.Checkpoint>>map(
+                        LiveTaskCheckpointCapture::captured)
+                .orElseGet(() -> LiveTaskCheckpointCapture.failed("farm_center_unfrozen"));
     }
 
     @Override
     protected void onStart() {
+        if (ellieGpsAccess == null) {
+            ServerLevel routeLevel = controller == null ? null : controller.getWorld();
+            EllieGPSRouter.RouteResult route = routeLevel == null
+                    ? new EllieGPSRouter.RouteResult(null, EllieGPSRouter.RouteReason.RUNTIME_CLOSED)
+                    : EllieGPSRouter.forServer(routeLevel.getServer()).resolve(controller);
+            EllieGPSRouteFailureReporter.reportOnce(controller, route);
+            ellieGpsAccess = route.available() ? route.access() : null;
+        }
         boolean resuming = resumeStartPending;
         FarmTaskPhase interruptedPhase = phase;
         boolean resumingReturn = resuming
@@ -352,7 +688,7 @@ public final class SetupFarmTask extends Task
         worldView = null;
         if (restoringPreparedState) {
             try {
-                worldView = FarmSiteWorldView.live(controller.getWorld());
+                worldView = FarmSiteWorldView.live(controller.getWorld(), ellieGpsAccess);
             } catch (RuntimeException unavailableWorldView) {
                 if (pendingResourceFailure == FarmTaskReason.NONE) {
                     pendingResourceFailure = FarmTaskReason.STORE_UNAVAILABLE;
@@ -386,11 +722,63 @@ public final class SetupFarmTask extends Task
     }
 
     @Override
+    public void bindEllieGpsAccess(EllieGPSAccess access) {
+        Objects.requireNonNull(access, "access");
+        if (ellieGpsAccess != null && ellieGpsAccess != access) {
+            throw new IllegalStateException("EllieGPS access is already bound");
+        }
+        ellieGpsAccess = access;
+    }
+
+    @Override
     protected Task onTick() {
+        try {
+            return onTickRecoverably();
+        } catch (FarmMutationFaultBoundary.InjectedFarmMutationFault fault) {
+            retainControlledRecoverySignal(fault);
+            return null;
+        }
+    }
+
+    /** Closed conversion used by the task catch boundary and deterministic fault-hook suite. */
+    public static RecoverableTaskInterruptSource.Signal controlledRecoverySignal(
+            FarmMutationFaultBoundary.InjectedFarmMutationFault fault) {
+        Objects.requireNonNull(fault, "fault");
+        return new RecoverableTaskInterruptSource.Signal(
+                RecoverableTaskInterruptSource.TEST_RECOVERABLE_INTERRUPT,
+                fault.attemptId(), fault.hook());
+    }
+
+    private void retainControlledRecoverySignal(
+            FarmMutationFaultBoundary.InjectedFarmMutationFault fault) {
+        pendingRecoverableInterrupt = controlledRecoverySignal(fault);
+        quiesceMovementForStop();
+        setDebugState("TEST_RECOVERABLE_INTERRUPT:" + fault.hook().name());
+    }
+
+    private Task onTickRecoverably() {
         if (terminal) {
             return null;
         }
+        if (pendingRecoverableInterrupt != null) {
+            quiesceMovementForStop();
+            return null;
+        }
         watchdog.tick();
+        if (recoveryRemainingActiveTicks != Long.MAX_VALUE
+                && recoveryRemainingActiveTicks > 0L) {
+            recoveryRemainingActiveTicks--;
+        }
+        if (!Objects.equals(commandDimension, currentDimension())) {
+            fail(FarmTaskReason.DIMENSION_CHANGED);
+            return null;
+        }
+        if (!reconcileRecoveredMutationEvidence()) {
+            if (recoveryContextExpired() && !terminal) {
+                fail(FarmTaskReason.SETUP_TIMEOUT);
+            }
+            return null;
+        }
         // A detached mutation receipt belongs to the old physical action, not to whichever phase
         // the resumable root reconstructs next. Settle it before resource-return or any fresh child
         // can run, so a late transition is accounted exactly once and can never be mistaken for a
@@ -424,7 +812,8 @@ public final class SetupFarmTask extends Task
             return null;
         }
         if (phase != FarmTaskPhase.PRECHECK
-                && (EllieGPSStore.get() == null || PlayerPlacedBlockStore.get() == null)) {
+                && (ellieGpsAccess == null || !ellieGpsAccess.isUsable()
+                || PlayerPlacedBlockStore.get() == null)) {
             fail(FarmTaskReason.STORE_UNAVAILABLE);
             return null;
         }
@@ -434,7 +823,7 @@ public final class SetupFarmTask extends Task
             fail(FarmTaskReason.FARM_NOT_FOUND);
             return null;
         }
-        if (watchdog.wholeSetupExpired()) {
+        if (recoveryContextExpired()) {
             fail(FarmTaskReason.SETUP_TIMEOUT);
             return null;
         }
@@ -469,13 +858,14 @@ public final class SetupFarmTask extends Task
             fail(FarmTaskReason.ELLIEGPS_DISABLED);
             return null;
         }
-        if (EllieGPSStore.get() == null || PlayerPlacedBlockStore.get() == null) {
+        if (ellieGpsAccess == null || !ellieGpsAccess.isUsable()
+                || PlayerPlacedBlockStore.get() == null) {
             fail(FarmTaskReason.STORE_UNAVAILABLE);
             return null;
         }
         try {
             FarmTaskReason environmentFailure = waterEnvironmentFailure(
-                    FarmSiteWorldView.live(controller.getWorld()).observeWorld(commandAnchor));
+                    FarmSiteWorldView.live(controller.getWorld(), ellieGpsAccess).observeWorld(commandAnchor));
             if (environmentFailure != FarmTaskReason.NONE) {
                 fail(environmentFailure);
                 return null;
@@ -489,6 +879,7 @@ public final class SetupFarmTask extends Task
         }
         if (shouldResolveRecordedResume(exactCenter, resumeCenter)) {
             WaypointSearchResult search = WaypointSearchService.find(
+                    ellieGpsAccess,
                     "",
                     commandDimension,
                     Set.of(WaypointTypes.FARM),
@@ -531,7 +922,7 @@ public final class SetupFarmTask extends Task
             }
         }
         try {
-            worldView = FarmSiteWorldView.live(controller.getWorld());
+            worldView = FarmSiteWorldView.live(controller.getWorld(), ellieGpsAccess);
             if (resumeCenter != null) {
                 sitePlanner = FarmSitePlanner.resume(worldView, commandAnchor, resumeCenter);
             } else if (planningCenter == null) {
@@ -551,8 +942,8 @@ public final class SetupFarmTask extends Task
         final WaypointRecord positionOccupant;
         final WaypointRecord canonicalIdOccupant;
         try {
-            positionOccupant = EllieGPSStore.get().byPosition(commandDimension, exactCenter);
-            canonicalIdOccupant = EllieGPSStore.get().byId(
+            positionOccupant = ellieGpsAccess.byPosition(commandDimension, exactCenter);
+            canonicalIdOccupant = ellieGpsAccess.byId(
                     WaypointRecord.idFor(commandDimension, exactCenter));
         } catch (RuntimeException lookupFailure) {
             fail(FarmTaskReason.INTERNAL_CONTRACT_FAILURE);
@@ -781,7 +1172,7 @@ public final class SetupFarmTask extends Task
         final FarmPlotRepairPlan.ScanResult currentShape;
         final FarmSitePlan continuationPlan;
         try {
-            liveView = FarmSiteWorldView.live(controller.getWorld());
+            liveView = FarmSiteWorldView.live(controller.getWorld(), ellieGpsAccess);
             FarmTaskReason worldFailure = recordedResumeSafetyFailure(
                     liveView.observeWorld(center), false);
             if (worldFailure != FarmTaskReason.NONE) {
@@ -830,7 +1221,7 @@ public final class SetupFarmTask extends Task
         final FarmPlotRepairPlan.ScanResult currentShape;
         final FarmSitePlan continuationPlan;
         try {
-            liveView = FarmSiteWorldView.live(controller.getWorld());
+            liveView = FarmSiteWorldView.live(controller.getWorld(), ellieGpsAccess);
             FarmTaskReason worldFailure = recordedResumeSafetyFailure(
                     liveView.observeWorld(center), false);
             if (worldFailure != FarmTaskReason.NONE) {
@@ -909,6 +1300,7 @@ public final class SetupFarmTask extends Task
         clearTotal = cleared;
         fillTotal = filled;
         tillTotal = tilled;
+        replacePlannedManifests(sitePlan);
         watchdog.markProgress();
         // The exact prepared waypoint is now the durable lifecycle boundary. Bypass new-site
         // construction and continue from live 405-cell repair facts plus the 605-cell snapshot.
@@ -1116,6 +1508,7 @@ public final class SetupFarmTask extends Task
                 clearTotal = cleared + sitePlan.clearActions().size();
                 fillTotal = filled + sitePlan.fillActions().size();
                 tillTotal = tilled + sitePlan.tillActions().size();
+                replacePlannedManifests(sitePlan);
                 if (resumeTillAfterResources) {
                     protectSiteForAcquisition();
                     resourcePurpose = ResourcePurpose.REPLACE_HOE;
@@ -1556,8 +1949,8 @@ public final class SetupFarmTask extends Task
         if (preparedFarmHandle == null) {
             return null;
         }
-        EllieGPSStore store = EllieGPSStore.get();
-        WaypointRecord record = store == null ? null : store.byId(preparedFarmHandle.id());
+        WaypointRecord record = ellieGpsAccess == null ? null
+                : ellieGpsAccess.byId(preparedFarmHandle.id());
         FarmWaypointData data = record == null ? null : record.farmData();
         BlockPos center = record == null ? null : record.canonicalBlockPos();
         return record != null
@@ -1578,10 +1971,9 @@ public final class SetupFarmTask extends Task
 
     private WaypointRecord resolvePreparedFarmWaypointAtExactPosition() {
         WaypointRecord record = resolvePreparedFarmWaypoint();
-        EllieGPSStore store = EllieGPSStore.get();
-        WaypointRecord occupant = record == null || store == null
+        WaypointRecord occupant = record == null || ellieGpsAccess == null
                 ? null
-                : store.byPosition(preparedFarmHandle.dimension(), preparedFarmHandle.center());
+                : ellieGpsAccess.byPosition(preparedFarmHandle.dimension(), preparedFarmHandle.center());
         return sameWaypointIdentity(record, occupant) ? record : null;
     }
 
@@ -1718,10 +2110,7 @@ public final class SetupFarmTask extends Task
                 fail(child.reason());
                 return null;
             }
-            mutationChild = null;
-            if (!incrementCleared()) {
-                return null;
-            }
+            if (!consumeFinishedMutation(child)) return null;
             watchdog.markProgress();
             if (centerOnly) {
                 clearIndex = actions.size();
@@ -1754,6 +2143,7 @@ public final class SetupFarmTask extends Task
             if (!requireOpenStance(centerAction.stance())) {
                 return null;
             }
+            beginFarmMutation(FarmMutationFaultBoundary.Kind.OPEN_CENTER, centerAction.target());
             mutationChild = new VerifiedBreakBlockTask(centerAction.target(), centerAction.stance());
             watchdog.markProgress();
             return mutationChild;
@@ -1778,6 +2168,7 @@ public final class SetupFarmTask extends Task
             if (!requireOpenStance(action.stance())) {
                 return null;
             }
+            beginFarmMutation(FarmMutationFaultBoundary.Kind.CLEAR, action.target());
             mutationChild = new VerifiedBreakBlockTask(action.target(), action.stance());
             watchdog.markProgress();
             return mutationChild;
@@ -1801,10 +2192,7 @@ public final class SetupFarmTask extends Task
                 fail(child.reason());
                 return null;
             }
-            mutationChild = null;
-            if (!incrementFilled()) {
-                return null;
-            }
+            if (!consumeFinishedMutation(child)) return null;
             fillIndex++;
             watchdog.markProgress();
             return null;
@@ -1824,6 +2212,7 @@ public final class SetupFarmTask extends Task
             if (!requireOpenStance(action.stance())) {
                 return null;
             }
+            beginFarmMutation(FarmMutationFaultBoundary.Kind.FILL, action.target());
             mutationChild = new PlaceFarmDirtTask(action.target(), action.stance());
             watchdog.markProgress();
             return mutationChild;
@@ -1887,6 +2276,7 @@ public final class SetupFarmTask extends Task
         final WaypointMutationResult prepared;
         try {
             prepared = FarmWaypointService.registerPrepared(
+                    ellieGpsAccess,
                     scan.observation(), WaypointRecord.ORIGIN_BOT_PLACED);
         } catch (UncheckedIOException jsonFailure) {
             return FarmTaskReason.WAYPOINT_JSON_FAILURE;
@@ -1945,12 +2335,14 @@ public final class SetupFarmTask extends Task
                     if (child.reason() == FarmTaskReason.MANIFEST_DRIFT
                             && child.attempts() == 0) {
                         mutationChild = null;
+                        pendingMutationBoundary = null;
                         repairPlan = null;
                         watchdog.markProgress();
                         return null;
                     }
                     if (child.reason() == FarmTaskReason.REPAIR_TOOL_UNAVAILABLE) {
                         mutationChild = null;
+                        pendingMutationBoundary = null;
                         repairPlan = null;
                         repairBreakIndex = 0;
                         repairFillIndex = 0;
@@ -1960,10 +2352,7 @@ public final class SetupFarmTask extends Task
                     fail(child.reason());
                     return null;
                 }
-                mutationChild = null;
-                if (!incrementCleared()) {
-                    return null;
-                }
+                if (!consumeFinishedMutation(child)) return null;
                 repairBreakIndex++;
                 watchdog.markProgress();
                 return null;
@@ -1980,6 +2369,7 @@ public final class SetupFarmTask extends Task
                     if (child.reason() == FarmTaskReason.MANIFEST_DRIFT
                             && child.attempts() == 0) {
                         mutationChild = null;
+                        pendingMutationBoundary = null;
                         repairPlan = null;
                         watchdog.markProgress();
                         return null;
@@ -1987,10 +2377,7 @@ public final class SetupFarmTask extends Task
                     fail(child.reason());
                     return null;
                 }
-                mutationChild = null;
-                if (!incrementFilled()) {
-                    return null;
-                }
+                if (!consumeFinishedMutation(child)) return null;
                 repairFillIndex++;
                 watchdog.markProgress();
                 return null;
@@ -2028,6 +2415,7 @@ public final class SetupFarmTask extends Task
                     cleared + repairPlan.clearActions().size());
             fillTotal = Math.max(fillTotal,
                     filled + repairPlan.fillActions().size());
+            replacePlannedManifests(repairPlan);
 
             FarmRepairToolPlan toolPlan = repairPlan.toolPlan();
             if (toolPlan.hasUnsatisfiedCustom(controller.getInventory())) {
@@ -2110,6 +2498,7 @@ public final class SetupFarmTask extends Task
                 watchdog.markProgress();
                 return null;
             }
+            beginFarmMutation(FarmMutationFaultBoundary.Kind.REPAIR_BREAK, action.target());
             mutationChild = VerifiedBreakBlockTask.forFarmRepair(
                     action.target(),
                     action.stance(),
@@ -2152,6 +2541,7 @@ public final class SetupFarmTask extends Task
                 watchdog.markProgress();
                 return null;
             }
+            beginFarmMutation(FarmMutationFaultBoundary.Kind.REPAIR_FILL, action.target());
             mutationChild = PlaceFarmDirtTask.forFarmRepair(
                     action.target(), action.stance());
             watchdog.markProgress();
@@ -2243,6 +2633,7 @@ public final class SetupFarmTask extends Task
             if (!requireOpenStance(stance)) {
                 return null;
             }
+            beginFarmMutation(FarmMutationFaultBoundary.Kind.PLACE_WATER, sitePlan.center());
             mutationChild = new PlaceFarmWaterTask(
                     sitePlan.center(), sitePlan.center().below(), stance);
             watchdog.markProgress();
@@ -2260,8 +2651,7 @@ public final class SetupFarmTask extends Task
             fail(child.reason());
             return null;
         }
-        mutationChild = null;
-        sourcePlaced = true;
+        if (!consumeFinishedMutation(child)) return null;
         watchdog.markProgress();
         enterPhase(FarmTaskPhase.TILL);
         return null;
@@ -2318,12 +2708,14 @@ public final class SetupFarmTask extends Task
             if (!child.isSuccessful()) {
                 if (child.reason() == FarmTaskReason.HOE_UNAVAILABLE) {
                     mutationChild = null;
+                    pendingMutationBoundary = null;
                     beginHoeReacquisition();
                     return null;
                 }
                 if (child.reason() == FarmTaskReason.MANIFEST_DRIFT
                         && child.attempts() == 0) {
                     mutationChild = null;
+                    pendingMutationBoundary = null;
                     repairPlan = null;
                     enterPhase(FarmTaskPhase.REPAIR);
                     return null;
@@ -2331,12 +2723,7 @@ public final class SetupFarmTask extends Task
                 fail(child.reason());
                 return null;
             }
-            if (child.freshTill()) {
-                if (!incrementTilled()) {
-                    return null;
-                }
-            }
-            mutationChild = null;
+            if (!consumeFinishedMutation(child)) return null;
             tillIndex++;
             watchdog.markProgress();
             return null;
@@ -2368,6 +2755,7 @@ public final class SetupFarmTask extends Task
             if (!requireOpenStance(stance)) {
                 return null;
             }
+            beginFarmMutation(FarmMutationFaultBoundary.Kind.TILL, target);
             mutationChild = new TillFarmBlockTask(target, stance);
             watchdog.markProgress();
             return mutationChild;
@@ -2450,9 +2838,10 @@ public final class SetupFarmTask extends Task
             return null;
         }
         commitAttempted = true;
+        recoveryFaultBoundary.before(FarmMutationFaultBoundary.Kind.COMMIT);
         try {
             waypointResult = FarmWaypointService.registerOrRefresh(
-                    verifiedObservation, WaypointRecord.ORIGIN_BOT_PLACED);
+                    ellieGpsAccess, verifiedObservation, WaypointRecord.ORIGIN_BOT_PLACED);
         } catch (UncheckedIOException jsonFailure) {
             fail(FarmTaskReason.WAYPOINT_JSON_FAILURE);
             return null;
@@ -2460,6 +2849,7 @@ public final class SetupFarmTask extends Task
             fail(FarmTaskReason.INTERNAL_CONTRACT_FAILURE);
             return null;
         }
+        recoveryFaultBoundary.after(FarmMutationFaultBoundary.Kind.COMMIT);
         if (waypointResult == null) {
             fail(FarmTaskReason.INTERNAL_CONTRACT_FAILURE);
             return null;
@@ -2616,6 +3006,25 @@ public final class SetupFarmTask extends Task
         return FarmSiteWorldView.stateFingerprint(state);
     }
 
+    /** Public recovery-only projection; returns a bounded digest, never raw world diagnostics. */
+    public static String durableStateFingerprint(BlockState state) {
+        return SetupFarmRecoveryAdapter.digestStateFingerprint(
+                stateFingerprint(Objects.requireNonNull(state, "state")));
+    }
+
+    /** Exact compact snapshot of every position the bounded farm operation may mutate or inspect. */
+    public static String recoveryFootprintFingerprint(Level world, BlockPos center) {
+        Objects.requireNonNull(world, "world");
+        Objects.requireNonNull(center, "center");
+        List<BlockPos> positions = FarmPlotGeometry.scanEnvelope(center);
+        List<String> fingerprints = new ArrayList<>(positions.size());
+        for (BlockPos position : positions) {
+            if (!world.hasChunkAt(position)) return null;
+            fingerprints.add(durableStateFingerprint(world.getBlockState(position)));
+        }
+        return SetupFarmRecoveryAdapter.digestFootprintFingerprints(fingerprints);
+    }
+
     private boolean requireOpenStance(BlockPos stance) {
         if (!controller.getChunkTracker().isChunkLoaded(stance)
                 || !controller.getChunkTracker().isChunkLoaded(stance.above())
@@ -2677,6 +3086,7 @@ public final class SetupFarmTask extends Task
         phase = Objects.requireNonNull(next, "next");
         watchdog.enterPhase(next);
         mutationChild = null;
+        if (pendingMutationReceipt == null) pendingMutationBoundary = null;
     }
 
     private String currentDimension() {
@@ -2754,6 +3164,16 @@ public final class SetupFarmTask extends Task
 
     @Override
     public boolean prepareForTransientResume(TaskSuspensionCause cause) {
+        try {
+            return prepareForTransientResumeSafely(cause);
+        } catch (FarmMutationFaultBoundary.InjectedFarmMutationFault fault) {
+            retainControlledRecoverySignal(fault);
+            resumeStartPending = true;
+            return true;
+        }
+    }
+
+    private boolean prepareForTransientResumeSafely(TaskSuspensionCause cause) {
         Objects.requireNonNull(cause, "cause");
         if (terminal) {
             return false;
@@ -2774,11 +3194,15 @@ public final class SetupFarmTask extends Task
 
     @Override
     public void onTransientResumeAbandoned() {
-        resumeStartPending = false;
-        if (!terminal) {
-            fail(FarmTaskReason.CANCELLED_OPERATOR);
+        try {
+            resumeStartPending = false;
+            if (!terminal) {
+                fail(FarmTaskReason.CANCELLED_OPERATOR);
+            }
+            quiesceMovementForStop();
+        } catch (FarmMutationFaultBoundary.InjectedFarmMutationFault fault) {
+            retainControlledRecoverySignal(fault);
         }
-        quiesceMovementForStop();
     }
 
     /** Captures or retains an exact child receipt before the framework detaches that child. */
@@ -2865,6 +3289,128 @@ public final class SetupFarmTask extends Task
         return true;
     }
 
+    private void beginFarmMutation(FarmMutationFaultBoundary.Kind kind, BlockPos target) {
+        if (pendingMutationBoundary != null) {
+            throw new IllegalStateException("farm mutation boundary already active");
+        }
+        recoveryFaultBoundary.before(kind);
+        pendingMutationBoundary = kind;
+        BlockPos frozenTarget = Objects.requireNonNull(target, "target").immutable();
+        SetupFarmRecoveryAdapter.MutationKind mutationKind = durableKind(kind);
+        String before = SetupFarmRecoveryAdapter.digestStateFingerprint(
+                stateFingerprint(controller.getWorld().getBlockState(frozenTarget)));
+        String after = expectedAfterFingerprint(mutationKind);
+        int settledMutationUnits = Math.addExact(recoveredCompactMutationUnits,
+                Math.addExact(recoveredMutationReceipts.size(), durableMutationReceipts.size()));
+        int sequence = claimDurableMutationSequence(
+                nextDurableMutationSequence, settledMutationUnits);
+        nextDurableMutationSequence = Math.addExact(sequence, 1);
+        SetupFarmRecoveryAdapter.PlannedMutation planned = plannedMutationManifests.stream()
+                .filter(value -> value.target().x() == frozenTarget.getX()
+                        && value.target().y() == frozenTarget.getY()
+                        && value.target().z() == frozenTarget.getZ()
+                        && value.beforeStateFingerprint().equals(before)
+                        && value.expectedAfterStateFingerprint().equals(after)
+                        && (value.kind() == mutationKind
+                        || value.kind() == SetupFarmRecoveryAdapter.MutationKind.RECOVERED))
+                .findFirst().orElse(null);
+        UUID effectId = planned == null
+                ? RecoveryIds.semanticId(
+                "playerengine:farm_mutation_effect",
+                recoveryFaultBoundary.attemptId().toString(),
+                Integer.toString(sequence), mutationKind.name(), commandDimension,
+                Integer.toString(frozenTarget.getX()), Integer.toString(frozenTarget.getY()),
+                Integer.toString(frozenTarget.getZ()))
+                : planned.effectId();
+        if (planned != null) plannedMutationManifests.remove(planned);
+        durablePendingMutation = new SetupFarmRecoveryAdapter.PendingMutationIntent(
+                sequence, effectId, mutationKind,
+                new TypedValue.CoordinateValue(commandDimension, frozenTarget.getX(),
+                        frozenTarget.getY(), frozenTarget.getZ()),
+                before, after, SetupFarmRecoveryAdapter.IntentPhase.PREPARED);
+    }
+
+    private void replacePlannedManifests(FarmSitePlan plan) {
+        revokeOutstandingPlannedManifests();
+        for (FarmSitePlan.ClearAction action : plan.clearActions()) {
+            addPlannedMutation(
+                    action.purpose() == FarmSitePlan.ClearPurpose.OPEN_CENTER
+                            ? SetupFarmRecoveryAdapter.MutationKind.OPEN_CENTER
+                            : SetupFarmRecoveryAdapter.MutationKind.CLEAR,
+                    action.target(), action.expectedStateFingerprint());
+        }
+        for (FarmSitePlan.FillAction action : plan.fillActions()) {
+            addPlannedMutation(SetupFarmRecoveryAdapter.MutationKind.FILL_DIRT,
+                    action.target(), action.expectedStateFingerprint());
+        }
+        if (plan.waterAction() != null) {
+            addPlannedMutation(SetupFarmRecoveryAdapter.MutationKind.PLACE_WATER,
+                    plan.waterAction().target(), plan.waterAction().expectedStateFingerprint());
+        }
+        for (FarmSitePlan.TillAction action : plan.tillActions()) {
+            addPlannedMutation(SetupFarmRecoveryAdapter.MutationKind.TILL,
+                    action.target(), action.expectedStateFingerprint());
+        }
+    }
+
+    private void replacePlannedManifests(FarmPlotRepairPlan plan) {
+        revokeOutstandingPlannedManifests();
+        for (FarmPlotRepairPlan.ClearAction action : plan.clearActions()) {
+            addPlannedMutation(SetupFarmRecoveryAdapter.MutationKind.REPAIR_BREAK,
+                    action.target(), action.expectedStateFingerprint());
+        }
+        for (FarmPlotRepairPlan.FillAction action : plan.fillActions()) {
+            addPlannedMutation(SetupFarmRecoveryAdapter.MutationKind.REPAIR_FILL,
+                    action.target(), action.expectedStateFingerprint());
+        }
+        for (FarmPlotRepairPlan.TillAction action : plan.tillActions()) {
+            addPlannedMutation(SetupFarmRecoveryAdapter.MutationKind.TILL,
+                    action.target(), action.expectedStateFingerprint());
+        }
+    }
+
+    private void revokeOutstandingPlannedManifests() {
+        plannedMutationManifests.forEach(value ->
+                revokedPlannedMutationEffects.add(value.effectId()));
+        plannedMutationManifests.clear();
+    }
+
+    private void addPlannedMutation(
+            SetupFarmRecoveryAdapter.MutationKind kind,
+            BlockPos target,
+            String rawBeforeFingerprint) {
+        if (plannedMutationManifests.size()
+                >= SetupFarmRecoveryAdapter.MAX_PLANNED_MUTATIONS_PER_FARM_PLAN) {
+            durableMutationEvidenceOverflow = true;
+            return;
+        }
+        int ordinal = 0;
+        java.util.Set<Integer> used = plannedMutationManifests.stream()
+                .map(SetupFarmRecoveryAdapter.PlannedMutation::ordinal)
+                .collect(java.util.stream.Collectors.toSet());
+        while (used.contains(ordinal)) ordinal++;
+        if (ordinal >= SetupFarmRecoveryAdapter.MAX_PLANNED_MUTATIONS_PER_FARM_PLAN) {
+            durableMutationEvidenceOverflow = true;
+            return;
+        }
+        BlockPos frozen = target.immutable();
+        String before = SetupFarmRecoveryAdapter.digestStateFingerprint(rawBeforeFingerprint);
+        String after = expectedAfterFingerprint(kind);
+        UUID effectId = RecoveryIds.semanticId(
+                "playerengine:farm_planned_mutation",
+                recoveryFaultBoundary.attemptId().toString(),
+                Integer.toString(nextDurableMutationSequence),
+                Integer.toString(revokedPlannedMutationEffects.size()),
+                Integer.toString(ordinal), kind.name(), commandDimension,
+                Integer.toString(frozen.getX()), Integer.toString(frozen.getY()),
+                Integer.toString(frozen.getZ()), before, after);
+        plannedMutationManifests.add(new SetupFarmRecoveryAdapter.PlannedMutation(
+                ordinal, effectId, kind,
+                new TypedValue.CoordinateValue(commandDimension,
+                        frozen.getX(), frozen.getY(), frozen.getZ()),
+                before, after));
+    }
+
     /**
      * Accounts one settled exact receipt without constructing a terminal outcome. This split lets
      * {@link #fail(FarmTaskReason)} reconcile a world transition before it freezes counters and
@@ -2876,7 +3422,12 @@ public final class SetupFarmTask extends Task
                 || !child.isFinished()
                 || !receipt.isSuccessful()) {
             result = receiptReason(child);
+        } else if (pendingMutationBoundary == null
+                || !boundaryMatchesChild(pendingMutationBoundary, child)) {
+            result = FarmTaskReason.INTERNAL_CONTRACT_FAILURE;
         } else if (child instanceof VerifiedBreakBlockTask) {
+            recoveryFaultBoundary.after(pendingMutationBoundary);
+            pendingMutationBoundary = null;
             if (!withinCumulativeMutationBudget(
                     cleared, 1, FarmPlotPolicy.MAX_CLEAR_ACTIONS)) {
                 result = FarmTaskReason.INTERNAL_CONTRACT_FAILURE;
@@ -2884,6 +3435,8 @@ public final class SetupFarmTask extends Task
                 cleared++;
             }
         } else if (child instanceof PlaceFarmDirtTask) {
+            recoveryFaultBoundary.after(pendingMutationBoundary);
+            pendingMutationBoundary = null;
             if (!withinCumulativeMutationBudget(
                     filled, 1, FarmPlotPolicy.MAX_FILL_ACTIONS)) {
                 result = FarmTaskReason.INTERNAL_CONTRACT_FAILURE;
@@ -2891,8 +3444,12 @@ public final class SetupFarmTask extends Task
                 filled++;
             }
         } else if (child instanceof PlaceFarmWaterTask) {
+            recoveryFaultBoundary.after(pendingMutationBoundary);
+            pendingMutationBoundary = null;
             sourcePlaced = true;
         } else if (child instanceof TillFarmBlockTask till) {
+            recoveryFaultBoundary.after(pendingMutationBoundary);
+            pendingMutationBoundary = null;
             if (till.freshTill()) {
                 if (!withinCumulativeMutationBudget(
                         tilled, 1, FarmPlotPolicy.MAX_TILL_ACTIONS)) {
@@ -2904,6 +3461,9 @@ public final class SetupFarmTask extends Task
         } else {
             result = FarmTaskReason.INTERNAL_CONTRACT_FAILURE;
         }
+        if (result == FarmTaskReason.NONE) {
+            recordDurableMutationReceipt(child);
+        }
         if (mutationChild == child) {
             mutationChild = null;
         }
@@ -2911,6 +3471,326 @@ public final class SetupFarmTask extends Task
             pendingMutationReceipt = null;
         }
         return result;
+    }
+
+    private static boolean boundaryMatchesChild(
+            FarmMutationFaultBoundary.Kind kind, Task child) {
+        return switch (kind) {
+            case CLEAR, OPEN_CENTER, REPAIR_BREAK -> child instanceof VerifiedBreakBlockTask;
+            case FILL, REPAIR_FILL -> child instanceof PlaceFarmDirtTask;
+            case PLACE_WATER -> child instanceof PlaceFarmWaterTask;
+            case TILL -> child instanceof TillFarmBlockTask;
+            case COMMIT -> false;
+        };
+    }
+
+    private void recordDurableMutationReceipt(Task child) {
+        if (controller.getWorld() == null) {
+            return;
+        }
+        if (recoveredCompactMutationUnits + recoveredMutationReceipts.size()
+                + durableMutationReceipts.size()
+                >= SetupFarmRecoveryAdapter.MAX_FARM_MUTATION_UNITS) {
+            durableMutationEvidenceOverflow = true;
+            durablePendingMutation = null;
+            return;
+        }
+        BlockPos target;
+        if (child instanceof VerifiedBreakBlockTask task) {
+            target = task.target();
+        } else if (child instanceof PlaceFarmDirtTask task) {
+            target = task.target();
+        } else if (child instanceof PlaceFarmWaterTask task) {
+            target = task.center();
+        } else if (child instanceof TillFarmBlockTask task && task.freshTill()) {
+            target = task.target();
+        } else {
+            return;
+        }
+        SetupFarmRecoveryAdapter.PendingMutationIntent pending = durablePendingMutation;
+        if (pending == null || pending.target().x() != target.getX()
+                || pending.target().y() != target.getY()
+                || pending.target().z() != target.getZ()) {
+            throw new IllegalStateException("farm durable mutation intent mismatch");
+        }
+        String postState = SetupFarmRecoveryAdapter.digestStateFingerprint(
+                stateFingerprint(controller.getWorld().getBlockState(target)));
+        if (!pending.expectedAfterStateFingerprint().equals(postState)) {
+            throw new IllegalStateException("farm durable mutation post-state mismatch");
+        }
+        durableMutationReceipts.add(pending.withPhase(
+                SetupFarmRecoveryAdapter.IntentPhase.APPLIED).settle());
+        durablePendingMutation = null;
+    }
+
+    private static SetupFarmRecoveryAdapter.MutationKind durableKind(
+            FarmMutationFaultBoundary.Kind kind) {
+        return switch (kind) {
+            case CLEAR -> SetupFarmRecoveryAdapter.MutationKind.CLEAR;
+            case FILL -> SetupFarmRecoveryAdapter.MutationKind.FILL_DIRT;
+            case OPEN_CENTER -> SetupFarmRecoveryAdapter.MutationKind.OPEN_CENTER;
+            case REPAIR_BREAK -> SetupFarmRecoveryAdapter.MutationKind.REPAIR_BREAK;
+            case REPAIR_FILL -> SetupFarmRecoveryAdapter.MutationKind.REPAIR_FILL;
+            case PLACE_WATER -> SetupFarmRecoveryAdapter.MutationKind.PLACE_WATER;
+            case TILL -> SetupFarmRecoveryAdapter.MutationKind.TILL;
+            case COMMIT -> SetupFarmRecoveryAdapter.MutationKind.COMMIT;
+        };
+    }
+
+    private static String expectedAfterFingerprint(
+            SetupFarmRecoveryAdapter.MutationKind kind) {
+        BlockState expected = switch (kind) {
+            case CLEAR, OPEN_CENTER, REPAIR_BREAK -> Blocks.AIR.defaultBlockState();
+            case FILL_DIRT, REPAIR_FILL -> Blocks.DIRT.defaultBlockState();
+            case PLACE_WATER -> Blocks.WATER.defaultBlockState();
+            case TILL -> Blocks.FARMLAND.defaultBlockState();
+            case COMMIT, RECOVERED -> throw new IllegalArgumentException(
+                    "mutation kind has no block post-state");
+        };
+        return SetupFarmRecoveryAdapter.digestStateFingerprint(stateFingerprint(expected));
+    }
+
+    /** Refreshes the split boundary from the exact loaded target without retaining the child task. */
+    private boolean refreshDurablePendingMutation() {
+        SetupFarmRecoveryAdapter.PendingMutationIntent pending = durablePendingMutation;
+        if (pending == null) return true;
+        if (controller == null || controller.getWorld() == null) return !isActive();
+        BlockPos target = new BlockPos(
+                pending.target().x(), pending.target().y(), pending.target().z());
+        if (!pending.target().dimensionId().equals(currentDimension())) return false;
+        if (!controller.getWorld().hasChunkAt(target)) return false;
+        String live = SetupFarmRecoveryAdapter.digestStateFingerprint(
+                stateFingerprint(controller.getWorld().getBlockState(target)));
+        if (pending.beforeStateFingerprint().equals(live)) {
+            durablePendingMutation = pending.withPhase(
+                    SetupFarmRecoveryAdapter.IntentPhase.PREPARED);
+            return true;
+        }
+        if (pending.expectedAfterStateFingerprint().equals(live)) {
+            durablePendingMutation = pending.withPhase(
+                    SetupFarmRecoveryAdapter.IntentPhase.APPLIED);
+            return true;
+        }
+        return false;
+    }
+
+    /** Revalidates inherited evidence before the reconstructed root may plan another mutation. */
+    private boolean reconcileRecoveredMutationEvidence() {
+        if (recoveredMutationEvidenceReconciled) return true;
+        if (controller == null || controller.getWorld() == null) return false;
+        SetupFarmRecoveryAdapter.PendingMutationIntent pending = durablePendingMutation;
+        Map<TypedValue.CoordinateValue, List<SetupFarmRecoveryAdapter.MutationReceipt>> chains =
+                new LinkedHashMap<>();
+        for (SetupFarmRecoveryAdapter.MutationReceipt receipt : recoveredMutationReceipts) {
+            chains.computeIfAbsent(receipt.target(), ignored -> new ArrayList<>()).add(receipt);
+        }
+        if (pending != null) {
+            chains.computeIfAbsent(pending.target(), ignored -> new ArrayList<>());
+        }
+        List<SetupFarmRecoveryAdapter.MutationReceipt> revokedReceipts = new ArrayList<>();
+        for (Map.Entry<TypedValue.CoordinateValue,
+                List<SetupFarmRecoveryAdapter.MutationReceipt>> entry : chains.entrySet()) {
+            TypedValue.CoordinateValue coordinate = entry.getKey();
+            BlockPos target = new BlockPos(coordinate.x(), coordinate.y(), coordinate.z());
+            boolean loaded = controller.getWorld().hasChunkAt(target);
+            RecoveredMutationAvailability availability = classifyRecoveredMutationAvailability(
+                    currentDimension(), coordinate.dimensionId(), loaded,
+                    recoveryContextExpired());
+            if (availability == RecoveredMutationAvailability.WAITING_CONTEXT) {
+                setDebugState("Waiting for recovered farm mutation target");
+                return false;
+            }
+            if (availability == RecoveredMutationAvailability.WATCHDOG_UNAVAILABLE) {
+                fail(FarmTaskReason.SETUP_TIMEOUT);
+                return false;
+            }
+            if (availability == RecoveredMutationAvailability.DIMENSION_UNAVAILABLE) {
+                fail(FarmTaskReason.DIMENSION_CHANGED);
+                return false;
+            }
+            String live = SetupFarmRecoveryAdapter.digestStateFingerprint(
+                    stateFingerprint(controller.getWorld().getBlockState(target)));
+            SetupFarmRecoveryAdapter.PendingMutationIntent pendingAtTarget =
+                    pending != null && pending.target().equals(coordinate) ? pending : null;
+            int prefix = recoveredMutationPrefix(entry.getValue(), pendingAtTarget, live);
+            if (prefix < 0) {
+                fail(FarmTaskReason.MANIFEST_DRIFT);
+                return false;
+            }
+            revokedReceipts.addAll(recoveredMutationSuffixForLivePrefix(
+                    entry.getValue(), prefix));
+            if (pendingAtTarget != null) {
+                if (prefix == entry.getValue().size() + 1) {
+                    durableMutationReceipts.add(pendingAtTarget.withPhase(
+                            SetupFarmRecoveryAdapter.IntentPhase.APPLIED).settle());
+                }
+                durablePendingMutation = null;
+            }
+        }
+        if (!revokedReceipts.isEmpty()) {
+            java.util.Set<Integer> revokedSequences = revokedReceipts.stream()
+                    .map(SetupFarmRecoveryAdapter.MutationReceipt::sequence)
+                    .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new));
+            recoveredMutationReceipts.removeIf(receipt ->
+                    revokedSequences.contains(receipt.sequence()));
+            revokedRecoveredMutationSequences.addAll(revokedSequences);
+            int retainedSequenceHighWater = Math.max(
+                    Math.max(
+                            recoveredMutationReceipts.stream()
+                                    .mapToInt(SetupFarmRecoveryAdapter.MutationReceipt::sequence)
+                                    .max().orElse(-1),
+                            durableMutationReceipts.stream()
+                                    .mapToInt(SetupFarmRecoveryAdapter.MutationReceipt::sequence)
+                                    .max().orElse(-1)),
+                            durablePendingMutation == null ? -1 : durablePendingMutation.sequence()) + 1;
+            nextDurableMutationSequence = Math.max(
+                    nextDurableMutationSequence, retainedSequenceHighWater);
+            for (SetupFarmRecoveryAdapter.MutationReceipt revoked : revokedReceipts) {
+                addRecoveredReplayManifest(revoked);
+            }
+        }
+        recoveredMutationEvidenceReconciled = true;
+        return true;
+    }
+
+    /** Returns the stale suffix that must be revoked when only a live receipt prefix remains. */
+    public static List<SetupFarmRecoveryAdapter.MutationReceipt> recoveredMutationSuffix(
+            List<SetupFarmRecoveryAdapter.MutationReceipt> receipts,
+            int verifiedPrefix) {
+        Objects.requireNonNull(receipts, "receipts");
+        if (verifiedPrefix < 0 || verifiedPrefix > receipts.size()) {
+            throw new IllegalArgumentException("farm verified prefix out of bounds");
+        }
+        return List.copyOf(receipts.subList(verifiedPrefix, receipts.size()));
+    }
+
+    /** Pending-after-state is one prefix slot beyond the settled receipt chain. */
+    public static List<SetupFarmRecoveryAdapter.MutationReceipt>
+            recoveredMutationSuffixForLivePrefix(
+                    List<SetupFarmRecoveryAdapter.MutationReceipt> receipts,
+                    int livePrefix) {
+        Objects.requireNonNull(receipts, "receipts");
+        if (livePrefix < 0 || livePrefix > receipts.size() + 1) {
+            throw new IllegalArgumentException("farm live prefix out of bounds");
+        }
+        return recoveredMutationSuffix(receipts, Math.min(livePrefix, receipts.size()));
+    }
+
+    private void addRecoveredReplayManifest(
+            SetupFarmRecoveryAdapter.MutationReceipt revoked) {
+        int ordinal = 0;
+        java.util.Set<Integer> used = plannedMutationManifests.stream()
+                .map(SetupFarmRecoveryAdapter.PlannedMutation::ordinal)
+                .collect(java.util.stream.Collectors.toSet());
+        while (used.contains(ordinal)) ordinal++;
+        if (ordinal >= SetupFarmRecoveryAdapter.MAX_PLANNED_MUTATIONS_PER_FARM_PLAN) {
+            durableMutationEvidenceOverflow = true;
+            return;
+        }
+        UUID effectId = RecoveryIds.semanticId(
+                "playerengine:farm_replay_manifest", revoked.effectId().toString());
+        plannedMutationManifests.add(new SetupFarmRecoveryAdapter.PlannedMutation(
+                ordinal, effectId, SetupFarmRecoveryAdapter.MutationKind.RECOVERED,
+                revoked.target(), revoked.beforeStateFingerprint(),
+                revoked.postStateFingerprint()));
+    }
+
+    public List<SetupFarmRecoveryAdapter.PlannedMutation> plannedMutationManifests() {
+        return List.copyOf(plannedMutationManifests);
+    }
+
+    public Set<Integer> revokedRecoveredMutationSequences() {
+        return Set.copyOf(revokedRecoveredMutationSequences);
+    }
+
+    public Set<UUID> revokedPlannedMutationEffects() {
+        return Set.copyOf(revokedPlannedMutationEffects);
+    }
+
+    /** Pure ordered-chain classifier: -1 drift, otherwise the number of effects visible at target. */
+    public static int recoveredMutationPrefix(
+            List<SetupFarmRecoveryAdapter.MutationReceipt> receipts,
+            SetupFarmRecoveryAdapter.PendingMutationIntent pending,
+            String liveStateFingerprint) {
+        Objects.requireNonNull(receipts, "receipts");
+        Objects.requireNonNull(liveStateFingerprint, "liveStateFingerprint");
+        if (receipts.isEmpty() && pending == null) return 0;
+        TypedValue.CoordinateValue target = receipts.isEmpty()
+                ? pending.target() : receipts.get(0).target();
+        String initial = receipts.isEmpty()
+                ? pending.beforeStateFingerprint() : receipts.get(0).beforeStateFingerprint();
+        String prior = initial;
+        int prefix = initial.equals(liveStateFingerprint) ? 0 : -1;
+        for (int index = 0; index < receipts.size(); index++) {
+            SetupFarmRecoveryAdapter.MutationReceipt receipt = receipts.get(index);
+            if (!target.equals(receipt.target())
+                    || !prior.equals(receipt.beforeStateFingerprint())) {
+                return -1;
+            }
+            prior = receipt.postStateFingerprint();
+            if (prior.equals(liveStateFingerprint)) prefix = index + 1;
+        }
+        if (pending != null) {
+            if (!target.equals(pending.target())
+                    || !prior.equals(pending.beforeStateFingerprint())) {
+                return -1;
+            }
+            if (pending.expectedAfterStateFingerprint().equals(liveStateFingerprint)) {
+                prefix = receipts.size() + 1;
+            }
+        }
+        return prefix;
+    }
+
+    /** Ordered write-ahead classifier: -1 drift, otherwise the live prefix at one exact target. */
+    public static int plannedMutationPrefix(
+            List<SetupFarmRecoveryAdapter.PlannedMutation> manifests,
+            String liveStateFingerprint) {
+        Objects.requireNonNull(manifests, "manifests");
+        Objects.requireNonNull(liveStateFingerprint, "liveStateFingerprint");
+        if (manifests.isEmpty()) return 0;
+        TypedValue.CoordinateValue target = manifests.get(0).target();
+        String prior = manifests.get(0).beforeStateFingerprint();
+        int prefix = prior.equals(liveStateFingerprint) ? 0 : -1;
+        for (int index = 0; index < manifests.size(); index++) {
+            SetupFarmRecoveryAdapter.PlannedMutation manifest = manifests.get(index);
+            if (!target.equals(manifest.target())
+                    || !prior.equals(manifest.beforeStateFingerprint())) {
+                return -1;
+            }
+            prior = manifest.expectedAfterStateFingerprint();
+            if (prior.equals(liveStateFingerprint)) prefix = index + 1;
+        }
+        return prefix;
+    }
+
+    /** Pure dimension/loading/watchdog gate used by deterministic recovery tests. */
+    public static RecoveredMutationAvailability classifyRecoveredMutationAvailability(
+            String currentDimension,
+            String receiptDimension,
+            boolean targetLoaded,
+            boolean watchdogExpired) {
+        if (receiptDimension == null || receiptDimension.isBlank()
+                || currentDimension != null && !receiptDimension.equals(currentDimension)) {
+            return RecoveredMutationAvailability.DIMENSION_UNAVAILABLE;
+        }
+        if (targetLoaded && currentDimension != null) {
+            return RecoveredMutationAvailability.READY;
+        }
+        return watchdogExpired
+                ? RecoveredMutationAvailability.WATCHDOG_UNAVAILABLE
+                : RecoveredMutationAvailability.WAITING_CONTEXT;
+    }
+
+    private boolean recoveryContextExpired() {
+        return watchdog.wholeSetupExpired()
+                || recoveryRemainingActiveTicks <= 0L
+                || System.currentTimeMillis() >= recoveryHardDeadlineEpochMs;
+    }
+
+    @Override
+    public Optional<RecoverableTaskInterruptSource.Signal> pendingRecoverableInterrupt() {
+        return Optional.ofNullable(pendingRecoverableInterrupt);
     }
 
     /** Settles both retained and still-active issued receipts before a terminal outcome is frozen. */
@@ -2943,15 +3823,23 @@ public final class SetupFarmTask extends Task
 
     @Override
     protected void onStop(Task interruptTask) {
-        resumeStartPending = false;
-        if (!terminal) {
-            fail(FarmTaskReason.CANCELLED_OPERATOR);
+        try {
+            resumeStartPending = false;
+            if (!terminal) {
+                fail(FarmTaskReason.CANCELLED_OPERATOR);
+            }
+            quiesceMovementForStop();
+        } catch (FarmMutationFaultBoundary.InjectedFarmMutationFault fault) {
+            retainControlledRecoverySignal(fault);
         }
-        quiesceMovementForStop();
     }
 
     @Override
     public void afterChildrenStopped() {
+        refreshDurablePendingMutation();
+        mutationChild = null;
+        pendingMutationReceipt = null;
+        pendingMutationReceiptTicks = 0;
         releaseAcquisitionProtection();
     }
 

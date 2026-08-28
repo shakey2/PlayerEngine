@@ -21,6 +21,7 @@ public final class MemoryRetrieverSelfTest {
 
     public static void main(String[] args) {
         querySynonymsNormalize();
+        askTellBoundaryGatesNoMemoryNote();
         durablePreferenceRetrievesThroughNormalizedQuery();
         System.out.println("MemoryRetrieverSelfTest: PASS");
     }
@@ -28,6 +29,57 @@ public final class MemoryRetrieverSelfTest {
     private static void querySynonymsNormalize() {
         String normalized = MemoryRetriever.normalizeQueryText("What is my favourite colour and videogame?");
         assert normalized.equals("What is my favorite color and video game?") : normalized;
+    }
+
+    private static void askTellBoundaryGatesNoMemoryNote() {
+        assert MemoryRetriever.isExplicitRecallRequest(
+                "Do you remember how we fixed enchanting last session?");
+        assert MemoryRetriever.isExplicitRecallRequest(
+                "Do you recall the enchanting fix from our previous session?");
+        assert MemoryRetriever.isExplicitRecallRequest(
+                "What do you remember about our enchanting test yesterday?");
+        assert MemoryRetriever.isExplicitRecallRequest(
+                "Do you remember the enchanting fix from last session? Use it again.");
+
+        assert !MemoryRetriever.isExplicitRecallRequest(
+                "We fixed enchanting last time by moving the lapis first.");
+        assert !MemoryRetriever.isExplicitRecallRequest("Try that enchanting fix again.");
+        assert !MemoryRetriever.isExplicitRecallRequest("Remember to bring lapis.");
+        assert !MemoryRetriever.isExplicitRecallRequest("Could you remember to drop those items?");
+        assert !MemoryRetriever.isExplicitRecallRequest("Remember what to bring tomorrow.");
+        assert !MemoryRetriever.isExplicitRecallRequest(
+                "Remember when you go mining to bring lapis.");
+        assert !MemoryRetriever.isExplicitRecallRequest(
+                "Can you remember these coordinates for later?");
+        assert !MemoryRetriever.isExplicitRecallRequest(
+                "Can you recall the enchanting coordinates tomorrow?");
+        assert !MemoryRetriever.isExplicitRecallRequest("Can you recall the coordinates later?");
+        assert !MemoryRetriever.isExplicitRecallRequest(
+                "Do you remember the lapis when we leave?");
+        assert !MemoryRetriever.isExplicitRecallRequest(
+                "Do you remember how we fixed enchanting?");
+        assert !MemoryRetriever.isExplicitRecallRequest("I remember how we fixed enchanting.");
+        assert !MemoryRetriever.isExplicitRecallRequest(
+                "Last time you asked, \"do you remember the fix?\"");
+        assert !MemoryRetriever.isExplicitRecallRequest(
+                "Transcript: do you remember what happened last session?");
+        assert !MemoryRetriever.isExplicitRecallRequest(
+                "Luna, do you remember the enchanting fix from last session?");
+        assert !MemoryRetriever.isExplicitRecallRequest(
+                "Do you remember that you need to bring lapis? You forgot it last time.");
+
+        MemoryGraph emptyGraph = new MemoryGraph();
+        Optional<String> tellMiss = MemoryBlockSerializer.serialize(
+                BoundaryVerdict.NO_MEMORY, List.of(), emptyGraph,
+                MemoryBlockSerializer.DEFAULT_BLOCK_CHAR_CAP, false);
+        assert tellMiss.isEmpty() : tellMiss;
+
+        Optional<String> askMiss = MemoryBlockSerializer.serialize(
+                BoundaryVerdict.NO_MEMORY, List.of(), emptyGraph,
+                MemoryBlockSerializer.DEFAULT_BLOCK_CHAR_CAP, true);
+        assert askMiss.isPresent();
+        assert askMiss.get().contains("long-term graph memory") : askMiss.get();
+        assert askMiss.get().contains("visible chat history") : askMiss.get();
     }
 
     private static void durablePreferenceRetrievesThroughNormalizedQuery() {
@@ -64,7 +116,7 @@ public final class MemoryRetrieverSelfTest {
         assert verdict == BoundaryVerdict.HAS_MEMORY : verdict;
 
         Optional<String> block = MemoryBlockSerializer.serialize(
-                verdict, ranked, graph, thresholds.blockCharCap);
+                verdict, ranked, graph, thresholds.blockCharCap, true);
         assert block.isPresent();
         assert block.get().contains("shakey2 favorite color") : block.get();
         assert block.get().contains("green") : block.get();

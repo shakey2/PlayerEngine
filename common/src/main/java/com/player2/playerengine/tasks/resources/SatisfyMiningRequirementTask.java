@@ -41,9 +41,13 @@ public class SatisfyMiningRequirementTask extends Task {
 
    @Override
    protected void onStart() {
-      this.childTask = null;
-      this.failedCycles = 0;
-      this.acquisitionFailed = false;
+      // Preserve the authoritative cached handle across a non-terminal scheduler interruption.
+      // Terminal stop/reset leaves a stopped child, which must be replaced with a fresh instance.
+      if (this.childTask != null && this.childTask.stopped()) {
+         this.childTask = null;
+      }
+      // Attempt accounting and its terminal latch span the whole logical task object; scheduler
+      // restart must not reset the bounded-failure contract.
    }
 
    @Override

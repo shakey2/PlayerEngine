@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
@@ -142,12 +143,24 @@ public final class ContainerScanService {
      */
     public static void refreshLegacyCache(
             PlayerEngineController controller, BlockPos canonicalPos, BlockPos secondaryPos) {
+        ServerLevel level = controller.getWorld();
+        if (!hasLoadedChunk(level, canonicalPos)
+                || (secondaryPos != null && !hasLoadedChunk(level, secondaryPos))) {
+            // Cache refresh is a side effect only. Never make it the reason an unloaded chunk
+            // becomes synchronously loaded; the next loaded close/scan will refresh it.
+            return;
+        }
         controller.getItemStorage().containers.WritableCache(controller, canonicalPos);
         Debug.logInternal("StorageAccess: refreshed container cache @ " + ContainerResolver.formatPos(canonicalPos));
         if (secondaryPos != null) {
             controller.getItemStorage().containers.WritableCache(controller, secondaryPos);
             Debug.logInternal("StorageAccess: refreshed container cache @ " + ContainerResolver.formatPos(secondaryPos));
         }
+    }
+
+    private static boolean hasLoadedChunk(ServerLevel level, BlockPos position) {
+        ChunkPos chunk = new ChunkPos(position);
+        return level.getChunkSource().hasChunk(chunk.x, chunk.z);
     }
 
     private static List<ItemCount> toItemCounts(Map<String, Integer> sortedCounts) {

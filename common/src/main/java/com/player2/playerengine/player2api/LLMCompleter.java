@@ -25,6 +25,8 @@ import com.player2.playerengine.player2api.utils.Utils.ThrowingFunction;
 public class LLMCompleter {
     private static final long NO_REQUEST_ID = 0L;
     private static final int MAX_RETIRED_WORKERS = 2;
+    /** Plain-text response-shape retries after the initial request; never applied to transport errors. */
+    static final int MAX_RESPONSE_SHAPE_RETRIES = 2;
 
     /** Identity returned to the submitting conversation so only its own request can be cancelled. */
     public record Submission(long requestId, boolean accepted) {
@@ -110,7 +112,19 @@ public class LLMCompleter {
             ThrowingFunction<ConversationHistory, T> completeConversation,
             boolean isConversation,
             Submission predecessor) {
-        LOGGER.info("Called completer.process with history={}", history);
+        return process(player2apiService, history, extOnLLMResponse, extOnErrMsg,
+                completeConversation, isConversation, predecessor, 0);
+    }
+
+    private synchronized <T> Submission process(
+            Player2APIService player2apiService,
+            ConversationHistory history,
+            Consumer<T> extOnLLMResponse,
+            Consumer<String> extOnErrMsg,
+            ThrowingFunction<ConversationHistory, T> completeConversation,
+            boolean isConversation,
+            Submission predecessor,
+            int responseShapeRetries) {
         if (executorShutDown) {
             LOGGER.warn("Called llmcompleter.process after shutdown; ignoring.");
             return Submission.rejected();
@@ -127,14 +141,17 @@ public class LLMCompleter {
         Future<?> previousFuture = activeFuture;
         final long requestId = ++nextRequestId;
         activeRequestId = requestId;
+        LOGGER.info("Accepted LLM request requestId={} messages={} isConversation={}",
+                requestId, history == null ? -1 : history.getListJSON().size(), isConversation);
 
         Consumer<T> onLLMResponse = resp -> {
             try {
                 extOnLLMResponse.accept(resp);
             } catch (Exception e) {
                 LOGGER.error(
-                        "[LLMCompleter/process/onLLMResponse]: Error in external llm resp, errMsg={} llmResp={}",
-                        e.getMessage(), resp.toString());
+                        "[LLMCompleter/process/onLLMResponse]: Callback failed requestId={} errorType={} responseType={}",
+                        requestId, e.getClass().getSimpleName(),
+                        resp == null ? "null" : resp.getClass().getSimpleName());
             } finally {
                 LOGGER.info("Done processing, releasing completer requestId={}", requestId);
                 releaseRequest(requestId);
@@ -146,8 +163,8 @@ public class LLMCompleter {
                 extOnErrMsg.accept(errMsg);
             } catch (Exception e) {
                 LOGGER.error(
-                        "[LLMCompleter/process/onErrMsg]: Error in external onErrmsg, errMsgFromException={} errMsg={}",
-                        e.getMessage(), errMsg);
+                        "[LLMCompleter/process/onErrMsg]: Callback failed requestId={} errorType={}",
+                        requestId, e.getClass().getSimpleName());
             } finally {
                 LOGGER.info("Done processing (err path), releasing completer requestId={}", requestId);
                 releaseRequest(requestId);
@@ -162,17 +179,33 @@ public class LLMCompleter {
                 Thread workerThread = Thread.currentThread();
                 ScheduledFuture<?> watchdog = LLM_WATCHDOG_SCHEDULER.schedule(() -> workerThread.interrupt(),
                         LLM_CHAT_WORKER_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                int retriesRemaining = Math.max(0, responseShapeRetries);
                 try {
-                    T response = completeConversation.apply(history);
-                    LOGGER.info("LLMCompleter returned json={}", response);
-                    onLLMResponse.accept(response);
-                } catch (Exception e) {
-                    if (isInterruptedLike(e)) {
-                        Thread.currentThread().interrupt();
-                        onErrMsg.accept(StopReason.FATAL.name() + ":llm_worker_timeout");
-                    } else {
-                        onErrMsg.accept(
-                                e.getMessage() == null ? "Unknown error from CompleteConversation API" : e.getMessage());
+                    while (true) {
+                        try {
+                            T response = completeConversation.apply(history);
+                            LOGGER.info("LLM request completed requestId={} responseType={}",
+                                    requestId, response == null ? "null" : response.getClass().getSimpleName());
+                            onLLMResponse.accept(response);
+                            break;
+                        } catch (Exception e) {
+                            if (!isInterruptedLike(e) && shouldRetryResponseShape(e, retriesRemaining)) {
+                                retriesRemaining--;
+                                LOGGER.warn("LLM response shape rejected; retrying requestId={} retry={}/{}",
+                                        requestId, responseShapeRetries - retriesRemaining, responseShapeRetries);
+                                continue;
+                            }
+                            if (isInterruptedLike(e)) {
+                                Thread.currentThread().interrupt();
+                                onErrMsg.accept(StopReason.FATAL.name() + ":llm_worker_timeout");
+                            } else {
+                                // Exception messages may contain an HTTP body, proxy payload, log text, or a
+                                // stack-derived diagnostic. Convert only typed Player2/response facts into the
+                                // bounded conversation signal; AgentConversationData tailors it per audience.
+                                onErrMsg.accept(Player2FailureMessages.signalFor(e));
+                            }
+                            break;
+                        }
                     }
                 } finally {
                     watchdog.cancel(false);
@@ -327,7 +360,8 @@ public class LLMCompleter {
             boolean isConversation,
             AiTaskClass taskClass) {
         return process(player2apiService, history, extOnLLMResponse, extOnErrMsg,
-                h -> player2apiService.completeConversationToString(h, taskClass), isConversation, null);
+                h -> player2apiService.completeConversationToString(h, taskClass), isConversation, null,
+                MAX_RESPONSE_SHAPE_RETRIES);
     }
 
     /**
@@ -359,6 +393,19 @@ public class LLMCompleter {
                 return true;
             }
             e = e.getCause();
+        }
+        return false;
+    }
+
+    static boolean shouldRetryResponseShape(Throwable failure, int retriesRemaining) {
+        if (failure == null || retriesRemaining <= 0) {
+            return false;
+        }
+        for (int depth = 0; failure != null && depth < 4; depth++, failure = failure.getCause()) {
+            Throwable current = failure;
+            if (current instanceof Player2APIService.InvalidTextResponseException) {
+                return true;
+            }
         }
         return false;
     }

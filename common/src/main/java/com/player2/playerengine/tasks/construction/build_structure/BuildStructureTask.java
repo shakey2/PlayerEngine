@@ -10,6 +10,8 @@ import java.util.Map.Entry;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.ArrayDeque;
+import java.util.Deque;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -22,6 +24,7 @@ import net.sandrohc.schematic4j.schematic.types.SchematicBlock;
 import com.google.gson.JsonObject;
 import com.mojang.datafixers.util.Either;
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.commands.CompanionBlockObservationBridge;
 import com.player2.playerengine.player2api.AiTaskClass;
 import com.player2.playerengine.player2api.ConversationHistory;
 import com.player2.playerengine.player2api.LLMCompleter;
@@ -30,8 +33,7 @@ import com.player2.playerengine.player2api.Prompts;
 import com.player2.playerengine.player2api.manager.ConversationManager;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.util.time.TimerGame;
-import java.util.ArrayDeque;
-import java.util.Deque;
+import com.player2.playerengine.tasks.construction.build_structure.StructureFromCode.SetBlockCommand;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -43,7 +45,6 @@ import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.block.state.properties.EnumProperty;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.level.block.state.properties.Property;
-import com.player2.playerengine.tasks.construction.build_structure.StructureFromCode.SetBlockCommand;
 
 public class BuildStructureTask extends Task {
     private static final int maxNumErrors = 2;
@@ -224,8 +225,9 @@ public class BuildStructureTask extends Task {
 
                 if (!currentState.getBlock().getName().equals(desiredSchematicBlock.getName())) {
                     LOGGER.info("ASDF REPLACING BLOCK({}): {} -> {} ({})", worldPos, currentState.getBlock().getName(), desiredState.toString());
-                    mod.getWorld().setBlock(worldPos, 
-                    desiredState, 3);
+                    if (mod.getWorld().setBlock(worldPos, desiredState, 3)) {
+                        CompanionBlockObservationBridge.exactSuccess(mod, worldPos);
+                    }
 
                     // block place delay
                     // Hit a target of maximum 3 min build
@@ -311,6 +313,7 @@ public class BuildStructureTask extends Task {
 
     private class BuildFromCode extends Task {
         String code;
+
         private TimerGame blockPlaceTimer = new TimerGame(0.1f);
         Deque<SetBlockCommand> setBlockQueue = new ArrayDeque<>();
 
@@ -361,6 +364,7 @@ public class BuildStructureTask extends Task {
 
         @Override
         protected Task onTick() {
+            // TODO Auto-generated method stub
 
             synchronized (setBlockQueue) {
                 if (setBlockQueue.size() == 0) {
@@ -377,17 +381,18 @@ public class BuildStructureTask extends Task {
                 // 3 means send to clients (2) and notify neighbors/update block states (1).
                 // maybe do 2 if you dont want
                 // redstone/etc updating/torches falling probably
-                mod.getWorld().setBlock(new BlockPos(setBlockData.x, setBlockData.y, setBlockData.z),
-                        block.defaultBlockState(), 3);
+                BlockPos changedPos = new BlockPos(setBlockData.x, setBlockData.y, setBlockData.z);
+                if (mod.getWorld().setBlock(changedPos, block.defaultBlockState(), 3)) {
+                    CompanionBlockObservationBridge.exactSuccess(mod, changedPos);
+                }
                 blockPlaceTimer.reset();
             }
-            // TODO Auto-generated method stub
             return null;
         }
 
         @Override
         public boolean isFinished() {
-            return result.isPresent();
+            return result.isPresent() && setBlockQueue.size() == 0;
         }
 
         @Override

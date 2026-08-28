@@ -20,15 +20,8 @@ import net.minecraft.world.phys.Vec3;
 
 public class FollowPlayerTask extends Task {
    private static final Logger LOGGER = LogManager.getLogger();
-
-   // --- Follow-mode tuning (v1: local constants; same names/values/clamps documented for a future
-   // settings holder, identical across both PlayerEngine branches for cross-branch parity). The values
-   // already sit inside their documented clamp ranges, so no runtime clamp is needed for constants. ---
-   /** Max blocks a COWARD companion may flee from its follow target before the leash overrides evasion. (clamp 4.0..40.0) */
    private static final double cowardMaxLeash = 12.0;
-   /** Distance passed to the flee task when evading in COWARD mode. (clamp 6.0..40.0) */
    private static final double cowardFleeDistance = 12.0;
-   /** Max blocks a DEFENDER companion may drift from the target while fighting before reporting a break-off. (clamp 6.0..48.0) */
    private static final double defenderMaxChase = 16.0;
 
    /**
@@ -39,6 +32,7 @@ public class FollowPlayerTask extends Task {
 
    private final String playerName;
    private final double followDistance;
+   private final FollowTargetBehavior followBehavior;
    /**
     * Set when we reached the followed player's last-known position but they are gone (no longer in
     * the tracker / not merely out of render distance) — the death/disconnect/dimension-change signal.
@@ -46,13 +40,11 @@ public class FollowPlayerTask extends Task {
     * step executor instead of letting it classify the stop as FATAL:task_stopped_without_finish.
     */
    private boolean targetGone = false;
+   private String lastCowardDecision = null;
+   private boolean lastDefenderBrokeOff = false;
 
    // --- Follow-mode state-change guards (drive the state-change-only [FollowDiag] events, no per-tick
    // spam) plus the shared degradation-report throttle/dedup state. ---
-   /** Last COWARD sub-decision logged: one of FLEE / LEASH-CAP / CLEAR (null until first decision). */
-   private String lastCowardDecision = null;
-   /** True while a DEFENDER break-off has been reported and not yet cleared (reset within followDistance). */
-   private boolean lastDefenderBrokeOff = false;
    private long lastDegradationReportMs = 0L;
    /** Translation key of the last player-facing degradation sent; used for dedup in place of the raw message string. */
    private String lastDegradationKey = null;
@@ -60,6 +52,9 @@ public class FollowPlayerTask extends Task {
    public FollowPlayerTask(String playerName, double followDistance) {
       this.playerName = playerName;
       this.followDistance = followDistance;
+      this.followBehavior = new FollowTargetBehavior(followDistance,
+            (playerKey, modelMessage) -> this.reportDegradation(
+                  this.controller, playerKey, modelMessage));
    }
 
    public FollowPlayerTask(String playerName) {
@@ -93,7 +88,8 @@ public class FollowPlayerTask extends Task {
                return new GetToBlockTask(new BlockPos((int)target.x, (int)target.y, (int)target.z), false);
             }
 
-            Player targetPlayer = (Player)player.get();
+            return this.followBehavior.tick(mod, player.get());
+            /* Legacy inline copy retained temporarily for source-history clarity; shared behavior above is authoritative.
 
             // --- Follow-mode behavior. NORMAL falls straight through to the existing follow path.
             // COWARD may divert this tick to a leashed flee; DEFENDER only guards the chase leash. All
@@ -125,7 +121,7 @@ public class FollowPlayerTask extends Task {
                return new EnterBoatWithOwnerTask(targetPlayer, this.followDistance);
             }
 
-            return new GetToEntityTask((Entity)targetPlayer, this.followDistance);
+            return new GetToEntityTask((Entity)targetPlayer, this.followDistance); */
          }
       }
    }
@@ -248,6 +244,7 @@ public class FollowPlayerTask extends Task {
 
    @Override
    protected void onStop(Task interruptTask) {
+      this.followBehavior.stop(this.controller);
       LOGGER.info("[FollowDiag] FOLLOW-TASK-STOP: targetGone={} interruptTask={} isFinished={}",
             this.targetGone,
             (interruptTask != null) ? interruptTask.getClass().getSimpleName() : "(none)",

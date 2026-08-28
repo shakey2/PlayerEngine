@@ -1,5 +1,8 @@
 package com.player2.playerengine.tasks.farming;
 
+import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
+import com.player2.playerengine.agentic.elliegps.EllieGPSRouter;
+import com.player2.playerengine.agentic.elliegps.EllieGPSRouteFailureReporter;
 import com.player2.playerengine.automaton.api.utils.input.Input;
 import com.player2.playerengine.containeraccess.ScanReportFormatter;
 import com.player2.playerengine.tasks.base.Task;
@@ -303,6 +306,7 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
     private final String dimensionId;
     private final Checkpoint checkpoint;
 
+    private EllieGPSAccess ellieGpsAccess;
     private BoundedContainerTransferTask transferChild;
     private VerifiedBreakBlockTask breakChild;
     private TimeoutWanderTask wanderChild;
@@ -401,6 +405,13 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
         breakChild = null;
         wanderChild = null;
         detachedCancelled = false;
+        ServerLevel routeLevel = controller == null ? null : controller.getWorld();
+        EllieGPSRouter.RouteResult route = routeLevel == null
+                ? new EllieGPSRouter.RouteResult(
+                        null, EllieGPSRouter.RouteReason.IDENTITY_UNAVAILABLE)
+                : EllieGPSRouter.forServer(routeLevel.getServer()).resolve(controller);
+        EllieGPSRouteFailureReporter.reportOnce(controller, route);
+        ellieGpsAccess = route.available() ? route.access() : null;
         setDebugState(checkpoint.phase.name());
     }
 
@@ -476,7 +487,7 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
         if (!checkpoint.candidatesFrozen) {
             try {
                 checkpoint.freezeMarked(PlantableSourcePlanner.freezeMarked(
-                        controller, plantingItem, frozenOrigin, dimensionId));
+                        ellieGpsAccess, controller, plantingItem, frozenOrigin, dimensionId));
             } catch (RuntimeException discoveryFailure) {
                 fail(Outcome.SOURCE_DISCOVERY_FAILED);
                 return null;
@@ -487,6 +498,10 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
     }
 
     private Task processMarkedChests() {
+        if (ellieGpsAccess == null || !ellieGpsAccess.isUsable()) {
+            beginTerminalSettlement(Outcome.WORLD_GUARDS_UNAVAILABLE);
+            return null;
+        }
         if (transferChild != null && checkpoint.pendingTransfer != null) {
             return processTransfer(
                     Phase.MARKED_CHESTS, checkpoint.pendingTransfer.position());
@@ -514,6 +529,7 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
             BlockPos scanOrigin = controller.getEntity().blockPosition().immutable();
             PlantableSourcePlanner.WorldRoundManifest round =
                     PlantableSourcePlanner.freezeWorldRound(
+                            ellieGpsAccess,
                             controller,
                             plantingItem,
                             scanOrigin,
@@ -621,7 +637,7 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
         PlantableSourcePlanner.ChestCandidate candidate =
                 candidates.get(checkpoint.villageChestCursor);
         if (!PlantableSourcePlanner.isLiveVillageChestCandidate(
-                controller.getWorld(), dimensionId, candidate)) {
+                ellieGpsAccess, controller.getWorld(), dimensionId, candidate)) {
             advanceVillageChestCursor(candidate.position());
             return null;
         }
@@ -697,7 +713,7 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
             return new GetToBlockTask(candidate.position());
         }
         if (!PlantableSourcePlanner.isLiveBreakCandidate(
-                controller.getWorld(), plantingItem, dimensionId, candidate)) {
+                ellieGpsAccess, controller.getWorld(), plantingItem, dimensionId, candidate)) {
             advanceBreakCursor(candidate);
             return null;
         }
@@ -725,7 +741,8 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
                 candidate.expectedState(),
                 plantingItem,
                 dimensionId,
-                candidate.kind());
+                candidate.kind(),
+                ellieGpsAccess);
         return breakChild;
     }
 
@@ -911,7 +928,9 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
     private boolean worldSourcesPermitted() {
         if (checkpoint.worldRoundManifest == null
                 || !checkpoint.worldRoundManifest.worldGuardsAvailable()
-                || PlayerPlacedBlockStore.get() == null) {
+                || PlayerPlacedBlockStore.get() == null
+                || ellieGpsAccess == null
+                || !ellieGpsAccess.isUsable()) {
             beginTerminalSettlement(Outcome.WORLD_GUARDS_UNAVAILABLE);
             return false;
         }
@@ -1059,7 +1078,7 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
                 position.getY() + 0.5D,
                 position.getZ() + 0.5D);
         return distanceSq > 64.0D || PlantableSourcePlanner.isLiveVillageChestCandidate(
-                controller.getWorld(), dimensionId, candidate);
+                ellieGpsAccess, controller.getWorld(), dimensionId, candidate);
     }
 
     private static Phase phaseFor(PlantableSourcePlanner.SourceKind kind) {

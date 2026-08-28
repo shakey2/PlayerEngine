@@ -14,8 +14,9 @@ import net.minecraft.world.level.block.Blocks;
  *
  * <p>{@link Block#byItem(Item)} describes a physical item-to-block relationship; it does not mean
  * that an already-placed block is an acceptable source for obtaining that item. In particular, a
- * request to obtain a new chest must craft one (or collect an existing dropped chest item), never
- * dismantle a chest in the world. Explicit block-mining commands do not use this policy.
+ * request to obtain a new chest or brick block must craft/obtain one (or collect an existing dropped
+ * item), never dismantle the placed block in the world. Explicit block-mining commands do not use
+ * this policy.
  */
 public final class AutomaticMiningSourcePolicy {
 
@@ -76,8 +77,8 @@ public final class AutomaticMiningSourcePolicy {
    }
 
    /**
-    * Agentic plans may not turn a chest-obtain/place goal into an explicit chest-mining step. Direct
-    * player-issued mining commands bypass the agentic step factory and remain available.
+    * Agentic plans may not turn an automatic acquisition goal into an explicit chest-mining step.
+    * Direct player-issued mining commands bypass the agentic step factory and remain available.
     */
    public static boolean isProtectedAgenticMineTarget(String rawBlockId) {
       if (rawBlockId == null) {
@@ -95,7 +96,30 @@ public final class AutomaticMiningSourcePolicy {
             || path.startsWith("chests/");
    }
 
+   /**
+    * Recovery-only target gate. Automatic command follow-up may not mine placed standard chests or
+    * vanilla brick blocks; this is deliberately separate from the agentic-plan chest-only contract.
+    */
+   public static boolean isProtectedAutomaticRecoveryMineTarget(String rawBlockId) {
+      if (isProtectedAgenticMineTarget(rawBlockId)) {
+         return true;
+      }
+      if (rawBlockId == null) {
+         return false;
+      }
+      String normalized = rawBlockId.trim().toLowerCase(Locale.ROOT);
+      while (normalized.startsWith("#")) {
+         normalized = normalized.substring(1);
+      }
+      return normalized.equals("bricks") || normalized.equals("minecraft:bricks");
+   }
+
+   /** True when an automatically-acquired item must not be sourced by breaking this placed block. */
+   public static boolean isProtectedAcquisitionBlock(Block block) {
+      return block == Blocks.CHEST || block == Blocks.BRICKS;
+   }
+
    private static boolean isProtectedAcquisitionItem(Item item) {
-      return item == Items.CHEST;
+      return item == Items.CHEST || item == Items.BRICKS;
    }
 }

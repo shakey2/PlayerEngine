@@ -5,9 +5,9 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import org.jetbrains.annotations.Nullable;
-import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStreamReader;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
@@ -22,6 +22,13 @@ public class HTTPUtils {
     /** Default timeouts so shutdown and network stalls cannot block workers indefinitely (ms). */
     private static final int DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
     static final int DEFAULT_READ_TIMEOUT_MS = 120_000;
+
+    /** Hard byte ceiling for any JSON response read by the shared Player2 transport. */
+    public static final int MAX_RESPONSE_BODY_BYTES = 1_048_576;
+    /** Hard UTF-16 character ceiling after UTF-8 decoding; keeps parser allocations bounded too. */
+    public static final int MAX_RESPONSE_BODY_CHARS = 256 * 1024;
+    private static final int MAX_ERROR_BODY_BYTES = 8 * 1024;
+    private static final int MAX_ERROR_BODY_CHARS = 4 * 1024;
 
     /**
      * Extended read timeout for background mod-intelligence ingestion/enrichment calls.
@@ -84,26 +91,12 @@ public class HTTPUtils {
         }
         int responseCode = connection.getResponseCode();
         if (responseCode >= 400) {
-            BufferedReader errorReader = new BufferedReader(
-                    new InputStreamReader(connection.getErrorStream(), StandardCharsets.UTF_8));
-            StringBuilder errorResponse = new StringBuilder();
-            String line;
-            while ((line = errorReader.readLine()) != null) {
-                errorResponse.append(line);
-            }
-            errorReader.close();
-            throw new HttpApiException("HTTP " + responseCode + ": " + connection.getResponseMessage()
-                    + " Body: " + errorResponse, responseCode);
+            HttpApiException failure = HttpApiException.fromResponse(responseCode, readBoundedErrorBody(connection));
+            connection.disconnect();
+            throw failure;
         }
-        BufferedReader reader = new BufferedReader(
-                new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8));
-        StringBuilder response = new StringBuilder();
-        String line;
-        while ((line = reader.readLine()) != null) {
-            response.append(line);
-        }
-        reader.close();
-        return JsonParser.parseString(response.toString());
+        String response = readBoundedResponseBody(connection);
+        return JsonParser.parseString(response);
     }
 
     public static Map<String, JsonElement> sendRequest(String baseUrl, String endpoint, String method, JsonObject requestBody,
@@ -159,42 +152,93 @@ public class HTTPUtils {
         int responseCode = connection.getResponseCode();
 
         if (responseCode >= 400) {
-            BufferedReader errorReader = new BufferedReader(new InputStreamReader(connection.getErrorStream(), StandardCharsets.UTF_8));
-            StringBuilder errorResponse = new StringBuilder();
-            String line;
-            while ((line = errorReader.readLine()) != null) {
-                errorResponse.append(line);
-            }
-            errorReader.close();
-            throw new HttpApiException("HTTP " + responseCode + ": " + connection.getResponseMessage() + " Body: " + errorResponse, responseCode);
+            HttpApiException failure = HttpApiException.fromResponse(responseCode, readBoundedErrorBody(connection));
+            connection.disconnect();
+            throw failure;
         }
 
         if (responseCode != 200) {
-            throw new IOException("HTTP " + responseCode + ": " + connection.getResponseMessage());
+            connection.disconnect();
+            throw HttpApiException.fromResponse(responseCode, null);
         }
 
-        BufferedReader reader = new BufferedReader(
-                new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8));
-        StringBuilder response = new StringBuilder();
-
-        String line;
-        while ((line = reader.readLine()) != null) {
-            response.append(line);
-        }
-
-        reader.close();
+        String response = readBoundedResponseBody(connection);
 
         // Some endpoints (e.g. /v1/stt/start) return an empty body on HTTP 200 by contract; a few may
         // return a non-object JSON value. Treat either as "no fields" instead of throwing
         // IllegalStateException ("Not a JSON Object: null"), which previously turned a successful
         // empty-body response into a spurious failure. Genuine errors still surface via the 4xx/5xx
         // branches above (with their JSON error body).
-        String body = response.toString().trim();
+        String body = response.trim();
         if (body.isEmpty()) {
             return new JsonObject();
         }
         JsonElement parsed = JsonParser.parseString(body);
         return parsed.isJsonObject() ? parsed.getAsJsonObject() : new JsonObject();
 
+    }
+
+    private static String readBoundedResponseBody(HttpURLConnection connection) throws IOException {
+        return readBoundedBody(connection.getInputStream(), connection.getContentLengthLong(),
+                MAX_RESPONSE_BODY_BYTES, MAX_RESPONSE_BODY_CHARS);
+    }
+
+    /** Reads a successful response without ever allocating beyond the shared byte/character ceilings. */
+    static String readBoundedBody(InputStream input, long advertisedLength) throws IOException {
+        return readBoundedBody(input, advertisedLength, MAX_RESPONSE_BODY_BYTES, MAX_RESPONSE_BODY_CHARS);
+    }
+
+    private static String readBoundedErrorBody(HttpURLConnection connection) {
+        InputStream input = connection.getErrorStream();
+        if (input == null) {
+            return null;
+        }
+        try {
+            return readBoundedBody(input, connection.getContentLengthLong(),
+                    MAX_ERROR_BODY_BYTES, MAX_ERROR_BODY_CHARS);
+        } catch (IOException ignored) {
+            // Error bodies are diagnostic input only. A read/size failure must not replace the
+            // deterministic status classification or leak an external exception string.
+            return null;
+        }
+    }
+
+    private static String readBoundedBody(
+            InputStream input,
+            long advertisedLength,
+            int maxBytes,
+            int maxChars) throws IOException {
+        if (advertisedLength > maxBytes) {
+            throw new ResponseBodyLimitException();
+        }
+        if (input == null) {
+            return "";
+        }
+
+        try (InputStream body = input; ByteArrayOutputStream bytes = new ByteArrayOutputStream(Math.min(
+                maxBytes, 8192))) {
+            byte[] buffer = new byte[8192];
+            int total = 0;
+            int read;
+            while ((read = body.read(buffer)) != -1) {
+                if (read > maxBytes - total) {
+                    throw new ResponseBodyLimitException();
+                }
+                bytes.write(buffer, 0, read);
+                total += read;
+            }
+            String response = new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+            if (response.length() > maxChars) {
+                throw new ResponseBodyLimitException();
+            }
+            return response;
+        }
+    }
+
+    /** Safe, body-free signal used by the conversation error path when a response is oversized. */
+    public static final class ResponseBodyLimitException extends IOException {
+        private ResponseBodyLimitException() {
+            super("Player2 API response exceeded the safe size limit.");
+        }
     }
 }

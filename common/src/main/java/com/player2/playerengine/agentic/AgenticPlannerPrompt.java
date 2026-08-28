@@ -1,6 +1,7 @@
 package com.player2.playerengine.agentic;
 
 import com.player2.playerengine.agentic.AgenticToolContextBuilder.AgenticToolContext;
+import com.player2.playerengine.retrieval.RetrievalTurnSnapshot;
 
 public final class AgenticPlannerPrompt {
 
@@ -47,6 +48,7 @@ public final class AgenticPlannerPrompt {
         sb.append("Owner goal:\n").append(goalText).append("\n\n");
         sb.append("Retrieved command/tool context (reference only — do not output command names as steps):\n");
         sb.append(AgenticToolContextBuilder.formatToolCards(context.tools())).append('\n');
+        sb.append("retrieval_locale_status: ").append(retrievalStatus(context)).append('\n');
         sb.append('\n').append(AgenticToolContextBuilder.allowedStepsSchema()).append('\n');
         AgenticWorldSnapshot world = context.world();
         if (world != null) {
@@ -83,5 +85,19 @@ public final class AgenticPlannerPrompt {
                 }
                 """);
         return sb.toString();
+    }
+
+    private static String retrievalStatus(AgenticToolContext context) {
+        RetrievalTurnSnapshot snapshot = context == null ? null : context.retrievalSnapshot();
+        if (snapshot == null) {
+            return "unavailable";
+        }
+        String typedReason = context.boundedRetrievalFailureReason();
+        String reason = typedReason.isEmpty() ? snapshot.packStatusReason() : typedReason;
+        return "resolved=" + snapshot.resolvedPreferenceLocale()
+                + ", active=" + snapshot.activeRetrievalLocale()
+                + ", reason=" + reason
+                + ", learningAllowed=" + snapshot.learningAllowed()
+                + (typedReason.isEmpty() ? "" : ", degraded=true");
     }
 }

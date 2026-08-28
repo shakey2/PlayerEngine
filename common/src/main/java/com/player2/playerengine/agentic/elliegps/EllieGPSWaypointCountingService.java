@@ -104,6 +104,16 @@ public final class EllieGPSWaypointCountingService implements EllieGPSCountingSe
      */
     public WaypointCountResult estimateNearbyWaypointItemsChecked(
             ItemTarget target, Vec3 origin, double radiusBlocks, String dimensionId) {
+        return new WaypointCountResult(0, WaypointSearchStatus.FAILED_STORE_UNAVAILABLE);
+    }
+
+    /** Checked count through one captured EllieGPS route lease. */
+    public WaypointCountResult estimateNearbyWaypointItemsChecked(
+            EllieGPSAccess access,
+            ItemTarget target,
+            Vec3 origin,
+            double radiusBlocks,
+            String dimensionId) {
         WaypointSearchStatus status = WaypointSearchStatus.INDEXED;
         try {
             if (dimensionId == null || dimensionId.isBlank() || origin == null) {
@@ -111,11 +121,11 @@ public final class EllieGPSWaypointCountingService implements EllieGPSCountingSe
                         0, WaypointSearchStatus.FAILED_SEARCH_ERROR);
             }
 
-            EllieGPSStore store = EllieGPSStore.get();
-            if (store == null) {
+            if (access == null) {
                 return new WaypointCountResult(
                         0, WaypointSearchStatus.FAILED_STORE_UNAVAILABLE);
             }
+            access.ensureUsable();
 
             // Build the set of target registry IDs for exact-identity matching.
             List<String> targetRegistryIds = buildRegistryIds(target);
@@ -131,6 +141,7 @@ public final class EllieGPSWaypointCountingService implements EllieGPSCountingSe
             }
 
             WaypointSearchResult search = WaypointSearchService.find(
+                    access,
                     query,
                     dimensionId,
                     Set.of(WaypointTypes.INVENTORY),
@@ -182,11 +193,23 @@ public final class EllieGPSWaypointCountingService implements EllieGPSCountingSe
             }
 
             return new WaypointCountResult((int) total, status);
+        } catch (EllieGPSAccess.RuntimeClosedException closed) {
+            throw closed;
         } catch (Exception e) {
             PlayerEngine.LOGGER.warn("EllieGPS counting: estimateNearbyWaypointItems failed: {}", e.getMessage());
             return new WaypointCountResult(
                     0, WaypointSearchStatus.FAILED_SEARCH_ERROR);
         }
+    }
+
+    /** Lease-aware scalar convenience overload. */
+    public int estimateNearbyWaypointItems(
+            EllieGPSAccess access,
+            ItemTarget target,
+            Vec3 origin,
+            double radiusBlocks,
+            String dimensionId) {
+        return estimateNearbyWaypointItemsChecked(access, target, origin, radiusBlocks, dimensionId).count();
     }
 
     // -------------------------------------------------------------------------

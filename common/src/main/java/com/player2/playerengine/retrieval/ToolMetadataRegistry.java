@@ -59,7 +59,9 @@ public final class ToolMetadataRegistry {
             sb.append(d.whenToUse()).append('|');
             sb.append(String.join(",", d.examples())).append('|');
             sb.append(String.join(",", d.keywords())).append('|');
-            sb.append(String.join(",", d.categoryTags())).append('\n');
+            sb.append(String.join(",", d.categoryTags())).append('|');
+            sb.append(d.sourceIntentRevision()).append('|');
+            sb.append(d.canonicalContractHash()).append('\n');
         }
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");

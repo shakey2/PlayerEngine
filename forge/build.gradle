@@ -43,6 +43,107 @@ dependencies {
     shadowBundle project(path: ':common', configuration: 'transformProductionForge')
 }
 
+def experienceOracleModId = 'playerengine_experience_oracle'
+def generatedExperienceOracleResources = layout.buildDirectory.dir('generated/experienceOracleResources')
+
+sourceSets {
+    gametest {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.runtimeClasspath.minus(sourceSets.main.output)
+        resources.srcDir generatedExperienceOracleResources
+    }
+}
+
+configurations {
+    gametestImplementation.extendsFrom implementation
+    gametestCompileOnly.extendsFrom compileOnly
+    gametestRuntimeOnly.extendsFrom runtimeOnly
+}
+
+def generateExperienceOracleStructure = tasks.register('generateExperienceOracleStructure') {
+    group = 'verification'
+    description = 'Generates the isolated empty structure used by the Forge experience GameTests.'
+    def target = generatedExperienceOracleResources.map {
+        it.file("data/${experienceOracleModId}/structures/empty.nbt")
+    }
+    outputs.file target
+
+    doLast {
+        File output = target.get().asFile
+        output.parentFile.mkdirs()
+        // Compact 8x8x8 empty 1.20.1 structure NBT. Generated under build/, never packaged from main.
+        output.bytes = java.util.Base64.getDecoder().decode(
+                'H4sIAAAAAAAACuNiYOBkYEvKyU/OLuZiYADx2AsSc1JLSlKhXI7UvJLMksxUmDRLcWZVKjMDAwMIc8AwMwO3S2JJYlhqUXFmfh4DA28nAwAZ6Rh2WwAAAA==')
+    }
+}
+
+tasks.named('processGametestResources') {
+    dependsOn generateExperienceOracleStructure
+}
+
+loom {
+    runs {
+        gameTest {
+            server()
+            forgeTemplate 'gameTestServer'
+            source sourceSets.gametest
+            mods {
+                playerengine_experience_oracle {
+                    sourceSet sourceSets.gametest
+                }
+            }
+            property 'forge.enableGameTest', 'true'
+            property 'forge.gameTestServer', 'true'
+            property 'forge.enabledGameTestNamespaces', experienceOracleModId
+            // The isolated oracle consumes the already Forge-transformed common output in a
+            // named userdev runtime; applying its intermediary refmap would remap valid targets.
+            property 'mixin.env.disableRefMap', 'true'
+            runDir 'build/run/gameTest'
+        }
+    }
+}
+
+def verifyExperienceOracleNotPackaged = tasks.register('verifyExperienceOracleNotPackaged') {
+    group = 'verification'
+    description = 'Rejects the Forge experience GameTest oracle from the production release archive.'
+    dependsOn tasks.named('remapJar')
+
+    doLast {
+        File archive = tasks.named('remapJar').get().archiveFile.get().asFile
+        if (!archive.isFile()) {
+            throw new GradleException("Missing remapped release archive: ${archive}")
+        }
+        def zip = new java.util.zip.ZipFile(archive)
+        try {
+            boolean testContentPresent = zip.entries().any { entry ->
+                entry.name.startsWith('com/player2/playerengine/experience/oracle/')
+                        || entry.name.startsWith("data/${experienceOracleModId}/")
+            }
+            def descriptor = zip.getEntry('META-INF/mods.toml')
+            String descriptorText = descriptor == null
+                    ? ''
+                    : zip.getInputStream(descriptor).getText('UTF-8')
+            if (testContentPresent || descriptorText.contains(experienceOracleModId)) {
+                throw new GradleException(
+                        'Production Forge archive contains Experience GameTest content')
+            }
+        } finally {
+            zip.close()
+        }
+    }
+}
+
+tasks.named('runGameTest') {
+    dependsOn tasks.named('gametestClasses')
+    mustRunAfter project(':common').tasks.named('check')
+    mustRunAfter project(':fabric').tasks.named('runGameTest')
+}
+
+tasks.named('check') {
+    dependsOn tasks.named('runGameTest')
+    dependsOn verifyExperienceOracleNotPackaged
+}
+
 processResources {
     inputs.property 'version', project.version
 

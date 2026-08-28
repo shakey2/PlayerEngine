@@ -1,6 +1,7 @@
 package com.player2.playerengine.tasks.resources;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.commands.BlockScanner;
 import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.multiversion.ToolMaterialVer;
 import com.player2.playerengine.multiversion.blockpos.BlockPosVer;
@@ -25,6 +26,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Tuple;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -33,7 +35,6 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 public class MineAndCollectTask extends ResourceTask {
@@ -79,20 +80,19 @@ public class MineAndCollectTask extends ResourceTask {
    protected void onResourceStart(PlayerEngineController mod) {
       mod.getBehaviour().push();
       // A MineAndCollectTask is an item-acquisition flow, even when a caller supplied explicit block
-      // candidates. Never let chest acquisition dismantle an existing standard chest; ground chest
-      // items remain eligible through the independent dropped-item path. The task-scoped behaviour
-      // state is popped in onResourceStop, and direct MineBlockTask commands do not use this guard.
-      if (AutomaticMiningSourcePolicy.containsProtectedAcquisitionItem(this.itemTargets)) {
-         mod.getBehaviour().avoidBlockBreaking(pos -> mod.getWorld().getBlockState(pos).is(Blocks.CHEST));
-      }
+      // candidates. Never dismantle a placed protected acquisition block (standard chest or bricks),
+      // including when a caller explicitly supplied that block as a candidate. Ground items remain
+      // eligible through the independent dropped-item path. The task-scoped behaviour state is popped
+      // in onResourceStop, and direct MineBlockTask commands do not use this guard.
+      mod.getBehaviour().avoidBlockBreaking(pos -> AutomaticMiningSourcePolicy.isProtectedAcquisitionBlock(
+            mod.getWorld().getBlockState(pos).getBlock()));
       mod.getBehaviour().addProtectedItems(Items.WOODEN_PICKAXE, Items.STONE_PICKAXE, Items.IRON_PICKAXE, Items.DIAMOND_PICKAXE, Items.NETHERITE_PICKAXE);
       this.subtask.resetSearch();
       this.subtask.resetBreakCancelGuard();
-      this.satisfyTask = null;
-      this.toolAcquisitionFailed = false;
-      this.toolFailureHuman = null;
-      this.toolFailureMachine = null;
-      this.toolFailureReportedToPlayer = false;
+      // The cached Satisfy task, its bounded-attempt state, this failure latch, both audience reasons,
+      // and the report-once receipt all belong to this logical task object. Preserve them across every
+      // restart so preemption cannot erase a terminal result or silently grant extra attempts. Task.tick
+      // safely restarts this same stopped child; Satisfy rebuilds only its own terminal acquisition child.
    }
 
    @Override
@@ -283,6 +283,8 @@ public class MineAndCollectTask extends ResourceTask {
       // discarded by the framework, making the reset a no-op. Rebuilt when null or finished; cleared in
       // onStart so a stale STARTED instance never leaks into a new wander episode.
       private TimeoutWanderTask boundedWanderInstance;
+      private final ProspectEpisodeLifecycle<BlockScanner.ProspectLease> prospectEpisode =
+            new ProspectEpisodeLifecycle<>();
 
       public MineOrCollectTask(Block[] blocks, ItemTarget[] targets) {
          this.blocks = blocks;
@@ -309,6 +311,7 @@ public class MineAndCollectTask extends ResourceTask {
          // Collect-only: sufficiency already covered via drops but inventory short -> never target a new
          // block to mine (anti-over-mining); pursue the already-counted drops only.
          if (this.collectOnly) {
+            this.endProspectEpisode(mod, ProspectEndReason.INELIGIBLE);
             return ((Optional)closestDrop.getB()).map(Object.class::cast);
          }
 
@@ -316,9 +319,16 @@ public class MineAndCollectTask extends ResourceTask {
          double blockSq = (Double)closestBlock.getA();
          double dropSq = (Double)closestDrop.getA();
          if (mod.getExtraBaritoneSettings().isInteractionPaused()) {
+            this.endProspectEpisode(mod, ProspectEndReason.INELIGIBLE);
             return ((Optional)closestDrop.getB()).map(Object.class::cast);
          } else {
-            return dropSq <= blockSq ? ((Optional)closestDrop.getB()).map(Object.class::cast) : ((Optional)closestBlock.getB()).map(Object.class::cast);
+            Optional<Object> result = dropSq <= blockSq
+                  ? ((Optional)closestDrop.getB()).map(Object.class::cast)
+                  : ((Optional)closestBlock.getB()).map(Object.class::cast);
+            if (result.isPresent()) {
+               this.endProspectEpisode(mod, ProspectEndReason.ROUTE_AVAILABLE);
+            }
+            return result;
          }
       }
 
@@ -416,6 +426,7 @@ public class MineAndCollectTask extends ResourceTask {
 
       @Override
       protected void onStart() {
+         this.endProspectEpisode(this.controller, ProspectEndReason.TASK_RESTART);
          this.progressChecker.reset();
          this.miningPos = null;
          this.breakCancelFired = false;
@@ -456,11 +467,21 @@ public class MineAndCollectTask extends ResourceTask {
          Task boundedWander = this.boundedWanderInstance;
 
          if (this.targets == null || this.targets.length == 0) {
+            this.endProspectEpisode(mod, ProspectEndReason.EMPTY_TARGETS);
+            return boundedWander;
+         }
+
+         if (!isProspectEligible(
+                     this.blocks,
+                     this.collectOnly,
+                     mod.getExtraBaritoneSettings().isInteractionPaused())) {
+            this.endProspectEpisode(mod, ProspectEndReason.INELIGIBLE);
             return boundedWander;
          }
 
          // (c) Settle wait: a just-mined drop may not be counted yet; wait it out before deciding.
          if (!this.settleTimer.elapsed()) {
+            this.endProspectEpisode(mod, ProspectEndReason.SETTLING);
             this.setDebugState("Waiting for just-mined drop to settle before re-checking 'still short'.");
             return null;
          }
@@ -478,6 +499,7 @@ public class MineAndCollectTask extends ResourceTask {
          // (b1) Prefer collecting eligible nearby drops over wandering (plan decision 7).
          if (mod.getEntityTracker().itemDropped(this.targets)
             && mod.getEntityTracker().getClosestItemDrop(origin, this.targets).isPresent()) {
+            this.endProspectEpisode(mod, ProspectEndReason.ROUTE_AVAILABLE);
             this.setDebugState("Eligible nearby drops present; collecting before any new-source wander.");
             return this.pickupTask;
          }
@@ -490,9 +512,10 @@ public class MineAndCollectTask extends ResourceTask {
             if (ItemTarget.nullOrEmpty(target)) {
                continue;
             }
-            if (MaterialAvailability.localSourceCanCoverRemainder(
-                  mod, target, origin, dropRadius, localSourceBlockRadius)) {
-               this.setDebugState("Local source can cover remainder; mining locally instead of wandering.");
+             if (MaterialAvailability.localSourceCanCoverRemainder(
+                   mod, target, origin, dropRadius, localSourceBlockRadius)) {
+                this.endProspectEpisode(mod, ProspectEndReason.ROUTE_AVAILABLE);
+                this.setDebugState("Local source can cover remainder; mining locally instead of wandering.");
                // Return null so AbstractDoToClosestObjectTask re-scans the local source next tick rather
                // than committing to a far-source wander. The mineable yield only steers routing here; it
                // never counts toward sufficiency / "done".
@@ -502,12 +525,16 @@ public class MineAndCollectTask extends ResourceTask {
          }
 
          // (b3) No local source (drops or reachable blocks) can cover the remainder: bounded wander.
+         this.prospectEpisode.enter((current, episodeId) ->
+               mod.getBlockScanner().requestOrRefreshProspect(
+                     current, episodeId, Arrays.asList(this.blocks)));
          this.setDebugState("No local source can cover remainder; bounded wander for a new source.");
          return boundedWander;
       }
 
       @Override
       protected void onStop(Task interruptTask) {
+         this.endProspectEpisode(this.controller, ProspectEndReason.PARENT_STOP);
       }
 
       @Override
@@ -561,6 +588,77 @@ public class MineAndCollectTask extends ResourceTask {
        */
       public void setCollectOnly(boolean collectOnly) {
          this.collectOnly = collectOnly;
+         if (collectOnly && this.controller != null) {
+            this.endProspectEpisode(this.controller, ProspectEndReason.INELIGIBLE);
+         }
+      }
+
+      private void endProspectEpisode(PlayerEngineController mod, ProspectEndReason reason) {
+         Consumer<BlockScanner.ProspectLease> cancel = mod == null
+               ? ignored -> { }
+               : lease -> mod.getBlockScanner().cancelProspect(lease);
+         this.prospectEpisode.end(reason, cancel);
+      }
+
+      static boolean isProspectEligible(Block[] blocks, boolean collectOnly, boolean interactionPaused) {
+         return blocks != null && blocks.length > 0 && !collectOnly && !interactionPaused;
+      }
+
+      enum ProspectEndReason {
+         EMPTY_TARGETS,
+         INELIGIBLE,
+         SETTLING,
+         ROUTE_AVAILABLE,
+         PARENT_STOP,
+         TASK_RESTART
+      }
+
+      @FunctionalInterface
+      interface LeaseRefresher<L> {
+         L refresh(L current, long episodeId);
+      }
+
+      static final class ProspectEpisodeLifecycle<L> {
+         private L lease;
+         private long episodeId;
+         private boolean active;
+         private ProspectEndReason lastEndReason;
+
+         L enter(LeaseRefresher<L> refresher) {
+            if (!this.active) {
+               if (this.episodeId == Long.MAX_VALUE) {
+                  throw new IllegalStateException("no-source episode id exhausted");
+               }
+               this.episodeId++;
+               this.active = true;
+            }
+            this.lease = refresher.refresh(this.lease, this.episodeId);
+            return this.lease;
+         }
+
+         void end(ProspectEndReason reason, Consumer<L> cancel) {
+            L previous = this.lease;
+            this.lease = null;
+            this.active = false;
+            this.lastEndReason = reason;
+            if (previous != null) cancel.accept(previous);
+         }
+
+         L lease() {
+            return this.lease;
+         }
+
+         long episodeId() {
+            return this.episodeId;
+         }
+
+         boolean active() {
+            return this.active;
+         }
+
+         ProspectEndReason lastEndReason() {
+            return this.lastEndReason;
+         }
       }
 
       public BlockPos miningPos() {

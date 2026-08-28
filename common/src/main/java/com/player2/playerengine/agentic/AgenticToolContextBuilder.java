@@ -3,10 +3,15 @@ package com.player2.playerengine.agentic;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.PlayerEngineSettings;
 import com.player2.playerengine.retrieval.RetrievalHit;
+import com.player2.playerengine.retrieval.RetrievalConfidenceThresholds;
+import com.player2.playerengine.retrieval.RetrievalFailureReason;
+import com.player2.playerengine.retrieval.RetrievalResult;
 import com.player2.playerengine.retrieval.RagIndex;
 import com.player2.playerengine.retrieval.SeedToolMetadata;
 import com.player2.playerengine.retrieval.ToolDocument;
-import com.player2.playerengine.retrieval.ToolRetriever;
+import com.player2.playerengine.retrieval.ToolRetrievalService;
+import com.player2.playerengine.retrieval.RetrievalTurnCoordinator;
+import com.player2.playerengine.retrieval.RetrievalTurnSnapshot;
 import com.player2.playerengine.agentic.steps.ResolveStorageChestParams;
 import com.player2.playerengine.agentic.storage.ChestPlacementSelector;
 import com.player2.playerengine.agentic.storage.StorageChestScanner;
@@ -35,8 +40,30 @@ public final class AgenticToolContextBuilder {
     public record AgenticToolContext(
             List<AgenticToolCard> tools,
             AgenticWorldSnapshot world,
-            List<String> retrievedToolIds
-    ) {}
+            List<String> retrievedToolIds,
+            RetrievalTurnSnapshot retrievalSnapshot,
+            RetrievalResult retrievalResult,
+            String retrievalFailureReason,
+            boolean retrievalFollowsMinecraft
+    ) {
+        public AgenticToolContext(List<AgenticToolCard> tools, AgenticWorldSnapshot world,
+                                  List<String> retrievedToolIds, RetrievalTurnSnapshot retrievalSnapshot) {
+            this(tools, world, retrievedToolIds, retrievalSnapshot, null, null, false);
+        }
+
+        public boolean hasTypedRetrievalFailure() {
+            return !boundedRetrievalFailureReason().isEmpty();
+        }
+
+        public String boundedRetrievalFailureReason() {
+            if (RetrievalFailureReason.isCode(retrievalFailureReason)) return retrievalFailureReason;
+            if (retrievalResult != null && retrievalResult.confidence() != null
+                    && RetrievalFailureReason.isCode(retrievalResult.confidence().reason())) {
+                return retrievalResult.confidence().reason();
+            }
+            return "";
+        }
+    }
 
     public static AgenticToolContext build(
             PlayerEngineController mod,
@@ -44,18 +71,75 @@ public final class AgenticToolContextBuilder {
             PlayerEngineSettings settings) {
         MinecraftServer server = mod.getPlayer().getServer();
         UUID ownerUuid = mod.getOwner() != null ? mod.getOwner().getUUID() : null;
+        RetrievalTurnCoordinator turn = RagIndex.beginTurn(server, ownerUuid);
+        return build(mod, goalText, settings, turn);
+    }
+
+    public static AgenticToolContext build(
+            PlayerEngineController mod,
+            String goalText,
+            PlayerEngineSettings settings,
+            RetrievalTurnSnapshot snapshot) {
+        return buildInternal(mod, goalText, settings, snapshot, null);
+    }
+
+    public static AgenticToolContext build(
+            PlayerEngineController mod,
+            String goalText,
+            PlayerEngineSettings settings,
+            RetrievalTurnCoordinator turn) {
+        return buildInternal(mod, goalText, settings, turn == null ? null : turn.snapshot(), turn);
+    }
+
+    private static AgenticToolContext buildInternal(
+            PlayerEngineController mod,
+            String goalText,
+            PlayerEngineSettings settings,
+            RetrievalTurnSnapshot snapshot,
+            RetrievalTurnCoordinator turn) {
+        MinecraftServer server = mod.getPlayer().getServer();
+        UUID ownerUuid = mod.getOwner() != null ? mod.getOwner().getUUID() : null;
         int topK = settings.getAgenticPlannerRagTopK();
-        Map<String, ToolDocument> seedById = SeedToolMetadata.all().stream()
+        Map<String, ToolDocument> seedById = SeedToolMetadata.retrievable().stream()
                 .collect(Collectors.toMap(ToolDocument::id, d -> d, (a, b) -> a, LinkedHashMap::new));
 
         List<RetrievalHit> hits = List.of();
-        ToolRetriever retriever = server != null ? RagIndex.getForOwner(server, ownerUuid) : null;
+        RetrievalResult retrievalResult = null;
+        String retrievalFailureReason = null;
+        ToolRetrievalService retriever = server != null && snapshot != null
+                ? (turn == null
+                        ? RagIndex.getServiceForOwner(server, ownerUuid, snapshot)
+                        : RagIndex.getServiceForOwner(server, ownerUuid, turn))
+                : null;
+        if (retriever != null && retriever.effectiveSnapshot() != null) {
+            snapshot = retriever.effectiveSnapshot();
+        }
         if (retriever != null && goalText != null && !goalText.isBlank()) {
             try {
-                hits = retriever.retrieve(goalText, topK);
-            } catch (Exception e) {
-                LOGGER.warn("[Agentic] RAG retrieve failed: {}", e.getMessage());
+                RetrievalResult result = retriever.retrieveWithConfidence(goalText, topK, null,
+                        RetrievalConfidenceThresholds.defaults(), snapshot);
+                retrievalResult = result;
+                hits = result.hits();
+                if (result.confidence() != null
+                        && RetrievalFailureReason.isCode(result.confidence().reason())) {
+                    retrievalFailureReason = result.confidence().reason();
+                }
+                if (retriever.effectiveSnapshot() != null) snapshot = retriever.effectiveSnapshot();
+            } catch (Exception ignored) {
+                retrievalFailureReason = RetrievalFailureReason.PACK_UNAVAILABLE.code();
+                LOGGER.warn("[Agentic] RAG retrieve unavailable code=RETRIEVAL_UNAVAILABLE");
             }
+        }
+        if (turn != null) {
+            snapshot = turn.snapshot();
+        } else if (retriever != null && retriever.effectiveSnapshot() != null) {
+            snapshot = retriever.effectiveSnapshot();
+        }
+        if (snapshot != null && snapshot.isEnglishFallback()
+                && RetrievalFailureReason.isCode(snapshot.packStatusReason())
+                && retrievalFailureReason == null
+                && (turn == null || !turn.isSealed())) {
+            retrievalFailureReason = snapshot.packStatusReason();
         }
 
         List<AgenticToolCard> cards = new ArrayList<>();
@@ -86,7 +170,9 @@ public final class AgenticToolContextBuilder {
 
         AgenticWorldSnapshot world = buildWorldSnapshot(mod, settings);
         LOGGER.info("[Agentic] planner tool context: ids={}", toolIds);
-        return new AgenticToolContext(List.copyOf(cards), world, List.copyOf(toolIds));
+        return new AgenticToolContext(List.copyOf(cards), world, List.copyOf(toolIds), snapshot,
+                retrievalResult, retrievalFailureReason,
+                turn != null && turn.resolution().followsMinecraft());
     }
 
     public static String formatToolCards(List<AgenticToolCard> cards) {

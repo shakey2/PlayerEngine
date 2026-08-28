@@ -2,7 +2,12 @@ package com.player2.playerengine.retrieval;
 
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
+
+import com.player2.playerengine.commands.LocateStorageCommand;
+import com.player2.playerengine.commands.WithdrawFromStorageCommand;
 
 /**
  * Phase B2 — complete hand-authored {@link ToolDocument} records for every command
@@ -110,7 +115,7 @@ public final class SeedToolMetadata {
             doc("attack",
                 "attack",
                 "Attack a nearby player or mob by name or type.",
-                "Use when the NPC should engage in combat with a specific named target. Provide the player username or mob type. Optionally specify a kill count. Use 'hero' instead to clear ALL nearby hostile mobs at once.",
+                "Use when the NPC should engage in combat with a specific named target. Provide the player username or mob type. Optionally specify a kill count. Use 'hero' instead only when the owner intentionally wants the persistent reactive HERO default state.",
                 list("attack zombie", "attack Creeper", "attack Steve", "attack skeleton 5"),
                 list("fight", "kill", "hit", "engage", "combat", "slay", "defeat", "damage",
                      "mob", "mobs", "hostile", "hostiles", "enemy", "enemies", "monster", "monsters",
@@ -122,8 +127,8 @@ public final class SeedToolMetadata {
 
             doc("follow",
                 "follow",
-                "Follow the owner or a specified player continuously.",
-                "Use when the NPC should shadow or accompany a player. The NPC continuously paths to stay close. Provide a username or leave blank to follow the owner.",
+                "Persistently follow the owner, or transiently follow a specified non-owner player.",
+                "Bare `follow` and `follow <exact owner name>` select the persistent FOLLOW_OWNER default without replacing foreground work. `follow <non-owner name>` is a standalone transient foreground command and must not be combined with semicolons.",
                 list("follow", "follow Steve", "follow PlayerName"),
                 list("accompany", "shadow", "escort", "trail", "stick with", "walk with", "come with",
                      "stay close", "partner", "tag along", "pursue", "owner", "player", "nearby",
@@ -260,19 +265,28 @@ public final class SeedToolMetadata {
             // B2 new entries — all remaining registered commands
             // ------------------------------------------------------------------
 
+            doc("set_default_state",
+                "set_default_state",
+                "Persist the companion's baseline state as IDLE, HERO, or FOLLOW_OWNER without cancelling foreground work.",
+                "Use `set_default_state IDLE` for wait, stay, or stand-still intent; HERO for an intentionally selected reactive local guard; FOLLOW_OWNER to follow the stable owner. Send this command by itself. The transition acknowledges immediately as active or deferred, and the selected state returns after foreground work ends.",
+                list("set_default_state IDLE", "set_default_state HERO", "set_default_state FOLLOW_OWNER"),
+                list("default state", "baseline", "persistent", "wait", "stay", "stand still",
+                     "hold position", "guard area", "hero state", "follow owner", "shadow owner",
+                     "return after task", "do nothing", "rest"),
+                list("utility", "movement", "combat")),
+
             doc("idle",
                 "idle",
-                "Remain idle when no real user task is active. Idle never cancels active work.",
-                "Send idle by itself, never in a semicolon command chain. Use it when no further action is needed. Idle does not shut down the task runner and does not cancel active user work; use stop to cancel.",
+                "Deprecated compatibility no-op. It does not select the persistent IDLE state or cancel foreground work.",
+                "Prefer an empty command when no action is needed. Use `set_default_state IDLE` for wait, stay, or stand-still intent. This legacy command returns immediately and changes nothing.",
                 list("idle"),
-                list("stand still", "wait", "do nothing", "stay", "hold position", "halt",
-                     "stop moving", "be still", "pause", "rest", "freeze", "stand by"),
+                list("legacy idle", "compatibility no-op"),
                 list("utility")),
 
             doc("stop",
                 "stop",
-                "Stop all running automation and the task runner entirely. Also stops the idle task until a new task is started.",
-                "Use when the owner wants to fully halt the NPC and clear its current task. Unlike 'idle', stop shuts down the task runner so the NPC will not resume any activity until explicitly given a new command.",
+                "Stop all running automation and disable the task runner. Desired default policy stays saved but is not executing while stopped.",
+                "Use when the owner wants to fully halt the NPC and clear its current task. Unlike an empty command or compatibility `idle`, stop disables actual execution until the runtime is started again.",
                 list("stop"),
                 list("cancel", "abort", "halt", "end task", "stop everything", "quit",
                      "cease", "terminate", "kill task", "shut down", "do not continue",
@@ -281,8 +295,8 @@ public final class SeedToolMetadata {
 
             doc("hero",
                 "hero",
-                "Actively hunt and kill hostile mobs within a short distance (about 16 blocks) of the companion's current position.",
-                "Use when the owner wants the NPC to clear hostiles in the immediate area around the companion, without specifying a single target. It will move to and fight nearby mobs. Unlike 'attack' which targets one named mob or player, 'hero' clears ALL nearby hostiles at once. For a passive 'just wait here, do nothing' stance use 'idle'; for 'stay near me and fight off hostiles that come' use 'set_follow_mode DEFENDER'.",
+                "Select the persistent reactive HERO default state around a fixed local anchor.",
+                "Use only for intentional entry into HERO. It persists the desired state without replacing foreground work, then reacts to qualifying nearby hostiles when the default-state chain actually runs. World conditions never select HERO automatically. Use `attack` for a one-off named target and `set_default_state IDLE` to wait.",
                 list("hero"),
                 list("clear mobs", "kill all mobs", "clear hostiles",
                      "kill everything nearby", "mob clear", "sweep area", "hostile clear",
@@ -464,7 +478,7 @@ public final class SeedToolMetadata {
                 list("scan_storage 120 64 -33 light",
                      "scan_storage 120 64 -33 deep",
                      "scan_storage 120 64 -33 targeted iron_ingot 60, oak_planks"),
-                list("check chest", "look inside", "what's in the chest", "whats in the chest",
+                 list("check chest", "look inside", "what's in the chest", "whats in the chest",
                      "chest contents", "container contents", "inspect chest", "see inside",
                      "what is stored", "check storage", "check the barrel", "look in the barrel",
                      "shulker contents", "count items in chest", "how many in chest",
@@ -477,7 +491,7 @@ public final class SeedToolMetadata {
                 "Use when the NPC should take items OUT of a known chest, barrel, or shulker at specific coordinates. Entries are separated by \",\", each \"<item>\" or \"<item> <count>\"; omit the count to take all available. Explicit counts are atomic: if any cannot be fully satisfied, nothing moves and the error names the live amount. If unsure what the container holds, run a light or targeted scan_storage first. Use withdraw_storage_slot only when an exact slot index from a deep scan matters.",
                 list("withdraw_from_storage 120 64 -33 iron_ingot 40, coal",
                      "withdraw_from_storage 120 64 -33 cobblestone"),
-                list("take from chest", "grab", "retrieve", "withdraw", "take out",
+                 list("take from chest", "grab", "retrieve", "withdraw", "take out",
                      "get from storage", "remove from chest", "take items", "fetch from chest",
                      "grab from barrel", "empty the chest", "collect from storage",
                      "take out of the chest", "get items from chest"),
@@ -522,7 +536,7 @@ public final class SeedToolMetadata {
                 "Instantly report the coordinates of nearby storage containers (chest, trapped chest, barrel, shulker box): the container the prompting user is looking at, the one nearest the user, and the one nearest the NPC. Pure lookup — takes no arguments and never moves the NPC.",
                 "Use when the user or the NPC refers to a chest/container WITHOUT coordinates (\"the chest near you\", \"what's in the chest\", \"put it in my chest\") — run locate_storage first, then feed the returned coordinates to scan_storage, withdraw_from_storage, or deposit_to_storage. Reported positions are canonical (a double chest reports one fixed half) and can be passed verbatim to those commands.",
                 list("locate_storage"),
-                list("find chest", "locate chest", "which chest", "nearest chest", "closest chest",
+                 list("find chest", "locate chest", "which chest", "nearest chest", "closest chest",
                      "container location", "where is the chest", "chest coordinates",
                      "chest position", "find barrel", "find shulker", "find container",
                      "the chest near you", "chest near me", "chest nearby",
@@ -576,18 +590,61 @@ public final class SeedToolMetadata {
                      "verify chest contents"),
                 list("storage", "waypoints")),
 
+            doc("build",
+                "build",
+                "Select one uniquely matching reviewed schematic from the packaged local catalog, freeze a loaded in-world site and cardinal rotation, clear breakable footprint and support cells with exact survival receipts, acquire exact materials unless Free Building is enabled, and construct it through a resumable receipt-bearing operation.",
+                "Use when the owner asks the companion to build a complete structure or setup that exists in the reviewed packaged catalog. Supply only a natural-language what description, never a path, resource ID, download, coordinates, or freeform block design. New builds may clear breakable occupied, required-air, clearance, and scaffold-secondary cells through exact before-to-air survival mutations; genuinely unbreakable, unloaded, out-of-bounds, or hard-leased cells still reject admission. A no-match or ambiguous lookup must immediately retry @build with a materially different description while retries remain; at exhaustion stop issuing @build and consult the player. Use repair_structure for a saved unfinished or completed bot structure, get for items, locate_structure for world-generated structures, and enchant_preview or enchant_choose for enchanting an item.",
+                list("build \"maximum level enchanting station\"",
+                     "build \"compact level 30 enchanting setup\""),
+                list("build structure", "construct structure", "make a building", "build enchanting setup",
+                     "maximum level enchanting station", "level 30 enchanting setup", "two tier enchanting setup",
+                     "reviewed schematic", "packaged schematic", "new build"),
+                list("building", "schematics", "construction")),
+
+            doc("repair_structure",
+                "repair_structure",
+                "Uniquely select one saved unfinished or completed bot structure in the current dimension, validate its exact pinned reviewed blueprint, and inspect or restore only repairable missing or operation-owned units at its frozen site.",
+                "Use only when the owner explicitly asks to inspect or repair a structure previously created by the reviewed schematic builder. Describe its catalog name, short description, or location. The command never creates a new site, performs background upkeep, repairs arbitrary terrain or player structures, loads a file, or guesses a replacement blueprint. Use locate_waypoints first when the saved structure must only be found, and build for a new structure.",
+                list("repair_structure \"maximum level enchanting station near base\"",
+                     "repair_structure \"unfinished enchanting setup\""),
+                list("repair saved structure", "fix my build", "restore unfinished build",
+                     "repair enchanting station", "finish saved schematic", "inspect bot structure",
+                     "fix missing bookshelf", "repair completed structure"),
+                list("building", "schematics", "repair", "waypoints")),
+
             doc("locate_waypoints",
                 "locate_waypoints",
-                "Search the EllieGPS waypoint memory by keywords (item names, categories like 'tools' or 'ores', or description words) and report up to 3 matching storage locations in the current dimension with position, kind, and description.",
-                "Use when the owner refers to remembered storage without coordinates (\"the iron chest\", \"where did I store the food\") — run locate_waypoints first, then feed the returned coordinates to scan_storage, withdraw_from_storage, deposit_to_storage, or the other waypoint commands. Only finds containers previously registered via create_waypoint or auto-registered after deposits; for arbitrary nearby containers use locate_storage.",
+                "Search EllieGPS by bounded keywords and report up to 3 matching remembered storage, farm, unfinished-build, or completed bot-structure waypoints in the current dimension with type, position, and description.",
+                "Use when the owner wants to find a remembered container or farm, or locate an in-progress or completed reviewed schematic build. The lookup is read-only: it never scans live storage, creates, resumes, or repairs anything. Feed storage coordinates to storage commands, farm coordinates to farm commands, or use repair_structure as the explicit mutating follow-up for a saved structure. For arbitrary nearby containers use locate_storage.",
                 list("locate_waypoints iron ingot",
                      "locate_waypoints food",
-                     "locate_waypoints tools mining"),
+                     "locate_waypoints tools mining",
+                     "locate_waypoints enchanting station",
+                     "locate_waypoints unfinished build"),
                 list("find storage with ingots", "which chest has", "where did I store",
-                     "where is the iron chest", "find my storage", "search waypoints",
-                     "storage search", "remembered chests", "find chest with", "which chest holds",
-                     "where do I keep", "my waypoints", "list waypoints"),
-                list("storage", "waypoints")),
+                      "where is the iron chest", "find my storage", "search waypoints",
+                      "storage search", "remembered chests", "find chest with", "which chest holds",
+                      "where do I keep", "my waypoints", "list waypoints", "find my farm",
+                      "find my build", "where is the unfinished build", "locate my structure",
+                      "completed bot structure"),
+                list("storage", "farms", "structures", "waypoints")),
+
+            doc("enchant_preview",
+                "enchant_preview",
+                "Physically reach one reachable real enchanting table and publish exactly three vanilla enchanting offers for the exact main-hand item without applying an enchantment.",
+                "Use when the owner asks to see the enchanting choices for the item currently held in the companion's main hand. The preview swings once, charges no XP or fuel, replaces an older unclaimed offer, and publishes a bounded continuation receipt; it never chooses a row, reveals hidden results, changes the room, or enchants remotely.",
+                list("enchant_preview", "preview enchanting options", "show enchanting choices"),
+                list("preview enchantment", "preview enchanting", "see enchantment choices", "show enchantment options",
+                     "view enchanting table choices", "inspect held item enchantments"),
+                list("enchanting", "interaction", "preview")),
+
+            doc("enchant_choose",
+                "enchant_choose",
+                "Continue the exact currently offered enchanting generation by choosing one displayed row.",
+                "Use only the literal server-issued continuation command and opaque offer token from a preceding preview receipt. The bounded row argument is exactly 1, 2, or 3; do not invent a token, choose by row alone, supply item/NBT/level/fuel data, or use this as a preview command.",
+                list("enchant_choose <offer_token> <row_1_to_3>"),
+                list(),
+                list("enchanting", "continuation")),
 
             doc("mine_block",
                 "mine_block",
@@ -618,6 +675,35 @@ public final class SeedToolMetadata {
         );
     }
 
+    /** Returns only documents backed by a live registered command. */
+    public static Collection<ToolDocument> retrievable() {
+        return all().stream()
+                .filter(doc -> CanonicalCommandContracts.isRetrievable(doc.id()))
+                .toList();
+    }
+
+    /** Returns the closed metadata-only or deliberately non-retrievable document set. */
+    public static Collection<ToolDocument> nonRetrievable() {
+        return all().stream()
+                .filter(doc -> CanonicalCommandContracts.isNonRetrievable(doc.id()))
+                .toList();
+    }
+
+    /** Canonical live-command IDs used by runtime and locale-pack coverage gates. */
+    public static Set<String> retrievableIds() {
+        return idsOf(retrievable());
+    }
+
+    /** Exact IDs present in the complete seed inventory, including non-retrievable documents. */
+    public static Set<String> allIds() {
+        return idsOf(all());
+    }
+
+    /** Exact IDs present in the closed non-retrievable seed projection. */
+    public static Set<String> nonRetrievableIds() {
+        return idsOf(nonRetrievable());
+    }
+
     /**
      * Returns the baseline {@link ToolDocument} for {@code id}, or {@code null} if the id
      * is not in the seed set.
@@ -636,10 +722,39 @@ public final class SeedToolMetadata {
     private static ToolDocument doc(String id, String name, String description, String whenToUse,
                                     List<String> examples, List<String> keywords,
                                     List<String> categoryTags) {
-        return new ToolDocument(id, name, description, whenToUse, examples, keywords, categoryTags);
+        String enrichedWhenToUse = switch (id) {
+            case "locate_storage", "scan_storage" -> whenToUse + LocateStorageCommand.MODEL_STORAGE_ITEM_GUIDANCE;
+            case "withdraw_from_storage" -> whenToUse + WithdrawFromStorageCommand.MODEL_STORAGE_ITEM_GUIDANCE
+                    + " On an insufficient_items failure, follow this bounded recovery: "
+                    + WithdrawFromStorageCommand.INSUFFICIENT_ITEMS_RECOVERY_INSTRUCTION;
+            default -> whenToUse;
+        };
+        CanonicalCommandContracts.Identity identity = CanonicalCommandContracts.identityFor(id);
+        return new ToolDocument(id, name, description, enrichedWhenToUse, examples, keywords, categoryTags,
+                identity.sourceIntentRevision(), identity.canonicalContractHash());
+    }
+
+    /** Positive canonical revision exposed for runtime/seed/pack coverage checks. */
+    public static int sourceIntentRevision(String commandId) {
+        return CanonicalCommandContracts.require(commandId).sourceIntentRevision();
+    }
+
+    /** Canonical semantic hash exposed for runtime/seed/pack coverage checks. */
+    public static String canonicalContractHash(String commandId) {
+        return CanonicalCommandContracts.require(commandId).canonicalContractHash();
     }
 
     private static List<String> list(String... items) {
         return Arrays.asList(items);
+    }
+
+    private static Set<String> idsOf(Collection<ToolDocument> documents) {
+        LinkedHashSet<String> ids = new LinkedHashSet<>();
+        for (ToolDocument document : documents) {
+            if (document == null || !ids.add(document.id())) {
+                throw new IllegalStateException("duplicate or invalid seed tool id");
+            }
+        }
+        return Set.copyOf(ids);
     }
 }

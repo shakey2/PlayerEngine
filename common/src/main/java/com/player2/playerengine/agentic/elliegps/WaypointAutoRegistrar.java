@@ -142,12 +142,19 @@ public final class WaypointAutoRegistrar {
         // exists at this position, the freshly scanned snapshot would be unchanged: skip the scan,
         // upsert, persist, reindex, log, and milestone. First-time registration and real content
         // changes are untouched (no existing record, or a non-no-op deposit -> guard does not trip).
-        EllieGPSStore preStore = EllieGPSStore.get();
+        EllieGPSRouter.RouteResult route = level == null
+                ? new EllieGPSRouter.RouteResult(null, EllieGPSRouter.RouteReason.RUNTIME_CLOSED)
+                : EllieGPSRouter.forServer(level.getServer()).resolve(mod);
+        if (route.unavailable()) {
+            skipRouteFailure(context, mod, route);
+            return;
+        }
+        EllieGPSAccess access = route.access();
         boolean depositWasNoOp =
                 context.runState().getDepositDegradation() == DegradationLevel.SKIPPED
                 && context.runState().getDepositDegradationReason() != null
                 && context.runState().getDepositDegradationReason().contains("nothing_to_deposit");
-        if (depositWasNoOp && preStore != null && preStore.byPosition(dimensionId, pos) != null) {
+        if (depositWasNoOp && access.byPosition(dimensionId, pos) != null) {
             PlayerEngine.LOGGER.debug(
                     "WaypointAutoRegistrar: deposit no-op and waypoint already registered at {}; "
                             + "skipping redundant re-registration.",
@@ -177,22 +184,21 @@ public final class WaypointAutoRegistrar {
                 ? WaypointRecord.ORIGIN_BOT_PLACED
                 : WaypointRecord.ORIGIN_HEURISTIC_PASS;
 
-        EllieGPSStore store = EllieGPSStore.get();
-        if (store == null) {
+        if (!access.isUsable()) {
             // World unloaded between deposit success and here — rare but defensive
             skip(context, mod, "store_unavailable", DegradationLevel.SKIPPED);
             return;
         }
 
         // Preserve createdGameTime if a record already exists at this position
-        WaypointRecord existing = store.byPosition(dimensionId, pos);
+        WaypointRecord existing = access.byPosition(dimensionId, pos);
 
         WaypointRecord record = WaypointIngestionService.ingest(
                 mod, outcome.snapshot(), originToken, existing);
 
         WaypointMutationResult mutation = existing != null
-                ? store.replace(existing.id, record)
-                : store.upsert(record);
+                ? access.replace(existing.id, record)
+                : access.upsert(record);
         switch (mutation.status()) {
             case COMMITTED, NO_CHANGE -> {
                 // Authoritative data and derived index are healthy.
@@ -231,7 +237,7 @@ public final class WaypointAutoRegistrar {
         }
 
         WaypointRecord authoritative = mutation.current() != null ? mutation.current() : record;
-        WaypointIngestionService.schedulePolishAfterCommit(mod, authoritative);
+        WaypointIngestionService.schedulePolishAfterCommit(access, mod, authoritative);
 
         // Player milestone line (never throttled — milestone=true)
         String posStr = ContainerResolver.formatPos(pos);
@@ -245,6 +251,29 @@ public final class WaypointAutoRegistrar {
     // -------------------------------------------------------------------------
     // Internal helper: degradation + player skip line
     // -------------------------------------------------------------------------
+
+    /**
+     * Preserves the typed route outcome for both audiences. The reporter owns the localized player
+     * component and immediate bounded model feedback; the run state stores only the same bounded
+     * English model phrase, never an enum/config/path token.
+     */
+    private static void skipRouteFailure(
+            AgenticExecutionContext context,
+            PlayerEngineController mod,
+            EllieGPSRouter.RouteResult route) {
+        try {
+            EllieGPSRouteFailureReporter.reportOnce(mod, route);
+            context.runState().setWaypointDegraded(
+                    DegradationLevel.SKIPPED, route.modelPhrase());
+            PlayerEngine.LOGGER.debug(
+                    "WaypointAutoRegistrar: skipped auto-registration for typed route reason={}.",
+                    route.reason());
+        } catch (Exception failure) {
+            PlayerEngine.LOGGER.warn(
+                    "WaypointAutoRegistrar: typed route-failure reporting failed: {}",
+                    failure.getClass().getSimpleName());
+        }
+    }
 
     /**
      * Records a waypoint degradation note in the run state and emits a player skip line.

@@ -14,12 +14,21 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.ChunkPos;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayDeque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -32,8 +41,9 @@ import java.util.stream.Stream;
  *
  * <p>This is the single source of truth consulted by
  * {@code CalculationContext.isProtected(...)} on the pathfinder's off-thread hot path: a block
- * position is "protected" iff it is present here. Only confirmed real-player placements are ever
- * recorded (the place-event hook owns that gate); bot/dispenser/piston placements are never added.
+ * position is "protected" iff it is present here or in a live root-owned hard lease. Only confirmed
+ * real-player placements are ever persisted (the place-event hook owns that gate); bot/dispenser/
+ * piston placements are never added to the soft store.
  *
  * <h3>Threading contract (S4 — copy-on-write per chunk bucket)</h3>
  * <ul>
@@ -119,6 +129,16 @@ public final class PlayerPlacedBlockStore {
     /** Total stored positions across all dimensions; O(1) {@link #size()} + cap checks. Server-thread mutation. */
     private final AtomicInteger totalBlocks = new AtomicInteger(0);
 
+    /** Root-owned, nonpersistent structure leases. The published map is copy-on-write. */
+    private volatile Map<String, HardLease> hardLeases = Map.of();
+    private final Object hardLeaseLock = new Object();
+
+    /** Serializes durable commits with the background writer; read predicates never take this lock. */
+    private final Object persistenceLock = new Object();
+
+    /** Bound for one frozen site/lease; prevents an accidental unbounded protection allocation. */
+    public static final int MAX_HARD_LEASE_CELLS = 262_144;
+
     /** Background debounced flusher. Single daemon thread; null until {@link #loadForServer} runs. */
     private ScheduledExecutorService flusher;
 
@@ -127,6 +147,11 @@ public final class PlayerPlacedBlockStore {
 
     private PlayerPlacedBlockStore(Path worldRoot) {
         this.worldRoot = worldRoot;
+    }
+
+    /** Package-private factory for the framework-free persistence self-test. */
+    static PlayerPlacedBlockStore forSelfTest(Path worldRoot) {
+        return new PlayerPlacedBlockStore(Objects.requireNonNull(worldRoot, "worldRoot"));
     }
 
     /**
@@ -204,6 +229,7 @@ public final class PlayerPlacedBlockStore {
         byDimension.clear();
         insertionOrder.clear();
         totalBlocks.set(0);
+        hardLeases = Map.of();
         INSTANCE = null;
         PlayerEngine.LOGGER.info("PlayerPlacedBlockStore: store cleared.");
     }
@@ -217,12 +243,16 @@ public final class PlayerPlacedBlockStore {
      * and marks the dimension dirty for the debounced flush. No-op if already present.
      */
     public void add(String dimensionId, BlockPos pos) {
+        addInternal(dimensionId, pos);
+    }
+
+    private boolean addInternal(String dimensionId, BlockPos pos) {
         DimBuckets b = byDimension.computeIfAbsent(dimensionId, k -> new DimBuckets());
         long chunkKey = ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4);
         long posKey = pos.asLong();
         LongOpenHashSet old = b.chunks.get(chunkKey);
         if (old != null && old.contains(posKey)) {
-            return; // already tracked
+            return false; // already tracked
         }
         LongOpenHashSet copy = (old == null) ? new LongOpenHashSet() : new LongOpenHashSet(old);
         copy.add(posKey);
@@ -233,6 +263,7 @@ public final class PlayerPlacedBlockStore {
         totalBlocks.incrementAndGet();
         b.dirty = true;
         enforceCap();
+        return true;
     }
 
     /**
@@ -270,17 +301,339 @@ public final class PlayerPlacedBlockStore {
      * Reads only immutable published sets, so it can never observe a half-mutated set or throw.
      */
     public boolean contains(String dimensionId, BlockPos pos) {
+        return protectionLevel(dimensionId, pos) != ProtectionLevel.NONE;
+    }
+
+    /**
+     * Returns the strongest protection at a position. Hard leases are volatile root-owned state;
+     * persisted player placement remains the soft layer. The read is lock-free and never allocates.
+     */
+    public ProtectionLevel protectionLevel(String dimensionId, BlockPos pos) {
+        if (dimensionId == null || pos == null) return ProtectionLevel.NONE;
+        long packed = pos.asLong();
+        for (HardLease lease : hardLeases.values()) {
+            if (dimensionId.equals(lease.dimensionId()) && lease.protectedPacked().contains(packed)) {
+                return ProtectionLevel.HARD;
+            }
+        }
         DimBuckets b = byDimension.get(dimensionId);
         if (b == null) {
-            return false;
+            return ProtectionLevel.NONE;
         }
         LongOpenHashSet set = b.chunks.get(ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4));
-        return set != null && set.contains(pos.asLong());
+        return set != null && set.contains(packed) ? ProtectionLevel.SOFT : ProtectionLevel.NONE;
+    }
+
+    /** Alias used by world/path predicates. */
+    public ProtectionLevel query(String dimensionId, BlockPos pos) {
+        return protectionLevel(dimensionId, pos);
+    }
+
+    public boolean isHardProtected(String dimensionId, BlockPos pos) {
+        return protectionLevel(dimensionId, pos) == ProtectionLevel.HARD;
+    }
+
+    /** True only for a declared mutation of the currently held operation lease. */
+    public boolean allowsOwnedMutation(String operationId, String dimensionId, BlockPos pos) {
+        if (operationId == null || dimensionId == null || pos == null) return false;
+        HardLease lease = hardLeases.get(operationId);
+        return lease != null && dimensionId.equals(lease.dimensionId())
+                && lease.declaredPacked().contains(pos.asLong());
+    }
+
+    public boolean allowsOwnedMutation(UUID operationId, String dimensionId, BlockPos pos) {
+        return operationId != null && allowsOwnedMutation(operationId.toString(), dimensionId, pos);
+    }
+
+    /** Acquires a non-overlapping root hard lease for one structure operation. */
+    public LeaseResult acquireHardLease(
+            String operationId,
+            String dimensionId,
+            Iterable<BlockPos> protectedCells,
+            Iterable<BlockPos> declaredMutations) {
+        try {
+            return acquireHardLease(new HardLease(
+                    operationId, dimensionId, toPositionSet(protectedCells),
+                    toPositionSet(declaredMutations)));
+        } catch (RuntimeException invalid) {
+            return new LeaseResult(LeaseStatus.INVALID, null, "lease_invalid");
+        }
+    }
+
+    public LeaseResult acquireHardLease(
+            UUID operationId,
+            String dimensionId,
+            Iterable<BlockPos> protectedCells,
+            Iterable<BlockPos> declaredMutations) {
+        return operationId == null
+                ? new LeaseResult(LeaseStatus.INVALID, null, "lease_invalid")
+                : acquireHardLease(operationId.toString(), dimensionId, protectedCells, declaredMutations);
+    }
+
+    /** Acquires an already-normalized lease; overlapping leases are rejected atomically. */
+    public LeaseResult acquireHardLease(HardLease requested) {
+        Objects.requireNonNull(requested, "requested");
+        synchronized (hardLeaseLock) {
+            HardLease existing = hardLeases.get(requested.operationId());
+            if (existing != null) {
+                return existing.equals(requested)
+                        ? new LeaseResult(LeaseStatus.ALREADY_HELD, existing, "lease_already_held")
+                        : new LeaseResult(LeaseStatus.INVALID, existing, "lease_identity_changed");
+            }
+            for (HardLease other : hardLeases.values()) {
+                if (overlaps(requested, other)) {
+                    return new LeaseResult(LeaseStatus.OVERLAP, null, "lease_overlap");
+                }
+            }
+            Map<String, HardLease> next = new HashMap<>(hardLeases);
+            next.put(requested.operationId(), requested);
+            hardLeases = Map.copyOf(next);
+            return new LeaseResult(LeaseStatus.ACQUIRED, requested, "lease_acquired");
+        }
+    }
+
+    /** Reacquires the exact operation/site lease after a transient scheduler interruption. */
+    public boolean reacquireHardLease(HardLease requested) {
+        LeaseResult result = acquireHardLease(requested);
+        return result.status() == LeaseStatus.ACQUIRED || result.status() == LeaseStatus.ALREADY_HELD;
+    }
+
+    public boolean reacquireHardLease(
+            UUID operationId,
+            String dimensionId,
+            Iterable<BlockPos> protectedCells,
+            Iterable<BlockPos> declaredMutations) {
+        return acquireHardLease(operationId, dimensionId, protectedCells, declaredMutations).acquired();
+    }
+
+    /** Releases only the operation's lease; soft player-placement protection is unaffected. */
+    public boolean releaseHardLease(String operationId) {
+        if (operationId == null) return false;
+        synchronized (hardLeaseLock) {
+            if (!hardLeases.containsKey(operationId)) return false;
+            Map<String, HardLease> next = new HashMap<>(hardLeases);
+            next.remove(operationId);
+            hardLeases = Map.copyOf(next);
+            return true;
+        }
+    }
+
+    public boolean releaseHardLease(UUID operationId) {
+        return operationId != null && releaseHardLease(operationId.toString());
+    }
+
+    public HardLease hardLease(String operationId) {
+        return operationId == null ? null : hardLeases.get(operationId);
+    }
+
+    public HardLease hardLease(UUID operationId) {
+        return operationId == null ? null : hardLease(operationId.toString());
+    }
+
+    /**
+     * Commits only final cells to the persisted soft layer. Scaffold and temporary storage are
+     * explicitly excluded by the three-collection overload.
+     */
+    public void addFinalizedBuild(String dimensionId, Iterable<BlockPos> finalCells) {
+        for (BlockPos cell : requirePositions(finalCells)) add(dimensionId, cell);
+    }
+
+    public void addFinalizedBuild(
+            String dimensionId,
+            Iterable<BlockPos> finalCells,
+            Iterable<BlockPos> scaffoldCells,
+            Iterable<BlockPos> temporaryStorageCells) {
+        Set<BlockPos> excluded = new HashSet<>();
+        excluded.addAll(requirePositions(scaffoldCells));
+        excluded.addAll(requirePositions(temporaryStorageCells));
+        for (BlockPos cell : requirePositions(finalCells)) {
+            if (!excluded.contains(cell)) add(dimensionId, cell);
+        }
+    }
+
+    /**
+     * Commits final structure cells to the soft protection layer and does not return until the
+     * affected dimension has been written through a forced temporary file and atomic rename.
+     *
+     * <p>The input collections are normalized and bounded before any store mutation. Only
+     * {@code finalCells - (scaffoldCells union temporaryStorageCells)} is added; set semantics make
+     * retries idempotent. If persistence fails after the in-memory copy-on-write update, the cells
+     * remain visible and the dimension remains dirty so a retry can truthfully complete the commit;
+     * a {@link DurableFinalizedBuildCommitException} is thrown and no success is reported.
+     *
+     * <p>This is a synchronous server-thread seam. It is serialized with the debounced flusher, and
+     * the durable fence is the return/throw boundary. A retry with no new cells still retries a dirty
+     * dimension; a clean idempotent call performs no unnecessary write.
+     */
+    public void commitFinalizedBuildDurably(
+            String dimensionId,
+            Iterable<BlockPos> finalCells,
+            Iterable<BlockPos> scaffoldCells,
+            Iterable<BlockPos> temporaryStorageCells) {
+        Objects.requireNonNull(dimensionId, "dimensionId");
+        Set<BlockPos> finalPositions = requirePositions(finalCells);
+        Set<BlockPos> excluded = new HashSet<>();
+        excluded.addAll(requirePositions(scaffoldCells));
+        excluded.addAll(requirePositions(temporaryStorageCells));
+        Set<BlockPos> eligible = new HashSet<>(finalPositions);
+        eligible.removeAll(excluded);
+
+        synchronized (persistenceLock) {
+            DimBuckets b = byDimension.get(dimensionId);
+            if (eligible.isEmpty()) {
+                if (b == null || !b.dirty) return;
+            } else if (b == null) {
+                b = byDimension.computeIfAbsent(dimensionId, ignored -> new DimBuckets());
+            }
+            for (BlockPos cell : eligible) addInternal(dimensionId, cell);
+
+            // addInternal marks the bucket dirty only when it changes memory. A previous failed
+            // durable commit also leaves it dirty, even when this retry is set-idempotent.
+            if (!b.dirty) return;
+            try {
+                persistDimension(dimensionId, b, true);
+                b.dirty = false;
+            } catch (Exception failure) {
+                b.dirty = true;
+                throw new DurableFinalizedBuildCommitException(failure);
+            }
+        }
     }
 
     /** Total tracked positions across all dimensions (diagnostic / cap checks). O(1). */
     public int size() {
         return totalBlocks.get();
+    }
+
+    private static Set<BlockPos> toPositionSet(Iterable<BlockPos> values) {
+        return new HashSet<>(requirePositions(values));
+    }
+
+    private static Set<BlockPos> requirePositions(Iterable<BlockPos> values) {
+        Objects.requireNonNull(values, "positions");
+        Set<BlockPos> result = new HashSet<>();
+        int visited = 0;
+        for (BlockPos position : values) {
+            if (position == null) throw new IllegalArgumentException("position is null");
+            if (visited++ >= MAX_HARD_LEASE_CELLS) {
+                throw new IllegalArgumentException("position set exceeds lease bound");
+            }
+            result.add(position.immutable());
+        }
+        return Set.copyOf(result);
+    }
+
+    private static boolean overlaps(HardLease left, HardLease right) {
+        if (!left.dimensionId().equals(right.dimensionId())) return false;
+        Set<Long> leftPacked = left.protectedPacked();
+        Set<Long> rightPacked = right.protectedPacked();
+        Set<Long> smaller = leftPacked.size() <= rightPacked.size() ? leftPacked : rightPacked;
+        Set<Long> larger = leftPacked.size() <= rightPacked.size() ? rightPacked : leftPacked;
+        for (Long position : smaller) {
+            if (larger.contains(position)) return true;
+        }
+        return false;
+    }
+
+    public enum ProtectionLevel { NONE, SOFT, HARD }
+
+    public enum LeaseStatus { ACQUIRED, ALREADY_HELD, OVERLAP, INVALID }
+
+    public record LeaseResult(LeaseStatus status, HardLease lease, String reasonToken) {
+        public LeaseResult {
+            status = Objects.requireNonNull(status, "status");
+            reasonToken = Objects.requireNonNull(reasonToken, "reasonToken");
+        }
+
+        public boolean acquired() {
+            return status == LeaseStatus.ACQUIRED || status == LeaseStatus.ALREADY_HELD;
+        }
+    }
+
+    /** Immutable, single-dimension hard lease snapshot. It is deliberately never persisted. */
+    public static final class HardLease {
+        private final String operationId;
+        private final String dimensionId;
+        private final Set<BlockPos> protectedCells;
+        private final Set<BlockPos> declaredMutations;
+        private final Set<Long> protectedPacked;
+        private final Set<Long> declaredPacked;
+
+        public HardLease(
+                String operationId,
+                String dimensionId,
+                Set<BlockPos> protectedCells,
+                Set<BlockPos> declaredMutations) {
+            this.operationId = checkedOperation(operationId);
+            this.dimensionId = checkedDimension(dimensionId);
+            this.protectedCells = immutablePositions(protectedCells, "protectedCells");
+            this.declaredMutations = immutablePositions(declaredMutations, "declaredMutations");
+            if (this.protectedCells.isEmpty()) throw new IllegalArgumentException("hard lease is empty");
+            if (!this.protectedCells.containsAll(this.declaredMutations)) {
+                throw new IllegalArgumentException("declared mutation is outside hard lease");
+            }
+            if (this.protectedCells.size() > MAX_HARD_LEASE_CELLS) {
+                throw new IllegalArgumentException("hard lease exceeds cell bound");
+            }
+            this.protectedPacked = packed(this.protectedCells);
+            this.declaredPacked = packed(this.declaredMutations);
+        }
+
+        public String operationId() { return operationId; }
+        public String dimensionId() { return dimensionId; }
+        public Set<BlockPos> protectedCells() { return protectedCells; }
+        public Set<BlockPos> declaredMutations() { return declaredMutations; }
+        private Set<Long> protectedPacked() { return protectedPacked; }
+        private Set<Long> declaredPacked() { return declaredPacked; }
+
+        private static Set<Long> packed(Set<BlockPos> positions) {
+            Set<Long> result = new HashSet<>(positions.size());
+            for (BlockPos position : positions) result.add(position.asLong());
+            return Set.copyOf(result);
+        }
+
+        private static Set<BlockPos> immutablePositions(Set<BlockPos> values, String field) {
+            Objects.requireNonNull(values, field);
+            Set<BlockPos> copy = new HashSet<>();
+            int visited = 0;
+            for (BlockPos position : values) {
+                if (position == null) throw new IllegalArgumentException(field + " contains null");
+                if (visited++ >= MAX_HARD_LEASE_CELLS) {
+                    throw new IllegalArgumentException(field + " exceeds lease bound");
+                }
+                copy.add(position.immutable());
+            }
+            return Set.copyOf(copy);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof HardLease lease)) return false;
+            return operationId.equals(lease.operationId)
+                    && dimensionId.equals(lease.dimensionId)
+                    && protectedCells.equals(lease.protectedCells)
+                    && declaredMutations.equals(lease.declaredMutations);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(operationId, dimensionId, protectedCells, declaredMutations);
+        }
+
+        private static String checkedOperation(String value) {
+            if (value == null || value.isBlank() || value.length() > 128) {
+                throw new IllegalArgumentException("operation id is invalid");
+            }
+            return value;
+        }
+
+        private static String checkedDimension(String value) {
+            if (value == null || value.isBlank() || value.length() > 128) {
+                throw new IllegalArgumentException("dimension id is invalid");
+            }
+            return value;
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -416,23 +769,25 @@ public final class PlayerPlacedBlockStore {
 
     /** Writes every dirty dimension to disk via atomic tmp-rename. Server-thread + flusher-thread safe. */
     private void flushDirty() {
-        for (var entry : byDimension.entrySet()) {
-            DimBuckets b = entry.getValue();
-            if (!b.dirty) {
-                continue;
-            }
-            b.dirty = false; // clear before writing; a concurrent mutation re-sets it for the next pass
-            try {
-                persistDimension(entry.getKey(), b);
-            } catch (Exception e) {
-                b.dirty = true; // retry next flush
-                PlayerEngine.LOGGER.warn(
-                        "PlayerPlacedBlockStore: failed to persist a dimension file: {}", e.getMessage());
+        synchronized (persistenceLock) {
+            for (var entry : byDimension.entrySet()) {
+                DimBuckets b = entry.getValue();
+                if (!b.dirty) {
+                    continue;
+                }
+                b.dirty = false; // clear before writing; a concurrent mutation re-sets it for the next pass
+                try {
+                    persistDimension(entry.getKey(), b, false);
+                } catch (Exception e) {
+                    b.dirty = true; // retry next flush
+                    PlayerEngine.LOGGER.warn(
+                            "PlayerPlacedBlockStore: failed to persist a dimension file: {}", e.getMessage());
+                }
             }
         }
     }
 
-    private void persistDimension(String dimensionId, DimBuckets b) throws IOException {
+    private void persistDimension(String dimensionId, DimBuckets b, boolean durable) throws IOException {
         Path file = Player2NpcPersistencePaths.playerPlacedFile(worldRoot, dimensionId);
         Files.createDirectories(file.getParent());
         JsonObject root = new JsonObject();
@@ -457,8 +812,33 @@ public final class PlayerPlacedBlockStore {
         root.add("chunks", chunks);
         String json = GSON.toJson(root);
         Path tmp = file.resolveSibling(BLOCKS_FILE_NAME + ".tmp");
-        Files.writeString(tmp, json, StandardCharsets.UTF_8);
+        if (!durable) {
+            Files.writeString(tmp, json, StandardCharsets.UTF_8);
+        } else {
+            byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+            try (FileChannel channel = FileChannel.open(
+                    tmp, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+                    StandardOpenOption.TRUNCATE_EXISTING)) {
+                ByteBuffer buffer = ByteBuffer.wrap(bytes);
+                while (buffer.hasRemaining()) channel.write(buffer);
+                channel.force(true);
+            }
+        }
         atomicReplace(tmp, file);
+        if (durable) {
+            // Re-open the committed target so the durable fence also covers the post-rename file.
+            try (FileChannel channel = FileChannel.open(
+                    file, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+                channel.force(true);
+            }
+        }
+    }
+
+    /** Bounded exception used by the placement owner to keep COMMIT_PENDING truthful. */
+    public static final class DurableFinalizedBuildCommitException extends IllegalStateException {
+        public DurableFinalizedBuildCommitException(Throwable cause) {
+            super("finalized build protection persistence failed", cause);
+        }
     }
 
     private static void atomicReplace(Path tmp, Path target) throws IOException {
