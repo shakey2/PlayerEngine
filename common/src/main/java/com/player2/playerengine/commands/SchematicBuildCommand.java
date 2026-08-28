@@ -23,6 +23,7 @@ import com.player2.playerengine.agentic.resume.ResourceSelector;
 import com.player2.playerengine.agentic.resume.RetryContract;
 import com.player2.playerengine.agentic.resume.SchematicBuildRecoveryContract;
 import com.player2.playerengine.agentic.resume.TypedValue;
+import com.player2.playerengine.agentic.resume.protocol.InventoryCustodyRecoveryProtocol;
 import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildAdmissionResult;
 import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildAdmissionRequest;
 import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildReconstructionAuthority;
@@ -857,10 +858,21 @@ public final class SchematicBuildCommand extends Command {
             SchematicCatalogEntry entry,
             SchematicScaffoldFeasibility.Plan sitePlan,
             boolean freeBuilding) {
+        return productionClaims(operationId, SchematicBuildTask.productionMaterialDemands(entry),
+                sitePlan, freeBuilding);
+    }
+
+    /** Package-private admission fixture seam; production supplies the catalog-derived demands. */
+    static List<ResourceClaim> productionClaims(
+            UUID operationId,
+            List<SchematicBuildTask.MaterialDemand> demands,
+            SchematicScaffoldFeasibility.Plan sitePlan,
+            boolean freeBuilding) {
+        Objects.requireNonNull(operationId, "operationId");
+        Objects.requireNonNull(demands, "demands");
         if (freeBuilding) return List.of();
         Map<ResourceKey, Long> totals = new java.util.TreeMap<>();
-        for (SchematicBuildTask.MaterialDemand demand
-                : SchematicBuildTask.productionMaterialDemands(entry)) {
+        for (SchematicBuildTask.MaterialDemand demand : demands) {
             totals.merge(demand.exactKey(), (long) demand.units(), Math::addExact);
         }
         if (sitePlan != null) {
@@ -871,7 +883,7 @@ public final class SchematicBuildCommand extends Command {
         }
         List<ResourceClaim> claims = new ArrayList<>();
         CustodyContract custody = new CustodyContract(
-                "playerengine:inventory", CustodyContract.Scope.OWNER_INVENTORY,
+                InventoryCustodyRecoveryProtocol.ID, CustodyContract.Scope.OWNER_INVENTORY,
                 CustodyContract.Ownership.CONSUMED, false);
         totals.forEach((key, units) -> {
             claims.add(new ResourceClaim(

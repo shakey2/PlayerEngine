@@ -1,7 +1,15 @@
 package com.player2.playerengine.commands;
 
+import com.player2.playerengine.agentic.resume.CustodyContract;
+import com.player2.playerengine.agentic.resume.ResourceClaim;
+import com.player2.playerengine.agentic.resume.ResourceKey;
+import com.player2.playerengine.agentic.resume.protocol.InventoryCustodyRecoveryProtocol;
 import com.player2.playerengine.schematics.SchematicCatalogService;
 import com.player2.playerengine.schematics.SchematicLookupEpisode;
+import com.player2.playerengine.tasks.construction.schematic.SchematicBuildTask;
+import com.player2.playerengine.tasks.construction.schematic.SchematicScaffoldFeasibility;
+import java.util.List;
+import java.util.UUID;
 
 /** Query-bound and redaction fixtures for the reviewed build command. */
 public final class SchematicBuildCommandSelfTest {
@@ -64,6 +72,23 @@ public final class SchematicBuildCommandSelfTest {
                         SchematicCatalogService.MatchKind.AMBIGUOUS, noMatch),
                 "more than one reviewed schematic matched", "0/3 retries used", "3 remain",
                 "automatic attempt 1/8");
+
+        productionClaimsUseLiveInventoryCustodyProtocol();
+    }
+
+    private static void productionClaimsUseLiveInventoryCustodyProtocol() {
+        List<ResourceClaim> claims = SchematicBuildCommand.productionClaims(
+                UUID.fromString("11111111-2222-3333-4444-555555555555"),
+                List.of(new SchematicBuildTask.MaterialDemand(
+                        ResourceKey.simple("minecraft:item", "minecraft:oak_log"), 1)),
+                SchematicScaffoldFeasibility.Plan.none(), false);
+        require(claims.size() == 1, "production admission fixture must produce one material claim");
+        CustodyContract custody = claims.get(0).custody();
+        require(InventoryCustodyRecoveryProtocol.ID.equals(custody.protocolId()),
+                "production admission claim must use the live inventory custody protocol");
+        require(custody.scope() == CustodyContract.Scope.OWNER_INVENTORY
+                        && custody.ownership() == CustodyContract.Ownership.CONSUMED,
+                "production admission claim must retain owner-inventory consumption semantics");
     }
 
     private static void requireLookupFeedback(String feedback, String... requiredPhrases) {
