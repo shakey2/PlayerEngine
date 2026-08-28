@@ -29,6 +29,8 @@ public final class SchematicMatchPolicySelfTest {
                 "COMPACT, TWO-TIER enchanting setup",
                 "compact maximum enchanting station",
                 "compact enchanting setup",
+                "enchant setup",
+                "enchantment station",
                 "basic bookshelf-surrounded enchanting table",
                 "straightforward enchanting area with a table and bookshelves",
                 "compact enchanting table setup",
@@ -43,8 +45,9 @@ public final class SchematicMatchPolicySelfTest {
             require(!service.match(request).matched(), "weak or unrelated request abstains: " + request);
         }
         for (String request : List.of(
-                "enchant my item", "Locating A Table!!!", "compact find an enchanting table", "please build enchanting table",
-                "compact enchanting table", "two-tier enchanting table",
+                "enchant my item", "enchanting my item", "enchantment my item", "Locating A Table!!!",
+                "compact find an enchanting table", "please build enchanting table", "enchanting table",
+                "enchantment table", "compact enchanting table", "two-tier enchanting table",
                 "ENCHANTING TABLE?", "library", "WALL")) {
             require(service.match(request).kind() == SchematicCatalogService.MatchKind.NEGATIVE,
                     "negative/confusable remains negative: " + request);

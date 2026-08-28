@@ -117,7 +117,7 @@ public final class SchematicCatalogService {
     private static final String APPROVED_PARENT_LEDGER_SHA256 =
             "314ee78c3852052bd5a6614b71e684dcb4d6cecc086e172811aa3dd6b714ad8b";
     private static final String APPROVED_LEDGER_SHA256 =
-            "560b3664301c2239fc52d2044368e395a7c33a9612d0b9b8aacaa67d7b431cac";
+            "c0dbeb9e30fa368b426bd8b48262d877975db82e308d4d175fc79eadc81005a1";
     private static final String APPROVED_CATALOG_SHA256 =
             "a5e9127d75a5e65e35393f4990d5e9244ca553e0873732f4f17f6f5d5936ec37";
     private static final String APPROVED_BLOCK_ENTITY_POLICY_SHA256 =
@@ -735,9 +735,18 @@ public final class SchematicCatalogService {
         if (normalized.isEmpty()) return List.of();
         List<String> result = new ArrayList<>();
         for (String token : normalized.split(" ")) {
-            if (!token.isEmpty()) result.add(token);
+            if (!token.isEmpty()) result.add(normalizedMatchToken(token));
         }
         return List.copyOf(result);
+    }
+
+    private static String normalizedMatchToken(String token) {
+        // Keep morphology normalization bounded to the reviewed structure vocabulary; global
+        // stemming would merge unrelated item/action nouns and weaken confusable gates.
+        return switch (token) {
+            case "enchant", "enchanting", "enchantment", "enchantments" -> "enchant";
+            default -> token;
+        };
     }
 
     public List<SchematicCatalogEntry> entries() {
