@@ -612,6 +612,11 @@ public final class SchematicBuildRecoveryRuntimeSelfTest {
                 ChainTicket.CompletionGroup.empty());
     }
 
+    static ChainTicket freshAcceptingTicket() {
+        return accepting(authenticatedTicket(frozen(), "minecraft:overworld",
+                "playerengine:schematic-admission-selftest"));
+    }
+
     private static ChainTicket withState(ChainTicket source, ChainTicketState state) {
         UUID leaseOwner = state.isMutating() ? UUID.randomUUID() : null;
         long leaseExpiry = state.isMutating()

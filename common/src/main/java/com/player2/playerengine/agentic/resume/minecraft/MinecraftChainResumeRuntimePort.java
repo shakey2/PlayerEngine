@@ -670,7 +670,8 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                 if (grant.isEmpty()) {
                     schematicRuntime.close();
                     checkpointAuthority.close();
-                    return PortResult.failed("schematic_checkpoint_grant_unavailable");
+                    return PortResult.failed(
+                            SchematicBuildRecoveryContract.CHECKPOINT_GRANT_UNAVAILABLE_REASON);
                 }
                 SchematicBuildKeyedStepExecutor.ServerBinding binding =
                         SchematicBuildKeyedStepExecutor.ServerBinding.afterCheckpointCas(

@@ -128,7 +128,9 @@ public final class SchematicRepairCommand extends Command {
                     SchematicBuildTask task = taskRef.get();
                     if (task != null) task.acknowledgeDurableTerminalSettlement();
                     if (!success) {
-                        finishWithError(reason);
+                        finishWithError(SchematicBuildCommand.isPreExecutionAdmissionFailure(reason)
+                                ? SchematicBuildCommand.admissionModelFeedback("repair", reason)
+                                : reason);
                         return;
                     }
                     finishFromOutcome(mod, entry, task == null ? null : task.outcome().orElse(null));

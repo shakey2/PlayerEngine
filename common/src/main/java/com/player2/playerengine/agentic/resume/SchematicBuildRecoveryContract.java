@@ -17,6 +17,8 @@ public final class SchematicBuildRecoveryContract {
     public static final String STEP_KIND = "schematic_build";
     public static final String CHECKPOINT_CODEC_ID = "playerengine:schematic_build";
     public static final String RECONCILER_ID = "playerengine:schematic_build";
+    public static final String CHECKPOINT_GRANT_UNAVAILABLE_REASON =
+            "schematic_checkpoint_grant_unavailable";
     public static final int CODEC_VERSION = 2;
 
     /** Catalog/runtime dimensions are intentionally narrower than the generic typed-value caps. */

@@ -42,6 +42,9 @@ public final class RecoveryFeedbackReceiptLedger {
             "Companion experience could not be confirmed, so it was not replayed.";
     private static final String FEEDBACK_EXHAUSTED =
             "Durable task-chain result: bounded recovery ended without completing the operation. Do not claim success.";
+    private static final String FEEDBACK_SCHEMATIC_ADMISSION =
+            "Durable schematic admission failed before execution; no build or repair started and no world "
+                    + "changes were made. No material shortage was established.";
     private static final String FEEDBACK_GENERIC_FAILURE =
             "Durable task-chain result: the operation ended without completing. Do not claim it succeeded.";
     private static final Set<String> CONTROLLED_MODEL_TEXT = Set.of(
@@ -52,6 +55,7 @@ public final class RecoveryFeedbackReceiptLedger {
             FEEDBACK_AMBIGUOUS,
             FEEDBACK_EXPERIENCE_AMBIGUOUS,
             FEEDBACK_EXHAUSTED,
+            FEEDBACK_SCHEMATIC_ADMISSION,
             FEEDBACK_GENERIC_FAILURE);
     private static final Set<String> CONTROLLED_FAILURE_MODEL_TEXT = Set.of(
             FEEDBACK_CANCELLED,
@@ -60,6 +64,7 @@ public final class RecoveryFeedbackReceiptLedger {
             FEEDBACK_AMBIGUOUS,
             FEEDBACK_EXPERIENCE_AMBIGUOUS,
             FEEDBACK_EXHAUSTED,
+            FEEDBACK_SCHEMATIC_ADMISSION,
             FEEDBACK_GENERIC_FAILURE);
 
     public static final String REASON_EXPERIENCE_AMBIGUOUS_NOT_REPLAYED =
@@ -98,6 +103,8 @@ public final class RecoveryFeedbackReceiptLedger {
             case "retry_exhausted", "no_progress", "recovery_exhausted",
                     "recovery_attempts_exhausted" -> FEEDBACK_EXHAUSTED;
             case "unsupported_replay", "unsupported_recovery_contract" -> FEEDBACK_INTERRUPTION;
+            case SchematicBuildRecoveryContract.CHECKPOINT_GRANT_UNAVAILABLE_REASON ->
+                    FEEDBACK_SCHEMATIC_ADMISSION;
             default -> FEEDBACK_GENERIC_FAILURE;
         };
     }

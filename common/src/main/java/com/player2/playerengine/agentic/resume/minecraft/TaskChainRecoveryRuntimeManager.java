@@ -1327,8 +1327,8 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
             return persistDelivery(ticket, attempting, next).thenApply(ignored -> null);
         }
         if (playerOutboxDelivered.add(attempting.receiptId())) {
-            target.controller.reportAgenticProgress(
-                    Component.translatable(playerKey(ticket.completion().outbox().playerReasonToken())), true);
+            String reason = ticket.completion().outbox().playerReasonToken();
+            target.controller.reportAgenticProgress(playerTerminalComponent(reason), true);
         }
         ConversationHistory.AppendOnceResult result = target.destination.enqueueRecoveryFeedbackOnce(
                 attempting.receiptId(), ticket.completion().outbox().modelReasonToken());
@@ -1603,7 +1603,8 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
             }
             if (session.callbackDelivered.compareAndSet(false, true) && session.onTerminal != null) {
                 try {
-                    session.onTerminal.accept(outcome.terminalState() == ChainTicketState.SUCCEEDED, "");
+                    session.onTerminal.accept(outcome.terminalState() == ChainTicketState.SUCCEEDED,
+                            terminalCallbackReason(outcome));
                 } catch (RuntimeException ignored) { }
             }
             if (session.outboxStarted.compareAndSet(false, true)) {
@@ -1762,6 +1763,19 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
                 terminal.complete(result);
             }
         });
+    }
+
+    static String terminalCallbackReason(ChainTicket.TerminalOutcome outcome) {
+        Objects.requireNonNull(outcome, "outcome");
+        return outcome.terminalState() == ChainTicketState.SUCCEEDED ? "" : outcome.reasonToken();
+    }
+
+    private static Component playerTerminalComponent(String reason) {
+        if (SchematicBuildRecoveryContract.CHECKPOINT_GRANT_UNAVAILABLE_REASON.equals(reason)) {
+            return Component.translatable(
+                    "command.playerengine.schematic.admission_rejected", reason);
+        }
+        return Component.translatable(playerKey(reason));
     }
 
     private static String playerKey(String reason) {

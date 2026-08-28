@@ -1,6 +1,10 @@
 package com.player2.playerengine.agentic.resume;
 
+import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildKeyedStepExecutor;
+
 import java.io.IOException;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -14,6 +18,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Focused serial-runtime tests: durable ordering, races, faults, deadlines, and pending outbox. */
 public final class ChainResumeCoordinatorSelfTest {
@@ -28,6 +33,9 @@ public final class ChainResumeCoordinatorSelfTest {
     }
 
     public static void runAll() throws Exception {
+        freshSchematicAdmissionPublishesRunningBeforeCapabilityGrant();
+        freshSchematicGrantFailureRemainsTyped();
+        caseVariantSchematicGrantFailureRemainsGeneric();
         continuationIsReplacedClosedBeforeJournalAndTerminalOutboxStaysPending();
         duplicateCashInIsSerializedAndResumesSameFrozenOperation();
         recoveryOverlayRetryAndCursorPersistOnTheSameTicket();
@@ -35,6 +43,160 @@ public final class ChainResumeCoordinatorSelfTest {
         callbackCasFaultFailsClosedAndStillResolvesOnce();
         hardDeadlineNeverRenewsAcrossHandoff();
         runnerShutdownIsDurableAndCallbackRemainsExactlyOnce();
+    }
+
+    private static void freshSchematicAdmissionPublishesRunningBeforeCapabilityGrant()
+            throws Exception {
+        Path root = Files.createTempDirectory("chain-resume-schematic-admission-");
+        AtomicInteger callbacks = new AtomicInteger();
+        try (ChainTicketStore store = store(root, RecoveryFaultInjector.NONE)) {
+            FakePort port = new FakePort();
+            port.schematicGrantStore = store;
+            port.schematicGrantFixture = realServerGrantFixture();
+            ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(
+                    store, port, RecoveryFaultInjector.NONE);
+            ChainTicket initial = SchematicBuildRecoveryRuntimeSelfTest.freshAcceptingTicket();
+            ChainResumeCoordinator.Result accepted = await(runtime.acceptAsync(
+                    initial, ignored -> callbacks.incrementAndGet(), 2L));
+            require(accepted.committed() && accepted.ticket().state() == ChainTicketState.RUNNING,
+                    "fresh schematic admission did not publish RUNNING: status="
+                            + accepted.status() + " reason=" + accepted.reasonToken()
+                            + " ticketState=" + (accepted.ticket() == null
+                            ? "missing" : accepted.ticket().state()));
+            require(port.installTicket != null
+                            && port.installTicket.state() == ChainTicketState.RUNNING
+                            && port.installTicket.ownership().leaseOwner() != null,
+                    "schematic capability binding did not observe a lease-owned RUNNING ticket");
+            require(port.schematicGrantBound,
+                    "fresh schematic admission could not bind the checkpoint capability");
+            require(port.closedGateEvidenceRejected,
+                    "task-facing checkpoint write bypassed the closed mutation gate");
+            require(port.installPublishedTicket != null
+                            && accepted.ticket().equals(port.installPublishedTicket)
+                            && accepted.ticket().recordRevision() >= port.installTicket.recordRevision(),
+                    "coordinator did not open/return the latest durable ticket revision");
+            require(port.events.contains("install_closed"),
+                    "schematic capability binding did not remain behind the closed gate");
+            ChainResumeCoordinator.Result cancelled = await(runtime.cancelAsync(
+                    initial.operationId(), "fixture_cleanup", 3L));
+            require(cancelled.committed() && callbacks.get() == 1,
+                    "schematic admission fixture did not clean up exactly once");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static void freshSchematicGrantFailureRemainsTyped() throws Exception {
+        Path root = Files.createTempDirectory("chain-resume-schematic-reporting-");
+        AtomicReference<ChainTicket.TerminalOutcome> callback = new AtomicReference<>();
+        try (ChainTicketStore store = store(root, RecoveryFaultInjector.NONE)) {
+            FakePort port = new FakePort();
+            port.forcedInstallFailure =
+                    SchematicBuildRecoveryContract.CHECKPOINT_GRANT_UNAVAILABLE_REASON;
+            ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(
+                    store, port, RecoveryFaultInjector.NONE);
+            ChainTicket initial = SchematicBuildRecoveryRuntimeSelfTest.freshAcceptingTicket();
+            ChainResumeCoordinator.Result failed = await(runtime.acceptAsync(
+                    initial, callback::set, 2L));
+            require(failed.committed() && failed.ticket().state() == ChainTicketState.FAILED,
+                    "fresh schematic grant failure did not terminalize");
+            String expected = SchematicBuildRecoveryContract.CHECKPOINT_GRANT_UNAVAILABLE_REASON;
+            require(expected.equals(failed.ticket().completion().terminalOutcome().reasonToken())
+                            && expected.equals(failed.ticket().completion().outbox().playerReasonToken())
+                            && expected.equals(failed.ticket().completion().outbox().modelReasonToken()),
+                    "fresh schematic grant failure was collapsed before durable feedback");
+            require(callback.get() != null && expected.equals(callback.get().reasonToken()),
+                    "fresh schematic grant failure callback lost the typed stage");
+            require(port.tickCount == 0,
+                    "failed schematic admission ticked despite the closed mutation gate");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static void caseVariantSchematicGrantFailureRemainsGeneric() throws Exception {
+        Path root = Files.createTempDirectory("chain-resume-schematic-reporting-case-");
+        AtomicReference<ChainTicket.TerminalOutcome> callback = new AtomicReference<>();
+        try (ChainTicketStore store = store(root, RecoveryFaultInjector.NONE)) {
+            FakePort port = new FakePort();
+            port.forcedInstallFailure =
+                    SchematicBuildRecoveryContract.CHECKPOINT_GRANT_UNAVAILABLE_REASON
+                            .toUpperCase(java.util.Locale.ROOT);
+            ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(
+                    store, port, RecoveryFaultInjector.NONE);
+            ChainTicket initial = SchematicBuildRecoveryRuntimeSelfTest.freshAcceptingTicket();
+            ChainResumeCoordinator.Result failed = await(runtime.acceptAsync(
+                    initial, callback::set, 2L));
+            require(failed.committed() && failed.ticket().state() == ChainTicketState.FAILED,
+                    "case-variant schematic failure did not terminalize");
+            require("terminal_failure".equals(
+                            failed.ticket().completion().terminalOutcome().reasonToken())
+                            && "terminal_failure".equals(
+                            failed.ticket().completion().outbox().playerReasonToken())
+                            && "terminal_failure".equals(
+                            failed.ticket().completion().outbox().modelReasonToken()),
+                    "case-variant schematic failure gained typed admission authority");
+            require(callback.get() != null
+                            && "terminal_failure".equals(callback.get().reasonToken()),
+                    "case-variant schematic failure callback was not generic");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    /** Reaches the sealed package-private server-template path without widening production access. */
+    private static ServerGrantFixture realServerGrantFixture() {
+        try {
+            Class<?> fixtureType = Class.forName(
+                    "com.player2.playerengine.agentic.resume.minecraft."
+                            + "SchematicBuildKeyedStepExecutorSelfTest$Fixture");
+            Constructor<?> fixtureConstructor = fixtureType.getDeclaredConstructor(boolean.class);
+            fixtureConstructor.setAccessible(true);
+            Object fixture = fixtureConstructor.newInstance(false);
+
+            Class<?> journalType = Class.forName(
+                    "com.player2.playerengine.agentic.resume.minecraft."
+                            + "SchematicBuildKeyedStepExecutor$CheckpointJournal");
+            Class<?> reconcilerType = Class.forName(
+                    "com.player2.playerengine.agentic.resume.minecraft."
+                            + "SchematicBuildKeyedStepExecutor$LiveReconciler");
+            Class<?> receiptsType = Class.forName(
+                    "com.player2.playerengine.agentic.resume.minecraft."
+                            + "SchematicBuildKeyedStepExecutor$EffectReceiptProvider");
+            Method serverTemplate = SchematicBuildKeyedStepExecutor.class.getDeclaredMethod(
+                    "serverTemplate", journalType, reconcilerType, receiptsType);
+            serverTemplate.setAccessible(true);
+            Object template = serverTemplate.invoke(null, fixture, fixture, fixture);
+            Method serverGeneration = template.getClass().getDeclaredMethod("serverGeneration");
+            serverGeneration.setAccessible(true);
+            return new ServerGrantFixture(template,
+                    (SchematicBuildKeyedStepExecutor.ServerGeneration)
+                            serverGeneration.invoke(template));
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("sealed schematic server fixture could not be created", failure);
+        }
+    }
+
+    private record ServerGrantFixture(
+            Object template,
+            SchematicBuildKeyedStepExecutor.ServerGeneration generation
+    ) {
+        private ServerGrantFixture {
+            if (template == null || generation == null) {
+                throw new IllegalArgumentException("sealed schematic server fixture is incomplete");
+            }
+        }
+
+        private void bindAuthority(SchematicBuildCheckpointAuthority authority) {
+            try {
+                Method bind = template.getClass().getDeclaredMethod(
+                        "withAuthority", SchematicBuildCheckpointAuthority.class);
+                bind.setAccessible(true);
+                bind.invoke(template, authority);
+            } catch (ReflectiveOperationException failure) {
+                throw new AssertionError("sealed schematic authority could not be bound", failure);
+            }
+        }
     }
 
     private static void runnerShutdownIsDurableAndCallbackRemainsExactlyOnce() throws Exception {
@@ -403,6 +565,14 @@ public final class ChainResumeCoordinatorSelfTest {
         private volatile boolean blockObservation;
         private volatile Map<ResourceKey, Long> liveCounts = Map.of();
         private volatile RecoveryProvider.Registry providers = RecoveryProvider.Registry.empty();
+        private ChainTicketStore schematicGrantStore;
+        private ServerGrantFixture
+                schematicGrantFixture;
+        private ChainTicket installTicket;
+        private ChainTicket installPublishedTicket;
+        private boolean schematicGrantBound;
+        private boolean closedGateEvidenceRejected;
+        private String forcedInstallFailure;
 
         @Override public Preparation prepareInitial(ChainTicket ticket) {
             return Preparation.ok(prepared(ticket, ticket.checkpoint().current().attemptId(), TaskKind.ORIGINAL));
@@ -420,6 +590,43 @@ public final class ChainResumeCoordinatorSelfTest {
 
         @Override public PortResult installGatedRoot(OperationGatedTask root) {
             events.add(root.gate().isClosed() ? "install_closed" : "install_open");
+            if (schematicGrantStore != null) {
+                installTicket = schematicGrantStore.get(root.operationId()).orElse(null);
+                if (installTicket == null) {
+                    return PortResult.failed(
+                            SchematicBuildRecoveryContract.CHECKPOINT_GRANT_UNAVAILABLE_REASON);
+                }
+                SchematicBuildCheckpointAuthority authority =
+                        new SchematicBuildCheckpointAuthority(schematicGrantStore, root.gate(),
+                                installTicket.operationId(), installTicket.identity().executionId(),
+                                installTicket, schematicGrantFixture.generation());
+                try {
+                    schematicGrantFixture.bindAuthority(authority);
+                    schematicGrantBound = authority.acknowledgeGrantAsync(
+                                    installTicket.checkpoint().current(),
+                                    installTicket.checkpoint().receiptLedger(),
+                                    installTicket.checkpoint().frozenIdentityFingerprints(),
+                                    installTicket.recovery())
+                            .toCompletableFuture().join().isPresent();
+                    String additionalFingerprint = SchematicBuildRecoveryContract.FrozenSpec
+                            .fromContract(installTicket.plan().snapshot().steps().get(0))
+                            .siteAuthorityDigest();
+                    SchematicBuildCheckpointFence.Acknowledgement rejected = authority.bound()
+                            .acknowledgeAsync(installTicket.checkpoint().current(), List.of(),
+                                    List.of(additionalFingerprint), installTicket.recovery())
+                            .toCompletableFuture().join();
+                    closedGateEvidenceRejected = !rejected.published()
+                            && "schematic_checkpoint_gate_closed".equals(rejected.reasonToken());
+                    installPublishedTicket = schematicGrantStore.get(root.operationId()).orElse(null);
+                } finally {
+                    authority.close();
+                }
+                if (!schematicGrantBound) {
+                    return PortResult.failed(
+                            SchematicBuildRecoveryContract.CHECKPOINT_GRANT_UNAVAILABLE_REASON);
+                }
+            }
+            if (forcedInstallFailure != null) return PortResult.failed(forcedInstallFailure);
             return PortResult.ok();
         }
 
