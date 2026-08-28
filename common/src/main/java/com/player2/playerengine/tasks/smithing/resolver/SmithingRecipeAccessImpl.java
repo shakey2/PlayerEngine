@@ -1,12 +1,16 @@
 package com.player2.playerengine.tasks.smithing.resolver;
 
 import com.mojang.logging.LogUtils;
+import com.player2.playerengine.agentic.resume.RecoveryRecipeEvidence;
 import com.player2.playerengine.tasks.smithing.resolver.SmithingRecipeAccess.SmithingResolution;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -150,6 +154,41 @@ public final class SmithingRecipeAccessImpl implements SmithingRecipeAccess {
         REFLECTION_OK = ok;
     }
 
+    @Override
+    public List<RecoveryRecipeEvidence> recoveryEvidenceForResult(
+            RecipeManager mgr, Item output, RegistryAccess registries, long resourceReloadEpoch) {
+        if (!REFLECTION_OK) return List.of();
+        List<RecoveryRecipeEvidence> result = new ArrayList<>();
+        for (RecipeHolder<SmithingRecipe> holder : mgr.getAllRecipesFor(RecipeType.SMITHING)) {
+            if (!(holder.value() instanceof SmithingTransformRecipe transform)) continue;
+            ItemStack outputStack = transform.getResultItem(registries);
+            if (outputStack.isEmpty() || outputStack.getItem() != output
+                    || outputStack.getCount() < 1) {
+                continue;
+            }
+            Optional<SmithingResolution> resolved = extractResolution(transform, outputStack);
+            if (resolved.isEmpty()) continue;
+            try {
+                SmithingResolution value = resolved.get();
+                result.add(RecoveryRecipeEvidence.create(
+                        holder.id().toString(),
+                        "minecraft:smithing",
+                        List.of(
+                                ingredientVector("template", 0, value.template()),
+                                ingredientVector("base", 1, value.base()),
+                                ingredientVector("addition", 2, value.addition())),
+                        List.of(new RecoveryRecipeEvidence.OutputVector(
+                                itemId(outputStack.getItem()), outputStack.getCount())),
+                        resourceReloadEpoch,
+                        Map.of("operation", "transform")));
+            } catch (IllegalArgumentException unsupported) {
+                // Unbounded role alternatives cannot become durable recovery evidence.
+            }
+        }
+        result.sort(Comparator.comparing(RecoveryRecipeEvidence::recipeId));
+        return List.copyOf(result);
+    }
+
     /**
      * Resolves a smithing transform recipe for the given output {@link Item}.
      *
@@ -262,5 +301,18 @@ public final class SmithingRecipeAccessImpl implements SmithingRecipeAccess {
             }
         }
         return List.copyOf(items);
+    }
+
+    private static RecoveryRecipeEvidence.IngredientVector ingredientVector(
+            String role, int slot, List<Item> items) {
+        List<String> ids = new ArrayList<>(items.size());
+        for (Item item : items) ids.add(itemId(item));
+        return new RecoveryRecipeEvidence.IngredientVector(role, slot, ids, 1L);
+    }
+
+    private static String itemId(Item item) {
+        var id = BuiltInRegistries.ITEM.getKey(item);
+        if (id == null) throw new IllegalArgumentException("unregistered recipe item");
+        return id.toString();
     }
 }

@@ -5,6 +5,7 @@ import com.player2.playerengine.commands.random.*;
 import com.player2.playerengine.commands.base.CommandException;
 import com.player2.playerengine.agentic.elliegps.FarmWaypointService;
 import com.player2.playerengine.tasks.farming.FarmWorldObservationProvider;
+import com.player2.playerengine.retrieval.locale.RetrievalLocaleCoverageVerifier;
 
 public class PlayerEngineCommands {
    public static void init(PlayerEngineController controller) throws CommandException {
@@ -21,6 +22,7 @@ public class PlayerEngineCommands {
                   new DepositCommand(),
                   new GotoCommand(),
                   new IdleCommand(),
+                  new SetDefaultStateCommand(),
                   new HeroCommand(),
                   new LocateStructureCommand(),
                   new StopCommand(),
@@ -59,9 +61,14 @@ public class PlayerEngineCommands {
                   new DeleteWaypointCommand(),
                   new AuditWaypointCommand(),
                   new CompareWaypointCommand(),
-                  new SetupFarmCommand(),
-                  new HarvestFarmCommand(),
-                  new PlantFarmCommand(),
-                  new LocateWaypointsCommand());
+                   new SetupFarmCommand(),
+                   new HarvestFarmCommand(),
+                   new PlantFarmCommand(),
+                   new SchematicBuildCommand(),
+                   new SchematicRepairCommand(),
+                   new LocateWaypointsCommand(),
+                   new EnchantPreviewCommand(),
+                   new EnchantChooseCommand());
+      RetrievalLocaleCoverageVerifier.verifyAfterRegistration(controller.getCommandExecutor());
    }
 }

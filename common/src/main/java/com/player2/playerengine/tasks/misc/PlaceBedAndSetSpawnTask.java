@@ -1,6 +1,7 @@
 package com.player2.playerengine.tasks.misc;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.commands.CompanionBlockObservationBridge;
 import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.TaskCatalogue;
 import com.player2.playerengine.multiversion.blockpos.BlockPosVer;
@@ -82,6 +83,8 @@ public class PlaceBedAndSetSpawnTask extends Task {
    private boolean sleepAttemptMade;
    private boolean wasSleeping;
    private BlockPos bedForSpawnPoint;
+   private final CompanionBlockObservationBridge.ExactReceiptLatch scannerReceipt =
+         new CompanionBlockObservationBridge.ExactReceiptLatch();
 
    public PlaceBedAndSetSpawnTask stayInBed() {
       Debug.logInternal("Stay in bed method called");
@@ -207,10 +210,12 @@ public class PlaceBedAndSetSpawnTask extends Task {
       } else {
          if (this.currentBedRegion != null) {
             for (Vec3i BedPlacePos : this.BED_PLACE_POS_OFFSET) {
-               Block getBlock = mod.getWorld().getBlockState(this.currentBedRegion.offset(BedPlacePos)).getBlock();
-               if (getBlock instanceof BedBlock) {
-                  mod.getBlockScanner().addBlock(getBlock, this.currentBedRegion.offset(BedPlacePos));
-                  break;
+                Block getBlock = mod.getWorld().getBlockState(this.currentBedRegion.offset(BedPlacePos)).getBlock();
+                if (getBlock instanceof BedBlock) {
+                   if (this.scannerReceipt.claim(true)) {
+                      CompanionBlockObservationBridge.exactSuccess(mod, this.currentBedRegion.offset(BedPlacePos));
+                   }
+                   break;
                }
             }
          }

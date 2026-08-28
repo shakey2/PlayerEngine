@@ -1,6 +1,6 @@
 package com.player2.playerengine.tasks.farming;
 
-import com.player2.playerengine.agentic.elliegps.EllieGPSStore;
+import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
 import com.player2.playerengine.agentic.elliegps.WaypointRecord;
 import com.player2.playerengine.agentic.elliegps.WaypointSearchService;
 import com.player2.playerengine.agentic.elliegps.WaypointTypes;
@@ -26,29 +26,35 @@ public final class RegisteredFarmExclusionSnapshot {
     }
 
     public static RegisteredFarmExclusionSnapshot capture(String dimensionId) {
-        EllieGPSStore store = EllieGPSStore.get();
-        if (store == null) {
+        return unavailable();
+    }
+
+    /** Captures a scope-aware exclusion snapshot from the caller's lease. */
+    public static RegisteredFarmExclusionSnapshot capture(
+            EllieGPSAccess access,
+            String dimensionId) {
+        if (access == null) {
             return unavailable();
         }
         try {
-            long generation = store.mutationGeneration();
+            long generation = access.mutationGeneration();
             CachedSnapshot current = cached;
             if (current != null
-                    && current.store() == store
+                    && current.access() == access
                     && current.generation() == generation
                     && Objects.equals(current.dimensionId(), dimensionId)) {
                 return current.snapshot();
             }
-            EllieGPSStore.BoundedSnapshot bounded = store.boundedSnapshot(
+            var bounded = access.boundedSnapshot(
                     WaypointSearchService.MAX_AUTHORITATIVE_RECORDS);
             RegisteredFarmExclusionSnapshot snapshot =
                     !bounded.available() || !bounded.complete()
                             ? unavailable()
                             : fromRecords(dimensionId, bounded.records());
-            if (store.mutationGeneration() != generation) {
+            if (access.mutationGeneration() != generation) {
                 return unavailable();
             }
-            cached = new CachedSnapshot(store, generation, dimensionId, snapshot);
+            cached = new CachedSnapshot(access, generation, dimensionId, snapshot);
             return snapshot;
         } catch (RuntimeException storeFailure) {
             return unavailable();
@@ -123,7 +129,7 @@ public final class RegisteredFarmExclusionSnapshot {
     }
 
     private record CachedSnapshot(
-            EllieGPSStore store,
+            EllieGPSAccess access,
             long generation,
             String dimensionId,
             RegisteredFarmExclusionSnapshot snapshot) {

@@ -37,8 +37,14 @@ public abstract class Task {
          }
 
          if (newSub != null) {
-            if (!newSub.isEqual(this.sub) && this.canBeInterrupted(this.sub, newSub)) {
-               if (this.sub != null) {
+            // A stopped child is terminal even when the replacement is semantically equal. Retaining
+            // it would restart the stale framework object while the parent keeps the fresh returned
+            // handle, leaving that handle unstarted (and without a controller). Live equal children
+            // still retain their historical state-preserving behavior.
+            if (this.sub == null
+                  || this.sub.stopped()
+                  || (!newSub.isEqual(this.sub) && this.canBeInterrupted(this.sub, newSub))) {
+               if (this.sub != null && !this.sub.stopped()) {
                   this.sub.stop(newSub);
                }
 
@@ -46,8 +52,11 @@ public abstract class Task {
             }
 
             this.sub.tick(parentChain);
-         } else if (this.sub != null && this.canBeInterrupted(this.sub, null)) {
-            this.sub.stop();
+         } else if (this.sub != null
+               && (this.sub.stopped() || this.canBeInterrupted(this.sub, null))) {
+            if (!this.sub.stopped()) {
+               this.sub.stop();
+            }
             this.sub = null;
          }
       }
@@ -166,6 +175,32 @@ public abstract class Task {
       if (this.transientlySuspended) {
          this.stop(null);
       }
+   }
+
+   /**
+    * Seals a transiently suspended framework object after its exact checkpoint became durable.
+    * Unlike operator abandonment, this deliberately invokes no stop/abandon callback: ticket
+    * ownership will reconstruct a fresh task object and owns the original completion callback.
+    */
+   public boolean detachAfterDurableCheckpoint() {
+      if (!this.transientlySuspended || this.sub != null) {
+         return false;
+      }
+      this.first = true;
+      this.active = false;
+      this.assigned = false;
+      this.stopped = true;
+      this.transientlySuspended = false;
+      return true;
+   }
+
+   /** Callback-free discard for an exact assigned root that has never executed {@code onStart}. */
+   public boolean discardAssignedBeforeFirstTick() {
+      if (!this.assigned || !this.first || this.active || this.stopped || this.sub != null) return false;
+      this.assigned = false;
+      this.stopped = true;
+      this.transientlySuspended = false;
+      return true;
    }
 
    protected void setDebugState(String state) {

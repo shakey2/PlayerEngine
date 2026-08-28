@@ -7,7 +7,8 @@ import com.player2.playerengine.retrieval.RetrievalConfidence;
 import com.player2.playerengine.retrieval.RetrievalConfidenceThresholds;
 import com.player2.playerengine.retrieval.RetrievalHit;
 import com.player2.playerengine.retrieval.RetrievalResult;
-import com.player2.playerengine.retrieval.ToolRetriever;
+import com.player2.playerengine.retrieval.RetrievalTurnSnapshot;
+import com.player2.playerengine.retrieval.ToolRetrievalService;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -46,7 +47,24 @@ public final class RagDeepCheckPipeline {
      * @param reserveSlot when false, caller already called {@link DeepCheckBudgetGate#reserveDeepCheckSlot}
      */
     public static ApplyResult apply(
-            ToolRetriever retriever,
+            ToolRetrievalService retriever,
+            String goalText,
+            int topK,
+            Set<String> categoryFilter,
+            RetrievalConfidenceThresholds thresholds,
+            RetrievalResult firstPass,
+            Player2APIService apiService,
+            CommandExecutor commandExecutor,
+            Player2PayerResolution.ApiBillingContext billing,
+            boolean reserveSlot,
+            String logContext) {
+        return apply(retriever, null, goalText, topK, categoryFilter, thresholds, firstPass,
+                apiService, commandExecutor, billing, reserveSlot, logContext);
+    }
+
+    public static ApplyResult apply(
+            ToolRetrievalService retriever,
+            RetrievalTurnSnapshot snapshot,
             String goalText,
             int topK,
             Set<String> categoryFilter,
@@ -84,7 +102,7 @@ public final class RagDeepCheckPipeline {
 
         DeepCheckResponse response = attempt.response().get();
         RetrievalResult best = mergeRetries(
-                retriever, goalText, topK, categoryFilter, thresholds, firstPass, response.retryQueries());
+                retriever, snapshot, goalText, topK, categoryFilter, thresholds, firstPass, response.retryQueries());
         String source = best == firstPass ? "first_pass" : "retry_query";
 
         Optional<AliasLearnSuggestion> learn = response.learn();
@@ -102,7 +120,19 @@ public final class RagDeepCheckPipeline {
     }
 
     public static RetrievalResult mergeRetries(
-            ToolRetriever retriever,
+            ToolRetrievalService retriever,
+            String goalText,
+            int topK,
+            Set<String> categoryFilter,
+            RetrievalConfidenceThresholds thresholds,
+            RetrievalResult firstPass,
+            List<String> retryQueries) {
+        return mergeRetries(retriever, null, goalText, topK, categoryFilter, thresholds, firstPass, retryQueries);
+    }
+
+    public static RetrievalResult mergeRetries(
+            ToolRetrievalService retriever,
+            RetrievalTurnSnapshot snapshot,
             String goalText,
             int topK,
             Set<String> categoryFilter,
@@ -111,7 +141,8 @@ public final class RagDeepCheckPipeline {
             List<String> retryQueries) {
         RetrievalResult best = firstPass;
         for (String query : retryQueries) {
-            RetrievalResult retry = retriever.retrieveWithConfidence(query, topK, categoryFilter, thresholds);
+            RetrievalResult retry = retriever.retrieveWithConfidence(
+                    query, topK, categoryFilter, thresholds, snapshot);
             if (!retry.hits().isEmpty()
                     && (best.hits().isEmpty() || retry.confidence().topScore() > best.confidence().topScore())) {
                 best = retry;

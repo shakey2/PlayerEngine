@@ -92,8 +92,9 @@ public final class Player2ServerConfigHolder {
                 cached.isCallByNameChat(), cached.getMaxSpawnedCompanionsPerPlayer(), cached.getMaxStoredCharacterIdsPerPlayer());
         LOGGER.info("Player2 chat completion cap: maxOutputTokens={}",
                 cached.getChatCompletionMaxOutputTokensClamped());
-        LOGGER.info("Player2 RAG config: ragLiveEnabled={} ragTopK={} ragFallbackToFullList={} ragMinGoalChars={}",
-                cached.isRagLiveEnabled(), cached.getRagTopKClamped(), cached.isRagFallbackToFullList(),
+        LOGGER.info("Player2 RAG config: ragLiveEnabled={} localizedCommandAliasesEnabled={} ragTopK={} ragFallbackToFullList={} ragMinGoalChars={}",
+                cached.isRagLiveEnabled(), cached.isLocalizedCommandAliasesEnabled(),
+                cached.getRagTopKClamped(), cached.isRagFallbackToFullList(),
                 cached.getRagMinGoalCharsClamped());
         LOGGER.info("Player2 TTS pacing config: botTtsPlaybackAckEnabled={} bodylangMarkerPauseMs={} bodylangGaplessPrefetch={}",
                 cached.isBotTtsPlaybackAckEnabled(), cached.getBodylangMarkerPauseMs(), cached.isBodylangGaplessPrefetch());
@@ -119,7 +120,8 @@ public final class Player2ServerConfigHolder {
         validateAndFix(current);
         // Re-publish after mutation so readers that acquire the volatile reference observe all field writes.
         cached = current;
-        return ConfigHelper.saveConfigChecked(CONFIG_PATH, current);
+        boolean saved = ConfigHelper.saveConfigChecked(CONFIG_PATH, current);
+        return saved;
     }
 
     public static synchronized void setAndSave(Player2ServerRuntimeConfig cfg) {

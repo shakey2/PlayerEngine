@@ -8,6 +8,7 @@ import com.player2.playerengine.automaton.pathing.movement.CalculationContext;
 import com.player2.playerengine.automaton.pathing.movement.MovementHelper;
 import com.player2.playerengine.automaton.process.MineProcess;
 import com.player2.playerengine.automaton.utils.BlockStateInterface;
+import com.player2.playerengine.structureprotection.PlayerPlacedBlockStore;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -194,6 +195,9 @@ public interface WorldHelper {
    }
 
    static boolean canBreak(PlayerEngineController controller, BlockPos pos) {
+      if (isHardLeased(controller, pos)) {
+         return false;
+      }
       boolean prevInteractionPaused = controller.getExtraBaritoneSettings().isInteractionPaused();
       controller.getExtraBaritoneSettings().setInteractionPaused(false);
       boolean canBreak = controller.getWorld().getBlockState(pos).getDestroySpeed(controller.getWorld(), pos) >= 0.0F
@@ -210,7 +214,49 @@ public interface WorldHelper {
    }
 
    static boolean canPlace(PlayerEngineController controller, BlockPos pos) {
+      if (isHardLeased(controller, pos)) {
+         return false;
+      }
       return !controller.getExtraBaritoneSettings().shouldAvoidPlacingAt(pos) && canReach(controller, pos);
+   }
+
+   /** Explicit operation-owned mutation gate; only declared cells of the live hard lease pass. */
+   static boolean canMutateOwned(PlayerEngineController controller, String operationId, BlockPos pos) {
+      PlayerPlacedBlockStore store = PlayerPlacedBlockStore.get();
+      return store != null && controller != null && controller.getWorld() != null
+            && store.allowsOwnedMutation(operationId,
+                  controller.getWorld().dimension().location().toString(), pos);
+   }
+
+   static boolean canBreakOwned(PlayerEngineController controller, String operationId, BlockPos pos) {
+      return canMutateOwned(controller, operationId, pos) && canBreak(controller, pos, operationId);
+   }
+
+   static boolean canPlaceOwned(PlayerEngineController controller, String operationId, BlockPos pos) {
+      return canMutateOwned(controller, operationId, pos) && canPlace(controller, pos, operationId);
+   }
+
+   private static boolean canBreak(
+         PlayerEngineController controller, BlockPos pos, String operationId) {
+      boolean prevInteractionPaused = controller.getExtraBaritoneSettings().isInteractionPaused();
+      controller.getExtraBaritoneSettings().setInteractionPaused(false);
+      boolean canBreak = controller.getWorld().getBlockState(pos).getDestroySpeed(controller.getWorld(), pos) >= 0.0F
+            && !controller.getExtraBaritoneSettings().shouldAvoidBreaking(pos)
+            && MineProcess.plausibleToBreak(new CalculationContext(controller.getBaritone()), pos)
+            && canReach(controller, pos);
+      controller.getExtraBaritoneSettings().setInteractionPaused(prevInteractionPaused);
+      return canBreak;
+   }
+
+   private static boolean canPlace(
+         PlayerEngineController controller, BlockPos pos, String operationId) {
+      return !controller.getExtraBaritoneSettings().shouldAvoidPlacingAt(pos) && canReach(controller, pos);
+   }
+
+   private static boolean isHardLeased(PlayerEngineController controller, BlockPos pos) {
+      PlayerPlacedBlockStore store = PlayerPlacedBlockStore.get();
+      return store != null && controller != null && controller.getWorld() != null
+            && store.isHardProtected(controller.getWorld().dimension().location().toString(), pos);
    }
 
    static boolean canReach(PlayerEngineController controller, BlockPos pos) {

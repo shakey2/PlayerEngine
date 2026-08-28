@@ -1,7 +1,8 @@
 package com.player2.playerengine.commands;
 
 import com.player2.playerengine.PlayerEngineController;
-import com.player2.playerengine.agentic.elliegps.EllieGPSStore;
+import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
+import com.player2.playerengine.agentic.elliegps.EllieGPSRouter;
 import com.player2.playerengine.agentic.elliegps.FarmObservationResult;
 import com.player2.playerengine.agentic.elliegps.FarmWaypointObservation;
 import com.player2.playerengine.agentic.elliegps.FarmWaypointService;
@@ -52,11 +53,9 @@ public class AuditWaypointCommand extends Command {
             this.finishWithError(WaypointReportFormatter.ellieGpsDisabledModel());
             return;
         }
-
-        EllieGPSStore quarantineStore = EllieGPSStore.get();
-        if (quarantineStore != null && quarantineStore.consumeQuarantineNote()) {
-            mod.reportAgenticProgress(WaypointReportFormatter.quarantineNoteComponent(), true);
-        }
+        ServerLevel level = mod.getWorld();
+        EllieGPSAccess access = resolveAccess(mod, level);
+        if (access == null) return;
 
         String[] units = parser.getArgUnits();
         if (units.length < 3) {
@@ -79,20 +78,12 @@ public class AuditWaypointCommand extends Command {
 
         BlockPos queriedPos = new BlockPos(x, y, z);
         String posStr = ContainerResolver.formatPos(queriedPos);
-        EllieGPSStore store = EllieGPSStore.get();
-        if (store == null) {
-            failEarly(mod, StorageAccessCode.CONTAINER_UNREACHABLE,
-                    "EllieGPS store not available (no world loaded)");
-            return;
-        }
-
-        ServerLevel level = mod.getWorld();
         if (level == null) {
             failEarly(mod, StorageAccessCode.CONTAINER_UNREACHABLE, "no world available");
             return;
         }
         String dimensionId = level.dimension().location().toString();
-        WaypointRecord existingRecord = store.byPosition(dimensionId, queriedPos);
+        WaypointRecord existingRecord = access.byPosition(dimensionId, queriedPos);
         if (existingRecord == null) {
             String detail = "no waypoint at " + posStr + " in " + dimensionId
                     + "; use create_waypoint " + x + " " + y + " " + z
@@ -104,7 +95,7 @@ public class AuditWaypointCommand extends Command {
         // Type dispatch must precede every inventory-only guard or scan. In particular, a farm's
         // water center must never be handed to ScanContainerTask.
         if (WaypointTypes.FARM.equals(existingRecord.type)) {
-            auditFarm(mod, existingRecord, posStr);
+            auditFarm(access, mod, existingRecord, posStr);
             return;
         }
         if (!WaypointTypes.INVENTORY.equals(existingRecord.type)) {
@@ -128,16 +119,16 @@ public class AuditWaypointCommand extends Command {
 
         final WaypointRecord capturedRecord = existingRecord;
         ScanContainerTask task = new ScanContainerTask(queriedPos, ScanMode.LIGHT, List.of());
-        mod.runUserTask(task, () -> finishInventoryAudit(mod, task, capturedRecord, posStr));
+        mod.runUserTask(task, () -> finishInventoryAudit(access, mod, task, capturedRecord, posStr));
     }
 
     private void finishInventoryAudit(
+            EllieGPSAccess access,
             PlayerEngineController mod,
             ScanContainerTask task,
             WaypointRecord capturedRecord,
             String posStr) {
-        EllieGPSStore liveStore = EllieGPSStore.get();
-        if (liveStore == null) {
+        if (!access.isUsable()) {
             failWaypoint(mod, "elliegps_store_unavailable",
                     "EllieGPS store became unavailable before the audit completed");
             return;
@@ -152,8 +143,8 @@ public class AuditWaypointCommand extends Command {
                     mod, snapshot, originToken, capturedRecord);
 
             // This is one authoritative transaction even when the live scan changes canonical ID.
-            WaypointMutationResult mutation = liveStore.replace(capturedRecord.id, refreshed);
-            handleInventoryRefreshResult(mod, mutation, refreshed, snapshot);
+            WaypointMutationResult mutation = access.replace(capturedRecord.id, refreshed);
+            handleInventoryRefreshResult(access, mod, mutation, refreshed, snapshot);
             return;
         }
 
@@ -162,34 +153,34 @@ public class AuditWaypointCommand extends Command {
                         StorageAccessCode.CONTAINER_UNREACHABLE,
                         "scan session ended without a result"));
         if (failure.code() == StorageAccessCode.CONTAINER_MISSING) {
-            handleStaleMutation(mod, liveStore.markStale(capturedRecord.id), posStr, false);
+            handleStaleMutation(mod, access.markStale(capturedRecord.id), posStr, false);
         } else {
             failEarly(mod, failure.code(), failure.detail());
         }
     }
 
     private void auditFarm(
+            EllieGPSAccess access,
             PlayerEngineController mod,
             WaypointRecord capturedRecord,
             String posStr) {
-        FarmObservationResult result = FarmWaypointService.observe(mod, capturedRecord);
+        FarmObservationResult result = FarmWaypointService.observe(access, mod, capturedRecord);
         switch (result.status()) {
             case OBSERVED -> {
                 String origin = capturedRecord.origin != null && !capturedRecord.origin.isBlank()
                         ? capturedRecord.origin
                         : WaypointRecord.ORIGIN_BOT_PLACED;
                 WaypointMutationResult mutation = FarmWaypointService.registerOrRefresh(
-                        result.observation(), origin);
+                        access, result.observation(), origin);
                 handleFarmRefreshResult(mod, mutation, result.observation(), posStr);
             }
             case STALE_CENTER -> {
-                EllieGPSStore liveStore = EllieGPSStore.get();
-                if (liveStore == null) {
+                if (!access.isUsable()) {
                     failWaypoint(mod, "elliegps_store_unavailable",
                             "EllieGPS store became unavailable before the farm could be marked stale");
                     return;
                 }
-                handleStaleMutation(mod, liveStore.markStale(capturedRecord.id), posStr, true);
+                handleStaleMutation(mod, access.markStale(capturedRecord.id), posStr, true);
             }
             case HANDLER_UNAVAILABLE, UNLOADED, UNSUPPORTED_DATA ->
                     failFarmObservation(mod, result);
@@ -197,19 +188,20 @@ public class AuditWaypointCommand extends Command {
     }
 
     private void handleInventoryRefreshResult(
+            EllieGPSAccess access,
             PlayerEngineController mod,
             WaypointMutationResult mutation,
             WaypointRecord refreshed,
             ContainerSnapshot snapshot) {
         switch (mutation.status()) {
             case COMMITTED -> finishInventoryRefresh(
-                    mod, mutation.current(), refreshed, snapshot, true, false);
+                    access, mod, mutation.current(), refreshed, snapshot, true, false);
             case COMMITTED_INDEX_DEGRADED -> finishInventoryRefresh(
-                    mod, mutation.current(), refreshed, snapshot, true, true);
+                    access, mod, mutation.current(), refreshed, snapshot, true, true);
             case NO_CHANGE -> finishInventoryRefresh(
-                    mod, mutation.current(), refreshed, snapshot, false, false);
+                    access, mod, mutation.current(), refreshed, snapshot, false, false);
             case NO_CHANGE_INDEX_DEGRADED -> finishInventoryRefresh(
-                    mod, mutation.current(), refreshed, snapshot, false, true);
+                    access, mod, mutation.current(), refreshed, snapshot, false, true);
             case NOT_FOUND, NOT_FOUND_INDEX_DEGRADED,
                     REJECTED_TYPE_CONFLICT, REJECTED_TARGET_CONFLICT,
                     FAILED_STORE_UNAVAILABLE, FAILED_JSON_COMMIT ->
@@ -218,6 +210,7 @@ public class AuditWaypointCommand extends Command {
     }
 
     private void finishInventoryRefresh(
+            EllieGPSAccess access,
             PlayerEngineController mod,
             WaypointRecord authoritative,
             WaypointRecord refreshed,
@@ -236,7 +229,7 @@ public class AuditWaypointCommand extends Command {
                 shownPos != null ? shownPos : snapshot.canonicalPos());
 
         boolean polishScheduled = authoritative != null
-                && WaypointIngestionService.schedulePolishAfterCommit(mod, authoritative);
+                && WaypointIngestionService.schedulePolishAfterCommit(access, mod, authoritative);
         String modelMessage;
         Component playerMessage;
         if (changed) {
@@ -437,5 +430,15 @@ public class AuditWaypointCommand extends Command {
                 WaypointReportFormatter.auditFailedComponent(boundedDetail), true);
         this.finishWithError(WaypointReportFormatter.boundModel(
                 WaypointReportFormatter.boundIdentifier(code) + ": " + boundedDetail));
+    }
+
+    private EllieGPSAccess resolveAccess(PlayerEngineController mod, ServerLevel level) {
+        EllieGPSRouter.RouteResult route = level == null
+                ? new EllieGPSRouter.RouteResult(null, EllieGPSRouter.RouteReason.RUNTIME_CLOSED)
+                : EllieGPSRouter.forServer(level.getServer()).resolve(mod);
+        if (route.available()) return route.access();
+        mod.reportAgenticProgress(Component.translatable(route.playerTranslationKey()), true);
+        this.finishWithError(route.modelPhrase());
+        return null;
     }
 }

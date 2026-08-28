@@ -20,6 +20,9 @@ public final class Player2NpcOwnerSettingsReader {
     public static final String KEY_USER_LIST_MODE = "userListMode";
     public static final String KEY_BOT_LIST_MODE = "botListMode";
     public static final String KEY_AUTO_EQUIP_ARMOR = "autoEquipArmor";
+    public static final String KEY_COMMAND_LANGUAGE = "commandLanguage";
+    public static final String DEFAULT_COMMAND_LANGUAGE = "follow_minecraft";
+    private static final String INVALID_COMMAND_LANGUAGE = "__invalid_persisted_locale__";
 
     public enum ListMode {
         BLACKLIST,
@@ -53,22 +56,29 @@ public final class Player2NpcOwnerSettingsReader {
         return load(server, settingsOwnerUuid).autoEquipArmor;
     }
 
+    /** Returns the persisted policy token verbatim so the locale resolver can reject stale values. */
+    public static String commandLanguage(MinecraftServer server, UUID settingsOwnerUuid) {
+        return load(server, settingsOwnerUuid).commandLanguage;
+    }
+
     private static final class Settings {
         final ListMode user;
         final ListMode bot;
         final boolean autoEquipArmor;
+        final String commandLanguage;
 
-        Settings(ListMode user, ListMode bot, boolean autoEquipArmor) {
+        Settings(ListMode user, ListMode bot, boolean autoEquipArmor, String commandLanguage) {
             this.user = user;
             this.bot = bot;
             this.autoEquipArmor = autoEquipArmor;
+            this.commandLanguage = commandLanguage;
         }
     }
 
     private static Settings load(MinecraftServer server, UUID ownerUuid) {
         Path path = Player2NpcPersistencePaths.userSettingsFile(server, ownerUuid);
         if (!Files.isRegularFile(path)) {
-            return new Settings(ListMode.BLACKLIST, ListMode.BLACKLIST, true);
+            return new Settings(ListMode.BLACKLIST, ListMode.BLACKLIST, true, DEFAULT_COMMAND_LANGUAGE);
         }
         try {
             String raw = Files.readString(path, StandardCharsets.UTF_8);
@@ -80,10 +90,13 @@ public final class Player2NpcOwnerSettingsReader {
                     ? ListMode.fromJson(root.get(KEY_BOT_LIST_MODE).getAsString())
                     : ListMode.BLACKLIST;
             boolean autoEquip = !root.has(KEY_AUTO_EQUIP_ARMOR) || root.get(KEY_AUTO_EQUIP_ARMOR).getAsBoolean();
-            return new Settings(u, b, autoEquip);
+            String commandLanguage = root.has(KEY_COMMAND_LANGUAGE)
+                    ? root.get(KEY_COMMAND_LANGUAGE).getAsString()
+                    : DEFAULT_COMMAND_LANGUAGE;
+            return new Settings(u, b, autoEquip, commandLanguage);
         } catch (Exception e) {
             LOGGER.warn("Failed reading user settings at {}", path, e);
-            return new Settings(ListMode.BLACKLIST, ListMode.BLACKLIST, true);
+            return new Settings(ListMode.BLACKLIST, ListMode.BLACKLIST, true, INVALID_COMMAND_LANGUAGE);
         }
     }
 }

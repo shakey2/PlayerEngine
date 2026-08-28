@@ -1,15 +1,18 @@
 package com.player2.playerengine.agentic.elliegps;
 
+import com.player2.playerengine.PlayerEngineControllerSelfTest;
 import com.player2.playerengine.executor.TaskStepExecutorAdapterSelfTest;
 import com.player2.playerengine.commands.BlockScannerWindowSelfTest;
 import com.player2.playerengine.commands.base.GotoTargetSelfTest;
 import com.player2.playerengine.commands.SetupFarmCommandSelfTest;
 import com.player2.playerengine.tasks.base.TransientTaskResumeSelfTest;
+import com.player2.playerengine.tasks.resources.MineAndCollectProspectSelfTest;
 import com.player2.playerengine.tasks.agentic.MarkedChestItemLocatorSelfTest;
 import com.player2.playerengine.tasks.container.BoundedContainerTransferTaskSelfTest;
 import com.player2.playerengine.chains.UserTaskChainSelfTest;
 import com.player2.playerengine.chains.FoodChainRecoverySelfTest;
 import com.player2.playerengine.automaton.behavior.LookBehaviorSelfTest;
+import com.player2.playerengine.automaton.api.entity.LivingEntityPlacementContextSelfTest;
 import com.player2.playerengine.agentic.steps.SetupFarmStepFactorySelfTest;
 import com.player2.playerengine.agentic.steps.HarvestFarmStepFactorySelfTest;
 import com.player2.playerengine.agentic.steps.PlantFarmStepFactorySelfTest;
@@ -33,8 +36,13 @@ import com.player2.playerengine.player2api.PassiveConversationInfoSelfTest;
 import com.player2.playerengine.player2api.ConversationControlSelfTest;
 import com.player2.playerengine.player2api.ConversationHistoryRetentionSelfTest;
 import com.player2.playerengine.player2api.LogEgressGuardSelfTest;
+import com.player2.playerengine.player2api.PromptCompactionSelfTest;
+import com.player2.playerengine.player2api.RagPromptStateTransitionSelfTest;
+import com.player2.playerengine.client.ClientTtsPlaybackQueueSelfTest;
+import com.player2.playerengine.retrieval.RetrievalConfidenceSelfTest;
 import com.player2.playerengine.trackers.storage.SurvivalConsumptionLedgerSelfTest;
 import com.player2.playerengine.trackers.storage.SurvivalConsumptionReceiptClassifierSelfTest;
+import com.player2.playerengine.trackers.UserBlockRangeTrackerSelfTest;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 
@@ -49,6 +57,11 @@ public final class FarmingSelfTestSuite {
         FarmWaypointDataSelfTest.runAll();
         WaypointMutationSelfTest.runAll();
         EllieGPSBoundedSnapshotSelfTest.runAll();
+        EllieGPSRoutingSelfTest.runAll();
+        EllieGPSMigrationDocumentCodecSelfTest.runAll();
+        EllieGPSMigrationSelfTest.runAll();
+        EllieGPSConsumerRoutingSelfTest.runAll();
+        PlayerEngineControllerSelfTest.runAll();
         TaskStepExecutorAdapterSelfTest.runAll();
         TransientTaskResumeSelfTest.runAll();
         UserTaskChainSelfTest.runAll();
@@ -57,10 +70,17 @@ public final class FarmingSelfTestSuite {
         SurvivalConsumptionReceiptClassifierSelfTest.runAll();
         PassiveConversationInfoSelfTest.runAll();
         ConversationControlSelfTest.runAll();
+        RagPromptStateTransitionSelfTest.runAll();
+        if (!RetrievalConfidenceSelfTest.runAll()) {
+            throw new AssertionError("RetrievalConfidenceSelfTest failed");
+        }
         ConversationHistoryRetentionSelfTest.runAll();
+        ClientTtsPlaybackQueueSelfTest.runAll();
         LogEgressGuardSelfTest.main(new String[0]);
+        PromptCompactionSelfTest.runAll();
         GotoTargetSelfTest.runAll();
         LookBehaviorSelfTest.runAll();
+        LivingEntityPlacementContextSelfTest.runAll();
         FarmGeometrySelfTest.runAll();
         FarmPlotRepairPlanSelfTest.runAll();
         FarmRepairToolPlanSelfTest.runAll();
@@ -71,6 +91,8 @@ public final class FarmingSelfTestSuite {
         FarmPlantingReceiptClassifierSelfTest.runAll();
         FarmPlantingItemAcquisitionTaskSelfTest.runAll();
         BlockScannerWindowSelfTest.run();
+        UserBlockRangeTrackerSelfTest.runAll();
+        MineAndCollectProspectSelfTest.runAll();
         MarkedChestItemLocatorSelfTest.runAll();
         BoundedContainerTransferTaskSelfTest.runAll();
         HarvestFarmTaskSelfTest.runAll();

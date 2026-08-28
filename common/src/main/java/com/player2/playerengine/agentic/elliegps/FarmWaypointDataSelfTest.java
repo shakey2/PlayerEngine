@@ -332,9 +332,11 @@ public final class FarmWaypointDataSelfTest {
                         new FarmCropCount("minecraft:wheat", "minecraft:wheat_seeds", 20)),
                 20L);
 
-        try (AutoCloseable ignored = EllieGPSStore.overrideForTest(store)) {
+        try (EllieGPSRuntimeState runtime = new EllieGPSRuntimeState(store.worldRoot())) {
+            EllieGPSAccess access = new EllieGPSAccess(
+                    EllieGPSStorageScope.global(), store.location(), store, runtime);
             WaypointMutationResult preparedResult = FarmWaypointService.registerPrepared(
-                    changed, "bot_placed");
+                    access, changed, "bot_placed");
             assertStatus(WaypointMutationStatus.COMMITTED, preparedResult, "prepared farm refresh");
             WaypointRecord prepared = requireRecord(
                     preparedResult.current(), "prepared refresh result");
@@ -398,7 +400,7 @@ public final class FarmWaypointDataSelfTest {
                      changed.crops(),
                     30L);
             WaypointMutationResult completedResult = FarmWaypointService.registerOrRefresh(
-                    completedObservation, "ignored_on_refresh");
+                    access, completedObservation, "ignored_on_refresh");
             assertStatus(WaypointMutationStatus.COMMITTED, completedResult,
                     "prepared farm final promotion");
             WaypointRecord completed = requireRecord(
@@ -430,7 +432,7 @@ public final class FarmWaypointDataSelfTest {
                      completedObservation.crops(),
                     40L);
             WaypointMutationResult noChange = FarmWaypointService.registerOrRefresh(
-                    sameContentLater, "ignored_on_refresh");
+                    access, sameContentLater, "ignored_on_refresh");
             assertStatus(WaypointMutationStatus.NO_CHANGE, noChange, "semantic no-change refresh");
             assertEquals(writesBeforeNoChange, persistence.writeCount,
                     "semantic no-change refresh rewrote authoritative JSON");
@@ -451,6 +453,7 @@ public final class FarmWaypointDataSelfTest {
                     completedObservation.crops(),
                     50L);
             WaypointMutationResult restrictedResult = FarmWaypointService.registerOrRefresh(
+                    access,
                     policyObservation,
                     "ignored_on_refresh",
                     FarmPlantingRestrictionUpdate.set("minecraft:carrot"));
@@ -476,7 +479,7 @@ public final class FarmWaypointDataSelfTest {
                     policyObservation.crops(),
                     60L);
             WaypointMutationResult preservedResult = FarmWaypointService.registerOrRefresh(
-                    ordinaryRefresh, "ignored_on_refresh");
+                    access, ordinaryRefresh, "ignored_on_refresh");
             assertStatus(WaypointMutationStatus.NO_CHANGE, preservedResult,
                     "ordinary refresh preserving planting restriction");
             assertEquals("minecraft:carrot",
@@ -493,6 +496,7 @@ public final class FarmWaypointDataSelfTest {
                     ordinaryRefresh.crops(),
                     70L);
             WaypointMutationResult clearedResult = FarmWaypointService.registerOrRefresh(
+                    access,
                     clearObservation,
                     "ignored_on_refresh",
                     FarmPlantingRestrictionUpdate.clear());
@@ -541,9 +545,11 @@ public final class FarmWaypointDataSelfTest {
                 new HealthyIndex());
         FarmWaypointObservation observation = new FarmWaypointObservation(
                 "minecraft:overworld", new BlockPos(11, 63, 11), 4, 13, 0, crops, 50L);
-        try (AutoCloseable ignored = EllieGPSStore.overrideForTest(store)) {
+        try (EllieGPSRuntimeState runtime = new EllieGPSRuntimeState(store.worldRoot())) {
+            EllieGPSAccess access = new EllieGPSAccess(
+                    EllieGPSStorageScope.global(), store.location(), store, runtime);
             WaypointMutationResult mutation = FarmWaypointService.registerOrRefresh(
-                    observation, WaypointRecord.ORIGIN_BOT_PLACED);
+                    access, observation, WaypointRecord.ORIGIN_BOT_PLACED);
             assertStatus(WaypointMutationStatus.COMMITTED, mutation, "crop-display farm registration");
             String description = requireRecord(mutation.current(), "crop-display result").description;
             assertEquals(12, countOccurrences(description, "example:crop_"),

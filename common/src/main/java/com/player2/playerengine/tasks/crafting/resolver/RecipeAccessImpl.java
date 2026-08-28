@@ -1,10 +1,15 @@
 package com.player2.playerengine.tasks.crafting.resolver;
 
+import com.player2.playerengine.agentic.resume.RecoveryRecipeEvidence;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import net.minecraft.core.NonNullList;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CraftingInput;
@@ -35,6 +40,47 @@ import net.minecraft.world.item.crafting.RecipeType;
  * <p>This type is part of the deterministic resolver package: no Player2/AiTask/Joules calls.
  */
 public final class RecipeAccessImpl implements RecipeAccess {
+
+   @Override
+   public List<RecoveryRecipeEvidence> recoveryEvidenceForResult(
+         RecipeManager mgr, Item target, RegistryAccess registries, long resourceReloadEpoch) {
+      List<RecoveryRecipeEvidence> result = new ArrayList<>();
+      for (RecipeHolder<CraftingRecipe> holder : mgr.getAllRecipesFor(RecipeType.CRAFTING)) {
+         CraftingRecipe recipe = holder.value();
+         ItemStack output = recipe.getResultItem(registries);
+         if (recipe.isSpecial() || recipe.isIncomplete() || output.isEmpty()
+               || output.getItem() != target || output.getCount() < 1) {
+            continue;
+         }
+         try {
+            List<RecoveryRecipeEvidence.IngredientVector> ingredients = new ArrayList<>();
+            int slot = 0;
+            for (var ingredient : recipe.getIngredients()) {
+               if (!ingredient.isEmpty()) {
+                  LinkedHashSet<String> accepted = new LinkedHashSet<>();
+                  for (ItemStack stack : ingredient.getItems()) {
+                     if (!stack.isEmpty()) accepted.add(itemId(stack.getItem()));
+                  }
+                  ingredients.add(new RecoveryRecipeEvidence.IngredientVector(
+                        "crafting", slot, List.copyOf(accepted), 1L));
+               }
+               slot++;
+            }
+            result.add(RecoveryRecipeEvidence.create(
+                  holder.id().toString(),
+                  "minecraft:crafting",
+                  ingredients,
+                  List.of(new RecoveryRecipeEvidence.OutputVector(
+                        itemId(output.getItem()), output.getCount())),
+                  resourceReloadEpoch,
+                  Map.of("fits_2x2", Boolean.toString(recipe.canCraftInDimensions(2, 2)))));
+         } catch (IllegalArgumentException unsupported) {
+            // An unbounded/custom ingredient is not durable recovery evidence. Fail closed by omission.
+         }
+      }
+      result.sort(Comparator.comparing(RecoveryRecipeEvidence::recipeId));
+      return List.copyOf(result);
+   }
 
    @Override
    public List<CraftingRecipe> getCraftingRecipes(RecipeManager mgr) {
@@ -111,5 +157,11 @@ public final class RecipeAccessImpl implements RecipeAccess {
          int width, int height, RegistryAccess registries) {
       CraftingInput input = CraftingInput.of(width, height, slotContents);
       return recipe.getRemainingItems(input);
+   }
+
+   private static String itemId(Item item) {
+      var id = BuiltInRegistries.ITEM.getKey(item);
+      if (id == null) throw new IllegalArgumentException("unregistered recipe item");
+      return id.toString();
    }
 }

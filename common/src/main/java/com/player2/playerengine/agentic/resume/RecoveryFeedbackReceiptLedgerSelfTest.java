@@ -1,0 +1,146 @@
+package com.player2.playerengine.agentic.resume;
+
+import java.util.UUID;
+
+/** Deterministic checks for destination receipt retention, caps, and protected markers. */
+public final class RecoveryFeedbackReceiptLedgerSelfTest {
+
+    private RecoveryFeedbackReceiptLedgerSelfTest() {}
+
+    public static void main(String[] args) {
+        runAll();
+        System.out.println("RecoveryFeedbackReceiptLedgerSelfTest: all checks passed");
+    }
+
+    public static void runAll() {
+        String experienceAmbiguity = RecoveryFeedbackReceiptLedger.controlledModelText(
+                RecoveryFeedbackReceiptLedger.REASON_EXPERIENCE_AMBIGUOUS_NOT_REPLAYED);
+        require("Companion experience could not be confirmed, so it was not replayed."
+                        .equals(experienceAmbiguity),
+                "experience ambiguity token did not map to its fixed bounded note");
+        require(RecoveryFeedbackReceiptLedger.isControlledFailureModelText(experienceAmbiguity),
+                "experience ambiguity note was not retained as failure feedback");
+        experienceAmbiguityReceiptDeduplicates();
+        duplicateAndRoundTrip();
+        protectedMarkersNeverEvict();
+        terminalRetentionAndPruning();
+    }
+
+    private static void experienceAmbiguityReceiptDeduplicates() {
+        RecoveryFeedbackReceiptLedger ledger = new RecoveryFeedbackReceiptLedger();
+        UUID intentId = new UUID(9L, 9L);
+        require(ledger.reserve(intentId, 1_000L)
+                        == RecoveryFeedbackReceiptLedger.ReservationResult.RESERVED,
+                "experience receipt was not reserved");
+        require(ledger.recordDelivered(intentId, 1_001L)
+                        == RecoveryFeedbackReceiptLedger.DeliveryResult.RECORDED,
+                "experience receipt was not delivered");
+        require(ledger.markTerminal(intentId,
+                        RecoveryFeedbackReceiptLedger.TerminalDisposition.ACKNOWLEDGED, 1_002L)
+                        == RecoveryFeedbackReceiptLedger.TerminalResult.MARKED_TERMINAL,
+                "experience receipt was not marked terminal");
+        require(ledger.recordDelivered(intentId, 1_003L)
+                        == RecoveryFeedbackReceiptLedger.DeliveryResult.ALREADY_PRESENT,
+                "same experience intent receipt appended twice");
+    }
+
+    private static void duplicateAndRoundTrip() {
+        long now = 1_000_000L;
+        UUID receiptId = new UUID(10L, 1L);
+        String unknownTemplate = RecoveryFeedbackReceiptLedger.controlledModelText("private_diagnostic_token");
+        require(!unknownTemplate.contains("private_diagnostic_token"),
+                "unknown reason tokens must never be copied into model-facing text");
+        require(RecoveryFeedbackReceiptLedger.isControlledModelText(unknownTemplate),
+                "unknown reasons must degrade to a fixed controlled template");
+        RecoveryFeedbackReceiptLedger ledger = new RecoveryFeedbackReceiptLedger();
+        require(ledger.reserve(receiptId, now)
+                        == RecoveryFeedbackReceiptLedger.ReservationResult.RESERVED,
+                "first reservation must succeed");
+        require(ledger.isProtected(receiptId), "reservation must be protected");
+        require(ledger.recordDelivered(receiptId, now + 1L)
+                        == RecoveryFeedbackReceiptLedger.DeliveryResult.RECORDED,
+                "reserved marker must become delivered");
+        require(ledger.recordDelivered(receiptId, now + 2L)
+                        == RecoveryFeedbackReceiptLedger.DeliveryResult.ALREADY_PRESENT,
+                "duplicate delivery must be idempotent");
+
+        RecoveryFeedbackReceiptLedger restored = RecoveryFeedbackReceiptLedger.fromMetadataJson(
+                ledger.toMetadataJson());
+        require(restored.containsDelivered(receiptId), "metadata round trip must retain delivery marker");
+        require(restored.isProtected(receiptId), "pending outbox marker must remain protected after reload");
+        require(restored.markTerminal(receiptId,
+                        RecoveryFeedbackReceiptLedger.TerminalDisposition.ACKNOWLEDGED, now + 3L)
+                        == RecoveryFeedbackReceiptLedger.TerminalResult.MARKED_TERMINAL,
+                "acknowledgement must release protection");
+        require(!restored.isProtected(receiptId), "acknowledged marker must no longer be protected");
+
+        UUID neverDelivered = new UUID(10L, 2L);
+        require(restored.reserve(neverDelivered, now + 4L)
+                        == RecoveryFeedbackReceiptLedger.ReservationResult.RESERVED,
+                "undeliverable fixture must reserve capacity");
+        require(restored.markTerminal(neverDelivered,
+                        RecoveryFeedbackReceiptLedger.TerminalDisposition.UNDELIVERABLE, now + 5L)
+                        == RecoveryFeedbackReceiptLedger.TerminalResult.MARKED_TERMINAL,
+                "undeliverable outbox must release an unused reservation without claiming delivery");
+        require(!restored.containsDelivered(neverDelivered),
+                "undeliverable reservation must not pretend the model received feedback");
+    }
+
+    private static void protectedMarkersNeverEvict() {
+        long now = 2_000_000L;
+        RecoveryFeedbackReceiptLedger ledger = new RecoveryFeedbackReceiptLedger();
+        UUID first = null;
+        for (int i = 0; i < RecoveryFeedbackReceiptLedger.MAX_RECEIPTS_PER_BOT; i++) {
+            UUID receiptId = new UUID(0L, i + 1L);
+            if (first == null) first = receiptId;
+            require(ledger.recordDelivered(receiptId, now + i)
+                            == RecoveryFeedbackReceiptLedger.DeliveryResult.RECORDED,
+                    "protected marker fill must succeed through the hard cap");
+        }
+        require(ledger.protectedCount() == RecoveryFeedbackReceiptLedger.MAX_RECEIPTS_PER_BOT,
+                "every pending marker must remain protected");
+        long longAfterRetention = now + RecoveryFeedbackReceiptLedger.RECEIPT_RETENTION_MS * 2L;
+        require(ledger.recordDelivered(new UUID(10L, 3L), longAfterRetention)
+                        == RecoveryFeedbackReceiptLedger.DeliveryResult.CAPACITY_REJECTED,
+                "full protected ledger must reject instead of evicting evidence");
+        require(ledger.containsDelivered(first), "oldest protected marker must survive capacity rejection");
+    }
+
+    private static void terminalRetentionAndPruning() {
+        long now = 3_000_000L;
+        RecoveryFeedbackReceiptLedger ledger = new RecoveryFeedbackReceiptLedger();
+        UUID protectedReceipt = new UUID(1L, 1L);
+        require(ledger.recordDelivered(protectedReceipt, now)
+                        == RecoveryFeedbackReceiptLedger.DeliveryResult.RECORDED,
+                "protected fixture must be recorded");
+        for (int i = 1; i < RecoveryFeedbackReceiptLedger.MAX_RECEIPTS_PER_BOT; i++) {
+            UUID receiptId = new UUID(1L, i + 1L);
+            long markerTime = now + i;
+            require(ledger.recordDelivered(receiptId, markerTime)
+                            == RecoveryFeedbackReceiptLedger.DeliveryResult.RECORDED,
+                    "terminal fixture delivery must be recorded");
+            require(ledger.markTerminal(receiptId,
+                            RecoveryFeedbackReceiptLedger.TerminalDisposition.ACKNOWLEDGED,
+                            markerTime + 1L)
+                            == RecoveryFeedbackReceiptLedger.TerminalResult.MARKED_TERMINAL,
+                    "terminal fixture must acknowledge");
+        }
+        require(ledger.recordDelivered(new UUID(10L, 4L), now + 10_000L)
+                        == RecoveryFeedbackReceiptLedger.DeliveryResult.CAPACITY_REJECTED,
+                "recent terminal markers must retain their full 37-day window");
+
+        long pruneTime = now + RecoveryFeedbackReceiptLedger.RECEIPT_RETENTION_MS + 20_000L;
+        UUID replacement = new UUID(10L, 5L);
+        require(ledger.recordDelivered(replacement, pruneTime)
+                        == RecoveryFeedbackReceiptLedger.DeliveryResult.RECORDED,
+                "eligible terminal markers may be pruned to make room");
+        require(ledger.containsDelivered(protectedReceipt), "pending marker must survive terminal pruning");
+        require(ledger.containsDelivered(replacement), "replacement marker must be retained");
+        require(ledger.size() <= RecoveryFeedbackReceiptLedger.MAX_RECEIPTS_PER_BOT,
+                "ledger must remain under its hard cap");
+    }
+
+    private static void require(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+}

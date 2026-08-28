@@ -1,5 +1,6 @@
 package com.player2.playerengine.tasks.crafting.resolver;
 
+import com.player2.playerengine.agentic.resume.RecoveryRecipeEvidence;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -38,6 +39,13 @@ import net.minecraft.world.item.crafting.RecipeManager;
  * calls and only reads the Minecraft recipe system.
  */
 public interface RecipeAccess {
+
+   /**
+    * Bounded identities for every non-special crafting recipe producing {@code target}.
+    * Holder ids, ingredient enumeration, and semantic fingerprinting remain version-local.
+    */
+   List<RecoveryRecipeEvidence> recoveryEvidenceForResult(
+         RecipeManager mgr, Item target, RegistryAccess registries, long resourceReloadEpoch);
 
    /**
     * All crafting recipes known to the given {@link RecipeManager}, with any version-specific

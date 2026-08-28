@@ -1,0 +1,2692 @@
+{
+  "schemaVersion": 2,
+  "locale": "fr_fr",
+  "resourceVersion": "1.3.6",
+  "commands": [
+    {
+      "commandId": "agentic",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "9bb0293be7b73961e4bf0933e1dcfd44d3efbcf5659a325e1730f8b4bae13de2",
+      "aliases": [
+        {
+          "text": "planifie cet objectif",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "exécute cette tâche en plusieurs étapes",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "planifier et réaliser un objectif borné en plusieurs étapes",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "goal",
+          "terms": [
+            {
+              "text": "objectif à exécuter",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/agentic-author.json",
+        "fluentReviewId": "fr_fr/agentic-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-agentic-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/agentic-adjudication.json"
+      }
+    },
+    {
+      "commandId": "attack",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "5be08a9d59b9ec6e44cf565338288072e6daecff14b8327271de864d8bca32c9",
+      "aliases": [
+        {
+          "text": "attaque cette cible",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "frappe le joueur indiqué",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "attaquer un joueur ou une créature nommée",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "nombre de coups",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "target",
+          "terms": [
+            {
+              "text": "cible à frapper",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/attack-author.json",
+        "fluentReviewId": "fr_fr/attack-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-attack-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/attack-adjudication.json"
+      }
+    },
+    {
+      "commandId": "audit_waypoint",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "669a1551b35cfa1715c758b72d8351b0f1cafd0c3b404c9470d24770696d5009",
+      "aliases": [
+        {
+          "text": "actualise ce waypoint",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "mets à jour ce point enregistré",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "relire et mettre à jour un waypoint",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "position du waypoint à mettre à jour",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "fr_fr/audit_waypoint-author.json",
+        "fluentReviewId": "fr_fr/audit_waypoint-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-audit_waypoint-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/audit_waypoint-adjudication.json"
+      }
+    },
+    {
+      "commandId": "bodylang",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "4be19de6621e9073a396c5ac3fbb5b862d196c5d89e74da2f99ddfaa1c580466",
+      "aliases": [
+        {
+          "text": "fais un geste",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "fais le signe demandé",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "produire une gestuelle corporelle",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "action",
+          "terms": [
+            {
+              "text": "geste à effectuer",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/bodylang-author.json",
+        "fluentReviewId": "fr_fr/bodylang-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-bodylang-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/bodylang-adjudication.json"
+      }
+    },
+    {
+      "commandId": "build",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "d93694c87a3e5250337142d13447f8b43b9f88b78f23be42e86802e89237e28e",
+      "aliases": [
+        {
+          "text": "construis la seule structure validée du catalogue qui correspond à la description",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "construis l'unique structure correspondant au modèle validé du catalogue",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "sélectionner dans le catalogue la seule structure validée qui correspond à la description, puis la construire",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "what",
+          "terms": [
+            {
+              "text": "description en langage naturel de la structure à construire",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "fr_fr/build-author-v2.json",
+        "fluentReviewId": "fr_fr/build-fluent-review-v2.json",
+        "blindBacktranslationId": "fr_fr/opaque-build-v2-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/build-adjudication-v2.json"
+      }
+    },
+    {
+      "commandId": "chatclef",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "c066272edc2b5556f9ac2ba7ceba05722b6ef37eef802f5cb2a6c38f43adc3b1",
+      "aliases": [
+        {
+          "text": "active le pont ChatClef",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "désactive ChatClef",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "modifier l'état du relais ChatClef",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "state",
+          "terms": [
+            {
+              "text": "état du pont ChatClef",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/chatclef-author.json",
+        "fluentReviewId": "fr_fr/chatclef-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-chatclef-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/chatclef-adjudication.json"
+      }
+    },
+    {
+      "commandId": "compare_waypoint",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "72c44f5d28af67d90743fd6be8bda720227d5015a58160d8dc8c1604d95c36bc",
+      "aliases": [
+        {
+          "text": "compare ce waypoint",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "signale l'écart du waypoint",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "mesurer l'écart d'un waypoint sans le rafraîchir",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "coordonnées du waypoint comparé",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/compare_waypoint-author.json",
+        "fluentReviewId": "fr_fr/compare_waypoint-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-compare_waypoint-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/compare_waypoint-adjudication.json"
+      }
+    },
+    {
+      "commandId": "create_waypoint",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "04691598a58e6f690df7b2daf51f299d3e68ee8c430bf5ab020db13636fc73c6",
+      "aliases": [
+        {
+          "text": "crée un waypoint",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "enregistre ce point d'inventaire",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "enregistrer un waypoint lié à l'inventaire",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "coordonnées du point à enregistrer",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/create_waypoint-author.json",
+        "fluentReviewId": "fr_fr/create_waypoint-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-create_waypoint-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/create_waypoint-adjudication.json"
+      }
+    },
+    {
+      "commandId": "delete_waypoint",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "bb8de346ae0556c4ba52651863a395122b1ffbeea07d4cc81e5af7ec20cdc98c",
+      "aliases": [
+        {
+          "text": "supprime ce waypoint",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "efface le point indiqué",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "supprimer le waypoint aux coordonnées données",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "coordonnées du waypoint à supprimer",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/delete_waypoint-author.json",
+        "fluentReviewId": "fr_fr/delete_waypoint-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-delete_waypoint-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/delete_waypoint-adjudication.json"
+      }
+    },
+    {
+      "commandId": "deposit",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "280ebce784f633b78347dee41859d48af95cb4b4771fb4cea784fd4c2e0d73dc",
+      "aliases": [
+        {
+          "text": "dépose les objets",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "range les ressources dans un conteneur",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "ranger des objets de l'inventaire dans un conteneur proche",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "container",
+          "terms": [
+            {
+              "text": "conteneur de dépôt",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "quantité à ranger",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "objet à déposer",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "fr_fr/deposit-author.json",
+        "fluentReviewId": "fr_fr/deposit-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-deposit-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/deposit-adjudication.json"
+      }
+    },
+    {
+      "commandId": "deposit_storage_slot",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "43088a8691a99ebe44bcdcada358a559eecfcb05d470b40dd2598b1b9cadc0db",
+      "aliases": [
+        {
+          "text": "dépose dans un emplacement du conteneur",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "transfère cette quantité vers l'emplacement de stockage",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "déposer une quantité précise dans un emplacement de conteneur",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "botSlot",
+          "terms": [
+            {
+              "text": "emplacement source de l'inventaire du bot",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "containerSlot",
+          "terms": [
+            {
+              "text": "emplacement cible du conteneur",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "quantité à déposer",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "coordonnées du conteneur",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "fr_fr/deposit_storage_slot-author.json",
+        "fluentReviewId": "fr_fr/deposit_storage_slot-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-deposit_storage_slot-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/deposit_storage_slot-adjudication.json"
+      }
+    },
+    {
+      "commandId": "deposit_to_storage",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "80905524334703fc8e0c5cd923c40262e6af1df4db346016bd9b4d8ace8489be",
+      "aliases": [
+        {
+          "text": "dépose cet objet au stockage",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "range l'objet aux coordonnées",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "stocker un objet nommé à une position",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "quantité à stocker",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "objet à stocker",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "coordonnées du stockage ciblé",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/deposit_to_storage-author.json",
+        "fluentReviewId": "fr_fr/deposit_to_storage-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-deposit_to_storage-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/deposit_to_storage-adjudication.json"
+      }
+    },
+    {
+      "commandId": "eat_food",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "8466d338d93fc25dcde7a8b1df1892a57c165e337a6acb3a33a43b7deaf0aba1",
+      "aliases": [
+        {
+          "text": "mange quelque chose",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "mange un aliment de ton inventaire",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "manger un aliment disponible en cas de faim",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "aliment à manger",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "fr_fr/eat_food-author.json",
+        "fluentReviewId": "fr_fr/eat_food-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-eat_food-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/eat_food-adjudication.json"
+      }
+    },
+    {
+      "commandId": "enchant_preview",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "7f5668510eb7fdd82fd576aa3d5b893d1471e9f04d277be4f4ae60365e6a0246",
+      "aliases": [
+        {
+          "text": "prévisualise les trois possibilités d'enchantement de l'objet tenu dans la main principale sans appliquer d'enchantement",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "va à une table d'enchantement et affiche les trois possibilités pour l'objet tenu dans la main principale sans en choisir une",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "atteindre une table d'enchantement et afficher les trois options pour l'objet en main principale, sans coût, sans rien choisir ni révéler de résultat caché",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/enchant_preview-author.json",
+        "fluentReviewId": "fr_fr/enchant_preview-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-enchant_preview-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/enchant_preview-adjudication.json"
+      }
+    },
+    {
+      "commandId": "equip",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "3e1abcc4d540bd04308757c5c17e3aa41c8ba063ede05623bbf8e8e1e6cbe2c9",
+      "aliases": [
+        {
+          "text": "équipe cet objet",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "mets cette armure",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "porter une armure ou une arme de mêlée",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "équipement à porter",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/equip-author.json",
+        "fluentReviewId": "fr_fr/equip-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-equip-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/equip-adjudication.json"
+      }
+    },
+    {
+      "commandId": "fish",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "a3e9c66b4c05a580c4bb10f102c43cf24c1ada67213db8673c9a060573a8b0a9",
+      "aliases": [
+        {
+          "text": "va pêcher",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "pêche avec une canne à pêche",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "pêcher avec une canne à pêche",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "fr_fr/fish-author.json",
+        "fluentReviewId": "fr_fr/fish-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-fish-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/fish-adjudication.json"
+      }
+    },
+    {
+      "commandId": "follow",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "8d637b2e1f96b1c840b5eed3c9a8be57e360e1d18e07cbddaf2bd9aa131787cc",
+      "aliases": [
+        {
+          "text": "suis-moi",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "suis le joueur",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "suivre le propriétaire ou un joueur nommé",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "username",
+          "terms": [
+            {
+              "text": "nom du joueur à suivre",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/follow-author.json",
+        "fluentReviewId": "fr_fr/follow-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-follow-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/follow-adjudication.json"
+      }
+    },
+    {
+      "commandId": "food",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "a439fe64668eb80de43c8a46ce792f5a1d339e54378526216a5f3f8a6cfb8d3c",
+      "aliases": [
+        {
+          "text": "ramasse de quoi manger",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "réunis de la nourriture",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "réunir assez de nourriture selon un score",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "score de nourriture visé",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/food-author.json",
+        "fluentReviewId": "fr_fr/food-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-food-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/food-adjudication.json"
+      }
+    },
+    {
+      "commandId": "get",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "6aaf19b6aefeb1b8621152ebeb93a8c3a85c55b7003aeacfeb75bfa177829aaa",
+      "aliases": [
+        {
+          "text": "obtiens cet objet",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "récupère la ressource",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "obtenir ou fabriquer un objet demandé",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "quantité à obtenir",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "objet à obtenir",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/get-author.json",
+        "fluentReviewId": "fr_fr/get-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-get-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/get-adjudication.json"
+      }
+    },
+    {
+      "commandId": "give",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "6034689a51c94cdb7ed1b6daded0db3162101ea704271da4eb4412fd5a441716",
+      "aliases": [
+        {
+          "text": "donne cet objet au joueur",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "remets la quantité demandée",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "donner ou jeter un objet pour un joueur",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "quantité à donner",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "objet offert",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "username",
+          "terms": [
+            {
+              "text": "nom du destinataire",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/give-author.json",
+        "fluentReviewId": "fr_fr/give-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-give-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/give-adjudication.json"
+      }
+    },
+    {
+      "commandId": "goto",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "c410a0583a43936757286ef5054af29f4f6031b1ac2bfe4071265529a59bce34",
+      "aliases": [
+        {
+          "text": "va à ces coordonnées",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "rends-toi dans cette dimension",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "se déplacer vers des coordonnées ou une dimension",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "dimension",
+          "terms": [
+            {
+              "text": "dimension de destination",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "coordonnées de destination",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/goto-author.json",
+        "fluentReviewId": "fr_fr/goto-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-goto-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/goto-adjudication.json"
+      }
+    },
+    {
+      "commandId": "harvest_farm",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "f0826aca36a76b487952b5000aa0a9786d3b0ab4552a4fe9aeab3febdf7ce811",
+      "aliases": [
+        {
+          "text": "récolte la ferme",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "récolte les cultures mûres",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "récolter les cultures arrivées à maturité",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "farm",
+          "terms": [
+            {
+              "text": "ferme à récolter",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "coordonnées de la parcelle",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/harvest_farm-author.json",
+        "fluentReviewId": "fr_fr/harvest_farm-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-harvest_farm-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/harvest_farm-adjudication.json"
+      }
+    },
+    {
+      "commandId": "hero",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "4cbbc4b0174f4f450422d602a004c2474b5b6d6f99f04bbf71eb752b8cb46b08",
+      "aliases": [
+        {
+          "text": "active le mode héros",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "protège-moi comme un héros",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "activer l'état persistant de garde héroïque",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "fr_fr/hero-author.json",
+        "fluentReviewId": "fr_fr/hero-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-hero-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/hero-adjudication.json"
+      }
+    },
+    {
+      "commandId": "idle",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "9a97cda1a28d842af89cad40afa4d254267f65bf9d83e8055e2a0726e40dbe5f",
+      "aliases": [
+        {
+          "text": "valide l'ancienne commande d'inactivité",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "termine l'ancienne commande d'attente sans changer d'état",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "terminer l'ancienne commande d'inactivité sans effet sur l'état ni sur la tâche en cours",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "fr_fr/idle-author.json",
+        "fluentReviewId": "fr_fr/idle-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-idle-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/idle-adjudication.json"
+      }
+    },
+    {
+      "commandId": "leaveboat",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "a1c59afc09285c1b04c5de7917732d0488c4534f37ada76ab413e4c85ceb9f18",
+      "aliases": [
+        {
+          "text": "sors du bateau",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "descends du véhicule",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "quitter le véhicule actuel",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/leaveboat-author.json",
+        "fluentReviewId": "fr_fr/leaveboat-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-leaveboat-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/leaveboat-adjudication.json"
+      }
+    },
+    {
+      "commandId": "locate_storage",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "f473253f69a4716e1758c4652001261ef093271842b57573ab7da66bdc811d6a",
+      "aliases": [
+        {
+          "text": "localise les coffres proches",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "indique le stockage voisin",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "signaler les coordonnées du stockage proche",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/locate_storage-author.json",
+        "fluentReviewId": "fr_fr/locate_storage-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-locate_storage-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/locate_storage-adjudication.json"
+      }
+    },
+    {
+      "commandId": "locate_structure",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "648bca44e2a3cafbd5cc5c70c4375b00fb4cd9e3700da9025978e5bee3ba164c",
+      "aliases": [
+        {
+          "text": "trouve cette structure",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "localise le bâtiment demandé",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "localiser une structure prise en charge",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "structure",
+          "terms": [
+            {
+              "text": "structure recherchée",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/locate_structure-author.json",
+        "fluentReviewId": "fr_fr/locate_structure-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-locate_structure-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/locate_structure-adjudication.json"
+      }
+    },
+    {
+      "commandId": "locate_waypoints",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "6c5a0383458173ad9ecebfee5269f023076f3e83f174b5b76ca12d970b72dc0e",
+      "aliases": [
+        {
+          "text": "recherche les points de repère enregistrés",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "consulte l'index des points de repère",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "interroger l'index EllieGPS des stockages, fermes et structures enregistrés sans rien modifier",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "query",
+          "terms": [
+            {
+              "text": "termes de recherche des points de repère enregistrés",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "fr_fr/locate_waypoints-author-v2.json",
+        "fluentReviewId": "fr_fr/locate_waypoints-fluent-review-v2.json",
+        "blindBacktranslationId": "fr_fr/opaque-locate_waypoints-v2-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/locate_waypoints-adjudication-v2.json"
+      }
+    },
+    {
+      "commandId": "meat",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "3881d577ff3e4622502728abf260e70acd5e109b7543ed0dc8babbad2f2e2dbf",
+      "aliases": [
+        {
+          "text": "ramasse de la viande",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "réunis assez de viande",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "réunir de la viande jusqu'au score demandé",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "score de viande visé",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/meat-author.json",
+        "fluentReviewId": "fr_fr/meat-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-meat-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/meat-adjudication.json"
+      }
+    },
+    {
+      "commandId": "mine",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "4251cea41ceddec492d9599be0d2d7c2fe3f399a9d16dbe3ca64ceb639bd75d6",
+      "aliases": [
+        {
+          "text": "mine ce bloc",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "extrais les blocs demandés",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "extraire et ramasser les blocs correspondants",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "block",
+          "terms": [
+            {
+              "text": "bloc à extraire",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "quantité de blocs à miner",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/mine-author.json",
+        "fluentReviewId": "fr_fr/mine-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-mine-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/mine-adjudication.json"
+      }
+    },
+    {
+      "commandId": "pickup_drops",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "e55c76095621632cf77aebec049d9a7b780ec6db236e0f9ba7f0b94c0ec120a4",
+      "aliases": [
+        {
+          "text": "ramasse les objets au sol",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "collecte les butins proches",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "ramasser les objets tombés autour du bot",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/pickup_drops-author.json",
+        "fluentReviewId": "fr_fr/pickup_drops-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-pickup_drops-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/pickup_drops-adjudication.json"
+      }
+    },
+    {
+      "commandId": "place_sign",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "80657b5953a16f560047f771178bcdb8b01de464c55bf26754b10a647f727e35",
+      "aliases": [
+        {
+          "text": "pose une pancarte",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "pose une pancarte et écris dessus",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "poser une pancarte puis y écrire",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "face",
+          "terms": [
+            {
+              "text": "face du bloc",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "pancarte à poser",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "coordonnées du bloc support",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "text",
+          "terms": [
+            {
+              "text": "texte à inscrire",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "fr_fr/place_sign-author.json",
+        "fluentReviewId": "fr_fr/place_sign-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-place_sign-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/place_sign-adjudication.json"
+      }
+    },
+    {
+      "commandId": "plant_farm",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "957e032dbd89282fd00f6c208452c10ef3a436010546362f576f5aa204ba99f9",
+      "aliases": [
+        {
+          "text": "plante les cultures dans la ferme",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "sème les cultures demandées",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "planter les cultures demandées sur une ferme",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "farm",
+          "terms": [
+            {
+              "text": "ferme enregistrée",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "mode",
+          "terms": [
+            {
+              "text": "mode de plantation",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "coordonnées de plantation",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "request",
+          "terms": [
+            {
+              "text": "culture demandée",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "fr_fr/plant_farm-author.json",
+        "fluentReviewId": "fr_fr/plant_farm-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-plant_farm-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/plant_farm-adjudication.json"
+      }
+    },
+    {
+      "commandId": "read_signs",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "c5c933c67d8bd6a6f51e915daf0a2c48f5a3457197f3d60cde622f4506918cf6",
+      "aliases": [
+        {
+          "text": "lis les pancartes proches",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "relève le texte des pancartes voisines",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "lire le texte et la position des pancartes voisines",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "radius",
+          "terms": [
+            {
+              "text": "rayon de lecture des pancartes",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "fr_fr/read_signs-author.json",
+        "fluentReviewId": "fr_fr/read_signs-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-read_signs-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/read_signs-adjudication.json"
+      }
+    },
+    {
+      "commandId": "repair_structure",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "6c8f50f23dcfbf364a8872fcdf399e8b34c4b13cd9e725cf27ca5e4fe6644b6a",
+      "aliases": [
+        {
+          "text": "répare la structure enregistrée",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "remets en état l'ouvrage sauvegardé",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "répare la construction enregistrée, même si elle n'est pas terminée",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "dim. actuelle, plan validé : vérifier, reposer les blocs absents ou réparer ceux de l’opération consignée; blocs tiers/dangereux intacts; ouvrage inachevé admis",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "what",
+          "terms": [
+            {
+              "text": "nom, description ou emplacement de la structure sauvegardée",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 6,
+      "provenance": {
+        "authoringId": "fr_fr/repair_structure-author-v6.json",
+        "fluentReviewId": "fr_fr/repair_structure-fluent-review-v6.json",
+        "blindBacktranslationId": "fr_fr/opaque-repair_structure-v6-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/repair_structure-adjudication-v6.json"
+      }
+    },
+    {
+      "commandId": "reload_settings",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "19ef9cae334aaf7f9d86c2b45b4a37c697c7e3ba72dde347c0d431093ffe2d18",
+      "aliases": [
+        {
+          "text": "recharge les paramètres",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "actualise la configuration",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "recharger les réglages du bot et du majordome",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/reload_settings-author.json",
+        "fluentReviewId": "fr_fr/reload_settings-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-reload_settings-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/reload_settings-adjudication.json"
+      }
+    },
+    {
+      "commandId": "resetmemory",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "f20a3386277cf84ab5786a39b00acef869d585de76f045ebc83596845a7fd77a",
+      "aliases": [
+        {
+          "text": "réinitialise la mémoire",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "oublie la conversation",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "effacer la mémoire de conversation",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/resetmemory-author.json",
+        "fluentReviewId": "fr_fr/resetmemory-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-resetmemory-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/resetmemory-adjudication.json"
+      }
+    },
+    {
+      "commandId": "scan",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "905bea0be0a32bc04b40c19b948ccd4b9c09c2402fb284815896dfd29d5bed74",
+      "aliases": [
+        {
+          "text": "repère ce bloc",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "cherche le bloc le plus proche",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "trouver le bloc correspondant le plus proche",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "block",
+          "terms": [
+            {
+              "text": "type de bloc recherché",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/scan-author.json",
+        "fluentReviewId": "fr_fr/scan-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-scan-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/scan-adjudication.json"
+      }
+    },
+    {
+      "commandId": "scan_storage",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "96007c9621fdb93609fcdca8cc6f3ca5fe8936baf775df8591eea6411b5b7173",
+      "aliases": [
+        {
+          "text": "inspecte le stockage",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "lis le contenu du coffre",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "lire le contenu d'un stockage à ses coordonnées",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "objet à rechercher",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "mode",
+          "terms": [
+            {
+              "text": "mode de lecture du stockage",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "coordonnées du coffre inspecté",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/scan_storage-author.json",
+        "fluentReviewId": "fr_fr/scan_storage-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-scan_storage-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/scan_storage-adjudication.json"
+      }
+    },
+    {
+      "commandId": "set_attack_hostiles",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "fc831808dbd1294597d40aa56f1299a49b0b147ac6f9ba6b7e864cd27ad9c609",
+      "aliases": [
+        {
+          "text": "active l'attaque automatique contre les créatures hostiles",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "désactive l'attaque automatique contre les créatures hostiles",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "activer ou désactiver l'attaque automatique contre les créatures hostiles",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "state",
+          "terms": [
+            {
+              "text": "état de l'attaque automatique contre les créatures hostiles",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "fr_fr/set_attack_hostiles-author.json",
+        "fluentReviewId": "fr_fr/set_attack_hostiles-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-set_attack_hostiles-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/set_attack_hostiles-adjudication.json"
+      }
+    },
+    {
+      "commandId": "set_default_state",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "b068bd0a362ce60f6345bf7932ac842188b62eecd9b50fce7baecd2e141024be",
+      "aliases": [
+        {
+          "text": "définis l'état par défaut",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "règle l'état persistant",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "choisir l'état persistant par défaut",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "state",
+          "terms": [
+            {
+              "text": "état par défaut du compagnon",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/set_default_state-author.json",
+        "fluentReviewId": "fr_fr/set_default_state-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-set_default_state-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/set_default_state-adjudication.json"
+      }
+    },
+    {
+      "commandId": "set_follow_mode",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "b532f36d3e1b89695f5e4b53c004712dd639c6dbe7b2715cb204025ed916100f",
+      "aliases": [
+        {
+          "text": "règle le mode de suivi",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "change le comportement de suivi",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "choisir le comportement de suivi",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "mode",
+          "terms": [
+            {
+              "text": "mode de suivi choisi",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/set_follow_mode-author.json",
+        "fluentReviewId": "fr_fr/set_follow_mode-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-set_follow_mode-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/set_follow_mode-adjudication.json"
+      }
+    },
+    {
+      "commandId": "setup_farm",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "90ab3c6642d73421bb37adc3a6122e20d95455cc3dfe2bb545e9991c974d03c1",
+      "aliases": [
+        {
+          "text": "installe une ferme",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "construis la parcelle",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "construire et enregistrer une ferme fixe",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "farm",
+          "terms": [
+            {
+              "text": "ferme à construire",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "centre de la ferme",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/setup_farm-author.json",
+        "fluentReviewId": "fr_fr/setup_farm-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-setup_farm-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/setup_farm-adjudication.json"
+      }
+    },
+    {
+      "commandId": "smelt",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "31656eb18e60f7a3105d0e31b122b8e997c050693041196f93e23548d242eacd",
+      "aliases": [
+        {
+          "text": "fais fondre cet objet",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "cuisine la ressource au fourneau",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "transformer un objet selon une recette de fourneau",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "quantité à fondre",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "objet à cuire",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/smelt-author.json",
+        "fluentReviewId": "fr_fr/smelt-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-smelt-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/smelt-adjudication.json"
+      }
+    },
+    {
+      "commandId": "smith",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "e744e29e7918b83f180cef62e553359ebf6847675e18bca4cccf5ee1c6ededae",
+      "aliases": [
+        {
+          "text": "améliore cet objet",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "forge l'objet à la table",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "améliorer un objet sur une table de forge",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "quantité à améliorer",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "objet à forger",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/smith-author.json",
+        "fluentReviewId": "fr_fr/smith-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-smith-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/smith-adjudication.json"
+      }
+    },
+    {
+      "commandId": "stop",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "b3d15666e3d1518196eeaf0b642d5d3ee9121d7b36d15cde064481144daa9e5d",
+      "aliases": [
+        {
+          "text": "arrête la tâche",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "reviens au repos",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "arrêter le lanceur de tâches et rester au repos",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/stop-author.json",
+        "fluentReviewId": "fr_fr/stop-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-stop-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/stop-adjudication.json"
+      }
+    },
+    {
+      "commandId": "withdraw_from_storage",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "a331ea3c1874b7d118f8f870d28c293566e3e33f41d7f17643e33da54d56805c",
+      "aliases": [
+        {
+          "text": "retire cet objet du stockage",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "prends la ressource dans le coffre",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "retirer des objets nommés du stockage",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "quantité à retirer",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "item",
+          "terms": [
+            {
+              "text": "objet à retirer",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "coordonnées du stockage source",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 1,
+      "provenance": {
+        "authoringId": "fr_fr/withdraw_from_storage-author.json",
+        "fluentReviewId": "fr_fr/withdraw_from_storage-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-withdraw_from_storage-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/withdraw_from_storage-adjudication.json"
+      }
+    },
+    {
+      "commandId": "withdraw_storage_slot",
+      "sourceIntentRevision": 1,
+      "canonicalContractHash": "0b00c818cb080e516051f8c9ad76d06ca41803fab1ee93be24203bb8edee14b5",
+      "aliases": [
+        {
+          "text": "retire des objets d'un emplacement du conteneur",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "prélève cette quantité dans l'emplacement de stockage",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "glosses": [
+        {
+          "text": "retirer une quantité précise d'un emplacement de conteneur",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        }
+      ],
+      "slots": [
+        {
+          "slotId": "botSlot",
+          "terms": [
+            {
+              "text": "emplacement cible de l'inventaire du bot",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "containerSlot",
+          "terms": [
+            {
+              "text": "emplacement source du conteneur",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "count",
+          "terms": [
+            {
+              "text": "quantité à prélever",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "position",
+          "terms": [
+            {
+              "text": "coordonnées du conteneur source",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        }
+      ],
+      "reviewVersion": 2,
+      "provenance": {
+        "authoringId": "fr_fr/withdraw_storage_slot-author.json",
+        "fluentReviewId": "fr_fr/withdraw_storage_slot-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/opaque-withdraw_storage_slot-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/withdraw_storage_slot-adjudication.json"
+      }
+    }
+  ]
+}

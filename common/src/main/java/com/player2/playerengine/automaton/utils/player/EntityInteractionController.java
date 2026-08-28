@@ -65,11 +65,8 @@ public class EntityInteractionController implements IInteractionController {
    @Override
    public void resetBlockRemoving() {
       LivingEntityInteractionManager interactionManager = this.getInteractionManager();
-      if (interactionManager.isMining()) {
-         this.getInteractionManager()
-            .processBlockBreakingAction(
-               interactionManager.getMiningPos(), Action.ABORT_DESTROY_BLOCK, Direction.UP, this.player.level().getMaxBuildHeight(), this.sequence++
-            );
+      if (interactionManager != null) {
+         interactionManager.resetMiningState();
       }
    }
 

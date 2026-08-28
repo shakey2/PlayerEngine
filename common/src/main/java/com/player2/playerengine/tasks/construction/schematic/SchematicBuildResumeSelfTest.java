@@ -1,0 +1,203 @@
+package com.player2.playerengine.tasks.construction.schematic;
+
+import com.player2.playerengine.tasks.farming.FarmBreakToolRequirement;
+import com.player2.playerengine.agentic.resume.SchematicBuildRecoveryAdapter;
+import com.player2.playerengine.agentic.resume.RecoveryCheckpoint;
+import com.player2.playerengine.agentic.resume.TypedValue;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.Blocks;
+
+/** Resume/cancellation invariants for the same-root, cumulative-deadline contract. */
+public final class SchematicBuildResumeSelfTest {
+    private SchematicBuildResumeSelfTest() {}
+
+    public static void runAll() {
+        reconstructKeepsRootAndDeadline();
+        descriptorOwnedProcessLossStaysOnExactChild();
+        prestateRecoveryBindsExactBlockEntityEvidence();
+        beforeReceiptPersistRetainsPrestateDigest();
+        prestatePhaseSurvivesProcessRecovery();
+        prestateNotAppliedBreakResumesFrozenClear();
+        terminalDrainFreezesOneDecision();
+        callbackOwnershipIsExactOnce();
+    }
+
+    private static void reconstructKeepsRootAndDeadline() {
+        UUID operation = UUID.nameUUIDFromBytes("schematic-resume".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        UUID attempt = UUID.nameUUIDFromBytes("schematic-attempt".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        long deadline = 1_900_000_000_000L;
+        SchematicBuildRecoveryAdapter.Checkpoint checkpoint = new SchematicBuildRecoveryAdapter.Checkpoint(
+                1, operation, "build_layer", 1, deadline, 900L,
+                List.of(new SchematicBuildRecoveryAdapter.MutationReceipt(0, attempt, "done",
+                        new BlockPos(0, 0, 0), "before", "after", 1, true, true)), null);
+        SchematicBuildRecoveryAdapter.Restart restart = SchematicBuildRecoveryAdapter.reconstruct(
+                checkpoint, List.of("done", "next"));
+        require(restart.remainingUnitIds().equals(List.of("next")), "resume replayed a settled unit");
+        require(restart.deadlineEpochMs() == deadline, "resume extended the frozen deadline");
+        require(restart.checkpoint().operationId().equals(operation), "resume changed root identity");
+    }
+
+    private static void callbackOwnershipIsExactOnce() {
+        require(SchematicBuildRecoveryAdapter.callbackMaySettle(false, false), "fresh callback was denied");
+        require(!SchematicBuildRecoveryAdapter.callbackMaySettle(true, false), "settled callback could fire twice");
+        require(!SchematicBuildRecoveryAdapter.callbackMaySettle(false, true), "fired callback could fire twice");
+    }
+
+    private static void descriptorOwnedProcessLossStaysOnExactChild() {
+        BlockPos earlierMissing = new BlockPos(0, 0, 0);
+        BlockPos descriptorTarget = new BlockPos(8, 0, 0);
+        require(SchematicBuildTask.descriptorTargetIsAuthoritative(
+                        List.of(earlierMissing, descriptorTarget), descriptorTarget),
+                "recovery lost the descriptor target when an earlier unit was missing");
+        require(SchematicBuildTask.recoveredWorldDisposition("before", "after", "before")
+                        == SchematicBuildTask.RecoveredWorldDisposition.BEFORE,
+                "exact-before recovery did not choose NOT_APPLIED");
+        require(SchematicBuildTask.recoveredWorldDisposition("before", "after", "after")
+                        == SchematicBuildTask.RecoveredWorldDisposition.APPLIED,
+                "exact-after recovery did not choose APPLIED");
+        require(SchematicBuildTask.recoveredWorldDisposition("before", "after", "foreign")
+                        == SchematicBuildTask.RecoveredWorldDisposition.FOREIGN,
+                "foreign recovery was inferred as an earlier-unit result");
+        require(SchematicBuildTask.freezeTerminalDecision(
+                                null, SchematicBuildOutcome.Status.FOREIGN_CONFLICT)
+                        == SchematicBuildOutcome.Status.FOREIGN_CONFLICT,
+                "foreign descriptor did not freeze a typed terminal decision");
+    }
+
+    private static void prestatePhaseSurvivesProcessRecovery() {
+        require(SchematicBuildTask.recoverableTaskPhase(
+                        RecoveryCheckpoint.Phase.MUTATING,
+                        Map.of("schematic_task_phase", new TypedValue.TokenValue("prestate_clear")))
+                        == SchematicBuildTask.Phase.PRESTATE_CLEAR,
+                "process recovery skipped the frozen prestate-clear phase");
+        require(SchematicBuildTask.recoverableTaskPhase(
+                        RecoveryCheckpoint.Phase.MUTATING, Map.of())
+                        == SchematicBuildTask.Phase.RECONCILE,
+                "legacy recovery did not retain its conservative reconcile fallback");
+        require(SchematicBuildTask.recoverableTaskPhase(
+                        RecoveryCheckpoint.Phase.MUTATING,
+                        Map.of("schematic_task_phase", new TypedValue.TokenValue("terminal"))) == null,
+                "a mutating checkpoint accepted a forged terminal task phase");
+    }
+
+    private static void prestateRecoveryBindsExactBlockEntityEvidence() {
+        String beforeWithFrozenBlockEntity = "a".repeat(64);
+        String afterAirWithoutBlockEntity = "b".repeat(64);
+        String changedBlockEntity = "c".repeat(64);
+        String unexpectedBlockEntityOnAir = "d".repeat(64);
+        require(SchematicBuildTask.recoveredWorldDisposition(
+                        beforeWithFrozenBlockEntity, afterAirWithoutBlockEntity,
+                        changedBlockEntity)
+                        == SchematicBuildTask.RecoveredWorldDisposition.FOREIGN,
+                "changed frozen block-entity content must be FOREIGN");
+        require(SchematicBuildTask.recoveredWorldDisposition(
+                        beforeWithFrozenBlockEntity, afterAirWithoutBlockEntity,
+                        unexpectedBlockEntityOnAir)
+                        == SchematicBuildTask.RecoveredWorldDisposition.FOREIGN,
+                "unexpected block-entity presence on AIR must be FOREIGN");
+        require(SchematicBuildTask.recoveredWorldDisposition(
+                        beforeWithFrozenBlockEntity, afterAirWithoutBlockEntity,
+                        beforeWithFrozenBlockEntity)
+                        == SchematicBuildTask.RecoveredWorldDisposition.BEFORE,
+                "exact frozen prestate must remain BEFORE after restart");
+        require(SchematicBuildTask.recoveredWorldDisposition(
+                        beforeWithFrozenBlockEntity, afterAirWithoutBlockEntity,
+                        afterAirWithoutBlockEntity)
+                        == SchematicBuildTask.RecoveredWorldDisposition.APPLIED,
+                "exact AIR without a block entity must remain APPLIED after restart");
+    }
+
+    private static void beforeReceiptPersistRetainsPrestateDigest() {
+        UUID attempt = UUID.nameUUIDFromBytes(
+                "prestate-before-receipt".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        final boolean[] injected = {false};
+        SchematicFaultPoint.Injector injector = (point, id) -> {
+            if (point == SchematicFaultPoint.BEFORE_RECEIPT_PERSIST) {
+                injected[0] = true;
+                throw new SchematicFaultPoint.InjectedFault(point, id);
+            }
+        };
+        try {
+            injector.at(SchematicFaultPoint.BEFORE_RECEIPT_PERSIST, attempt);
+        } catch (SchematicFaultPoint.InjectedFault expected) {
+            require(expected.point() == SchematicFaultPoint.BEFORE_RECEIPT_PERSIST,
+                    "fault-window injection changed identity");
+        }
+        require(injected[0], "BEFORE_RECEIPT_PERSIST fault window was not exercised");
+
+        String fullAfterDigest = "e".repeat(64);
+        String stateOnlyAirFingerprint = "f".repeat(64);
+        String pendingDigest = BreakSchematicBlockTask.receiptAfterFingerprint(
+                fullAfterDigest, stateOnlyAirFingerprint);
+        require(pendingDigest.equals(fullAfterDigest),
+                "pre-receipt checkpoint downgraded full prestate evidence to BlockState-only evidence");
+
+        SchematicBuildRecoveryAdapter.PendingMutation pending =
+                new SchematicBuildRecoveryAdapter.PendingMutation(
+                        0, attempt, "prestate_clear_3_4_5", new BlockPos(3, 4, 5),
+                        pendingDigest, 0, 0, true, false);
+        require(SchematicBuildRecoveryAdapter.reconcile(
+                        pending, new SchematicBuildRecoveryAdapter.LiveObservation(
+                                true, true, fullAfterDigest, 0, false)).state()
+                        == SchematicBuildRecoveryAdapter.ReceiptState.SETTLED,
+                "full BE-aware after digest did not settle the pre-receipt crash window");
+        require(SchematicBuildRecoveryAdapter.reconcile(
+                        pending, new SchematicBuildRecoveryAdapter.LiveObservation(
+                                true, true, stateOnlyAirFingerprint, 0, false)).state()
+                        == SchematicBuildRecoveryAdapter.ReceiptState.PENDING,
+                "state-only AIR evidence incorrectly settled a BE-aware pending receipt");
+    }
+
+    private static void prestateNotAppliedBreakResumesFrozenClear() {
+        BlockPos target = new BlockPos(3, 4, 5);
+        var expected = Blocks.STONE.defaultBlockState();
+        SchematicPrestateClearPlan.Entry entry = new SchematicPrestateClearPlan.Entry(
+                target, expected, "", FarmBreakToolRequirement.none(expected),
+                SchematicPrestateClearPlan.Reason.REQUIRED_AIR);
+        SchematicPrestateClearPlan frozenPlan = new SchematicPrestateClearPlan(List.of(entry));
+        require(frozenPlan.contains(target),
+                "recovered prestate break lost its frozen clear target");
+        require(SchematicBuildTask.phaseAfterNotAppliedChild("break_prestate")
+                        == SchematicBuildTask.Phase.PRESTATE_CLEAR,
+                "NOT_APPLIED BREAK_PRESTATE resumed through ordinary reconcile");
+        require(SchematicBuildTask.phaseAfterNotAppliedChild("break_owned")
+                        == SchematicBuildTask.Phase.RECONCILE,
+                "ordinary BREAK_OWNED recovery phase changed");
+    }
+
+    private static void terminalDrainFreezesOneDecision() {
+        require(!SchematicBuildTask.keyedTerminalDrainMayFinish(
+                        SchematicBuildTask.MAX_KEYED_TERMINAL_DRAIN_ATTEMPTS - 1, false),
+                "UNKNOWN terminal drain exhausted early");
+        require(!SchematicBuildTask.keyedTerminalDrainMayFinish(
+                        SchematicBuildTask.MAX_KEYED_TERMINAL_DRAIN_ATTEMPTS, false)
+                        && SchematicBuildTask.keyedTerminalSettlementRequired(
+                        SchematicBuildTask.MAX_KEYED_TERMINAL_DRAIN_ATTEMPTS, false),
+                "UNKNOWN exhaustion bypassed the required typed terminal settlement");
+        require(SchematicBuildTask.keyedTerminalDrainMayFinish(0, true),
+                "settled terminal child was not admitted immediately");
+        require(!SchematicBuildTask.keyedTerminalSettlementRequired(
+                        SchematicBuildTask.MAX_KEYED_TERMINAL_DRAIN_ATTEMPTS, true),
+                "already-settled child requested a second terminal record");
+        require(SchematicBuildTask.freezeTerminalDecision(null,
+                                SchematicBuildOutcome.Status.TIMEOUT)
+                        == SchematicBuildOutcome.Status.TIMEOUT,
+                "timeout terminal decision was not admitted");
+        require(SchematicBuildTask.freezeTerminalDecision(
+                                SchematicBuildOutcome.Status.TIMEOUT,
+                                SchematicBuildOutcome.Status.CANCELLED)
+                        == SchematicBuildOutcome.Status.TIMEOUT,
+                "cancel replaced the frozen timeout decision");
+        require(SchematicBuildRecoveryAdapter.callbackMaySettle(false, false),
+                "timeout/cancel did not retain callback ownership");
+        require(!SchematicBuildRecoveryAdapter.callbackMaySettle(false, true),
+                "terminal drain could deliver the original callback twice");
+    }
+
+    private static void require(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+}

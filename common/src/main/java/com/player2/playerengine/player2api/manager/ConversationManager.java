@@ -496,7 +496,10 @@ public class ConversationManager {
     } 
 
     public static void despwnCompanion(UUID id) {
-        queueData.remove(id);
+        AgentConversationData removed = queueData.remove(id);
+        if (removed != null) {
+            removed.resetSchematicLookupEpisode();
+        }
     }
 
     public static Collection<AgentConversationData> getDataByOwner(UUID ownerId) {

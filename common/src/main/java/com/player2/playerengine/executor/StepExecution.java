@@ -5,6 +5,8 @@ import com.player2.playerengine.util.Debug;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Mutable lifecycle tracker for a single TaskStep execution.
@@ -20,13 +22,24 @@ public class StepExecution {
 
     private final String stepId;
     private final String stepKind;
+    private final UUID operationId;
+    private final UUID attemptId;
     private final long startTimeMs;
     private StepState state;
     private final List<String> log;
 
     StepExecution(String stepId, String stepKind) {
+        this(stepId, stepKind, null, null);
+    }
+
+    StepExecution(String stepId, String stepKind, UUID operationId, UUID attemptId) {
+        if ((operationId == null) != (attemptId == null)) {
+            throw new IllegalArgumentException("durable execution requires both operationId and attemptId");
+        }
         this.stepId = stepId;
         this.stepKind = stepKind;
+        this.operationId = operationId;
+        this.attemptId = attemptId;
         this.startTimeMs = System.currentTimeMillis();
         this.state = StepState.PENDING;
         this.log = new ArrayList<>();
@@ -59,7 +72,10 @@ public class StepExecution {
             case RUNNING:
                 return to == StepState.SUCCEEDED
                     || to == StepState.FAILED
-                    || to == StepState.ROLLED_BACK;
+                    || to == StepState.ROLLED_BACK
+                    || to == StepState.SUSPENDED;
+            case SUSPENDED:
+                return to == StepState.RUNNING || to == StepState.FAILED;
             case FAILED:
                 return to == StepState.ROLLED_BACK;
             default:
@@ -80,6 +96,18 @@ public class StepExecution {
     /** Descriptor of the action family, e.g. {@code follow_player}. */
     public String getStepKind() {
         return this.stepKind;
+    }
+
+    public Optional<UUID> getOperationId() {
+        return Optional.ofNullable(operationId);
+    }
+
+    public Optional<UUID> getAttemptId() {
+        return Optional.ofNullable(attemptId);
+    }
+
+    public boolean isDurableKeyed() {
+        return operationId != null;
     }
 
     /** Wall-clock millisecond at which this execution was created. */

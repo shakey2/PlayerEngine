@@ -59,6 +59,8 @@ public class PlayerEngineSettings implements IFailableConfigFile {
    private boolean autoRespawn = true;
    private DefaultGoToDimensionTask.OVERWORLD_TO_NETHER_BEHAVIOUR overworldToNetherBehaviour = DefaultGoToDimensionTask.OVERWORLD_TO_NETHER_BEHAVIOUR.BUILD_PORTAL_VANILLA;
    private int netherFastTravelWalkingRange = 600;
+   /** Downgrade/migration-only field. Runtime baseline behavior is behavior.json desired state. */
+   @Deprecated(forRemoval = false)
    private String idleCommand = "idle";
    private String deathCommand = "";
    private boolean fastCraftMacrosEnabled = true;
@@ -123,6 +125,7 @@ public class PlayerEngineSettings implements IFailableConfigFile {
    // EllieGPS (Part C5) settings — pinned field names match the config key table exactly.
    // Getters are pinned in the Parallelization plan; do NOT rename without updating every consumer.
    private boolean ellieGpsEnabled = true;
+   private boolean ellieGpsUseCharacterScopedStorage = true;
    private int ellieGpsSnapshotSlotThreshold = 45;
    private boolean ellieGpsUseModelDescription = true;
 
@@ -302,6 +305,8 @@ public class PlayerEngineSettings implements IFailableConfigFile {
       return this.forceFieldStrategy;
    }
 
+   /** Migration/admin serialization only; never execute this value as runtime baseline policy. */
+   @Deprecated(forRemoval = false)
    public String getIdleCommand() {
       return this.idleCommand == null ? "" : this.idleCommand;
    }
@@ -310,8 +315,10 @@ public class PlayerEngineSettings implements IFailableConfigFile {
       return this.deathCommand;
    }
 
+   /** @deprecated Durable default-state execution replaces configured idle commands. */
+   @Deprecated(forRemoval = true)
    public boolean shouldRunIdleCommandWhenNotActive() {
-      return this.idleCommand != null && !this.idleCommand.isBlank();
+      return false;
    }
 
    public boolean shouldAutoMLGBucket() {
@@ -605,6 +612,11 @@ public class PlayerEngineSettings implements IFailableConfigFile {
       return this.ellieGpsEnabled;
    }
 
+   /** Selects character-scoped storage (true) or the unchanged legacy-global store (false). */
+   public boolean getEllieGpsUseCharacterScopedStorage() {
+      return this.ellieGpsUseCharacterScopedStorage;
+   }
+
    /**
     * Slot-count threshold above which a waypoint record omits the inline item snapshot and
     * becomes keyword-only. A count of used slots ({@code totalSlots - emptySlots}) strictly
@@ -707,6 +719,7 @@ public class PlayerEngineSettings implements IFailableConfigFile {
       copy.wanderBoundDefaultSeconds = this.wanderBoundDefaultSeconds;
       copy.wanderNoImprovementSeconds = this.wanderNoImprovementSeconds;
       copy.ellieGpsEnabled = this.ellieGpsEnabled;
+      copy.ellieGpsUseCharacterScopedStorage = this.ellieGpsUseCharacterScopedStorage;
       copy.ellieGpsSnapshotSlotThreshold = this.ellieGpsSnapshotSlotThreshold;
       copy.ellieGpsUseModelDescription = this.ellieGpsUseModelDescription;
       copy.throwawayItems = copyItems(this.throwawayItems);
@@ -878,7 +891,8 @@ public class PlayerEngineSettings implements IFailableConfigFile {
          case "agenticLabelUseModelText" -> this.agenticLabelUseModelText = value;
          case "enableDeferredSmelt" -> this.enableDeferredSmelt = value;
          case "enableSmithing" -> this.enableSmithing = value;
-         case "ellieGpsEnabled" -> this.ellieGpsEnabled = value;
+          case "ellieGpsEnabled" -> this.ellieGpsEnabled = value;
+          case "ellieGpsUseCharacterScopedStorage" -> this.ellieGpsUseCharacterScopedStorage = value;
          case "ellieGpsUseModelDescription" -> this.ellieGpsUseModelDescription = value;
          case "dontThrowAwayCustomNameItems" -> this.dontThrowAwayCustomNameItems = value;
          case "dontThrowAwayEnchantedItems" -> this.dontThrowAwayEnchantedItems = value;

@@ -1,15 +1,20 @@
 package com.player2.playerengine.player2api;
 
+import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 import org.apache.logging.log4j.LogManager;
@@ -18,9 +23,12 @@ import org.apache.logging.log4j.Logger;
 import com.google.gson.JsonObject;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.agentic.resume.RecoveryFeedbackReceiptLedger;
+import com.player2.playerengine.agentic.resume.RecoveryFaultInjector;
 import com.player2.playerengine.player2api.BotBlacklistPolicy;
 import com.player2.playerengine.player2api.UserBlacklistPolicy;
 import com.player2.playerengine.player2api.AgentSideEffects.CommandExecutionStopReason;
+import com.player2.playerengine.schematics.SchematicLookupEpisode;
 import com.player2.playerengine.player2api.Event.InfoMessage;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
 import com.player2.playerengine.player2api.config.Player2ServerRuntimeConfig;
@@ -31,9 +39,14 @@ import com.player2.playerengine.player2api.utils.Utils;
 import com.player2.playerengine.retrieval.RagIndex;
 import com.player2.playerengine.retrieval.RagPromptBuilder;
 import com.player2.playerengine.retrieval.RetrievalConfidenceThresholds;
+import com.player2.playerengine.retrieval.RetrievalFailureReason;
 import com.player2.playerengine.retrieval.RetrievalHit;
+import com.player2.playerengine.retrieval.RetrievalPromptCache;
 import com.player2.playerengine.retrieval.RetrievalResult;
-import com.player2.playerengine.retrieval.ToolRetriever;
+import com.player2.playerengine.retrieval.RetrievalTurnCoordinator;
+import com.player2.playerengine.retrieval.RetrievalTurnHandoff;
+import com.player2.playerengine.retrieval.RetrievalTurnSnapshot;
+import com.player2.playerengine.retrieval.ToolRetrievalService;
 import com.player2.playerengine.retrieval.learning.AliasLearnSuggestion;
 import com.player2.playerengine.retrieval.learning.AliasLearningService;
 import com.player2.playerengine.retrieval.learning.DeepCheckBudgetGate;
@@ -71,13 +84,12 @@ public class AgentConversationData {
     private static final long NO_ACTIVE_TURN = Long.MIN_VALUE;
     private volatile boolean isProcessing = false;
     private long activeTurnTicket = NO_ACTIVE_TURN;
+    private volatile DispatchOrigin activeTurnOrigin = DispatchOrigin.untagged();
     private boolean enabled = true;
 
     // seperating these to be safe:
     private boolean isGreetingResponse = true;
     private boolean shouldIgnoreGreetingDance = true;
-
-    private MessageBuffer playerEngineMsgBuffer = new MessageBuffer(10);
 
     /** Latest prompting username from the current batch (prompter-pays billing). */
     private String chainInitiatorUsername;
@@ -103,10 +115,9 @@ public class AgentConversationData {
     private String cachedValidCommandsBlock = null;
 
     // --- Prefix-cache restructure: status locals captured once per turn for follow-up tail rebuilds ---
-    /** worldStatus/agentStatus/gameDebugMessages/reminders captured at first-pass assembly (L290-295). */
+    /** World/agent status and reminders captured once for follow-up tail rebuilds. */
     private String turnWorldStatus = "";
     private String turnAgentStatus = "";
-    private String turnAltoClefDebugMsgs = "";
     private Optional<String> turnReminderString = Optional.empty();
     /**
      * The per-turn currentMood block (already-bounded {@code toPromptString()}), resolved once per turn
@@ -130,6 +141,13 @@ public class AgentConversationData {
     private String lastRagPromptSource = "first_pass";
     /** Audit trigger for alias learning: heuristic_weak, model_requested, post_decision_out_of_top_k. */
     private String lastDeepCheckTriggerReason = "";
+    private final RetrievalPromptCache retrievalPromptCache = new RetrievalPromptCache();
+    private RetrievalTurnCoordinator retrievalTurn;
+    private ToolRetrievalService retrievalService;
+    /** Controlled model status for this turn; contains only allowlisted locale IDs and reason codes. */
+    private String turnCommandLocaleModelStatus = "";
+    /** Session-level player notification dedupe; deliberately not reset on every turn. */
+    private String lastPlayerCommandLocaleFallback = "";
 
     /**
      * Command name (normalized, no {@code @}) for which a "finished running" InfoMessage is already
@@ -143,6 +161,9 @@ public class AgentConversationData {
     private LLMCompleter.Submission activeLlmSubmission;
     /** Stops unchanged command-error feedback from opening an unbounded chain of billed decision turns. */
     private final RepeatedCommandFailureGuard repeatedCommandFailureGuard = new RepeatedCommandFailureGuard();
+    private final SchematicLookupEpisode schematicLookupEpisode = new SchematicLookupEpisode();
+    /** Per-bot ownership for model-emitted command receipts; never shared across conversations. */
+    private final ModelCommandReceiptLedger modelCommandReceiptLedger = new ModelCommandReceiptLedger();
 
     /**
      * Consecutive LLM JSON parse failures since the last successful parse. Bounds the
@@ -182,6 +203,24 @@ public class AgentConversationData {
      * are NOT stored here — they are reported to both audiences at parse time and never fire.
      */
     private volatile List<MarkerParser.SegmentBoundary> pendingSegmentActions = List.of();
+    /** One both-audience actual-HERO gesture-suppression report per parsed model response. */
+    private final TurnOnceGate heroGestureSuppressionReportGate = new TurnOnceGate();
+
+    static final class TurnOnceGate {
+        private boolean claimed;
+
+        synchronized boolean claim() {
+            if (claimed) {
+                return false;
+            }
+            claimed = true;
+            return true;
+        }
+
+        synchronized void reset() {
+            claimed = false;
+        }
+    }
     /**
      * The stripped text split at marker positions for THIS bot's most recent message (the wire chunk
      * list). Read by {@link AgentSideEffects#onEntityMessage} to build the {@code stream_tts} payload.
@@ -208,9 +247,126 @@ public class AgentConversationData {
         return chainInitiatorUsername;
     }
 
+    /** Immutable runtime-only origin captured for one ordinary queue turn. */
+    record DispatchOrigin(boolean tagged, String username, boolean commandFeedback) {
+        static DispatchOrigin untagged() {
+            return new DispatchOrigin(false, null, false);
+        }
+    }
+
+    /** Pure head-slice result shared by dispatcher billing preview and process. */
+    record DispatchSlice(
+            int count,
+            boolean tagged,
+            String originUsername,
+            String lastUserUsername,
+            String relayInitiator,
+            boolean commandFeedback) {
+    }
+
+    /**
+     * Selects only the FIFO head origin slice. A tagged InfoMessage is one isolated event, while the
+     * legacy untagged prefix ends immediately before the next tagged event.
+     */
+    static DispatchSlice selectDispatchSlice(Iterable<Event> events, String existingChainInitiator) {
+        if (events == null) {
+            return new DispatchSlice(0, false, null, null, existingChainInitiator, false);
+        }
+        int count = 0;
+        String lastUser = null;
+        for (Event event : events) {
+            if (count == 0 && event instanceof Event.InfoMessage info) {
+                boolean commandFeedback = isCommandFeedbackMessage(info.message());
+                if (info.dispatchOriginTagged() || commandFeedback) {
+                    boolean tagged = info.dispatchOriginTagged();
+                    String relay = tagged ? info.dispatchOriginUsername() : existingChainInitiator;
+                    return new DispatchSlice(1, tagged, info.dispatchOriginUsername(), null,
+                            relay, commandFeedback);
+                }
+            }
+            if (count > 0 && event instanceof Event.InfoMessage info && info.dispatchOriginTagged()) {
+                break;
+            }
+            count++;
+            if (event instanceof Event.UserMessage user) {
+                lastUser = user.userName();
+            }
+        }
+        return new DispatchSlice(count, false, null, lastUser,
+                lastUser != null ? lastUser : existingChainInitiator, false);
+    }
+
+    /**
+     * Freezes the initiator resolved for one selected model slice. Explicitly
+     * tagged InfoMessage slices preserve their tagged-null state; every legacy
+     * slice is promoted to an isolated runtime tag so a delayed command result
+     * cannot merge into a later user's batch.
+     */
+    static DispatchOrigin freezeSelectedTurnOrigin(DispatchSlice slice) {
+        Objects.requireNonNull(slice, "slice");
+        return new DispatchOrigin(true,
+                slice.tagged() ? slice.originUsername() : slice.relayInitiator(),
+                slice.commandFeedback());
+    }
+
+    /** True only while dispatching a model response whose selected event is command feedback. */
+    boolean activeTurnIsAutomaticRecovery() {
+        return activeTurnOrigin.commandFeedback();
+    }
+
+    /** Moves exactly one selected slice into a local deque, retaining every later event in the source. */
+    private static Deque<Event> takeDispatchSlice(Deque<Event> source, int count) {
+        Deque<Event> selected = new ArrayDeque<>(Math.max(1, count));
+        for (int i = 0; i < count; i++) {
+            Event event = source.pollFirst();
+            if (event == null) break;
+            selected.addLast(event);
+        }
+        return selected;
+    }
+
+    static void restoreDispatchSliceForRetry(Deque<Event> destination, Deque<Event> unconsumedSuffix) {
+        while (!unconsumedSuffix.isEmpty()) {
+            destination.addFirst(unconsumedSuffix.pollLast());
+        }
+    }
+
+    /**
+     * Captures this turn's explicit origin before model command execution. The returned callback is
+     * terminally one-shot and never rereads mutable chain initiator state.
+     */
+    Consumer<CommandExecutionStopReason> captureCommandExecutionCallback() {
+        DispatchOrigin frozen = activeTurnOrigin;
+        return oneShotCommandExecutionCallback(frozen,
+                (reason, origin) -> onCommandFinish(reason, origin));
+    }
+
+    static Consumer<CommandExecutionStopReason> oneShotCommandExecutionCallback(
+            DispatchOrigin frozen, BiConsumer<CommandExecutionStopReason, DispatchOrigin> terminal) {
+        Objects.requireNonNull(frozen, "frozen");
+        Objects.requireNonNull(terminal, "terminal");
+        AtomicBoolean consumed = new AtomicBoolean(false);
+        return reason -> {
+            if (reason != null && consumed.compareAndSet(false, true)) {
+                terminal.accept(reason, frozen);
+            }
+        };
+    }
+
+    /** Test/bridge seam that uses the same selector-to-origin freeze as process(). */
+    static Consumer<CommandExecutionStopReason> oneShotCommandExecutionCallbackForSlice(
+            DispatchSlice slice, BiConsumer<CommandExecutionStopReason, DispatchOrigin> terminal) {
+        return oneShotCommandExecutionCallback(freezeSelectedTurnOrigin(slice), terminal);
+    }
+
     /** Valid-only ordered boundaries for the most recent message (segment_done indexes into this). */
     public List<MarkerParser.SegmentBoundary> getPendingSegmentActions() {
         return pendingSegmentActions;
+    }
+
+    /** Returns true only for the first actual-HERO gesture suppression in the current response. */
+    public boolean claimHeroGestureSuppressionReport() {
+        return heroGestureSuppressionReportGate.claim();
     }
 
     /** Wire chunk list for the most recent message (read by onEntityMessage for the stream_tts payload). */
@@ -310,13 +466,7 @@ public class AgentConversationData {
      * API call. Side-effect free; safe to call from the conversation dispatch loop.
      */
     public Player2PayerResolution.ApiBillingContext previewBilling() {
-        String lastUserInBatch = null;
-        for (Event e : eventQueue) {
-            if (e instanceof Event.UserMessage um) {
-                lastUserInBatch = um.userName();
-            }
-        }
-        String relayInitiator = lastUserInBatch != null ? lastUserInBatch : chainInitiatorUsername;
+        String relayInitiator = selectDispatchSlice(eventQueue, chainInitiatorUsername).relayInitiator();
         return Player2PayerResolution.resolve(mod, relayInitiator,
                 mod.getPlayer2APIService().getClientId());
     }
@@ -351,9 +501,12 @@ public class AgentConversationData {
         cachedRetrievalHits = List.of();
         cachedPromptIdHash = 0;
         cachedValidCommandsBlock = null;
+        retrievalPromptCache.invalidate();
         resetB5TurnState();
         commandAwaitingFinishAck = null;
         repeatedCommandFailureGuard.reset();
+        schematicLookupEpisode.reset();
+        modelCommandReceiptLedger.clear();
         consecutiveParseFailures = 0;
         consecutivePeerReplies = 0;
     }
@@ -368,6 +521,9 @@ public class AgentConversationData {
         postDecisionRetryAttempted = false;
         lastRagPromptSource = "first_pass";
         lastDeepCheckTriggerReason = "";
+        retrievalTurn = null;
+        retrievalService = null;
+        turnCommandLocaleModelStatus = "";
         turnCurrentMood = Optional.empty();
     }
 
@@ -378,24 +534,31 @@ public class AgentConversationData {
             LLMCompleter completer) {
 
         final long turnTicket;
+        final DispatchSlice turnSlice;
+        final DispatchOrigin turnOrigin;
+        final Deque<Event> turnEvents;
         synchronized (this) {
             if (isProcessing) {
                 LOGGER.warn("Called queueData.process even though it was already processing! this should not happen");
                 return;
             }
-            if (eventQueue.isEmpty()) {
+            turnSlice = selectDispatchSlice(eventQueue, chainInitiatorUsername);
+            if (turnSlice.count() <= 0) {
                 LOGGER.warn("queueData.process called on empty event queue! this should not happen");
                 return;
             }
             turnTicket = conversationTurnGate.issueTicket();
             activeTurnTicket = turnTicket;
             isProcessing = true;
+            turnEvents = takeDispatchSlice(eventQueue, turnSlice.count());
+            turnOrigin = freezeSelectedTurnOrigin(turnSlice);
+            activeTurnOrigin = turnOrigin;
         }
 
         // A passive note can add context to a real turn, but can never create a turn. Prepending keeps
         // the independently dispatchable event last so reminder, RAG, payer and provenance selection
         // continue to describe the event that actually caused this request.
-        mergeDeferredInfoForProcessing(eventQueue, deferredInfoQueue);
+        mergeDeferredInfoForProcessing(turnEvents, deferredInfoQueue);
 
         Consumer<String> onErrMsg = errMsg -> {
             synchronized (this) {
@@ -410,8 +573,7 @@ public class AgentConversationData {
                     //     conversation feedback (an InfoMessage) so it retries truthfully next round.
                     //   - Player: a concise human line — NEVER the raw com.google.gson exception string.
                     // The raw payload is already logged in Utils.parseCleanedJson; do not surface it here.
-                    if (errMsg != null && errMsg.startsWith(
-                            com.player2.playerengine.player2api.utils.LlmJsonParseException.SENTINEL)) {
+                    if (isJsonRetrySignal(errMsg)) {
                         consecutiveParseFailures++;
                         if (consecutiveParseFailures <= MAX_PARSE_RETRY) {
                             LOGGER.warn("[AICommandBridge]: LLM reply failed to parse as JSON for bot={} "
@@ -429,10 +591,20 @@ public class AgentConversationData {
                             consecutiveParseFailures = 0;
                             // Give-up aborts before a model response can acknowledge this finish round.
                             commandAwaitingFinishAck = null;
+                            resetSchematicLookupAfterJsonRetryGiveUp(schematicLookupEpisode);
                             extOnErrMsg.accept(getName() + " couldn't respond clearly just now. Please try again.");
                         }
                         return;
                     }
+                    if (Player2FailureMessages.isFailureSignal(errMsg)) {
+                        consecutiveParseFailures = resetParseRetryState(
+                                consecutiveParseFailures, schematicLookupEpisode);
+                        deferInfo(new InfoMessage(Player2FailureMessages.modelFeedback(errMsg)));
+                        extOnErrMsg.accept(errMsg);
+                        return;
+                    }
+                    consecutiveParseFailures = resetParseRetryState(
+                            consecutiveParseFailures, schematicLookupEpisode);
                     extOnErrMsg.accept(errMsg);
                 } finally {
                     releaseProcessing(turnTicket);
@@ -443,35 +615,31 @@ public class AgentConversationData {
         this.lastProcessTime = System.nanoTime();
         resetB5TurnState();
 
-        String lastUserInBatch = null;
-        for (Event e : eventQueue) {
-            if (e instanceof Event.UserMessage um) {
-                lastUserInBatch = um.userName();
-            }
-        }
-        if (lastUserInBatch != null) {
-            chainInitiatorUsername = lastUserInBatch;
+        if (turnSlice.tagged()) {
+            chainInitiatorUsername = turnSlice.originUsername();
+        } else if (turnSlice.lastUserUsername() != null) {
+            chainInitiatorUsername = turnSlice.lastUserUsername();
         }
 
-        final String relayInitiator = lastUserInBatch != null ? lastUserInBatch : chainInitiatorUsername;
+        final String relayInitiator = turnSlice.relayInitiator();
         if (relayInitiator != null && !relayInitiator.isBlank()) {
             MinecraftServer srv = mod.getPlayer().getServer();
             if (srv != null && BotBlacklistPolicy.isBlocked(srv, relayInitiator, this)) {
                 LOGGER.info("Skipping LLM/API: bot blacklist blocks initiator={} for bot={}", relayInitiator, getName());
-                eventQueue.clear();
+                turnEvents.clear();
                 releaseProcessing(turnTicket);
                 return;
             }
             if (srv != null && UserBlacklistPolicy.isBlocked(srv, relayInitiator, this)) {
                 LOGGER.info("Skipping LLM/API: user blacklist blocks initiator={} for bot={}", relayInitiator, getName());
-                eventQueue.clear();
+                turnEvents.clear();
                 releaseProcessing(turnTicket);
                 return;
             }
         }
 
-        Player2PayerResolution.ApiBillingContext billing = Player2PayerResolution.resolve(mod, chainInitiatorUsername,
-                mod.getPlayer2APIService().getClientId());
+        Player2PayerResolution.ApiBillingContext billing = Player2PayerResolution.resolve(
+                mod, chainInitiatorUsername, mod.getPlayer2APIService().getClientId());
         mod.getPlayer2APIService().setActiveBillingContext(billing);
         if (billing.onlinePayer() == null && !billing.useStoredToken()) {
             releaseProcessing(turnTicket);
@@ -481,34 +649,50 @@ public class AgentConversationData {
 
         // --- Phase B3: capture last user message text before the queue is drained ---
         Event.UserMessage lastUserMsgForRag = null;
-        for (Event e : eventQueue) {
+        for (Event e : turnEvents) {
             if (e instanceof Event.UserMessage um) {
                 lastUserMsgForRag = um;
             }
         }
 
         // prepare conversation history for LLM call
-        Event lastEvent = mod.getAIPersistantData().dumpEventQueueToConversationHistoryAndReturnLastEvent(eventQueue,
+        Event lastEvent = mod.getAIPersistantData().dumpEventQueueToConversationHistoryAndReturnLastEvent(turnEvents,
                 mod.getPlayer2APIService());
+        if (!turnEvents.isEmpty()) {
+            // History admission can fail closed when every bounded slot is protected by an uncovered
+            // controlled failure (or when its atomic snapshot cannot be committed). Restore the exact
+            // unconsumed suffix at the head and retry it on a later turn; do not call the model without it.
+            synchronized (this) {
+                restoreDispatchSliceForRetry(eventQueue, turnEvents);
+            }
+            LOGGER.warn("Deferring model turn because conversation-history admission is retry-pending");
+            releaseProcessing(turnTicket);
+            return;
+        }
         Optional<String> reminderString = getReminderStringFromLastEvent(lastEvent);
 
         // --- Phase B3: update system prompt with RAG-retrieved commands ---
         maybeUpdateRagSystemPrompt(lastUserMsgForRag);
+        if (!turnCommandLocaleModelStatus.isBlank()) {
+            reminderString = Optional.of(reminderString
+                    .map(value -> value + " | " + turnCommandLocaleModelStatus)
+                    .orElse(turnCommandLocaleModelStatus));
+        }
 
-        // remove all invalid npcs:
-        String defaultReminderString = " | REMEMBER TO OUTPUT ONLY VALID JSON OUTPUT";
-        reminderString = reminderString.map(a -> a + defaultReminderString);
-        reminderString = Optional.of(reminderString.orElse(defaultReminderString));
+        // The compact system contract already states JSON-only once. Preserve the legacy duplicate when
+        // the rollback profile is selected so interpretation tests can return to the exact old wording.
+        if (!Prompts.isCompactAiNpcPromptEnabled()) {
+            String defaultReminderString = " | REMEMBER TO OUTPUT ONLY VALID JSON OUTPUT";
+            reminderString = reminderString.map(a -> a + defaultReminderString);
+            reminderString = Optional.of(reminderString.orElse(defaultReminderString));
+        }
 
         String agentStatus = AgentStatus.fromMod(this.mod).toString();
         String worldStatus = WorldStatus.fromMod(this.mod).toString();
-        String altoClefDebugMsgs = this.playerEngineMsgBuffer.dumpAndGetString();
         // Capture the per-turn status locals so mid-turn follow-ups (deep-check / post-decision retry)
-        // can rebuild the wrapped copy with the relocated command block WITHOUT re-draining the debug
-        // buffer (dumpAndGetString is draining) and without re-deriving world/agent/reminder status.
+        // can rebuild the wrapped copy with the relocated command block without re-deriving status.
         this.turnWorldStatus = worldStatus;
         this.turnAgentStatus = agentStatus;
-        this.turnAltoClefDebugMsgs = altoClefDebugMsgs;
         this.turnReminderString = reminderString;
         // Phase D (W5): zero-LLM memory retrieval, hard-gated by the OWNER's patron status (fail-closed
         // → Optional.empty(), request byte-identical to today). Injected at the user-tail only.
@@ -521,7 +705,7 @@ public class AgentConversationData {
         // mid-turn follow-up rebuilds reuse the same value.
         this.turnCurrentMood = resolveCurrentMoodBlock();
         ConversationHistory historyWithWrappedStatus = mod.getAIPersistantData()
-                .getConversationHistoryWrappedWithStatus(worldStatus, agentStatus, altoClefDebugMsgs,
+                .getConversationHistoryWrappedWithStatus(worldStatus, agentStatus,
                         mod.getPlayer2APIService(), reminderString, Optional.ofNullable(pendingValidCommandsBlock),
                         memoryBlock, this.turnCurrentMood);
 
@@ -533,8 +717,8 @@ public class AgentConversationData {
             return;
         }
 
-        LOGGER.info("[AICommandBridge/processChatWithAPI]: Calling LLM: history={}",
-                new Object[] { historyWithWrappedStatus.toString() });
+        LOGGER.info("[AICommandBridge/processChatWithAPI]: Calling LLM: messages={}",
+                historyWithWrappedStatus.getListJSON().size());
 
         final Event.UserMessage ragUserMsg = lastUserMsgForRag;
         Consumer<JsonObject> onLLMResponse = jsonResp -> handleLlmResponse(
@@ -744,14 +928,15 @@ public class AgentConversationData {
                 LOGGER.warn("STT/voice: duplicate user message dropped for companion={} preview=\"{}\"",
                         getName(), com.player2.playerengine.player2api.utils.SttLogging.messagePreview(um.message()));
             } else {
-                LOGGER.warn("[EventQueueData]: evt={} was added twice!", evt.getConversationHistoryString());
+                LOGGER.warn("[EventQueueData]: duplicate event dropped companion={} type={}",
+                        getName(), evt.getClass().getSimpleName());
             }
             return true;
         }
         return false;
     }
 
-    private void addEventToQueue(Event event) {
+    private synchronized void addEventToQueue(Event event) {
         if (isEventDuplicateOfLastMessage(event)) {
             return; // skip
         }
@@ -760,6 +945,24 @@ public class AgentConversationData {
         }
         LOGGER.info("queue for UUID={} name={} adding event={} ", getUUID(), getName(), event);
         eventQueue.add(event);
+    }
+
+    /** Removes only automatic command feedback, retaining user/peer events and unrelated notes. */
+    static boolean purgeQueuedCommandFeedback(Deque<? extends Event> events) {
+        return events != null && events.removeIf(event -> event instanceof InfoMessage info
+                && isCommandFeedbackMessage(info.message()));
+    }
+
+    static boolean isAutomaticRecoveryOrigin(DispatchOrigin origin) {
+        return origin != null && origin.commandFeedback();
+    }
+
+    /** Resets the bounded JSON-recovery chain after a new root or a terminal model transport error. */
+    static int resetParseRetryState(int previousParseFailures, SchematicLookupEpisode episode) {
+        if (episode != null) {
+            episode.reset();
+        }
+        return 0;
     }
 
     /**
@@ -772,19 +975,97 @@ public class AgentConversationData {
     }
 
     /**
+     * Destination-owned durable append for terminal task-chain feedback.
+     *
+     * <p>The controlled reason token is mapped to a fixed bounded English template here. The token,
+     * ticket JSON, model rationale, HTTP body, exception, and diagnostic text are never concatenated into
+     * model history. A delivery-before-outbox-ack retry is deduplicated by the receipt marker committed
+     * inside {@link ConversationHistory#appendSystemMessageOnce}.
+     */
+    public ConversationHistory.AppendOnceResult enqueueRecoveryFeedbackOnce(
+            UUID receiptId,
+            String controlledReason
+    ) {
+        return enqueueRecoveryFeedbackOnce(receiptId, controlledReason, RecoveryFaultInjector.NONE);
+    }
+
+    /** Fault-injectable destination seam used by deterministic recovery crash-window tests. */
+    public ConversationHistory.AppendOnceResult enqueueRecoveryFeedbackOnce(
+            UUID receiptId,
+            String controlledReason,
+            RecoveryFaultInjector faults
+    ) {
+        Path historyFile = mod.getAIPersistantData().getConversationHistoryFile();
+        if (historyFile == null) {
+            return ConversationHistory.AppendOnceResult.DURABILITY_UNAVAILABLE;
+        }
+        Optional<ConversationHistory> destination = ConversationHistory.activeFor(historyFile);
+        if (destination.isEmpty()) {
+            return ConversationHistory.AppendOnceResult.DURABILITY_UNAVAILABLE;
+        }
+        return destination.get().appendSystemMessageOnce(
+                receiptId,
+                recoveryFeedbackTemplate(controlledReason),
+                mod.getPlayer2APIService(),
+                faults);
+    }
+
+    /** Pre-side-effect hard-cap reservation for a stable completion receipt. */
+    public ConversationHistory.ReceiptReservationResult reserveRecoveryFeedbackReceipt(
+            UUID receiptId,
+            long nowEpochMs
+    ) {
+        Path historyFile = mod.getAIPersistantData().getConversationHistoryFile();
+        return ConversationHistory.activeFor(historyFile)
+                .map(history -> history.reserveRecoveryFeedbackReceipt(receiptId, nowEpochMs))
+                .orElse(ConversationHistory.ReceiptReservationResult.DURABILITY_UNAVAILABLE);
+    }
+
+    /** Roll back only a pre-delivery reservation when durable operation acceptance failed. */
+    public ConversationHistory.ReceiptAbandonResult abandonRecoveryFeedbackReceipt(UUID receiptId) {
+        Path historyFile = mod.getAIPersistantData().getConversationHistoryFile();
+        return ConversationHistory.activeFor(historyFile)
+                .map(history -> history.abandonRecoveryFeedbackReceipt(receiptId))
+                .orElse(ConversationHistory.ReceiptAbandonResult.DURABILITY_UNAVAILABLE);
+    }
+
+    /** Release destination protection only after the adjacent sender outbox becomes durably terminal. */
+    public ConversationHistory.ReceiptTerminalResult markRecoveryFeedbackReceiptTerminal(
+            UUID receiptId,
+            RecoveryFeedbackReceiptLedger.TerminalDisposition disposition,
+            long nowEpochMs
+    ) {
+        Path historyFile = mod.getAIPersistantData().getConversationHistoryFile();
+        return ConversationHistory.activeFor(historyFile)
+                .map(history -> history.markRecoveryFeedbackReceiptTerminal(
+                        receiptId, disposition, nowEpochMs))
+                .orElse(ConversationHistory.ReceiptTerminalResult.DURABILITY_UNAVAILABLE);
+    }
+
+    static String recoveryFeedbackTemplate(String controlledReason) {
+        return RecoveryFeedbackReceiptLedger.controlledModelText(controlledReason);
+    }
+
+    /**
      * Terminal operator-stop barrier. It does not wake the model: pending dispatchable events are
      * removed, any pre-stop response ticket becomes stale, and a bounded truthfulness note waits for
      * the next genuine conversation turn.
      */
     public boolean cancelPendingModelActionsForOperatorStop() {
-        LLMCompleter.CancellationOutcome cancellation = invalidateProcessingTurnAndClearEvents();
+        final LLMCompleter.CancellationOutcome cancellation;
+        synchronized (this) {
+            cancellation = invalidateProcessingTurnAndClearEvents();
+            commandAwaitingFinishAck = null;
+            repeatedCommandFailureGuard.reset();
+            consecutiveParseFailures = resetParseRetryState(
+                    consecutiveParseFailures, schematicLookupEpisode);
+            clearTtsCooldown();
+            pendingSegmentActions = List.of();
+            pendingChunks = List.of();
+            pendingInvalidMarkers = List.of();
+            heroGestureSuppressionReportGate.reset();
+        }
         boolean requestStillDraining = cancellation == LLMCompleter.CancellationOutcome.RETIREMENT_LIMIT_REACHED;
-        commandAwaitingFinishAck = null;
-        repeatedCommandFailureGuard.reset();
-        clearTtsCooldown();
-        pendingSegmentActions = List.of();
-        pendingChunks = List.of();
-        pendingInvalidMarkers = List.of();
         String modelNote = requestStillDraining
                 ? "The owner issued an immediate stop. Automation and queued actions were cancelled, but a stuck "
                         + "prior model request is still draining because the bounded worker safety limit was reached. "
@@ -797,14 +1078,29 @@ public class AgentConversationData {
 
     /** Clears pre-stop events before atomically releasing the dispatcher slot for a new owner request. */
     private synchronized LLMCompleter.CancellationOutcome invalidateProcessingTurnAndClearEvents() {
+        return invalidateProcessingTurn(true);
+    }
+
+    /** Invalidates only an automatic recovery turn; unrelated queued user events remain intact. */
+    private synchronized LLMCompleter.CancellationOutcome invalidateAutomaticRecoveryTurnAndKeepEvents() {
+        if (!isAutomaticRecoveryOrigin(activeTurnOrigin)) {
+            return LLMCompleter.CancellationOutcome.NOT_ACTIVE;
+        }
+        return invalidateProcessingTurn(false);
+    }
+
+    private LLMCompleter.CancellationOutcome invalidateProcessingTurn(boolean clearQueuedEvents) {
         conversationTurnGate.invalidate();
-        eventQueue.clear();
+        if (clearQueuedEvents) {
+            eventQueue.clear();
+        }
         LLMCompleter completer = activeLlmCompleter;
         LLMCompleter.Submission submission = activeLlmSubmission;
         activeLlmCompleter = null;
         activeLlmSubmission = null;
         activeTurnTicket = NO_ACTIVE_TURN;
         isProcessing = false;
+        activeTurnOrigin = DispatchOrigin.untagged();
         if (completer != null && submission != null) {
             return completer.cancel(submission);
         }
@@ -818,6 +1114,7 @@ public class AgentConversationData {
             activeLlmSubmission = null;
             activeTurnTicket = NO_ACTIVE_TURN;
             isProcessing = false;
+            activeTurnOrigin = DispatchOrigin.untagged();
         }
     }
 
@@ -835,6 +1132,9 @@ public class AgentConversationData {
                     phase, getName());
             releaseProcessing(turnTicket);
             return false;
+        }
+        if (retrievalTurn != null) {
+            retrievalTurn.seal();
         }
         LLMCompleter.Submission submission = handoffFromActiveRequest
                 ? completer.processToJsonAfter(activeLlmSubmission,
@@ -894,9 +1194,12 @@ public class AgentConversationData {
 
     private Optional<String> getReminderStringFromLastEvent(Event lastEvent) {
         if (lastEvent instanceof Event.UserMessage) {
-            return Optional.of((((Event.UserMessage) lastEvent).userName().equals(getMod().getOwnerUsername())
+            String audienceReminder = ((Event.UserMessage) lastEvent).userName().equals(getMod().getOwnerUsername())
                     ? Prompts.reminderOnOwnerMsg
-                    : Prompts.reminderOnOtherUSerMsg) + " " + Prompts.generalConversationReminder);
+                    : Prompts.reminderOnOtherUSerMsg;
+            return Optional.of(Prompts.isCompactAiNpcPromptEnabled()
+                    ? audienceReminder
+                    : audienceReminder + " " + Prompts.generalConversationReminder);
         }
         if (lastEvent instanceof Event.CharacterMessage) {
             // This plan (masterplan/peer-talk-restraint-plan.md) OWNS the CharacterMessage reminder text
@@ -904,10 +1207,14 @@ public class AgentConversationData {
             // another track — extend Prompts.reminderOnAIMsg(int) instead. The streak read here reflects
             // the START-OF-TURN value: this method is called at process() (~:424) BEFORE handleLlmResponse
             // increments/resets consecutivePeerReplies for this turn, so the reminder count is correct.
-            return Optional.of(Prompts.reminderOnAIMsg(getConsecutivePeerReplies())
-                    + " " + Prompts.generalConversationReminder);
+            String peerReminder = Prompts.reminderOnAIMsg(getConsecutivePeerReplies());
+            return Optional.of(Prompts.isCompactAiNpcPromptEnabled()
+                    ? peerReminder
+                    : peerReminder + " " + Prompts.generalConversationReminder);
         }
-        return Optional.of(Prompts.generalConversationReminder);
+        return Prompts.isCompactAiNpcPromptEnabled()
+                ? Optional.empty()
+                : Optional.of(Prompts.generalConversationReminder);
     }
 
     // --- Phase B3: per-turn RAG helpers ---
@@ -929,6 +1236,9 @@ public class AgentConversationData {
             cachedRetrievalHits = List.of();
             cachedPromptIdHash = 0;
             cachedValidCommandsBlock = null;
+            retrievalPromptCache.invalidate();
+            retrievalTurn = null;
+            retrievalService = null;
             activeRetrievalHits = List.of();
             activePromptToolIds = Set.of();
             pendingValidCommandsBlock = null;
@@ -941,6 +1251,25 @@ public class AgentConversationData {
             return;
         }
         liveRagManagedSystemPrompt = true;
+
+        MinecraftServer server = mod.getPlayer().getServer();
+        UUID ownerUuid = mod.getOwner() != null ? mod.getOwner().getUUID() : null;
+        retrievalTurn = RagIndex.beginTurn(server, ownerUuid, retrievalPromptCache);
+        RetrievalTurnSnapshot snapshot = retrievalTurn == null ? null : retrievalTurn.snapshot();
+        retrievalService = snapshot == null ? null : RagIndex.getServiceForOwner(server, ownerUuid, retrievalTurn);
+        snapshot = synchronizeEffectiveRetrievalSnapshot(retrievalService);
+        RetrievalPromptCache.Entry cached = snapshot == null ? null : retrievalPromptCache.get(snapshot);
+        if (cached == null) {
+            retrievalPromptCache.invalidate();
+            cachedRetrievalHits = List.of();
+            cachedPromptIdHash = 0;
+            cachedValidCommandsBlock = null;
+        } else {
+            cachedRetrievalHits = cached.hits();
+            cachedValidCommandsBlock = cached.renderedValidCommands();
+            cachedPromptIdHash = RagPromptBuilder.toolIdSetHash(
+                    RagPromptBuilder.ALWAYS_INCLUDE_IDS, cached.hits());
+        }
 
         // Greeting turn: inject the always-include set only (no content-based retrieval yet).
         if (isGreetingResponse) {
@@ -963,10 +1292,8 @@ public class AgentConversationData {
             return;
         }
 
-        // Resolve owner-scoped retriever.
-        MinecraftServer server = mod.getPlayer().getServer();
-        UUID ownerUuid = mod.getOwner() != null ? mod.getOwner().getUUID() : null;
-        ToolRetriever retriever = RagIndex.getForOwner(server, ownerUuid);
+        // Resolve the owner-scoped composed service once under this turn's immutable snapshot.
+        ToolRetrievalService retriever = retrievalService;
 
         if (retriever == null) {
             if (!ragFallbackWarnedOnce) {
@@ -975,8 +1302,10 @@ public class AgentConversationData {
                 ragFallbackWarnedOnce = true;
             }
             if (config.isRagFallbackToFullList()) {
+                activePromptToolIds = allCommandIds();
                 mod.getAIPersistantData().updateSystemPrompt();
             } else {
+                activePromptToolIds = Set.of();
                 updateSystemPromptAlwaysIncludeOnly();
             }
             return;
@@ -985,12 +1314,15 @@ public class AgentConversationData {
         lastRagGoalText = goalText;
         int topK = config.getRagTopKClamped();
         RetrievalConfidenceThresholds thresholds = RetrievalConfidenceThresholds.fromConfig(config);
-        RetrievalResult firstPass = retriever.retrieveWithConfidence(goalText, topK, null, thresholds);
+        RetrievalResult firstPass = retriever.retrieveWithConfidence(
+                goalText, topK, null, thresholds, snapshot);
+        snapshot = synchronizeEffectiveRetrievalSnapshot(retriever);
 
         Player2PayerResolution.ApiBillingContext billing = Player2PayerResolution.resolve(
                 mod, chainInitiatorUsername, mod.getPlayer2APIService().getClientId());
         RagDeepCheckCoordinator.RetryMergeResult merged = RagDeepCheckCoordinator.maybeImproveRetrieval(
                 retriever,
+                snapshot,
                 goalText,
                 topK,
                 null,
@@ -1000,30 +1332,54 @@ public class AgentConversationData {
                 mod.getCommandExecutor(),
                 billing,
                 config.isEnableDeepCheckRephrase());
+        snapshot = synchronizeEffectiveRetrievalSnapshot(retriever);
         if (merged.deepCheckAttempted()) {
             deepCheckAttemptsThisTurn++;
             lastDeepCheckTriggerReason = "heuristic_weak";
         }
-        lastRagPromptSource = merged.promptSource();
-        pendingLearnSuggestion = merged.learnSuggestion();
-        List<RetrievalHit> hits = merged.activeResult().hits();
+        RetrievalResult activeResult = merged.activeResult();
+        List<RetrievalHit> activeHits = activeResult == null || activeResult.hits() == null
+                ? List.of()
+                : activeResult.hits();
+        RagPromptStateTransition transition = RagPromptStateTransition.fromActiveResult(
+                activeResult,
+                config.isRagFallbackToFullList(),
+                allCommandIds(),
+                toolIdsFromHits(activeHits),
+                merged.promptSource());
 
-        if (hits.isEmpty()) {
-            LOGGER.debug("[RAG] empty retrieval for goal=\"{}\" bot={} source={}", goalText, getName(), lastRagPromptSource);
-            activeRetrievalHits = hits;
-            activePromptToolIds = Set.of();
-            cachedRetrievalHits = hits;
-            cachedPromptIdHash = 0;
-            if (config.isRagFallbackToFullList()) {
-                mod.getAIPersistantData().updateSystemPrompt();
+        // Install active/source state through the production transition seam. Reduced-cache fields remain
+        // untouched until the churn gate below has decided whether to reuse or rebuild their block.
+        if (transition.mode() == RagPromptStateTransition.Mode.REDUCED_SUBSET) {
+            applyRagActiveState(transition);
+        } else {
+            applyRagPromptState(transition);
+        }
+
+        if (transition.mode() == RagPromptStateTransition.Mode.FULL_LIST) {
+            retrievalPromptCache.invalidate();
+            pendingLearnSuggestion = Optional.empty();
+            if (activeHits.isEmpty()) {
+                LOGGER.debug("[RAG] empty retrieval bot={} source={}",
+                        getName(), lastRagPromptSource);
             } else {
-                updateSystemPromptAlwaysIncludeOnly();
+                LOGGER.debug("[RAG] weak active retrieval; using full command prompt bot={} source={}",
+                        getName(), lastRagPromptSource);
             }
+            mod.getAIPersistantData().updateSystemPrompt();
             return;
         }
 
-        activeRetrievalHits = hits;
-        activePromptToolIds = toolIdsFromHits(hits);
+        pendingLearnSuggestion = merged.learnSuggestion();
+        if (transition.mode() == RagPromptStateTransition.Mode.ALWAYS_INCLUDE_ONLY) {
+            retrievalPromptCache.invalidate();
+            LOGGER.debug("[RAG] empty retrieval bot={} source={}",
+                    getName(), lastRagPromptSource);
+            updateSystemPromptAlwaysIncludeOnly();
+            return;
+        }
+
+        List<RetrievalHit> hits = transition.activeRetrievalHits();
 
         int newHash = RagPromptBuilder.toolIdSetHash(RagPromptBuilder.ALWAYS_INCLUDE_IDS, hits);
         if (newHash == cachedPromptIdHash && cachedValidCommandsBlock != null) {
@@ -1043,16 +1399,13 @@ public class AgentConversationData {
             return;
         }
 
-        cachedRetrievalHits = hits;
-        cachedPromptIdHash = newHash;
-
         String block = RagPromptBuilder.buildValidCommandsBlock(
                 retriever.getRegistry(), hits, mod.getCommandExecutor(), RagPromptBuilder.ALWAYS_INCLUDE_IDS);
-        LOGGER.debug("[RAG] injecting {} hits into user-tail validCommands for goal=\"{}\" bot={} source={}",
-                hits.size(), goalText, getName(), lastRagPromptSource);
+        LOGGER.debug("[RAG] injecting {} hits into user-tail validCommands bot={} source={}",
+                hits.size(), getName(), lastRagPromptSource);
         // Relocate the per-turn block to the user tail; keep message 0 byte-stable.
-        cachedValidCommandsBlock = block;
-        pendingValidCommandsBlock = block;
+        applyRagCacheState(transition.withReducedPromptBlock(newHash, block));
+        retrievalPromptCache.put(snapshot, hits, block);
         mod.getAIPersistantData().updateSystemPromptStatic();
     }
 
@@ -1063,6 +1416,37 @@ public class AgentConversationData {
         }
         ids.addAll(RagPromptBuilder.ALWAYS_INCLUDE_IDS);
         return ids;
+    }
+
+    private Set<String> allCommandIds() {
+        Set<String> ids = new HashSet<>();
+        mod.getCommandExecutor().allCommands().forEach(command -> ids.add(command.getName()));
+        return ids;
+    }
+
+    private void applyRagPromptState(RagPromptStateTransition transition) {
+        activeRetrievalHits = transition.activeRetrievalHits();
+        activePromptToolIds = transition.activePromptToolIds();
+        cachedRetrievalHits = transition.cachedRetrievalHits();
+        cachedPromptIdHash = transition.cachedPromptIdHash();
+        cachedValidCommandsBlock = transition.cachedValidCommandsBlock();
+        pendingValidCommandsBlock = transition.pendingValidCommandsBlock();
+        lastRagPromptSource = transition.source();
+    }
+
+    /** Apply only the active/source portion while preserving the prior cache for the churn gate. */
+    private void applyRagActiveState(RagPromptStateTransition transition) {
+        activeRetrievalHits = transition.activeRetrievalHits();
+        activePromptToolIds = transition.activePromptToolIds();
+        lastRagPromptSource = transition.source();
+    }
+
+    /** Commit the newly built reduced block after the existing churn gate has been evaluated. */
+    private void applyRagCacheState(RagPromptStateTransition transition) {
+        cachedRetrievalHits = transition.cachedRetrievalHits();
+        cachedPromptIdHash = transition.cachedPromptIdHash();
+        cachedValidCommandsBlock = transition.cachedValidCommandsBlock();
+        pendingValidCommandsBlock = transition.pendingValidCommandsBlock();
     }
 
     private void handleLlmResponse(
@@ -1107,8 +1491,8 @@ public class AgentConversationData {
         String cmdId = resolveCommandId(command);
         if (isModelDeepSearchFollowUp && RagDeepSearchCommands.isMetaCommandId(cmdId)) {
             LOGGER.warn("[B5] model_deepsearch_loop_blocked bot={}", getName());
-            command = "idle";
-            cmdId = "idle";
+            command = null;
+            cmdId = null;
         }
 
         if (!isFollowUpDecision && maybeModelRequestedDeepSearch(
@@ -1125,12 +1509,14 @@ public class AgentConversationData {
 
         if (RagDeepSearchCommands.isMetaCommandId(cmdId)) {
             LOGGER.debug("[B5] model_deepsearch_skipped bot={} (not handled)", getName());
-            command = "idle";
+            command = null;
             // Keep cmdId in sync with the rewritten command (mirrors the isModelDeepSearchFollowUp
             // guard above). Otherwise the stale meta-command cmdId leaks into the peer-talk
-            // substantiveReply predicate below and would inflate the streak on an effectively-idle turn.
-            cmdId = "idle";
+            // substantiveReply predicate below and would inflate the streak on a no-action turn.
+            cmdId = null;
         }
+
+        resetSchematicLookupAfterResolvedCommand(schematicLookupEpisode, command, cmdId);
 
         String previousAssistant = mod.getAIPersistantData().getLastAssistantContent().orElse("");
         boolean redundantAfterInfo = lastEvent instanceof Event.InfoMessage
@@ -1161,8 +1547,8 @@ public class AgentConversationData {
                 invalidTokens.add(b.rawToken());
             }
         }
-        LOGGER.info("[AICommandBridge/processCharWithAPI]: Processed LLM response: message={} command={}",
-                strippedMessage, command);
+        LOGGER.info("[AICommandBridge/processCharWithAPI]: Processed LLM response: messageChars={} hasCommand={}",
+                strippedMessage.length(), command != null && !command.isBlank());
         // --- Peer-talk restraint (masterplan/peer-talk-restraint-plan.md), Workstreams 1 & 4 ---
         // Compute the "substantive peer reply" predicate ONCE here, at the dispatch site. Both the
         // increment and the silence-credit derive from this single predicate (the same notion of
@@ -1183,6 +1569,7 @@ public class AgentConversationData {
             this.pendingSegmentActions = List.copyOf(validBoundaries);
             this.pendingChunks = List.copyOf(parsed.chunks());
             this.pendingInvalidMarkers = List.copyOf(invalidTokens);
+            this.heroGestureSuppressionReportGate.reset();
             // DESIGN.md §3 (truthfulness): an unknown marker is NOT silently dropped. Report it to the
             // MODEL here via an InfoMessage so the AI knows that gesture did not fire and cannot claim it
             // did. (The player-facing chat line is emitted in AgentSideEffects — Workstream 6.) Do NOT
@@ -1240,6 +1627,40 @@ public class AgentConversationData {
         return AgentSideEffects.firstCommandId(withPrefix, mod.getCommandExecutor());
     }
 
+    /** Stable retry discriminator; callers never need to inspect a response body or exception text. */
+    static boolean isJsonRetrySignal(String errorMessage) {
+        return errorMessage != null
+                && (errorMessage.startsWith(
+                        com.player2.playerengine.player2api.utils.LlmJsonParseException.SENTINEL)
+                        || errorMessage.startsWith(
+                                Player2APIService.InvalidTextResponseException.SENTINEL));
+    }
+
+    /** A schematic retry survives only while the next resolved model choice is still another build. */
+    static boolean resetSchematicLookupAfterResolvedCommand(
+            SchematicLookupEpisode episode, String command, String commandId) {
+        if (episode == null || !episode.hasPendingEpisode()) {
+            return false;
+        }
+        boolean resolvedNonBuild = command == null || command.isBlank()
+                || commandId == null || !isSchematicBuildCommand(commandId);
+        if (!resolvedNonBuild) {
+            return false;
+        }
+        episode.reset();
+        return true;
+    }
+
+    static void resetSchematicLookupAfterJsonRetryGiveUp(SchematicLookupEpisode episode) {
+        if (episode != null) {
+            episode.reset();
+        }
+    }
+
+    private static boolean isSchematicBuildCommand(String commandId) {
+        return "build".equals(normalizeCommandNameForFinishAck(commandId));
+    }
+
     private boolean maybeModelRequestedDeepSearch(
             String command,
             String cmdId,
@@ -1264,7 +1685,7 @@ public class AgentConversationData {
             return false;
         }
 
-        LOGGER.info("[B5] model_deepsearch requested bot={} goal=\"{}\"", getName(), lastRagGoalText);
+        LOGGER.info("[B5] model_deepsearch requested bot={}", getName());
 
         Player2PayerResolution.ApiBillingContext billing = Player2PayerResolution.resolve(
                 mod, chainInitiatorUsername, mod.getPlayer2APIService().getClientId());
@@ -1274,10 +1695,9 @@ public class AgentConversationData {
             return false;
         }
 
-        MinecraftServer server = mod.getPlayer().getServer();
-        UUID ownerUuid = mod.getOwner() != null ? mod.getOwner().getUUID() : null;
-        ToolRetriever retriever = RagIndex.getForOwner(server, ownerUuid);
-        if (retriever == null) {
+        ToolRetrievalService retriever = retrievalService;
+        RetrievalTurnSnapshot snapshot = synchronizeEffectiveRetrievalSnapshot(retriever);
+        if (retriever == null || snapshot == null) {
             return false;
         }
 
@@ -1294,10 +1714,17 @@ public class AgentConversationData {
 
         RetrievalConfidenceThresholds thresholds = RetrievalConfidenceThresholds.fromConfig(config);
         RetrievalResult firstPass = retriever.retrieveWithConfidence(
-                lastRagGoalText, config.getRagTopKClamped(), null, thresholds);
+                lastRagGoalText, config.getRagTopKClamped(), null, thresholds, snapshot);
+        snapshot = synchronizeEffectiveRetrievalSnapshot(retriever);
+        if (isSealedRetrievalFailure(firstPass)) {
+            LOGGER.warn("[RAG] sealed model deep-search retained the published prompt code={}",
+                    firstPass.confidence().reason());
+            return false;
+        }
 
         RagDeepCheckPipeline.ApplyResult applied = RagDeepCheckPipeline.apply(
                 retriever,
+                snapshot,
                 lastRagGoalText,
                 config.getRagTopKClamped(),
                 null,
@@ -1308,6 +1735,7 @@ public class AgentConversationData {
                 billing,
                 true,
                 "model_requested");
+        snapshot = synchronizeEffectiveRetrievalSnapshot(retriever);
         if (!applied.success()) {
             return false;
         }
@@ -1317,7 +1745,7 @@ public class AgentConversationData {
                 releaseProcessing(turnTicket);
                 return true;
             }
-            applyRetrievalToPrompt(retriever, applied);
+            applyRetrievalToPrompt(retriever, snapshot, applied);
             lastRagPromptSource = "model_deepsearch";
             lastDeepCheckTriggerReason = "model_requested";
             LOGGER.info("[B5] model_deepsearch_ok source={} bot={}", applied.promptSource(), getName());
@@ -1334,7 +1762,8 @@ public class AgentConversationData {
         }
     }
 
-    private void applyRetrievalToPrompt(ToolRetriever retriever, RagDeepCheckPipeline.ApplyResult applied) {
+    private void applyRetrievalToPrompt(ToolRetrievalService retriever, RetrievalTurnSnapshot snapshot,
+                                        RagDeepCheckPipeline.ApplyResult applied) {
         activeRetrievalHits = applied.activeResult().hits();
         activePromptToolIds = toolIdsFromHits(applied.activeResult().hits());
         pendingLearnSuggestion = applied.learnSuggestion();
@@ -1351,21 +1780,21 @@ public class AgentConversationData {
         cachedRetrievalHits = applied.activeResult().hits();
         cachedPromptIdHash = RagPromptBuilder.toolIdSetHash(
                 RagPromptBuilder.ALWAYS_INCLUDE_IDS, applied.activeResult().hits());
+        retrievalPromptCache.put(snapshot, applied.activeResult().hits(), block);
     }
 
     /**
      * Rebuilds the wrapped user-tail copy for a mid-turn follow-up LLM call (deep-check / post-decision
      * retry) using the status locals captured at first-pass assembly plus the freshly-staged
-     * {@link #pendingValidCommandsBlock}. Re-supplies world/agent status, reminders, and the (already
-     * drained) debug messages so the follow-up turn keeps full status — the system message is left
-     * untouched (byte-stable for the conversation).
+     * {@link #pendingValidCommandsBlock}. Re-supplies world/agent status and reminders so the follow-up
+     * turn keeps full status; the system message stays byte-stable for the conversation.
      */
     private ConversationHistory rebuildWrappedStatusForFollowUp() {
         // Thread the per-turn currentMood (resolved once in process()) through the follow-up tail rebuild
         // so deep-check / post-decision retry turns carry the same mood block. Empty memory block here
         // matches the pre-mood follow-up behavior (memory is first-pass only); mood is tail-only.
         return mod.getAIPersistantData().getConversationHistoryWrappedWithStatus(
-                turnWorldStatus, turnAgentStatus, turnAltoClefDebugMsgs,
+                turnWorldStatus, turnAgentStatus,
                 mod.getPlayer2APIService(), turnReminderString,
                 Optional.ofNullable(pendingValidCommandsBlock),
                 Optional.empty(), turnCurrentMood);
@@ -1384,7 +1813,8 @@ public class AgentConversationData {
                 getUUID(),
                 lastRagGoalText,
                 s,
-                triggerReason));
+                triggerReason,
+                retrievalTurn == null ? null : retrievalTurn.snapshot()));
         pendingLearnSuggestion = Optional.empty();
     }
 
@@ -1403,7 +1833,7 @@ public class AgentConversationData {
             return false;
         }
         String cmdId = resolveCommandId(command);
-        if (cmdId == null || cmdId.isBlank() || activePromptToolIds.contains(cmdId)) {
+        if (!RagPromptStateTransition.commandNeedsPostDecisionRetry(activePromptToolIds, cmdId)) {
             return false;
         }
         if (deepCheckAttemptsThisTurn >= config.getDeepCheckMaxAttemptsPerTurnClamped()) {
@@ -1426,16 +1856,21 @@ public class AgentConversationData {
             }
             postDecisionRetryAttempted = true;
         }
-        MinecraftServer server = mod.getPlayer().getServer();
-        UUID ownerUuid = mod.getOwner() != null ? mod.getOwner().getUUID() : null;
-        ToolRetriever retriever = RagIndex.getForOwner(server, ownerUuid);
-        if (retriever == null) {
+        ToolRetrievalService retriever = retrievalService;
+        RetrievalTurnSnapshot snapshot = synchronizeEffectiveRetrievalSnapshot(retriever);
+        if (retriever == null || snapshot == null) {
             return false;
         }
 
         RetrievalConfidenceThresholds thresholds = RetrievalConfidenceThresholds.fromConfig(config);
         RetrievalResult firstPass = retriever.retrieveWithConfidence(
-                lastRagGoalText, config.getRagTopKClamped(), null, thresholds);
+                lastRagGoalText, config.getRagTopKClamped(), null, thresholds, snapshot);
+        snapshot = synchronizeEffectiveRetrievalSnapshot(retriever);
+        if (isSealedRetrievalFailure(firstPass)) {
+            LOGGER.warn("[RAG] sealed post-decision retry retained the published prompt code={}",
+                    firstPass.confidence().reason());
+            return false;
+        }
         synchronized (this) {
             if (!conversationTurnGate.accepts(turnTicket)) {
                 releaseProcessing(turnTicket);
@@ -1447,6 +1882,7 @@ public class AgentConversationData {
         String enrichedGoal = lastRagGoalText + " (model chose command: " + cmdId + ")";
         RagDeepCheckPipeline.ApplyResult applied = RagDeepCheckPipeline.apply(
                 retriever,
+                snapshot,
                 enrichedGoal,
                 config.getRagTopKClamped(),
                 null,
@@ -1457,6 +1893,7 @@ public class AgentConversationData {
                 billing,
                 true,
                 "post_decision_out_of_top_k");
+        snapshot = synchronizeEffectiveRetrievalSnapshot(retriever);
         if (!applied.success()) {
             return false;
         }
@@ -1466,7 +1903,7 @@ public class AgentConversationData {
                 releaseProcessing(turnTicket);
                 return true;
             }
-            applyRetrievalToPrompt(retriever, applied);
+            applyRetrievalToPrompt(retriever, snapshot, applied);
             lastRagPromptSource = applied.promptSource();
             lastDeepCheckTriggerReason = "post_decision_out_of_top_k";
 
@@ -1482,45 +1919,112 @@ public class AgentConversationData {
         }
     }
 
-    private void applyRagPromptFromCache(Player2ServerRuntimeConfig config) {
-        if (cachedRetrievalHits.isEmpty()) {
-            // No prior retrieval this session; use full list or always-include only (session-stable,
-            // stays in the system message; no user-tail block).
-            if (config.isRagFallbackToFullList()) {
-                mod.getAIPersistantData().updateSystemPrompt();
-            } else {
-                updateSystemPromptAlwaysIncludeOnly();
-            }
+    /**
+     * Reports an immutable fallback fence without exposing query or pack text. Explicit owner
+     * preferences receive one keyed player notification per distinct status; Follow Minecraft
+     * remains visible through settings and avoids per-turn chat spam. The model receives only a
+     * short controlled English status so it cannot claim localized guidance was active.
+     */
+    private void recordCommandLocaleFallback() {
+        if (retrievalTurn == null) return;
+        RetrievalTurnSnapshot snapshot = retrievalTurn.snapshot();
+        if (!snapshot.isEnglishFallback()) {
+            lastPlayerCommandLocaleFallback = "";
             return;
         }
-        // Prior retrieval exists this session. Under the prefix-cache restructure the cached set is NO
-        // LONGER in the system message, so re-supply it to the user tail and keep message 0 byte-stable.
-        // Without this, InfoMessage-only / short-goal / autonomous-step turns would send the model an
-        // empty command set (no system list AND no tail block).
-        //
-        // Defense-in-depth (mirrors the churn-gate guard at L474): cachedRetrievalHits being non-empty is
-        // today paired with a cachedValidCommandsBlock write (build path L491/L499, applyRetrievalToPrompt),
-        // but that pairing is an invariant no assert enforces. If a future edit populates cachedRetrievalHits
-        // without also setting cachedValidCommandsBlock, routing a null block here would yield
-        // Optional.ofNullable(null) -> an absent validCommands key and an empty command set this turn -- the
-        // exact failure WS3 set out to prevent. Make the violation loud and degrade to the session-stable
-        // path (list rendered in message 0) instead of silently sending zero commands.
-        if (cachedValidCommandsBlock == null) {
+        String reason = snapshot.packStatusReason();
+        String requested = snapshot.resolvedPreferenceLocale();
+        if (RetrievalFailureReason.PERSISTED_LOCALE_INVALID.code().equals(reason)) {
+            turnCommandLocaleModelStatus = "Command retrieval status: the saved command language was invalid; "
+                    + "canonical English guidance was used for this turn and localized or learned aliases were not used.";
+        } else if (RetrievalFailureReason.CLIENT_LOCALE_UNSUPPORTED.code().equals(reason)) {
+            turnCommandLocaleModelStatus = "Command retrieval status: the Minecraft language hint was unsupported; "
+                    + "canonical English guidance was used for this turn and localized or learned aliases were not used.";
+        } else {
+            turnCommandLocaleModelStatus = "Command retrieval status: requested locale " + requested
+                    + " fell back to canonical English for this turn (" + reason
+                    + "); localized and learned aliases were not used.";
+        }
+        if (retrievalTurn.resolution().followsMinecraft()
+                || RetrievalFailureReason.PERSISTED_LOCALE_INVALID.code().equals(reason)) return;
+        String notificationKey = requested + "|" + reason;
+        if (notificationKey.equals(lastPlayerCommandLocaleFallback)) return;
+        if (mod.getOwner() instanceof ServerPlayer owner && owner.getServer() != null) {
+            Component message = "KILL_SWITCH_ENGLISH".equals(reason)
+                    ? Component.translatable("message.playerengine.command_locale.kill_switch", requested)
+                    : Component.translatable("message.playerengine.command_locale.pack_fallback", requested, reason);
+            AgentSideEffects.broadcastChatToPlayer(owner.getServer(), message, owner);
+            lastPlayerCommandLocaleFallback = notificationKey;
+        }
+    }
+
+    /** Commits a composed service's one-way pre-prompt fallback and returns the current turn fence. */
+    private RetrievalTurnSnapshot synchronizeEffectiveRetrievalSnapshot(ToolRetrievalService service) {
+        if (retrievalTurn == null) return null;
+        RetrievalTurnSnapshot before = retrievalTurn.snapshot();
+        RetrievalTurnSnapshot effective = service == null ? null : service.effectiveSnapshot();
+        if (effective != null && !effective.equals(before)) {
+            if (retrievalTurn.isSealed()) {
+                LOGGER.warn("[RAG] rejected post-publication retrieval snapshot mutation for bot={}", getName());
+            } else {
+                retrievalTurn.commitEffectiveSnapshot(effective);
+            }
+        }
+        if (!before.equals(retrievalTurn.snapshot())) {
+            cachedRetrievalHits = List.of();
+            cachedPromptIdHash = 0;
+            cachedValidCommandsBlock = null;
+            pendingLearnSuggestion = Optional.empty();
+        }
+        recordCommandLocaleFallback();
+        return retrievalTurn.snapshot();
+    }
+
+    private boolean isSealedRetrievalFailure(RetrievalResult result) {
+        return retrievalTurn != null && retrievalTurn.isSealed()
+                && result != null && result.confidence() != null
+                && RetrievalFailureReason.isCode(result.confidence().reason());
+    }
+
+    /** Exposes the prompt-published retrieval fence and its locale-source provenance. */
+    RetrievalTurnHandoff sealedRetrievalHandoffForCommand() {
+        RetrievalTurnCoordinator turn = retrievalTurn;
+        return turn != null && turn.isSealed()
+                ? new RetrievalTurnHandoff(turn.snapshot(), turn.resolution().followsMinecraft())
+                : null;
+    }
+
+    private void applyRagPromptFromCache(Player2ServerRuntimeConfig config) {
+        // The transition keeps non-empty cached blocks in the user tail, while cache-empty turns remain on
+        // the configured session-stable full/always-only path. A malformed non-empty cache is degraded to
+        // that same path instead of routing an absent validCommands block.
+        if (!cachedRetrievalHits.isEmpty() && cachedValidCommandsBlock == null) {
             LOGGER.warn("[RAG] applyRagPromptFromCache: non-empty cachedRetrievalHits but cachedValidCommandsBlock "
                     + "is null for bot={} — falling back to system-message list", getName());
-            if (config.isRagFallbackToFullList()) {
-                mod.getAIPersistantData().updateSystemPrompt();
-            } else {
-                updateSystemPromptAlwaysIncludeOnly();
-            }
-            return;
+            // The transition below clears the malformed reduced cache and chooses the configured
+            // session-stable prompt path.
         }
-        pendingValidCommandsBlock = cachedValidCommandsBlock;
-        mod.getAIPersistantData().updateSystemPromptStatic();
+        RagPromptStateTransition transition = RagPromptStateTransition.fromCache(
+                cachedRetrievalHits,
+                cachedValidCommandsBlock,
+                cachedPromptIdHash,
+                config.isRagFallbackToFullList(),
+                allCommandIds(),
+                lastRagPromptSource);
+        applyRagPromptState(transition);
+        if (transition.mode() == RagPromptStateTransition.Mode.FULL_LIST) {
+            mod.getAIPersistantData().updateSystemPrompt();
+        } else if (transition.mode() == RagPromptStateTransition.Mode.ALWAYS_INCLUDE_ONLY) {
+            updateSystemPromptAlwaysIncludeOnly();
+        } else {
+            mod.getAIPersistantData().updateSystemPromptStatic();
+        }
     }
 
     private void updateSystemPromptAlwaysIncludeOnly() {
-        ToolRetriever global = RagIndex.getGlobal();
+        ToolRetrievalService global = retrievalTurn == null
+                ? RagIndex.getGlobal()
+                : RagIndex.getGlobalService(retrievalTurn);
         if (global == null) {
             mod.getAIPersistantData().updateSystemPrompt();
             return;
@@ -1536,12 +2040,24 @@ public class AgentConversationData {
 
     // --- end B3 ---
 
-    public void onEvent(Event event) {
+    public synchronized void onEvent(Event event) {
         if (event instanceof Event.UserMessage) {
+            purgeQueuedCommandFeedback(eventQueue);
+            invalidateAutomaticRecoveryTurnAndKeepEvents();
             commandAwaitingFinishAck = null;
             repeatedCommandFailureGuard.reset();
+            consecutiveParseFailures = resetParseRetryState(
+                    consecutiveParseFailures, schematicLookupEpisode);
         }
         addEventToQueue(event);
+    }
+
+    public SchematicLookupEpisode schematicLookupEpisode() {
+        return schematicLookupEpisode;
+    }
+
+    public void resetSchematicLookupEpisode() {
+        schematicLookupEpisode.reset();
     }
 
     public void onAICharacterMessage(Event.CharacterMessage msg) {
@@ -1567,9 +2083,14 @@ public class AgentConversationData {
         addEventToQueue(mod.getAIPersistantData().getDeathRevivalEvent(deathCause));
     }
 
+    /** All bounded command-feedback events are automatic-follow-up provenance, including failures. */
+    private static boolean isCommandFeedbackMessage(String message) {
+        return message != null && message.startsWith("Command feedback:");
+    }
+
     private static boolean isCommandFinishPromptMessage(String message) {
         return message != null
-                && message.startsWith("Command feedback:")
+                && isCommandFeedbackMessage(message)
                 && message.contains("finished running");
     }
 
@@ -1600,24 +2121,25 @@ public class AgentConversationData {
         }
         String normalized = normalizeCommandNameForFinishAck(commandName);
         if (commandAwaitingFinishAck != null && commandAwaitingFinishAck.equals(normalized)) {
-            // [DEBUG-INSTR:dead-callback-idle] log the held ack vs incoming key to confirm the Gap-2
-            // dedup path (cobblestone vs stone_pickaxe) post-fix. Remove with the ledger once confirmed.
-            LOGGER.info(
-                    "Skipping duplicate command finish prompt for cmd={} (held ack={} normalized={})",
-                    commandName, commandAwaitingFinishAck, normalized);
+            LOGGER.info("Skipping duplicate command finish prompt for cmd={}", commandName);
             return false;
         }
         return true;
     }
 
     private void enqueueCommandFinishPrompt(String commandName) {
-        enqueueCommandFinishPrompt(commandName, null);
+        enqueueCommandFinishPrompt(commandName, null, DispatchOrigin.untagged());
     }
 
     private void enqueueCommandFinishPrompt(String commandName, String note) {
+        enqueueCommandFinishPrompt(commandName, note, DispatchOrigin.untagged());
+    }
+
+    private void enqueueCommandFinishPrompt(
+            String commandName, String note, DispatchOrigin origin) {
         if (note == null || note.isBlank()) {
             // Clean success: byte-identical to the original single-InfoMessage prompt.
-            addEventToQueue(new InfoMessage(String.format(
+            addEventToQueue(commandFeedback(origin, String.format(
                     "Command feedback: %s finished running. What shall we do next? If no new action is needed to finish user's request, generate empty command `\"\"`.",
                     commandName)));
         } else if (note.startsWith(INFO_RESULT_NOTE_PREFIX)) {
@@ -1625,19 +2147,43 @@ public class AgentConversationData {
             // degradation. Frame it as a result, not a "but:", so the model neither treats the payload
             // as a problem nor loses the standard "what next?" cue (which the old enqueueInfo+finish()
             // path suppressed by leaving a non-empty event queue at finish time).
-            addEventToQueue(new InfoMessage(String.format(
+            addEventToQueue(commandFeedback(origin, String.format(
                     "Command feedback: %s finished running. Result: %s. What shall we do next? If no new action is needed to finish user's request, generate empty command `\"\"`.",
                     commandName,
                     note.substring(INFO_RESULT_NOTE_PREFIX.length()))));
         } else {
             // Succeeded-but-degraded: same single InfoMessage, with a factual clause so the model can
             // truthfully report the degradation instead of claiming a clean success.
-            addEventToQueue(new InfoMessage(String.format(
+            addEventToQueue(commandFeedback(origin, String.format(
                     "Command feedback: %s finished running, but: %s. What shall we do next? If no new action is needed to finish user's request, generate empty command `\"\"`.",
                     commandName,
                     note)));
         }
         commandAwaitingFinishAck = normalizeCommandNameForFinishAck(commandName);
+    }
+
+    private static InfoMessage commandFeedback(DispatchOrigin origin, String message) {
+        return origin != null && origin.tagged()
+                ? InfoMessage.originTagged(message, origin.username())
+                : new InfoMessage(message);
+    }
+
+    static InfoMessage controlledFailureFeedback(DispatchOrigin origin, String message) {
+        return origin != null && origin.tagged()
+                ? InfoMessage.controlledFailureOriginTagged(message, origin.username())
+                : InfoMessage.controlledFailure(message);
+    }
+
+    private boolean hasQueuedSameOrigin(DispatchOrigin origin) {
+        if (origin == null || !origin.tagged()) return false;
+        for (Event event : eventQueue) {
+            if (event instanceof InfoMessage info
+                    && info.dispatchOriginTagged()
+                    && Objects.equals(info.dispatchOriginUsername(), origin.username())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void acknowledgeCommandFinishRoundIfComplete(Event lastEvent, String command) {
@@ -1662,8 +2208,19 @@ public class AgentConversationData {
     }
 
     public void onCommandFinish(AgentSideEffects.CommandExecutionStopReason stopReason) {
+        onCommandFinish(stopReason, DispatchOrigin.untagged());
+    }
+
+    private synchronized void onCommandFinish(
+            AgentSideEffects.CommandExecutionStopReason stopReason, DispatchOrigin origin) {
         LOGGER.info("on command finish for cmd={}", stopReason.commandName());
-        if (stopReason instanceof CommandExecutionStopReason.Finished) {
+        if (stopReason instanceof CommandExecutionStopReason.DurablyReported durable) {
+            repeatedCommandFailureGuard.reset();
+            commandAwaitingFinishAck = null;
+            LOGGER.info("Durable outbox owns terminal feedback for cmd={} success={}",
+                    durable.commandName(), durable.successful());
+            return;
+        } else if (stopReason instanceof CommandExecutionStopReason.Finished) {
             repeatedCommandFailureGuard.reset();
             LOGGER.info("on command={} finish case", stopReason.commandName());
             if (shouldIgnoreGreetingDance && stopReason.commandName().contains("bodylang greeting")) {
@@ -1674,23 +2231,35 @@ public class AgentConversationData {
             } else {
                 shouldIgnoreGreetingDance = false;
             }
-            if (!eventQueue.isEmpty()) {
+            String note = ((CommandExecutionStopReason.Finished) stopReason).note();
+            boolean cleanSuccess = note == null || note.isBlank();
+            boolean taggedOrigin = origin != null && origin.tagged();
+            boolean sameOriginOfferQueued = hasQueuedSameOrigin(origin);
+            if (cleanSuccess && taggedOrigin && sameOriginOfferQueued) {
+                LOGGER.info("Skipping tagged clean finish prompt for cmd={} because same-origin event is queued",
+                        stopReason.commandName());
+            } else if (cleanSuccess && !taggedOrigin && !eventQueue.isEmpty()) {
                 LOGGER.info("Skipping command finish prompt for cmd={} because event queue is not empty",
                         stopReason.commandName());
             } else if (shouldEnqueueCommandFinishPrompt(stopReason.commandName())) {
                 LOGGER.info("Enqueueing command finish prompt for cmd={}", stopReason.commandName());
-                String note = ((CommandExecutionStopReason.Finished) stopReason).note();
-                enqueueCommandFinishPrompt(stopReason.commandName(), note);
+                enqueueCommandFinishPrompt(stopReason.commandName(), note, origin);
             }
         } else if (stopReason instanceof CommandExecutionStopReason.Error error) {
             String boundedReason = RepeatedCommandFailureGuard.boundedFailureReason(error.errMsg());
+            String privateDiscriminator = isSchematicBuildCommand(
+                    RepeatedCommandFailureGuard.commandId(stopReason.commandName()))
+                    ? schematicLookupEpisode.failureDiscriminator() : "";
             RepeatedCommandFailureGuard.Decision decision = repeatedCommandFailureGuard.record(
-                    stopReason.commandName(), boundedReason);
+                    stopReason.commandName(), boundedReason, privateDiscriminator);
             if (decision == RepeatedCommandFailureGuard.Decision.HALT_AUTOMATIC_RETRY) {
                 String commandId = RepeatedCommandFailureGuard.commandId(stopReason.commandName());
                 LOGGER.warn("Stopping repeated command-error feedback loop for bot={} commandId={}",
                         getName(), commandId);
-                deferInfo(new InfoMessage(
+                if (isSchematicBuildCommand(commandId)) {
+                    schematicLookupEpisode.reset();
+                }
+                deferInfo(controlledFailureFeedback(origin,
                         "Automatic retrying stopped after the command '" + commandId
                                 + "' failed twice with the same error. Do not claim it succeeded or retry it "
                                 + "unless the player explicitly asks."));
@@ -1699,7 +2268,7 @@ public class AgentConversationData {
                 return;
             }
             LOGGER.info("adding cmd={} to queue because it errored", stopReason.commandName());
-            addEventToQueue(new InfoMessage(String.format(
+            addEventToQueue(controlledFailureFeedback(origin, String.format(
                     "Command feedback: %s FAILED. The error was %s.",
                     RepeatedCommandFailureGuard.boundedCommandForModel(stopReason.commandName()),
                     boundedReason)));
@@ -1730,6 +2299,11 @@ public class AgentConversationData {
 
     public PlayerEngineController getMod() {
         return mod;
+    }
+
+    /** Package-visible ledger used only by the model CharacterMessage command route. */
+    ModelCommandReceiptLedger getModelCommandReceiptLedger() {
+        return modelCommandReceiptLedger;
     }
 
     public boolean isOwner(UUID playerToCheck) {

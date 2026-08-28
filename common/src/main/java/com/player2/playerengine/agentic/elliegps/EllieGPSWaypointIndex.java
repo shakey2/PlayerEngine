@@ -19,16 +19,17 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Rebuildable local retrieval index over supported inventory and farm waypoint documents. */
+/** Rebuildable local retrieval index over supported inventory, farm, and structure documents. */
 public final class EllieGPSWaypointIndex {
 
     private static final String BIN_FILE = "waypoints.bin";
     private static final String VERSION_FILE = "version.txt";
     private static final double RRF_K = 60.0;
 
+    /** Compatibility holder for the pre-routing lifecycle API; routed handles never use this field. */
     private static volatile EllieGPSWaypointIndex current;
 
-    private static final WaypointIndexBackend PRODUCTION_BACKEND = new WaypointIndexBackend() {
+    private static final WaypointIndexBackend LEGACY_BACKEND = new WaypointIndexBackend() {
         @Override
         public boolean isHealthyFor(String expectedVersionToken) {
             EllieGPSWaypointIndex active = current;
@@ -71,8 +72,14 @@ public final class EllieGPSWaypointIndex {
         this.documentCount = documents.size();
     }
 
+    /** Returns a fresh per-handle backend; no mutable state is shared between scopes. */
     static WaypointIndexBackend productionBackend() {
-        return PRODUCTION_BACKEND;
+        return new OwnedBackend();
+    }
+
+    /** Compatibility backend used only by the old static store/lifecycle API. */
+    static WaypointIndexBackend legacyProductionBackend() {
+        return LEGACY_BACKEND;
     }
 
     public static EllieGPSWaypointIndex getCurrent() {
@@ -160,7 +167,10 @@ public final class EllieGPSWaypointIndex {
 
             EllieGPSWaypointIndex candidate =
                     new EllieGPSWaypointIndex(toolDocuments, expectedToken, true);
-            persistCandidate(store.worldRoot(), persistedDocuments, expectedToken);
+            persistCandidate(
+                    Player2NpcPersistencePaths.ellieGpsIndexDir(store.worldRoot()),
+                    persistedDocuments,
+                    expectedToken);
             current = candidate;
             PlayerEngine.LOGGER.info(
                     "EllieGPS index: synchronized in {}ms ({} waypoint documents).",
@@ -184,14 +194,18 @@ public final class EllieGPSWaypointIndex {
             FarmWaypointData farm = record.farmData();
             return farm != null && farm.isSupportedVersion();
         }
+        if (WaypointTypes.IN_PROGRESS_BUILD.equals(record.type)
+                || WaypointTypes.MY_STRUCTURE.equals(record.type)) {
+            StructureWaypointData structure = record.structureData();
+            return structure != null && structure.isSupportedVersion();
+        }
         return false;
     }
 
     private static void persistCandidate(
-            Path worldRoot,
+            Path indexDir,
             List<PersistedDoc> documents,
             String versionToken) throws Exception {
-        Path indexDir = Player2NpcPersistencePaths.ellieGpsIndexDir(worldRoot);
         Path binary = indexDir.resolve(BIN_FILE);
         Path version = indexDir.resolve(VERSION_FILE);
         Path binaryTmp = indexDir.resolve(BIN_FILE + ".tmp");
@@ -205,6 +219,62 @@ public final class EllieGPSWaypointIndex {
         Files.writeString(versionTmp, versionToken, StandardCharsets.UTF_8);
         atomicReplace(binaryTmp, binary);
         atomicReplace(versionTmp, version);
+    }
+
+    /** Mutable backend state owned by one routed access/store pair. */
+    private static final class OwnedBackend implements WaypointIndexBackend {
+        private volatile EllieGPSWaypointIndex active;
+
+        @Override
+        public boolean isHealthyFor(String expectedVersionToken) {
+            EllieGPSWaypointIndex candidate = active;
+            return candidate != null
+                    && candidate.healthy
+                    && candidate.versionToken.equals(expectedVersionToken);
+        }
+
+        @Override
+        public WaypointIndexUpdateStatus synchronize(EllieGPSStore store) {
+            String expectedToken = store.versionToken();
+            try {
+                long started = System.currentTimeMillis();
+                ArrayList<PersistedDoc> persistedDocuments = new ArrayList<>();
+                ArrayList<ToolDocument> toolDocuments = new ArrayList<>();
+                for (WaypointRecord record : store.all()) {
+                    if (!isSupportedIndexable(record)) {
+                        continue;
+                    }
+                    WaypointDocument document = new WaypointDocument(record);
+                    PersistedDoc persisted = new PersistedDoc(document);
+                    persistedDocuments.add(persisted);
+                    toolDocuments.add(persisted.toToolDocument());
+                }
+                EllieGPSWaypointIndex candidate =
+                        new EllieGPSWaypointIndex(toolDocuments, expectedToken, true);
+                persistCandidate(store.indexDirectory(), persistedDocuments, expectedToken);
+                active = candidate;
+                PlayerEngine.LOGGER.info(
+                        "EllieGPS index: synchronized in {}ms ({} waypoint documents).",
+                        System.currentTimeMillis() - started,
+                        toolDocuments.size());
+                return WaypointIndexUpdateStatus.INDEX_COMMITTED;
+            } catch (Exception e) {
+                PlayerEngine.LOGGER.warn(
+                        "EllieGPS index: synchronization failed ({}): {}",
+                        e.getClass().getSimpleName(),
+                        e.getMessage());
+                return WaypointIndexUpdateStatus.INDEX_FAILED;
+            }
+        }
+
+        @Override
+        public List<RetrievalHit> query(String query, int limit) {
+            EllieGPSWaypointIndex candidate = active;
+            if (candidate == null || !candidate.healthy) {
+                throw new IllegalStateException("EllieGPS waypoint index is not synchronized");
+            }
+            return candidate.query(query, limit);
+        }
     }
 
     private static EllieGPSWaypointIndex tryLoad(Path binary, String versionToken) {

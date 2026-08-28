@@ -37,9 +37,9 @@ import net.minecraft.world.item.crafting.RecipeManager;
  * trigger surface (WS9). Reuses the SAME {@link SmeltDeferredTask} the standalone {@code smelt}
  * command uses; only the model-facing reporting sink differs (WS8): the command path uses
  * {@code finishWith*}, the agentic path routes the SAME terminal/degradation outcome classes
- * through the run-state smelt slot ({@link AgenticRunState#setSmeltDegraded}) so
- * {@code AgenticDegradationSummary.forModel} surfaces them — including a factual clean-success
- * clause — into the model's plan-completion feedback (DESIGN.md §3).
+ * through the run-state smelt slots ({@link AgenticRunState#setSmeltDegraded} and the bounded XP
+ * category set) so {@code AgenticDegradationSummary.forModel} surfaces them — including a factual
+ * clean-success clause — into the model's plan-completion feedback (DESIGN.md §3).
  *
  * <p>Arg parsing mirrors {@link DepositItemsStepFactory}: case/underscore-insensitive lookup,
  * lenient int parsing, null-safe args. Args: {@code item} (required, registry id or bare name),
@@ -183,7 +183,7 @@ public final class SmeltStepFactory implements AgenticStepFactory {
             // cannot happen here, or the latch resolved to a full/clamped batch), build it now.
             if (inner == null) {
                 int count = clampedSmeltCount > 0 ? clampedSmeltCount : requestedCount;
-                inner = new SmeltDeferredTask(
+                inner = SmeltDeferredTask.forAgentic(
                         buildParams(input, count, kind, context.settings()), ledger);
             }
 
@@ -395,6 +395,12 @@ public final class SmeltStepFactory implements AgenticStepFactory {
                 }
                 finished = true;
                 return;
+            }
+
+            // Preserve every bounded experience category before any item-outcome branch can return.
+            if (run != null) {
+                SmeltDeferredTask.copyExperienceRewardDegradationsForAgenticOutcome(
+                        o, run::addSmeltExperienceDegradation);
             }
 
             // Player channel (shared with the command path): fire the concise human line as a

@@ -1,0 +1,7 @@
+{
+  "fixtureId": "wrong-locale",
+  "schemaVersion": 2,
+  "pathLocale": "de_de",
+  "internalLocale": "fr_fr",
+  "expectedFailure": "PACK_SCHEMA_INVALID"
+}

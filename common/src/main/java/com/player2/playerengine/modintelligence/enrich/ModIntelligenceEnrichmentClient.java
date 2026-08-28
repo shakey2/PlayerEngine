@@ -9,6 +9,7 @@ import com.player2.playerengine.player2api.JoulesCache;
 import com.player2.playerengine.player2api.LogEgressGuard;
 import com.player2.playerengine.player2api.ModelTierRouter;
 import com.player2.playerengine.player2api.Player2PayerResolution;
+import com.player2.playerengine.player2api.Player2ResponseModelLogger;
 import com.player2.playerengine.player2api.RoutingDecision;
 import com.player2.playerengine.player2api.config.BudgetThresholds;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
@@ -94,6 +95,7 @@ public final class ModIntelligenceEnrichmentClient {
                 AiTaskClass.SUMMARIZATION, null, joulesSnap, thresholds, cfg);
 
         Map<String, JsonElement> response;
+        long completionStartedNanos = System.nanoTime();
         if (routing.profileBaseUrlOverride().isPresent()) {
             Player2HTTPUtils.setProfileBaseUrlOverride(routing.profileBaseUrlOverride().get());
             try {
@@ -104,6 +106,11 @@ public final class ModIntelligenceEnrichmentClient {
         } else {
             response = dispatchCompletion(billing, clientId, requestBody);
         }
+        Player2ResponseModelLogger.logSuccessfulResponse("POST", "/v1/chat/completions", response,
+                Player2ResponseModelLogger.elapsedMillisSince(completionStartedNanos),
+                billing.useStoredToken() && billing.storedTokenUsername() != null
+                        ? Player2ResponseModelLogger.Transport.STORED_TOKEN
+                        : Player2ResponseModelLogger.Transport.DIRECT);
 
         validateCompletionModel(server, response);
 

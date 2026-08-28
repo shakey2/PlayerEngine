@@ -33,7 +33,7 @@ import java.util.List;
  * so both halves of a double chest map to exactly one record.
  *
  * <p>Unknown {@code type} values and unknown JSON fields are preserved verbatim on round-trip
- * (forward compatibility). Inventory and supported farm records are indexable.
+ * (forward compatibility). Inventory, supported farm, and supported structure records are indexable.
  *
  * <p>The {@code data} field is always present for inventory-type records and holds an
  * {@link InventoryWaypointData} instance. Unknown types carry raw JSON.
@@ -74,7 +74,7 @@ public final class WaypointRecord {
     /**
      * The type-specific data object. For {@link WaypointTypes#INVENTORY} this is an
      * {@link InventoryWaypointData}; for {@link WaypointTypes#FARM} it is a
-     * {@link FarmWaypointData}. Unknown types carry the raw Gson element.
+     * {@link FarmWaypointData}, or {@link StructureWaypointData}. Unknown types carry the raw Gson element.
      * Null when absent.
      *
      * <p>Gson serializes this as a JSON object in the {@code "data"} field.
@@ -149,6 +149,12 @@ public final class WaypointRecord {
         return null;
     }
 
+    /** Returns typed structure data for structure records, or {@code null} for every other type. */
+    public StructureWaypointData structureData() {
+        if (data instanceof StructureWaypointData structure) return structure;
+        return null;
+    }
+
     // -------------------------------------------------------------------------
     // Serialization helpers
     // -------------------------------------------------------------------------
@@ -191,6 +197,10 @@ public final class WaypointRecord {
             envelope.add("data", GSON.toJsonTree(inv));
         } else if (WaypointTypes.FARM.equals(type) && data instanceof FarmWaypointData farm) {
             envelope.add("data", farm.toJson());
+        } else if ((WaypointTypes.IN_PROGRESS_BUILD.equals(type)
+                || WaypointTypes.MY_STRUCTURE.equals(type))
+                && data instanceof StructureWaypointData structure) {
+            envelope.add("data", structure.toJson());
         } else if (data instanceof JsonElement je) {
             envelope.add("data", je);
         } else if (data != null) {
@@ -292,6 +302,9 @@ public final class WaypointRecord {
                     r.data = GSON.fromJson(dataElem, InventoryWaypointData.class);
                 } else if (WaypointTypes.FARM.equals(r.type)) {
                     r.data = FarmWaypointData.fromJson(dataElem);
+                } else if (WaypointTypes.IN_PROGRESS_BUILD.equals(r.type)
+                        || WaypointTypes.MY_STRUCTURE.equals(r.type)) {
+                    r.data = StructureWaypointData.fromJson(dataElem);
                 } else {
                     // Unknown type: preserve raw
                     r.data = dataElem;

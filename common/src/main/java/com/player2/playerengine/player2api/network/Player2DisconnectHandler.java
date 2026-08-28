@@ -30,6 +30,7 @@ public final class Player2DisconnectHandler {
         var cfg = Player2ServerConfigHolder.get();
         var leavingId = leaving.getUUID();
         TtsClientPreferenceStore.clear(leavingId);
+        CommandLocaleHintStore.clear(leavingId);
         String leavingName = leaving.getName().getString();
 
         for (AgentConversationData data : ConversationManager.queueData.values()) {
@@ -53,6 +54,7 @@ public final class Player2DisconnectHandler {
             if (stopForPrompter || stopForOwner) {
                 LOGGER.info("Player2: stopping controller due to disconnect policy (entity={})",
                         c.getEntity().getUUID());
+                data.resetSchematicLookupEpisode();
                 c.stop(StopReason.CANCELLED_DISCONNECT);
                 // Per-billing bucket replaced the old global lock: shut down the bucket keyed by
                 // the disconnecting player so an in-flight proxy call doesn't pin the executor

@@ -8,6 +8,7 @@ final class RepeatedCommandFailureGuard {
     static final int MAX_MODEL_FAILURE_REASON_CHARS = 384;
     private static final int MAX_COMMAND_FINGERPRINT_CHARS = 256;
     private static final int MAX_COMMAND_ID_CHARS = 64;
+    private static final int MAX_PRIVATE_DISCRIMINATOR_CHARS = 96;
     private static final String TRUNCATED_SUFFIX = " ...[truncated]";
 
     enum Decision {
@@ -19,8 +20,21 @@ final class RepeatedCommandFailureGuard {
     private int consecutiveFailures;
 
     Decision record(String commandName, String failureReason) {
+        return record(commandName, failureReason, "");
+    }
+
+    /**
+     * Records a bounded private discriminator without adding it to model-facing feedback.
+     * When present, the discriminator is the complete failure identity after the bounded public
+     * command label; the public reason may contain changing retry counters and must not defeat the
+     * unchanged-request breaker. Without one, preserve the legacy command-plus-reason identity.
+     */
+    Decision record(String commandName, String failureReason, String privateDiscriminator) {
+        String boundedDiscriminator = boundedPrivateDiscriminator(privateDiscriminator);
         String fingerprint = boundedCommandForModel(commandName).toLowerCase(Locale.ROOT)
-                + "\n" + boundedFailureReason(failureReason);
+                + "\n" + (boundedDiscriminator.isEmpty()
+                        ? boundedFailureReason(failureReason)
+                        : boundedDiscriminator);
         if (fingerprint.equals(previousFingerprint)) {
             consecutiveFailures++;
         } else {
@@ -66,6 +80,11 @@ final class RepeatedCommandFailureGuard {
     static String boundedCommandForModel(String rawCommand) {
         String normalized = normalizeWhitespace(rawCommand);
         return bounded(normalized.isEmpty() ? "command" : normalized, MAX_COMMAND_FINGERPRINT_CHARS);
+    }
+
+    private static String boundedPrivateDiscriminator(String raw) {
+        String normalized = normalizeWhitespace(raw).toLowerCase(Locale.ROOT);
+        return bounded(normalized, MAX_PRIVATE_DISCRIMINATOR_CHARS);
     }
 
     private static String canonicalCommand(String raw) {

@@ -1,7 +1,8 @@
 package com.player2.playerengine.commands;
 
 import com.player2.playerengine.PlayerEngineController;
-import com.player2.playerengine.agentic.elliegps.EllieGPSStore;
+import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
+import com.player2.playerengine.agentic.elliegps.EllieGPSRouter;
 import com.player2.playerengine.agentic.elliegps.FarmCropCount;
 import com.player2.playerengine.agentic.elliegps.FarmObservationResult;
 import com.player2.playerengine.agentic.elliegps.FarmWaypointData;
@@ -26,6 +27,7 @@ import com.player2.playerengine.player2api.AiConversationFeedback;
 import com.player2.playerengine.tasks.container.ScanContainerTask;
 import com.player2.playerengine.util.Debug;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.Vec3;
 
@@ -60,11 +62,9 @@ public class CompareWaypointCommand extends Command {
             this.finishWithError(WaypointReportFormatter.ellieGpsDisabledModel());
             return;
         }
-
-        EllieGPSStore quarantineStore = EllieGPSStore.get();
-        if (quarantineStore != null && quarantineStore.consumeQuarantineNote()) {
-            mod.reportAgenticProgress(WaypointReportFormatter.quarantineNoteComponent(), true);
-        }
+        ServerLevel level = mod.getWorld();
+        EllieGPSAccess access = resolveAccess(mod, level);
+        if (access == null) return;
 
         String[] units = parser.getArgUnits();
         if (units.length < 3) {
@@ -87,20 +87,12 @@ public class CompareWaypointCommand extends Command {
 
         BlockPos queriedPos = new BlockPos(x, y, z);
         String posStr = ContainerResolver.formatPos(queriedPos);
-        EllieGPSStore store = EllieGPSStore.get();
-        if (store == null) {
-            failEarly(mod, StorageAccessCode.CONTAINER_UNREACHABLE,
-                    "EllieGPS store not available (no world loaded)");
-            return;
-        }
-
-        ServerLevel level = mod.getWorld();
         if (level == null) {
             failEarly(mod, StorageAccessCode.CONTAINER_UNREACHABLE, "no world available");
             return;
         }
         String dimensionId = level.dimension().location().toString();
-        WaypointRecord existingRecord = store.byPosition(dimensionId, queriedPos);
+        WaypointRecord existingRecord = access.byPosition(dimensionId, queriedPos);
         if (existingRecord == null) {
             String detail = "no waypoint at " + posStr + " in " + dimensionId
                     + "; use create_waypoint " + x + " " + y + " " + z
@@ -112,7 +104,7 @@ public class CompareWaypointCommand extends Command {
         // Dispatch before the inventory snapshot guard and before creating a container task. This
         // prevents a farm's center water block from ever being treated as a container.
         if (WaypointTypes.FARM.equals(existingRecord.type)) {
-            compareFarm(mod, existingRecord, posStr);
+            compareFarm(access, mod, existingRecord, posStr);
             return;
         }
         if (!WaypointTypes.INVENTORY.equals(existingRecord.type)) {
@@ -147,10 +139,11 @@ public class CompareWaypointCommand extends Command {
         final WaypointRecord capturedRecord = existingRecord;
         ScanContainerTask task = new ScanContainerTask(queriedPos, ScanMode.LIGHT, List.of());
         mod.runUserTask(task, () -> finishInventoryCompare(
-                mod, task, capturedRecord, storedSnapshot, posStr));
+                access, mod, task, capturedRecord, storedSnapshot, posStr));
     }
 
     private void finishInventoryCompare(
+            EllieGPSAccess access,
             PlayerEngineController mod,
             ScanContainerTask task,
             WaypointRecord capturedRecord,
@@ -188,34 +181,33 @@ public class CompareWaypointCommand extends Command {
                         StorageAccessCode.CONTAINER_UNREACHABLE,
                         "scan session ended without a result"));
         if (failure.code() == StorageAccessCode.CONTAINER_MISSING) {
-            EllieGPSStore liveStore = EllieGPSStore.get();
-            if (liveStore == null) {
+            if (!access.isUsable()) {
                 failWaypoint(mod, "elliegps_store_unavailable",
                         "EllieGPS store became unavailable before the waypoint could be marked stale");
                 return;
             }
-            handleStaleMutation(mod, liveStore.markStale(capturedRecord.id), posStr, false);
+            handleStaleMutation(mod, access.markStale(capturedRecord.id), posStr, false);
         } else {
             failEarly(mod, failure.code(), failure.detail());
         }
     }
 
     private void compareFarm(
+            EllieGPSAccess access,
             PlayerEngineController mod,
             WaypointRecord capturedRecord,
             String posStr) {
-        FarmObservationResult result = FarmWaypointService.observe(mod, capturedRecord);
+        FarmObservationResult result = FarmWaypointService.observe(access, mod, capturedRecord);
         switch (result.status()) {
             case OBSERVED -> compareFarmObservation(
-                    mod, capturedRecord, result.observation(), posStr);
+                    access, mod, capturedRecord, result.observation(), posStr);
             case STALE_CENTER -> {
-                EllieGPSStore liveStore = EllieGPSStore.get();
-                if (liveStore == null) {
+                if (!access.isUsable()) {
                     failWaypoint(mod, "elliegps_store_unavailable",
                             "EllieGPS store became unavailable before the farm could be marked stale");
                     return;
                 }
-                handleStaleMutation(mod, liveStore.markStale(capturedRecord.id), posStr, true);
+                handleStaleMutation(mod, access.markStale(capturedRecord.id), posStr, true);
             }
             case HANDLER_UNAVAILABLE, UNLOADED, UNSUPPORTED_DATA ->
                     failFarmObservation(mod, result);
@@ -223,6 +215,7 @@ public class CompareWaypointCommand extends Command {
     }
 
     private void compareFarmObservation(
+            EllieGPSAccess access,
             PlayerEngineController mod,
             WaypointRecord capturedRecord,
             FarmWaypointObservation live,
@@ -475,5 +468,15 @@ public class CompareWaypointCommand extends Command {
                 WaypointReportFormatter.compareFailedComponent(boundedDetail), true);
         this.finishWithError(WaypointReportFormatter.boundModel(
                 WaypointReportFormatter.boundIdentifier(code) + ": " + boundedDetail));
+    }
+
+    private EllieGPSAccess resolveAccess(PlayerEngineController mod, ServerLevel level) {
+        EllieGPSRouter.RouteResult route = level == null
+                ? new EllieGPSRouter.RouteResult(null, EllieGPSRouter.RouteReason.RUNTIME_CLOSED)
+                : EllieGPSRouter.forServer(level.getServer()).resolve(mod);
+        if (route.available()) return route.access();
+        mod.reportAgenticProgress(Component.translatable(route.playerTranslationKey()), true);
+        this.finishWithError(route.modelPhrase());
+        return null;
     }
 }

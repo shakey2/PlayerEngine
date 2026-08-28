@@ -40,8 +40,16 @@ public final class FarmWaypointService {
     public static WaypointMutationResult registerOrRefresh(
             FarmWaypointObservation observation,
             String origin) {
+        return unavailableMutation();
+    }
+
+    /** Registers/refreshes through the caller's captured operation lease. */
+    public static WaypointMutationResult registerOrRefresh(
+            EllieGPSAccess access,
+            FarmWaypointObservation observation,
+            String origin) {
         return registerOrRefresh(
-                observation, origin, false, FarmPlantingRestrictionUpdate.preserve());
+                access, observation, origin, false, FarmPlantingRestrictionUpdate.preserve());
     }
 
     /**
@@ -52,7 +60,16 @@ public final class FarmWaypointService {
             FarmWaypointObservation observation,
             String origin,
             FarmPlantingRestrictionUpdate restrictionUpdate) {
-        return registerOrRefresh(observation, origin, false, restrictionUpdate);
+        return unavailableMutation();
+    }
+
+    /** Registers/refreshes with an explicit planting restriction update through a captured lease. */
+    public static WaypointMutationResult registerOrRefresh(
+            EllieGPSAccess access,
+            FarmWaypointObservation observation,
+            String origin,
+            FarmPlantingRestrictionUpdate restrictionUpdate) {
+        return registerOrRefresh(access, observation, origin, false, restrictionUpdate);
     }
 
     /**
@@ -66,24 +83,33 @@ public final class FarmWaypointService {
     public static WaypointMutationResult registerPrepared(
             FarmWaypointObservation observation,
             String origin) {
+        return unavailableMutation();
+    }
+
+    /** Registers a prepared footprint through an explicit operation lease. */
+    public static WaypointMutationResult registerPrepared(
+            EllieGPSAccess access,
+            FarmWaypointObservation observation,
+            String origin) {
         return registerOrRefresh(
-                observation, origin, true, FarmPlantingRestrictionUpdate.preserve());
+                access, observation, origin, true, FarmPlantingRestrictionUpdate.preserve());
     }
 
     private static WaypointMutationResult registerOrRefresh(
+            EllieGPSAccess access,
             FarmWaypointObservation observation,
             String origin,
             boolean stale,
             FarmPlantingRestrictionUpdate restrictionUpdate) {
         Objects.requireNonNull(observation, "observation");
         Objects.requireNonNull(restrictionUpdate, "restrictionUpdate");
-        EllieGPSStore store = EllieGPSStore.get();
-        if (store == null) {
+        if (access == null) {
             return new WaypointMutationResult(
                     WaypointMutationStatus.FAILED_STORE_UNAVAILABLE, null, null);
         }
+        access.ensureUsable();
 
-        WaypointRecord existing = store.byPosition(observation.dimension(), observation.center());
+        WaypointRecord existing = access.byPosition(observation.dimension(), observation.center());
         if (existing != null && !WaypointTypes.FARM.equals(existing.type)) {
             WaypointRecord conflict = existing.copy();
             return new WaypointMutationResult(
@@ -133,14 +159,25 @@ public final class FarmWaypointService {
         }
 
         return existing == null
-                ? store.upsert(candidate)
-                : store.replace(existing.id, candidate);
+                ? access.upsert(candidate)
+                : access.replace(existing.id, candidate);
     }
 
     /** Dispatches a farm observation through the currently effective provider. */
     public static FarmObservationResult observe(
             PlayerEngineController controller,
             WaypointRecord farm) {
+        return observe(null, controller, farm);
+    }
+
+    /** Observes a farm using the captured lease (the lease is retained for the callback boundary). */
+    public static FarmObservationResult observe(
+            EllieGPSAccess access,
+            PlayerEngineController controller,
+            WaypointRecord farm) {
+        if (access != null) {
+            access.ensureUsable();
+        }
         if (farm == null || !WaypointTypes.FARM.equals(farm.type)) {
             return unsupported("waypoint is not a farm");
         }
@@ -228,6 +265,11 @@ public final class FarmWaypointService {
     private static FarmObservationResult unavailable(String reason) {
         return new FarmObservationResult(
                 FarmObservationStatus.HANDLER_UNAVAILABLE, null, reason);
+    }
+
+    private static WaypointMutationResult unavailableMutation() {
+        return new WaypointMutationResult(
+                WaypointMutationStatus.FAILED_STORE_UNAVAILABLE, null, null);
     }
 
     private static String boundedOrigin(String origin) {

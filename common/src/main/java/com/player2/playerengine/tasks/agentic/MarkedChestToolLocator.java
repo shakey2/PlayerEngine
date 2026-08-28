@@ -1,8 +1,24 @@
 package com.player2.playerengine.tasks.agentic;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.agentic.elliegps.InventoryWaypointData;
+import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
+import com.player2.playerengine.agentic.elliegps.WaypointItemCategorizer;
+import com.player2.playerengine.agentic.elliegps.WaypointRecord;
+import com.player2.playerengine.agentic.elliegps.WaypointSearchOrder;
+import com.player2.playerengine.agentic.elliegps.WaypointSearchDegradationReporter;
+import com.player2.playerengine.agentic.elliegps.WaypointSearchResult;
+import com.player2.playerengine.agentic.elliegps.WaypointSearchService;
+import com.player2.playerengine.agentic.elliegps.WaypointSearchStatus;
+import com.player2.playerengine.agentic.elliegps.WaypointTypes;
+import com.player2.playerengine.containeraccess.ItemCount;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.phys.Vec3;
 
@@ -49,7 +65,113 @@ final class MarkedChestToolLocator {
             Vec3 origin,
             double radiusBlocks,
             String dimensionId) {
-        return MarkedChestItemLocator.candidateCoordinates(
-                controller, tool, origin, radiusBlocks, dimensionId);
+        return List.of();
+    }
+
+    /** Lease-aware candidate lookup; callers retain this access through the whole search. */
+    static List<BlockPos> candidateCoordinates(
+            EllieGPSAccess access,
+            PlayerEngineController controller,
+            Item tool,
+            Vec3 origin,
+            double radiusBlocks,
+            String dimensionId) {
+        try {
+            if (tool == null || origin == null
+                    || dimensionId == null || dimensionId.isBlank()) {
+                WaypointSearchDegradationReporter.reportOnce(
+                        controller, WaypointSearchStatus.FAILED_SEARCH_ERROR);
+                return List.of();
+            }
+            ResourceLocation key = BuiltInRegistries.ITEM.getKey(tool);
+            if (key == null) {
+                WaypointSearchDegradationReporter.reportOnce(
+                        controller, WaypointSearchStatus.FAILED_SEARCH_ERROR);
+                return List.of();
+            }
+            String registryId = key.toString();
+
+            // Map the registry id to the indexed vocabulary, then request the complete bounded
+            // inventory corpus before applying exact item and radius checks.
+            List<String> keywords = WaypointItemCategorizer.categorize(List.of(new ItemCount(registryId, 1)));
+            String query = String.join(" ", keywords).trim();
+            if (query.isEmpty()) {
+                WaypointSearchDegradationReporter.reportOnce(
+                        controller, WaypointSearchStatus.FAILED_SEARCH_ERROR);
+                return List.of();
+            }
+            WaypointSearchResult search = WaypointSearchService.find(
+                    access,
+                    query,
+                    dimensionId,
+                    Set.of(WaypointTypes.INVENTORY),
+                    false,
+                    WaypointSearchOrder.RELEVANCE,
+                    null,
+                    WaypointSearchService.MAX_AUTHORITATIVE_RECORDS);
+            WaypointSearchDegradationReporter.reportOnce(controller, search.status());
+            if (search.status() == WaypointSearchStatus.FAILED_SCAN_LIMIT
+                    || search.status() == WaypointSearchStatus.FAILED_STORE_UNAVAILABLE
+                    || search.status() == WaypointSearchStatus.FAILED_SEARCH_ERROR) {
+                return List.of();
+            }
+
+            double radiusSq = radiusBlocks * radiusBlocks;
+            List<BlockPos> matches = new ArrayList<>();
+            for (WaypointRecord record : search.records()) {
+                if (!WaypointTypes.INVENTORY.equals(record.type)) {
+                    continue;
+                }
+                if (record.stale) {
+                    continue;
+                }
+                if (!dimensionId.equals(record.dimension)) {
+                    continue;
+                }
+                InventoryWaypointData inv = record.inventoryData();
+                if (inv == null || inv.snapshot == null || inv.snapshot.items == null) {
+                    continue;
+                }
+                BlockPos pos = record.canonicalBlockPos();
+                if (pos == null) {
+                    continue;
+                }
+                if (!withinRadius(pos, origin, radiusSq)) {
+                    continue;
+                }
+                boolean listsTool = false;
+                for (ItemCount ic : inv.snapshot.items) {
+                    if (ic != null && registryId.equals(ic.registryId()) && ic.count() > 0) {
+                        listsTool = true;
+                        break;
+                    }
+                }
+                if (listsTool) {
+                    matches.add(pos);
+                }
+            }
+
+            matches.sort(Comparator
+                    .comparingDouble((BlockPos p) -> distSq(p, origin))
+                    .thenComparingInt(BlockPos::getX)
+                    .thenComparingInt(BlockPos::getY)
+                    .thenComparingInt(BlockPos::getZ));
+            return matches;
+        } catch (Exception e) {
+            WaypointSearchDegradationReporter.reportOnce(
+                    controller, WaypointSearchStatus.FAILED_SEARCH_ERROR);
+            return List.of();
+        }
+    }
+
+    private static boolean withinRadius(BlockPos pos, Vec3 origin, double radiusSq) {
+        return distSq(pos, origin) <= radiusSq;
+    }
+
+    private static double distSq(BlockPos pos, Vec3 origin) {
+        double dx = pos.getX() + 0.5 - origin.x;
+        double dy = pos.getY() + 0.5 - origin.y;
+        double dz = pos.getZ() + 0.5 - origin.z;
+        return dx * dx + dy * dy + dz * dz;
     }
 }

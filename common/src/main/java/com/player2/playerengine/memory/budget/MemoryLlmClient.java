@@ -10,6 +10,7 @@ import com.player2.playerengine.player2api.JoulesCache;
 import com.player2.playerengine.player2api.LogEgressGuard;
 import com.player2.playerengine.player2api.ModelTierRouter;
 import com.player2.playerengine.player2api.Player2PayerResolution;
+import com.player2.playerengine.player2api.Player2ResponseModelLogger;
 import com.player2.playerengine.player2api.RoutingDecision;
 import com.player2.playerengine.player2api.BudgetThresholdsResolver;
 import com.player2.playerengine.player2api.config.BudgetThresholds;
@@ -112,6 +113,7 @@ public final class MemoryLlmClient {
                 AiTaskClass.SUMMARIZATION, null, joulesSnap, thresholds, cfg);
 
         Map<String, JsonElement> response;
+        long completionStartedNanos = System.nanoTime();
         if (routing.profileBaseUrlOverride().isPresent()) {
             Player2HTTPUtils.setProfileBaseUrlOverride(routing.profileBaseUrlOverride().get());
             try {
@@ -122,6 +124,11 @@ public final class MemoryLlmClient {
         } else {
             response = dispatchCompletion(ownerBilling, clientId, requestBody);
         }
+        Player2ResponseModelLogger.logSuccessfulResponse("POST", "/v1/chat/completions", response,
+                Player2ResponseModelLogger.elapsedMillisSince(completionStartedNanos),
+                ownerBilling.useStoredToken() && ownerBilling.storedTokenUsername() != null
+                        ? Player2ResponseModelLogger.Transport.STORED_TOKEN
+                        : Player2ResponseModelLogger.Transport.DIRECT);
 
         if (response.containsKey("choices")) {
             JsonElement choicesEl = response.get("choices");

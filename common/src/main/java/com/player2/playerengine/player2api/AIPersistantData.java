@@ -220,24 +220,41 @@ public class AIPersistantData {
     }
 
     public Event dumpEventQueueToConversationHistoryAndReturnLastEvent(Deque<Event> eventQueue, Player2APIService player2apiService){
-        Event lastEvent = null;
         java.util.List<String> committedTurns = new java.util.ArrayList<>();
-        while(!eventQueue.isEmpty()){
-            Event event = eventQueue.poll();
-            String turn = event.getConversationHistoryString();
-            conversationHistory.addUserMessage(turn, player2apiService);
-            committedTurns.add(turn);
-            lastEvent = event;
-        }
+        Event lastEvent = drainEventsToHistory(
+                eventQueue, conversationHistory, player2apiService, committedTurns);
         // Phase D memory ingestion (W3): self-gates on patron status + the master flag — a complete
         // no-op (zero LLM calls, zero writes) for non-patrons / when memory is off. Cheap to call
         // unconditionally; returns promptly (any extraction is scheduled async, never on the tick).
         com.player2.playerengine.memory.ingest.MemoryIngestionService.onCuratedTurnsReady(this.mod, committedTurns);
         return lastEvent;
     }
-    public ConversationHistory getConversationHistoryWrappedWithStatus(String worldStatus, String agentStatus, String altoClefDebugMsgs, Player2APIService player2apiService, Optional<String> reminderString, Optional<String> validCommandsBlock){
+
+    static Event drainEventsToHistory(
+            Deque<Event> eventQueue,
+            ConversationHistory conversationHistory,
+            Player2APIService player2apiService,
+            java.util.List<String> committedTurns) {
+        Event lastEvent = null;
+        while(!eventQueue.isEmpty()){
+            Event event = eventQueue.peekFirst();
+            String turn = event.getConversationHistoryString();
+            boolean controlledFailure = event instanceof Event.InfoMessage info
+                    && info.controlledSummaryFailure();
+            ConversationHistory.AdmissionResult admission = conversationHistory.tryAddUserMessage(
+                    turn, controlledFailure, player2apiService);
+            if (admission != ConversationHistory.AdmissionResult.ADDED) {
+                break;
+            }
+            eventQueue.pollFirst();
+            committedTurns.add(turn);
+            lastEvent = event;
+        }
+        return lastEvent;
+    }
+    public ConversationHistory getConversationHistoryWrappedWithStatus(String worldStatus, String agentStatus, Player2APIService player2apiService, Optional<String> reminderString, Optional<String> validCommandsBlock){
         // Existing-arity delegate (no memory block) — byte-identical to pre-Phase-D.
-        return getConversationHistoryWrappedWithStatus(worldStatus, agentStatus, altoClefDebugMsgs,
+        return getConversationHistoryWrappedWithStatus(worldStatus, agentStatus,
                 player2apiService, reminderString, validCommandsBlock, Optional.empty());
     }
 
@@ -246,9 +263,9 @@ public class AIPersistantData {
      * is injected at the user-tail (after {@code validCommands}) and never persisted. Non-patron /
      * empty → caller passes {@link Optional#empty()} → request byte-identical to today.
      */
-    public ConversationHistory getConversationHistoryWrappedWithStatus(String worldStatus, String agentStatus, String altoClefDebugMsgs, Player2APIService player2apiService, Optional<String> reminderString, Optional<String> validCommandsBlock, Optional<String> memoryBlock){
+    public ConversationHistory getConversationHistoryWrappedWithStatus(String worldStatus, String agentStatus, Player2APIService player2apiService, Optional<String> reminderString, Optional<String> validCommandsBlock, Optional<String> memoryBlock){
         // Mood overload delegate (no mood block) — tail byte-identical to pre-mood-feature.
-        return getConversationHistoryWrappedWithStatus(worldStatus, agentStatus, altoClefDebugMsgs,
+        return getConversationHistoryWrappedWithStatus(worldStatus, agentStatus,
                 player2apiService, reminderString, validCommandsBlock, memoryBlock, Optional.empty());
     }
 
@@ -258,9 +275,9 @@ public class AIPersistantData {
      * caller passes {@link Optional#empty()} → tail byte-identical to pre-mood-feature. Current mood must
      * never enter the static system block (prefix-cache invariant).
      */
-    public ConversationHistory getConversationHistoryWrappedWithStatus(String worldStatus, String agentStatus, String altoClefDebugMsgs, Player2APIService player2apiService, Optional<String> reminderString, Optional<String> validCommandsBlock, Optional<String> memoryBlock, Optional<String> moodBlock){
+    public ConversationHistory getConversationHistoryWrappedWithStatus(String worldStatus, String agentStatus, Player2APIService player2apiService, Optional<String> reminderString, Optional<String> validCommandsBlock, Optional<String> memoryBlock, Optional<String> moodBlock){
         return this.conversationHistory
-                .copyThenWrapLatestWithStatus(worldStatus, agentStatus, altoClefDebugMsgs, player2apiService, reminderString, validCommandsBlock, memoryBlock, moodBlock, additionalPromptBlock());
+                .copyThenWrapLatestWithStatus(worldStatus, agentStatus, player2apiService, reminderString, validCommandsBlock, memoryBlock, moodBlock, additionalPromptBlock());
     }
     public void addAssistantMessage(String llmMessage, Player2APIService player2apiService){
         this.conversationHistory.addAssistantMessage(llmMessage, player2apiService);

@@ -1,6 +1,8 @@
 package com.player2.playerengine.tasks.farming;
 
-import com.player2.playerengine.agentic.elliegps.EllieGPSStore;
+import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
+import com.player2.playerengine.agentic.elliegps.EllieGPSRouter;
+import com.player2.playerengine.agentic.elliegps.EllieGPSRouteFailureReporter;
 import com.player2.playerengine.agentic.elliegps.WaypointTypes;
 import com.player2.playerengine.automaton.api.utils.Rotation;
 import com.player2.playerengine.automaton.api.utils.input.Input;
@@ -77,6 +79,7 @@ public final class AcquireWaterBucketTask extends Task {
     private int sourceScanIndex;
     private List<BlockPos> scannerCandidates = List.of();
     private int scannerCandidateIndex;
+    private EllieGPSAccess ellieGpsAccess;
 
     public AcquireWaterBucketTask(BlockPos anchor) {
         this(anchor, Objects.requireNonNull(anchor, "anchor").above());
@@ -90,6 +93,11 @@ public final class AcquireWaterBucketTask extends Task {
 
     @Override
     protected void onStart() {
+        EllieGPSRouter.RouteResult route = controller == null || controller.getWorld() == null
+                ? new EllieGPSRouter.RouteResult(null, EllieGPSRouter.RouteReason.RUNTIME_CLOSED)
+                : EllieGPSRouter.forServer(controller.getWorld().getServer()).resolve(controller);
+        EllieGPSRouteFailureReporter.reportOnce(controller, route);
+        ellieGpsAccess = route.available() ? route.access() : null;
         this.dimension = currentDimension();
         this.source = null;
         this.stance = null;
@@ -116,7 +124,8 @@ public final class AcquireWaterBucketTask extends Task {
             fail(FarmTaskReason.BUCKET_UNAVAILABLE);
             return;
         }
-        if (EllieGPSStore.get() == null || PlayerPlacedBlockStore.get() == null) {
+        if (ellieGpsAccess == null || !ellieGpsAccess.isUsable()
+                || PlayerPlacedBlockStore.get() == null) {
             fail(FarmTaskReason.STORE_UNAVAILABLE);
             return;
         }
@@ -136,7 +145,8 @@ public final class AcquireWaterBucketTask extends Task {
             fail(FarmTaskReason.DIMENSION_CHANGED);
             return null;
         }
-        if (EllieGPSStore.get() == null || PlayerPlacedBlockStore.get() == null) {
+        if (ellieGpsAccess == null || !ellieGpsAccess.isUsable()
+                || PlayerPlacedBlockStore.get() == null) {
             fail(FarmTaskReason.STORE_UNAVAILABLE);
             return null;
         }
@@ -543,9 +553,8 @@ public final class AcquireWaterBucketTask extends Task {
     }
 
     private boolean isKnownFarmCenter(BlockPos candidate) {
-        EllieGPSStore store = EllieGPSStore.get();
-        return store == null
-                || store.hasTypeAtPosition(WaypointTypes.FARM, dimension, candidate);
+        return ellieGpsAccess == null
+                || ellieGpsAccess.hasTypeAtPosition(WaypointTypes.FARM, dimension, candidate);
     }
 
     private List<BlockPos> sourceEnvelope(BlockPos candidate) {

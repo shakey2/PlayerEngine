@@ -59,6 +59,7 @@ public class CommandExecutor {
          String accumulatedNote,
          Runnable onFinish,
          Consumer<String> onFinishWithNote,
+         Consumer<Boolean> onDurablyReported,
          Consumer<CommandException> getException) {
       if (index >= commands.length) {
          // Deliver the accumulated success note only once the whole chain has completed. A
@@ -77,7 +78,8 @@ public class CommandExecutor {
          try {
             if (command == null) {
                getException.accept(new CommandException("Invalid command:" + part));
-               this.executeRecursive(commands, parts, index + 1, accumulatedNote, onFinish, onFinishWithNote, getException);
+               this.executeRecursive(commands, parts, index + 1, accumulatedNote, onFinish,
+                     onFinishWithNote, onDurablyReported, getException);
             } else {
                // Pass the executor's error route to the command so a command that ends via
                // finishWithError(..) reaches CommandExecutionStopReason.Error (the only supported way
@@ -88,10 +90,13 @@ public class CommandExecutor {
                command.run(
                   this.mod,
                   part,
-                  () -> this.executeRecursive(commands, parts, index + 1, accumulatedNote, onFinish, onFinishWithNote, getException),
+                   () -> this.executeRecursive(commands, parts, index + 1, accumulatedNote, onFinish,
+                         onFinishWithNote, onDurablyReported, getException),
                   getException,
                   (note) -> this.executeRecursive(
-                        commands, parts, index + 1, joinNotes(accumulatedNote, note), onFinish, onFinishWithNote, getException));
+                        commands, parts, index + 1, joinNotes(accumulatedNote, note), onFinish,
+                        onFinishWithNote, onDurablyReported, getException),
+                  onDurablyReported);
             }
          } catch (CommandException var9) {
             getException.accept(new CommandException(var9.getMessage() + "\nUsage: " + command.getHelpRepresentation(), var9));
@@ -142,6 +147,17 @@ public class CommandExecutor {
          Runnable onFinish,
          Consumer<String> onFinishWithNote,
          Consumer<CommandException> getException) {
+      this.execute(line, onAccepted, onFinish, onFinishWithNote,
+            successful -> onFinish.run(), getException);
+   }
+
+   public void execute(
+         String line,
+         Runnable onAccepted,
+         Runnable onFinish,
+         Consumer<String> onFinishWithNote,
+         Consumer<Boolean> onDurablyReported,
+         Consumer<CommandException> getException) {
       if (!this.isClientCommand(line)) {
          return;
       }
@@ -161,7 +177,8 @@ public class CommandExecutor {
       if (onAccepted != null) {
          onAccepted.run();
       }
-      this.executeRecursive(commands, parts, 0, null, onFinish, onFinishWithNote, getException);
+      this.executeRecursive(commands, parts, 0, null, onFinish, onFinishWithNote,
+            onDurablyReported, getException);
    }
 
    public void execute(String line, Consumer<CommandException> getException) {

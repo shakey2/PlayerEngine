@@ -4,6 +4,12 @@ import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.agentic.AgenticRunRegistry.AgenticRunState;
 import com.player2.playerengine.agentic.elliegps.WaypointAutoRegistrar;
 import com.player2.playerengine.agentic.steps.SmeltStepFactory;
+import com.player2.playerengine.agentic.resume.MinecraftRecoveryStepContractEnvironment;
+import com.player2.playerengine.agentic.resume.RecoveryBudgetPolicy;
+import com.player2.playerengine.agentic.resume.RecoveryContractCompiler;
+import com.player2.playerengine.agentic.resume.RecoverySchema;
+import com.player2.playerengine.agentic.resume.minecraft.TaskChainRecoveryRuntimeManager;
+import com.player2.playerengine.agentic.resume.protocol.RecoveryProtocolRegistry;
 import com.player2.playerengine.executor.RollbackPolicy;
 import com.player2.playerengine.executor.StepState;
 import com.player2.playerengine.executor.TaskStepExecutorAdapter;
@@ -16,9 +22,11 @@ import com.player2.playerengine.tasks.farming.HarvestFarmTask;
 import com.player2.playerengine.tasks.farming.PlantFarmFeedback;
 import com.player2.playerengine.tasks.farming.PlantFarmOutcome;
 import com.player2.playerengine.tasks.farming.PlantFarmTask;
+import com.player2.playerengine.player2api.AiConversationFeedback;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiConsumer;
+import net.minecraft.network.chat.Component;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -36,11 +44,50 @@ public final class AgenticPlanExecutor {
             PlayerEngineController controller,
             String planningSource,
             BiConsumer<Boolean, String> onTerminal) {
-        String runId = UUID.randomUUID().toString().substring(0, 8);
+        return start(request, plan, controller, planningSource,
+                (success, message, route) -> {
+                    if (onTerminal != null) onTerminal.accept(success, message);
+                });
+    }
+
+    public static AgenticRunHandle start(
+            AgenticGoalRequest request,
+            AgenticPlan plan,
+            PlayerEngineController controller,
+            String planningSource,
+            RoutedTerminalCallback onTerminal) {
+        // A run key is durable correlation identity, not a UI abbreviation. Keep the complete
+        // collision-resistant UUID; status renderers may abbreviate it at display time.
+        long acceptedEpochMs = System.currentTimeMillis();
+        RecoveryBudgetPolicy.FrozenBudget frozenBudget = RecoveryBudgetPolicy.freeze(plan, acceptedEpochMs);
+        RecoveryContractCompiler.CompilationRequest compilationRequest =
+                RecoveryContractCompiler.CompilationRequest.create(
+                        frozenBudget.hardDeadlineEpochMs(),
+                        frozenBudget.originalActiveTickBudget(), RecoverySchema.MAX_STEPS);
+        RecoveryContractCompiler.CompilationResult compilation = new RecoveryContractCompiler(
+                REGISTRY.createRecoveryContractRegistry(
+                        new MinecraftRecoveryStepContractEnvironment(controller)),
+                RecoveryProtocolRegistry.standard()).compile(plan, compilationRequest);
+        String runId = compilation.eligible()
+                ? compilation.snapshot().operationId().toString() : UUID.randomUUID().toString();
         AgenticRunState state = new AgenticRunState(runId, plan.goalSummary(), planningSource);
         UUID botUuid = controller.getEntity().getUUID();
         AgenticRunRegistry.register(botUuid, state);
         AgenticExecutionContext context = new AgenticExecutionContext(controller, state);
+        if (compilation.eligible()) {
+            var server = controller.getWorld().getServer();
+            boolean accepted = server != null && TaskChainRecoveryRuntimeManager.forServer(server).accept(
+                    controller, plan, context, compilation.snapshot(), frozenBudget,
+                    (success, message) -> onTerminal.accept(
+                            success, message, CompletionRoute.DURABLE_OUTBOX));
+            if (!accepted) {
+                state.terminal("failed", "durable_accept_rejected");
+                finishOnServer(controller, (success, message) -> onTerminal.accept(
+                        success, message, CompletionRoute.DURABLE_OUTBOX),
+                        false, "durable_accept_rejected");
+            }
+            return new AgenticRunHandle(runId, state);
+        }
         // WS5 plan-time pre-seed (the load-bearing forward-reservation step): BEFORE any step runs,
         // reserve every not-yet-run step's resolvable inputs into the chain ledger so an earlier
         // step cannot cannibalize a later step's input (e.g. a smelt step's FuelPlanner burning an
@@ -49,9 +96,17 @@ public final class AgenticPlanExecutor {
         // step-start (see runStep). Skipped-pre-seed steps degrade to "no forward protection for
         // that one step", never crash.
         preSeedReservations(plan, controller, context);
-        runStep(0, plan, controller, context, onTerminal);
+        runStep(0, plan, controller, context,
+                (success, message) -> onTerminal.accept(success, message, CompletionRoute.LEGACY_GENERIC));
         return new AgenticRunHandle(runId, state);
     }
+
+    @FunctionalInterface
+    public interface RoutedTerminalCallback {
+        void accept(boolean success, String message, CompletionRoute route);
+    }
+
+    public enum CompletionRoute { LEGACY_GENERIC, DURABLE_OUTBOX }
 
     /**
      * Reserves every step's plan-time-resolvable inputs into the chain ledger, keyed by item.
@@ -116,8 +171,7 @@ public final class AgenticPlanExecutor {
             // WS5 teardown: drop all chain reservations on the success terminal so none leaks into a
             // later run. (finishOnServer takes mod, not context, so the clear is done here where
             // context is in scope.)
-            context.memory().clearMaterialReservations();
-            finishOnServer(mod, onTerminal, true, summary);
+            finishAfterMaterialCleanup(context, mod, onTerminal, true, summary);
             return;
         }
         AgenticStepSpec step = plan.steps().get(index);
@@ -132,8 +186,7 @@ public final class AgenticPlanExecutor {
             context.runState().terminal("failed", message);
             LOGGER.warn("[Agentic] unknown step kind {}", step.kind());
             // WS5 teardown: drop all chain reservations on the unknown-step terminal.
-            context.memory().clearMaterialReservations();
-            finishOnServer(mod, onTerminal, false, message);
+            finishAfterMaterialCleanup(context, mod, onTerminal, false, message);
             return;
         }
         Task task = taskOpt.get();
@@ -177,8 +230,7 @@ public final class AgenticPlanExecutor {
                 LOGGER.warn("[Agentic] step {} failed: {}", step.kind(), message);
                 // WS5 teardown: drop all chain reservations on the step-failure terminal so none
                 // leaks into a later run (covers mid-chain abort/fail, not just clean success).
-                context.memory().clearMaterialReservations();
-                finishOnServer(mod, onTerminal, false, message);
+                finishAfterMaterialCleanup(context, mod, onTerminal, false, message);
                 return;
             }
             if (task instanceof SetupFarmTask farmTask) {
@@ -222,5 +274,34 @@ public final class AgenticPlanExecutor {
         } else {
             wrapped.run();
         }
+    }
+
+    private static void finishAfterMaterialCleanup(
+            AgenticExecutionContext context,
+            PlayerEngineController mod,
+            BiConsumer<Boolean, String> onTerminal,
+            boolean success,
+            String message
+    ) {
+        AgenticExecutionMemory.MaterialCleanupResult cleanup =
+                context.memory().clearMaterialReservations();
+        if (cleanup.complete()) {
+            finishOnServer(mod, onTerminal, success, message);
+            return;
+        }
+        UUID operationId = context.memory().materialReservationOperationId().orElse(null);
+        var server = mod.getWorld() == null ? null : mod.getWorld().getServer();
+        if (TaskChainRecoveryRuntimeManager.retainsOperation(server, operationId)) {
+            // The retained manager polls PENDING/REJECTED cleanup and owns the exact-once callback.
+            return;
+        }
+        // This is an invariant breach: retain authority and withhold completion rather than silently
+        // clearing claims or reporting success without a durable release acknowledgement.
+        LOGGER.error("[Agentic] terminal claim cleanup is not manager-owned: status={} reason={}",
+                cleanup.status(), cleanup.reasonToken());
+        mod.reportAgenticProgress(Component.translatable(
+                "message.playerengine.recovery.claim_release_blocked"), true);
+        AiConversationFeedback.deferInfo(mod,
+                "Task completion is blocked because durable resource claims could not be released safely; do not claim completion yet.");
     }
 }

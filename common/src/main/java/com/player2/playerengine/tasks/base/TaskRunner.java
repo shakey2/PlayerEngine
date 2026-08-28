@@ -1,8 +1,10 @@
 package com.player2.playerengine.tasks.base;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.chains.DefaultStateChain;
 import com.player2.playerengine.util.Debug;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -25,16 +27,15 @@ public class TaskRunner {
 
    public void tick() {
       if (this.active && PlayerEngineController.inGame()) {
-         TaskChain maxChain = null;
-         float maxPriority = Float.NEGATIVE_INFINITY;
+         PrioritySelection selection = selectHighestPriority(this.chains);
+         TaskChain maxChain = selection.chain();
+         float maxPriority = selection.priority();
 
+         // DefaultStateChain must observe foreground ownership even when a safety chain was the
+         // previous cached winner; otherwise safety -> foreground -> default would reuse a stale HERO anchor.
          for (TaskChain chain : this.chains) {
-            if (chain.isActive()) {
-               float priority = chain.getPriority();
-               if (priority > maxPriority) {
-                  maxPriority = priority;
-                  maxChain = chain;
-               }
+            if (chain instanceof DefaultStateChain defaultStateChain) {
+               defaultStateChain.observeSchedulerWinner(maxChain);
             }
          }
 
@@ -83,11 +84,15 @@ public class TaskRunner {
          this.mod.getBehaviour().pop();
       }
 
+      TaskChain current = this.cachedCurrentTaskChain;
+      if (current != null) current.stop();
       for (TaskChain chain : this.chains) {
-         chain.stop();
+         if (chain != current) chain.stop();
       }
 
       this.active = false;
+      this.cachedCurrentTaskChain = null;
+      this.lastLoggedChainName = null;
       Debug.logMessage("Stopped");
    }
 
@@ -98,6 +103,33 @@ public class TaskRunner {
    public TaskChain getCurrentTaskChain() {
       return this.cachedCurrentTaskChain;
    }
+
+   public boolean isCurrentChain(TaskChain chain) {
+      return chain != null && this.cachedCurrentTaskChain == chain;
+   }
+
+   /** Read-only registration snapshot used by scheduler-contract self-tests and diagnostics. */
+   public List<TaskChain> getTaskChainsSnapshot() {
+      return List.copyOf(this.chains);
+   }
+
+   /** Strict-greater selection shared with the deterministic scheduler contract self-test. */
+   public static PrioritySelection selectHighestPriority(List<TaskChain> chains) {
+      TaskChain maxChain = null;
+      float maxPriority = Float.NEGATIVE_INFINITY;
+      for (TaskChain chain : chains) {
+         if (chain.isActive()) {
+            float priority = chain.getPriority();
+            if (priority > maxPriority) {
+               maxPriority = priority;
+               maxChain = chain;
+            }
+         }
+      }
+      return new PrioritySelection(maxChain, maxPriority);
+   }
+
+   public record PrioritySelection(TaskChain chain, float priority) {}
 
    public PlayerEngineController getMod() {
       return this.mod;

@@ -3,6 +3,9 @@ package com.player2.playerengine.agentic;
 import com.player2.playerengine.PlayerEngineSettings;
 import com.player2.playerengine.tasks.farming.FarmPlantingRequestParser;
 import com.player2.playerengine.util.helpers.AutomaticMiningSourcePolicy;
+import com.player2.playerengine.agentic.resume.RecoveryContractCompiler;
+import com.player2.playerengine.agentic.resume.StepRecoveryContractRegistry;
+import com.player2.playerengine.agentic.resume.protocol.RecoveryProtocolRegistry;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -15,7 +18,7 @@ import java.util.regex.Pattern;
 /** Strict validation and sanitization for schema-v1 agentic plans (C2). */
 public final class AgenticPlanValidator {
 
-    private static final Pattern STEP_ID = Pattern.compile("[a-zA-Z0-9_-]{1,32}");
+    private static final Pattern STEP_ID = Pattern.compile("[A-Za-z0-9._-]{1,64}");
     private static final int GOAL_SUMMARY_MAX = 120;
     private static final int RATIONALE_MAX = 180;
     private static final int PLANNER_NOTE_MAX = 180;
@@ -52,7 +55,7 @@ public final class AgenticPlanValidator {
         }
 
         List<AgenticStepSpec> sanitizedSteps = new ArrayList<>();
-        Set<String> seenKinds = new HashSet<>();
+        Set<String> seenStepIds = new HashSet<>();
         for (int i = 0; i < steps.size(); i++) {
             AgenticStepSpec step = steps.get(i);
             if (step == null) {
@@ -60,6 +63,10 @@ public final class AgenticPlanValidator {
                 continue;
             }
             String id = sanitizeStepId(step.id(), errors, i);
+            if (id != null && !seenStepIds.add(id)) {
+                errors.add("duplicate_step_id:" + id);
+                continue;
+            }
             String kind = step.kind() != null ? step.kind().trim() : "";
             String kindLower = kind.toLowerCase(Locale.ROOT);
             if (AgenticSchemas.FORBIDDEN_FUTURE_STEP_KINDS.contains(kindLower)
@@ -70,10 +77,6 @@ public final class AgenticPlanValidator {
             }
             if (!AgenticSchemas.ALLOWED_STEP_KINDS.contains(kind)) {
                 errors.add("unknown_step_kind:" + kind);
-                continue;
-            }
-            if (!seenKinds.add(kind)) {
-                errors.add("duplicate_step_kind:" + kind);
                 continue;
             }
             Map<String, String> args = sanitizeArgs(step.args());
@@ -142,7 +145,9 @@ public final class AgenticPlanValidator {
      * </pre>
      * A lone [deposit_items] (no resolved target) and any label_chest that is
      * not last / not preceded by deposit_items are rejected. Duplicate kinds and
-     * max-step caps are already enforced by the caller.
+     * max-step caps and unique durable step IDs are already enforced by the caller. Material-only
+     * plans may contain repeated gather/mine/smelt kinds; their distinct step IDs are the durable
+     * identity and the recovery compiler derives producer bindings server-side.
      *
      * <p>mine_block sequences: bare mine ([m]) and gather+mine (both orders) are valid
      * terminal plans — mined materials stay in inventory, no auto-store is implied.
@@ -160,6 +165,7 @@ public final class AgenticPlanValidator {
         String d = AgenticSchemas.STEP_DEPOSIT_ITEMS;
         String l = AgenticSchemas.STEP_LABEL_CHEST;
         String m = AgenticSchemas.STEP_MINE_BLOCK;
+        String s = AgenticSchemas.STEP_SMELT_ITEMS;
         String f = AgenticSchemas.STEP_SETUP_FARM;
         String h = AgenticSchemas.STEP_HARVEST_FARM;
         String p = AgenticSchemas.STEP_PLANT_FARM;
@@ -183,6 +189,9 @@ public final class AgenticPlanValidator {
             if (seq.equals(kinds)) {
                 return null;
             }
+        }
+        if (!kinds.isEmpty() && kinds.stream().allMatch(kind -> kind.equals(g) || kind.equals(m) || kind.equals(s))) {
+            return null;
         }
         return "invalid_step_sequence";
     }
@@ -216,6 +225,28 @@ public final class AgenticPlanValidator {
             }
         }
         return Map.copyOf(out);
+    }
+
+    /**
+     * Second, server-authored acceptance gate for durable execution. The ordinary wire validator
+     * remains responsible for model content; this closed compiler decides ticket eligibility before
+     * any task is installed or any inventory/world side effect is allowed.
+     */
+    public static RecoveryContractCompiler.CompilationResult validateRecoveryEligibility(
+            AgenticPlan sanitizedPlan,
+            PlayerEngineSettings settings,
+            StepRecoveryContractRegistry contracts,
+            RecoveryProtocolRegistry protocols,
+            RecoveryContractCompiler.CompilationRequest request) {
+        if (sanitizedPlan == null || settings == null || contracts == null
+                || protocols == null || request == null) {
+            throw new IllegalArgumentException("recovery eligibility inputs are required");
+        }
+        if (sanitizedPlan.steps() == null
+                || sanitizedPlan.steps().size() > settings.getAgenticPlannerMaxSteps()) {
+            return new RecoveryContractCompiler(contracts, protocols).compile(null, request);
+        }
+        return new RecoveryContractCompiler(contracts, protocols).compile(sanitizedPlan, request);
     }
 
     private static String mineBlockId(Map<String, String> args) {

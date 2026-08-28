@@ -10,6 +10,7 @@ import com.player2.playerengine.chains.PlayerInteractionFixChain;
 import com.player2.playerengine.chains.PreEquipItemChain;
 import com.player2.playerengine.chains.UnstuckChain;
 import com.player2.playerengine.chains.UserTaskChain;
+import com.player2.playerengine.chains.DefaultStateChain;
 import com.player2.playerengine.chains.WorldSurvivalChain;
 import com.player2.playerengine.commands.BlockScanner;
 import com.player2.playerengine.commands.base.CommandExecutor;
@@ -25,12 +26,23 @@ import com.player2.playerengine.player2api.AgentSideEffects;
 import com.player2.playerengine.player2api.AiConversationFeedback;
 import com.player2.playerengine.player2api.AIPersistantData;
 import com.player2.playerengine.player2api.Player2APIService;
+import com.player2.playerengine.retrieval.RetrievalTurnHandoff;
 
 import com.player2.playerengine.agentic.AgenticRunRegistry;
 import com.player2.playerengine.player2api.Character;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TaskRunner;
 import com.player2.playerengine.tasks.movement.BodyLanguageTask;
+import com.player2.playerengine.state.CompanionCharacterId;
+import com.player2.playerengine.state.CompanionDefaultExecutionStatus;
+import com.player2.playerengine.state.CompanionDefaultStateAuthorization;
+import com.player2.playerengine.state.CompanionDefaultState;
+import com.player2.playerengine.state.CompanionDefaultStateService;
+import com.player2.playerengine.state.CompanionDefaultStateServiceRegistry;
+import com.player2.playerengine.state.CompanionDefaultStateTransitionRequest;
+import com.player2.playerengine.state.CompanionDefaultStateTransitionResult;
+import com.player2.playerengine.state.CompanionDefaultStateView;
+import com.player2.playerengine.state.DefaultStateRuntimeEvent;
 import com.player2.playerengine.trackers.*;
 import com.player2.playerengine.trackers.storage.ContainerSubTracker;
 import com.player2.playerengine.trackers.storage.ItemStorageTracker;
@@ -38,6 +50,12 @@ import com.player2.playerengine.trackers.storage.SurvivalConsumptionLedger;
 import com.player2.playerengine.automaton.Baritone;
 import com.player2.playerengine.automaton.api.IBaritone;
 import com.player2.playerengine.automaton.api.entity.LivingEntityInventory;
+import com.player2.playerengine.automaton.api.enchanting.CompanionEnchantingPortProvider;
+import com.player2.playerengine.automaton.api.enchanting.CompanionEnchantingCommitRequest;
+import com.player2.playerengine.automaton.api.enchanting.CompanionEnchantingStatePort;
+import com.player2.playerengine.automaton.api.experience.CompanionExperienceRewardPort;
+import com.player2.playerengine.automaton.api.experience.CompanionExperienceRewardProvider;
+import com.player2.playerengine.enchanting.session.PendingEnchantOffer;
 import com.player2.playerengine.automaton.api.utils.IEntityContext;
 import com.player2.playerengine.automaton.api.utils.IInteractionController;
 import com.player2.playerengine.trackers.CacheTracker;
@@ -49,18 +67,25 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.function.BiPredicate;
+import java.util.function.Function;
 import java.util.HashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 
 import com.player2.playerengine.executor.IStepExecutorAdapter;
+import com.player2.playerengine.executor.DurableStepOutcome;
 import com.player2.playerengine.executor.RollbackPolicy;
 import com.player2.playerengine.executor.StepExecution;
 import com.player2.playerengine.executor.StopReason;
 import com.player2.playerengine.executor.TaskStepExecutorAdapter;
 import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.util.Playground;
+import dev.architectury.event.events.common.LifecycleEvent;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import net.minecraft.network.chat.Component;
@@ -83,6 +108,15 @@ public class PlayerEngineController {
    private TrackerManager trackerManager;
    private BotBehaviour botBehaviour;
    private UserTaskChain userTaskChain;
+   private DefaultStateChain defaultStateChain;
+   private CompanionDefaultStateService defaultStateService;
+   private final CompanionCharacterId companionCharacterId;
+   private final CompanionDefaultStateAuthorization defaultStateAuthorization;
+   private boolean canonicalDefaultStateBinding;
+   private CompanionDefaultStateView defaultStateBindingView;
+   private final java.util.Set<UUID> queuedDefaultStateActions = ConcurrentHashMap.newKeySet();
+   private volatile boolean defaultStateBindingMarshalQueued;
+   private volatile MinecraftServer defaultStateServer;
    private TaskStepExecutorAdapter stepExecutorAdapter;
    private FoodChain foodChain;
    private MobDefenseChain mobDefenseChain;
@@ -116,9 +150,16 @@ public class PlayerEngineController {
    private Task storedTask;
    public boolean isStopping = false;
    private Player owner;
+    private UUID companionOwnerUuid;
+    private String stableOwnerName;
+    /** One-shot sealed retrieval provenance handed from the model conversation to agentic command execution. */
+    private RetrievalTurnHandoff stagedAgenticRetrievalHandoff;
    public static HashMap<UUID, Player2APIService> staticAPIServices = new HashMap<>();
    /** Registry of all active PlayerEngineController instances by bot entity UUID. Used by server admin commands. */
    public static final ConcurrentHashMap<UUID, PlayerEngineController> staticControllers = new ConcurrentHashMap<>();
+   static {
+      LifecycleEvent.SERVER_STOPPING.register(PlayerEngineController::closeControllersForServer);
+   }
    /** PlayerEngine-owned additions, keyed by the identity of Baritone's shared mutable setting list. */
    private static final IdentityHashMap<List<Item>, LinkedHashSet<Item>> THROWAWAY_INJECTIONS =
          new IdentityHashMap<>();
@@ -128,6 +169,7 @@ public class PlayerEngineController {
    private static final Logger LOGGER = LogManager.getLogger();
    /** Per-companion follow behavior. Default NORMAL; setter drives shouldDefendFromHostiles as a derived side-effect. */
    private FollowMode followMode = FollowMode.NORMAL;
+   private boolean enchantingRecoveryCancelIssued;
 
    /**
     * Throttle floor (ms) for non-milestone agentic progress lines. Identical across branches so a
@@ -147,12 +189,19 @@ public class PlayerEngineController {
 
    public PlayerEngineController(IBaritone baritone, Character character, String player2GameId, Player owner) {
       this.owner = owner;
+      this.companionCharacterId = character == null || character.id() == null
+            ? null : CompanionCharacterId.tryParse(character.id()).orElse(null);
+      this.defaultStateAuthorization = new CompanionDefaultStateAuthorization(this.companionCharacterId);
+      this.companionOwnerUuid = null;
+      this.stableOwnerName = null;
       this.baritone = baritone;
       this.ctx = baritone.getEntityContext();
+      this.defaultStateServer = this.ctx.world() == null ? null : this.ctx.world().getServer();
       this.commandExecutor = new CommandExecutor(this);
       this.taskRunner = new TaskRunner(this);
       this.trackerManager = new TrackerManager(this);
       this.userTaskChain = new UserTaskChain(this.taskRunner);
+      this.defaultStateChain = new DefaultStateChain(this.taskRunner);
       this.stepExecutorAdapter = new TaskStepExecutorAdapter(this);
       this.mobDefenseChain = new MobDefenseChain(this.taskRunner);
       new PlayerInteractionFixChain(this.taskRunner);
@@ -184,13 +233,7 @@ public class PlayerEngineController {
       PlayerEngineSettings.load(
             newSettings -> {
                this.applyInitiallyLoadedSettings(newSettings);
-               if ((!this.getUserTaskChain().isActive() || this.getUserTaskChain().isRunningIdleTask())
-                      && this.getModSettings().shouldRunIdleCommandWhenNotActive()) {
-                  this.getUserTaskChain().runIdleCommand(() -> this.getCommandExecutor()
-                        .executeWithPrefix(this.getModSettings().getIdleCommand()));
-               }
-
-               this.getExtraBaritoneSettings().avoidBlockBreak(this.userBlockRangeTracker::isNearUserTrackedBlock);
+                this.getExtraBaritoneSettings().avoidBlockBreak(this.userBlockRangeTracker::isNearUserTrackedBlock);
                this.getExtraBaritoneSettings().avoidBlockPlace(this.entityStuckTracker::isBlockedByEntity);
             });
       Playground.IDLE_TEST_INIT_FUNCTION(this);
@@ -200,18 +243,163 @@ public class PlayerEngineController {
       ConversationManager.getOrCreateEventQueueData(this);
       this.aiPersistantData = new AIPersistantData(this, character);
       this.player2apiService = new Player2APIService(this, player2GameId);
-      staticAPIServices.put(this.getEntity().getUUID(), this.player2apiService);
-      staticControllers.put(this.getEntity().getUUID(), this);
+      UUID entityUuid = this.getEntity().getUUID();
       this.chunkLoader = new ChunkLoadingTracker(this);
+      publishGlobalRegistries(entityUuid, this.player2apiService, this,
+            staticAPIServices, staticControllers);
+   }
+
+   /**
+    * Publishes the two global authority entries as the constructor's final commit. If either
+    * registry rejects the publication, remove both entries before propagating the failure.
+    */
+   static void publishGlobalRegistries(
+         UUID entityUuid,
+         Player2APIService apiService,
+         PlayerEngineController controller,
+         Map<UUID, Player2APIService> apiRegistry,
+         Map<UUID, PlayerEngineController> controllerRegistry) {
+      publishRegistryPair(
+            entityUuid, apiService, controller, apiRegistry, controllerRegistry,
+            PlayerEngineController::closeBlockScanner);
+   }
+
+   static <A, C> void publishRegistryPair(
+         UUID entityUuid,
+         A apiService,
+         C controller,
+         Map<UUID, A> apiRegistry,
+         Map<UUID, C> controllerRegistry,
+         Consumer<C> closeController) {
+      A previousApi = apiRegistry.get(entityUuid);
+      C previousController = controllerRegistry.get(entityUuid);
+      try {
+         apiRegistry.put(entityUuid, apiService);
+         controllerRegistry.put(entityUuid, controller);
+      } catch (RuntimeException | Error publicationFailure) {
+         restoreRegistryEntry(controllerRegistry, entityUuid, previousController);
+         restoreRegistryEntry(apiRegistry, entityUuid, previousApi);
+         if (controller != null && controller != previousController) {
+            closeController.accept(controller);
+         }
+         throw publicationFailure;
+      }
+      if (previousController != null && previousController != controller) {
+         closeController.accept(previousController);
+      }
+   }
+
+   private static <T> void restoreRegistryEntry(Map<UUID, T> registry, UUID entityUuid, T previous) {
+      if (previous == null) {
+         registry.remove(entityUuid);
+      } else {
+         registry.put(entityUuid, previous);
+      }
+   }
+
+   private void closeBlockScanner() {
+      if (this.blockScanner != null) {
+         this.blockScanner.close();
+      }
+   }
+
+   /**
+    * Authorizes default-state authority only after Player2NPC proves this is the canonical body.
+    * Repeating the exact identity is idempotent; conflicting or malformed identities are rejected.
+    */
+   public synchronized boolean authorizeCompanionDefaultStateBinding(
+         UUID authenticatedOwnerUuid, String stableOwnerName) {
+      CompanionDefaultStateAuthorization.Decision decision =
+            this.defaultStateAuthorization.authorize(authenticatedOwnerUuid, stableOwnerName);
+      if (!decision.accepted()) return false;
+      if (decision == CompanionDefaultStateAuthorization.Decision.FIRST_AUTHORIZED) {
+         this.companionOwnerUuid = authenticatedOwnerUuid;
+         this.stableOwnerName = stableOwnerName;
+      }
+      if (shouldRetryDefaultStateBinding(decision, hasCanonicalDefaultStateBinding())) {
+         initializeDefaultStateBinding();
+      }
+      return hasCanonicalDefaultStateBinding();
+   }
+
+   static boolean shouldRetryDefaultStateBinding(
+         CompanionDefaultStateAuthorization.Decision decision,
+         boolean canonicalBinding) {
+      return decision.accepted() && !canonicalBinding;
+   }
+
+   private void initializeDefaultStateBinding() {
+      if (!this.defaultStateAuthorization.bindingAuthorized()
+            || this.companionOwnerUuid == null || this.companionCharacterId == null) return;
+      MinecraftServer server = this.defaultStateServer;
+      if (server == null) return;
+      if (server.isStopped()) return;
+      if (!server.isSameThread()) {
+         if (!this.defaultStateBindingMarshalQueued) {
+            this.defaultStateBindingMarshalQueued = true;
+            try {
+               server.execute(() -> {
+                  this.defaultStateBindingMarshalQueued = false;
+                  if (server.isStopped() || !server.isSameThread()) return;
+                  initializeDefaultStateBinding();
+               });
+            } catch (RuntimeException queueFailure) {
+               this.defaultStateBindingMarshalQueued = false;
+            }
+         }
+         return;
+      }
+      this.defaultStateService = CompanionDefaultStateServiceRegistry.forServer(server);
+      String legacyIdle = this.settings == null ? "" : this.settings.getIdleCommand();
+      this.defaultStateBindingView = this.defaultStateService.bindController(this.companionOwnerUuid, this.companionCharacterId,
+            legacyIdle, this.stableOwnerName, this, this.defaultStateChain);
+      this.canonicalDefaultStateBinding = this.defaultStateService.isBoundController(
+            this.companionOwnerUuid, this.companionCharacterId, this);
+      if (this.canonicalDefaultStateBinding) {
+         this.defaultStateBindingView.controlledReasonToken()
+               .flatMap(DefaultStateRuntimeEvent::fromMigrationReasonToken)
+               .ifPresent(event -> {
+                  if (this.defaultStateService.claimMigrationNotice(this.companionOwnerUuid,
+                        this.companionCharacterId, event.name())) {
+                     reportDefaultStateRuntimeEvent(event);
+                  }
+               });
+      }
+   }
+
+   private void unbindDefaultState() {
+      this.defaultStateAuthorization.stop();
+      CompanionDefaultStateService service = this.defaultStateService;
+      this.defaultStateService = null;
+      this.canonicalDefaultStateBinding = false;
+      if (service != null) service.unbindController(this);
+      else if (this.defaultStateChain != null) this.defaultStateChain.detach();
+      if (this.defaultStateChain != null) {
+         CompanionDefaultStateView stopped = this.defaultStateChain.currentView();
+         this.defaultStateBindingView = new CompanionDefaultStateView(stopped.desiredState(),
+                CompanionDefaultExecutionStatus.STOPPED, stopped.persistenceRevision(),
+                stopped.controlledReasonToken(), stopped.heroGuardView());
+      }
    }
 
    public void serverTick() {
+      ServerLevel tickWorld = this.ctx.world();
+      if (tickWorld != null) this.defaultStateServer = tickWorld.getServer();
+      if (isCompanionEnchantingRecoveryQuarantined()) {
+         forceCancelForEnchantingRecovery();
+         return;
+      }
       this.observeSettingsTaskBoundary();
       this.inputControls.onTickPre();
       this.storageTracker.setDirty();
       this.miscBlockTracker.tick();
       this.trackerManager.tick();
       this.blockScanner.tick();
+      if (this.defaultStateService != null && this.canonicalDefaultStateBinding) {
+         this.defaultStateService.reconcileBoundController(this, this.getWorld().getGameTime());
+      }
+      // Open enchanting offers are data-only. Ordinary food, defense,
+      // body-language, default-state, and user-task scheduling continues.
       this.taskRunner.tick();
       this.cacheTracker.tick();
       this.inputControls.onTickPost();
@@ -223,6 +411,7 @@ public class PlayerEngineController {
    public static void staticServerTick(MinecraftServer server) {
       com.player2.playerengine.util.time.TimerGame.incrementServerTick();
       ConversationManager.injectOnTick(server);
+      com.player2.playerengine.agentic.resume.minecraft.TaskChainRecoveryRuntimeManager.tickServer(server);
       if (server != null && server.getTickCount() % 200 == 0) {
          pruneStaleControllers(server);
       }
@@ -233,16 +422,95 @@ public class PlayerEngineController {
     * Call when the companion entity is removed or discarded — not on {@link #stop()} alone.
     */
    public void unregisterFromGlobalRegistry() {
-      unregisterFromGlobalRegistry(this.getEntity().getUUID());
+      try {
+         if (this.getWorld() != null && this.getEntity() != null) {
+            PlayerEngine.enchantingOfferManager().teardownBody(
+                  this.getWorld().getServer(), this.getEntity().getUUID());
+         }
+      } catch (RuntimeException ignored) {
+         // Registry removal continues; server/body teardown is idempotent and retried by pruning/stop.
+      }
+      this.unbindDefaultState();
+      clearAgenticRetrievalHandoff();
+      com.player2.playerengine.agentic.resume.minecraft.TaskChainRecoveryRuntimeManager.unregisterExisting(
+            this, "controller_unregistered");
+      unregisterFromGlobalRegistry(this.getEntity().getUUID(), this);
+   }
+
+   private static void unregisterFromGlobalRegistry(UUID entityUuid, PlayerEngineController expected) {
+      disposeExpectedRegistryAuthority(
+            entityUuid, expected, expected == null ? null : expected.player2apiService,
+            staticAPIServices, staticControllers,
+            PlayerEngineController::closeBlockScanner,
+            () -> AgenticRunRegistry.clear(entityUuid));
+   }
+
+   static <A, C> boolean disposeExpectedRegistryAuthority(
+         UUID entityUuid,
+         C expectedController,
+         A expectedApi,
+         Map<UUID, A> apiRegistry,
+         Map<UUID, C> controllerRegistry,
+         Consumer<C> closeController,
+         Runnable clearOwnedState) {
+      if (entityUuid == null || expectedController == null) return false;
+      closeController.accept(expectedController);
+      if (!controllerRegistry.remove(entityUuid, expectedController)) return false;
+      apiRegistry.remove(entityUuid, expectedApi);
+      clearOwnedState.run();
+      return true;
    }
 
    public static void unregisterFromGlobalRegistry(UUID entityUuid) {
       if (entityUuid == null) {
          return;
       }
-      staticControllers.remove(entityUuid);
+      PlayerEngineController removed = staticControllers.remove(entityUuid);
+      if (removed != null) {
+         removed.closeBlockScanner();
+      }
       staticAPIServices.remove(entityUuid);
       AgenticRunRegistry.clear(entityUuid);
+   }
+
+   private static void closeControllersForServer(MinecraftServer server) {
+      disposeMatchingRegistryAuthorities(
+            server, staticAPIServices, staticControllers,
+            PlayerEngineController::belongsToServer,
+            controller -> controller.player2apiService,
+            PlayerEngineController::closeBlockScanner,
+            AgenticRunRegistry::clear);
+   }
+
+   static <S, A, C> int disposeMatchingRegistryAuthorities(
+         S scope,
+         Map<UUID, A> apiRegistry,
+         Map<UUID, C> controllerRegistry,
+         BiPredicate<C, S> belongsToScope,
+         Function<C, A> apiForController,
+         Consumer<C> closeController,
+         Consumer<UUID> clearOwnedState) {
+      int removed = 0;
+       for (Map.Entry<UUID, C> entry : new ArrayList<>(controllerRegistry.entrySet())) {
+         C controller = entry.getValue();
+         if (controller == null || !belongsToScope.test(controller, scope)) continue;
+         UUID entityUuid = entry.getKey();
+         if (disposeExpectedRegistryAuthority(
+               entityUuid, controller, apiForController.apply(controller),
+               apiRegistry, controllerRegistry, closeController,
+               () -> clearOwnedState.accept(entityUuid))) {
+            removed++;
+         }
+      }
+      return removed;
+   }
+
+   private boolean belongsToServer(MinecraftServer server) {
+      if (server == null) {
+         return false;
+      }
+      ServerLevel world = this.ctx.world();
+      return world != null ? world.getServer() == server : this.defaultStateServer == server;
    }
 
    /**
@@ -260,11 +528,18 @@ public class PlayerEngineController {
          Map.Entry<UUID, PlayerEngineController> entry = it.next();
          UUID uuid = entry.getKey();
          PlayerEngineController controller = entry.getValue();
-         if (!isControllerEntityActive(server, controller, uuid)) {
-            it.remove();
-            staticAPIServices.remove(uuid);
-            AgenticRunRegistry.clear(uuid);
-            removed++;
+            if (!isControllerEntityActive(server, controller, uuid)) {
+               PlayerEngine.enchantingOfferManager().teardownBody(server, uuid);
+               controller.unbindDefaultState();
+               com.player2.playerengine.agentic.resume.minecraft.TaskChainRecoveryRuntimeManager.unregisterExisting(
+                    controller, "controller_pruned");
+            if (disposeExpectedRegistryAuthority(
+                  uuid, controller, controller.player2apiService,
+                  staticAPIServices, staticControllers,
+                  PlayerEngineController::closeBlockScanner,
+                  () -> AgenticRunRegistry.clear(uuid))) {
+               removed++;
+            }
          }
       }
       return removed;
@@ -315,12 +590,143 @@ public class PlayerEngineController {
       stop(StopReason.CANCELLED_OPERATOR);
    }
 
+   /** Narrow read-only state seam used by the native enchanting admission gate. */
+   public Optional<CompanionEnchantingStatePort> enchantingStatePort() {
+      if (!(getEntity() instanceof CompanionEnchantingPortProvider provider)) {
+         return Optional.empty();
+      }
+      try {
+         return Optional.ofNullable(provider.enchantingStatePort());
+      } catch (RuntimeException ignored) {
+         return Optional.empty();
+      }
+   }
+
+   /** Narrow reward seam used by native mining/furnace XP capture. */
+   public Optional<CompanionExperienceRewardPort> companionExperienceRewardPort() {
+      if (!(getEntity() instanceof CompanionExperienceRewardProvider provider)) {
+         return Optional.empty();
+      }
+      try {
+         return Optional.ofNullable(provider.experienceRewardPort());
+      } catch (RuntimeException ignored) {
+         return Optional.empty();
+      }
+   }
+
+   /** Recovery quarantine is authoritative: no new enchanting mutation may enter while pending. */
+   public boolean isCompanionEnchantingRecoveryQuarantined() {
+      Optional<CompanionEnchantingStatePort> port = enchantingStatePort();
+      if (port.isEmpty()) return false;
+      boolean pending = recoveryQuarantined(port.get());
+      if (!pending) enchantingRecoveryCancelIssued = false;
+      return pending;
+   }
+
+   /** Keeps the controller tick gate independent of snapshot/persistence work. */
+   static boolean recoveryQuarantined(CompanionEnchantingStatePort port) {
+      if (port == null) return true;
+      try {
+         return port.recoveryQuarantined();
+      } catch (RuntimeException ignored) {
+         return true;
+      }
+   }
+
+   public boolean admitCompanionEnchantingMutation() {
+      if (getWorld() == null || getEntity() == null || getEntity().isRemoved()
+            || !getEntity().isAlive()
+            || isCompanionEnchantingRecoveryQuarantined()) {
+         return false;
+      }
+      return !enchantingStatePort().isEmpty();
+   }
+
+   /** Claim revalidation is bound to the exact data-only frozen offer. */
+   public boolean admitCompanionEnchantingClaim(PendingEnchantOffer expectedOffer) {
+      if (expectedOffer == null || getWorld() == null || getEntity() == null || getEntity().isRemoved()
+            || !getEntity().isAlive() || isCompanionEnchantingRecoveryQuarantined()
+            || getWorld().getServer() != expectedOffer.server()
+            || !getWorld().dimension().equals(expectedOffer.dimension())
+            || !getEntity().getUUID().equals(expectedOffer.bodyUuid())) {
+         return false;
+      }
+      UUID ownerUuid = getCompanionOwnerUuid();
+      CompanionCharacterId characterId = getCompanionCharacterId();
+      if (ownerUuid == null || characterId == null) return false;
+      String expectedCanonicalKey = CompanionEnchantingCommitRequest.formatCanonicalKey(
+            getWorld().dimension().location().toString(), ownerUuid, characterId.value());
+      if (!expectedCanonicalKey.equals(expectedOffer.canonicalKey())) return false;
+      return !enchantingStatePort().isEmpty();
+   }
+
+   /** Quiesces movement/input without cancelling the owning enchanting root task. */
+   public void forceCancelForEnchanting() {
+      tryForceCancelForEnchanting();
+   }
+
+   private boolean tryForceCancelForEnchanting() {
+      if (getBaritone() == null) return true;
+      boolean success = true;
+      try {
+         getBaritone().getPathingBehavior().forceCancel();
+      } catch (RuntimeException ignored) {
+         success = false;
+      }
+      try {
+         getBaritone().getInputOverrideHandler().clearAllKeys();
+      } catch (RuntimeException ignored) {
+         success = false;
+      }
+      return success;
+   }
+
+   /** Cancels ordinary work once when the neutral Player2NPC port enters recovery quarantine. */
+   public void forceCancelForEnchantingRecovery() {
+      if (enchantingRecoveryCancelIssued) return;
+      boolean success = true;
+      try {
+         this.getUserTaskChain().cancel(this);
+      } catch (RuntimeException ignored) {
+         success = false;
+      }
+      try {
+         if (this.taskRunner.getCurrentTaskChain() != null) {
+            this.taskRunner.getCurrentTaskChain().stop();
+         }
+      } catch (RuntimeException ignored) {
+         success = false;
+      }
+      success &= tryForceCancelForEnchanting();
+      enchantingRecoveryCancelIssued = success;
+   }
+
    /**
     * Same as {@link #stop()} but records {@code trackedStepCancelReason} on the active
     * {@link TaskStepExecutorAdapter} when applicable (e.g. disconnect policy).
     */
    public void stop(StopReason trackedStepCancelReason) {
+      clearAgenticRetrievalHandoff();
+      if (com.player2.playerengine.agentic.resume.minecraft.TaskChainRecoveryRuntimeManager.cancelExisting(
+            this, trackedStepCancelReason == null ? "cancelled" : trackedStepCancelReason.name().toLowerCase())) {
+         return;
+      }
+      completeDurableStop(trackedStepCancelReason == null
+            ? "cancelled" : trackedStepCancelReason.name().toLowerCase());
+   }
+
+   /** Runs ordinary teardown only after a durable operation has committed its terminal ticket. */
+   public void completeDurableStop(String reasonToken) {
+      StopReason trackedStepCancelReason;
+      try {
+         trackedStepCancelReason = StopReason.valueOf(
+               reasonToken == null ? "CANCELLED_OPERATOR" : reasonToken.toUpperCase(java.util.Locale.ROOT));
+      } catch (IllegalArgumentException invalid) {
+         trackedStepCancelReason = StopReason.CANCELLED_OPERATOR;
+      }
       this.stepExecutorAdapter.armPendingChainCancel(trackedStepCancelReason);
+      this.unbindDefaultState();
+      clearAgenticRetrievalHandoff();
       this.getUserTaskChain().cancel(this);
       if (this.taskRunner.getCurrentTaskChain() != null) {
          this.taskRunner.getCurrentTaskChain().stop();
@@ -411,26 +817,6 @@ public class PlayerEngineController {
       });
    }
 
-   /** Installs a scheduler-visible idle policy task without transient next-task state. */
-   public void runIdleUserTask(Task task, Runnable onFinish) {
-      this.userTaskChain.runIdleTask(this, task, onFinish);
-   }
-
-   public void runIdleUserTask(Task task) {
-      this.runIdleUserTask(task, () -> {
-      });
-   }
-
-   /** Clears a policy-idle task without cancelling or replacing real user work. */
-   public boolean clearPolicyIdleUserTask() {
-      return this.userTaskChain.clearPolicyIdleTask();
-   }
-
-   /** Pre-mutation gate for tracked work emitted by the configured idle command. */
-   public boolean rejectsConfiguredIdleTrackedSubmission() {
-      return this.userTaskChain.rejectsConfiguredIdleTrackedSubmission();
-   }
-
    /**
     * Submit a task for tracked execution through the Phase A2 executor adapter.
     *
@@ -451,6 +837,19 @@ public class PlayerEngineController {
       return this.stepExecutorAdapter.submit(stepId, stepKind, task, rollbackPolicy, onComplete);
    }
 
+   /** Durable continuation path keyed by operation, stable step, and unique attempt. */
+   public StepExecution runUserTaskTrackedKeyed(
+         UUID operationId,
+         String stepId,
+         UUID attemptId,
+         String stepKind,
+         Task task,
+         RollbackPolicy rollbackPolicy,
+         Consumer<DurableStepOutcome> onComplete) {
+      return this.stepExecutorAdapter.submitKeyed(
+            operationId, stepId, attemptId, stepKind, task, rollbackPolicy, onComplete);
+   }
+
    public IStepExecutorAdapter getStepExecutorAdapter() {
       return this.stepExecutorAdapter;
    }
@@ -461,6 +860,22 @@ public class PlayerEngineController {
 
    public CommandExecutor getCommandExecutor() {
       return this.commandExecutor;
+   }
+
+   /** Stages one immutable, sealed conversation handoff for the next agentic command. */
+   public synchronized void stageAgenticRetrievalHandoff(RetrievalTurnHandoff handoff) {
+      this.stagedAgenticRetrievalHandoff = handoff;
+   }
+
+   /** Consumes the one-shot conversation handoff; direct agentic commands must create their own turn. */
+   public synchronized RetrievalTurnHandoff consumeAgenticRetrievalHandoff() {
+      RetrievalTurnHandoff handoff = this.stagedAgenticRetrievalHandoff;
+      this.stagedAgenticRetrievalHandoff = null;
+      return handoff;
+   }
+
+   public synchronized void clearAgenticRetrievalHandoff() {
+      this.stagedAgenticRetrievalHandoff = null;
    }
 
    public LivingEntity getEntity() {
@@ -493,6 +908,183 @@ public class PlayerEngineController {
 
    public UserTaskChain getUserTaskChain() {
       return this.userTaskChain;
+   }
+
+   public DefaultStateChain getDefaultStateChain() {
+      return this.defaultStateChain;
+   }
+
+   public CompanionDefaultStateView getCompanionDefaultStateView() {
+      if (!this.canonicalDefaultStateBinding && this.defaultStateBindingView != null) {
+         return this.defaultStateBindingView;
+      }
+      if (this.defaultStateService != null && this.companionOwnerUuid != null && this.companionCharacterId != null) {
+         return this.defaultStateService.view(this.companionOwnerUuid, this.companionCharacterId);
+      }
+      return this.defaultStateChain == null
+            ? new CompanionDefaultStateView(CompanionDefaultState.IDLE,
+                  CompanionDefaultExecutionStatus.UNLOADED, 0L, Optional.empty())
+            : this.defaultStateChain.currentView();
+   }
+
+   /** Unconditional controller/model transition; persistence and exact live apply are one service operation. */
+   public CompanionDefaultStateTransitionResult transitionDefaultState(
+          CompanionDefaultState desiredState, String sourceToken, UUID actionId) {
+      if (!this.canonicalDefaultStateBinding || this.defaultStateService == null
+            || this.companionOwnerUuid == null || this.companionCharacterId == null) {
+         CompanionDefaultStateView current = cachedDefaultStateView();
+         return new CompanionDefaultStateTransitionResult(
+               CompanionDefaultStateTransitionResult.Outcome.REJECTED, actionId,
+               current.persistenceRevision(), current.persistenceRevision(), current.desiredState(),
+               current.executionStatus(), Optional.of("NO_CANONICAL_BINDING"), current);
+      }
+      CompanionDefaultStateTransitionRequest request = new CompanionDefaultStateTransitionRequest(
+            this.companionOwnerUuid, this.companionCharacterId, desiredState, OptionalLong.empty(),
+            sourceToken, actionId);
+      MinecraftServer server = this.defaultStateServer;
+      if (server == null) {
+         CompanionDefaultStateView current = this.defaultStateBindingView != null
+               ? this.defaultStateBindingView : this.defaultStateChain.currentView();
+         return new CompanionDefaultStateTransitionResult(
+               CompanionDefaultStateTransitionResult.Outcome.REJECTED, actionId,
+               current.persistenceRevision(), current.persistenceRevision(), current.desiredState(),
+               CompanionDefaultExecutionStatus.APPLY_FAILED, Optional.of("WRONG_THREAD_RETRY_FAILED"), current);
+      }
+      DefaultStateSchedulingGuard scheduling = new DefaultStateSchedulingGuard(
+            server::isStopped, server::isSameThread);
+      if (scheduling.stopped()) {
+         CompanionDefaultStateView current = this.defaultStateBindingView != null
+               ? this.defaultStateBindingView : this.defaultStateChain.currentView();
+         return new CompanionDefaultStateTransitionResult(
+               CompanionDefaultStateTransitionResult.Outcome.REJECTED, actionId,
+               current.persistenceRevision(), current.persistenceRevision(), current.desiredState(),
+               CompanionDefaultExecutionStatus.APPLY_FAILED, Optional.of("WRONG_THREAD_RETRY_FAILED"), current);
+      }
+      if (!scheduling.sameThread()) {
+         CompanionDefaultStateView current = this.defaultStateBindingView != null
+               ? this.defaultStateBindingView
+               : this.defaultStateChain.currentView();
+         if (this.queuedDefaultStateActions.add(actionId)) {
+            try {
+               server.execute(() -> {
+                  if (scheduling.stopped() || !scheduling.sameThread()) {
+                     this.queuedDefaultStateActions.remove(actionId);
+                     return;
+                  }
+                  try {
+                     CompanionDefaultStateTransitionResult queued = this.defaultStateService.transition(request, this);
+                     reportDefaultStateRuntimeEvent(eventForTransition(queued, true));
+                  } catch (RuntimeException failure) {
+                     reportDefaultStateRuntimeEvent(DefaultStateRuntimeEvent.DEFAULT_STATE_RETRY_FAILED);
+                  } finally {
+                     this.queuedDefaultStateActions.remove(actionId);
+                  }
+               });
+            } catch (RuntimeException queueFailure) {
+               this.queuedDefaultStateActions.remove(actionId);
+               return new CompanionDefaultStateTransitionResult(
+                     CompanionDefaultStateTransitionResult.Outcome.REJECTED, actionId,
+                     current.persistenceRevision(), current.persistenceRevision(), current.desiredState(),
+                     CompanionDefaultExecutionStatus.APPLY_FAILED, Optional.of("WRONG_THREAD_RETRY_FAILED"), current);
+            }
+         }
+         // Keep the shared result enum source-compatible; this pre-commit rejection is
+         // distinguishable by its bounded retry reason and APPLY_PENDING status.
+         return new CompanionDefaultStateTransitionResult(
+               CompanionDefaultStateTransitionResult.Outcome.REJECTED, actionId,
+               current.persistenceRevision(), current.persistenceRevision(), current.desiredState(),
+               CompanionDefaultExecutionStatus.APPLY_PENDING, Optional.of("WRONG_THREAD_RETRY_QUEUED"), current);
+      }
+      return this.defaultStateService.transition(request, this);
+   }
+
+   private CompanionDefaultStateView cachedDefaultStateView() {
+      return this.defaultStateBindingView != null
+            ? this.defaultStateBindingView
+            : this.defaultStateChain.currentView();
+   }
+
+    static DefaultStateRuntimeEvent eventForTransition(
+         CompanionDefaultStateTransitionResult result, boolean queued) {
+      if (result != null && result.controlledReasonToken().orElse("").equals("REVISION_EXHAUSTED")) {
+         return DefaultStateRuntimeEvent.REVISION_EXHAUSTED;
+      }
+      if (result == null) return DefaultStateRuntimeEvent.DEFAULT_STATE_RETRY_FAILED;
+      if (queued && !result.isRetryDisposition()
+            && result.outcome() != CompanionDefaultStateTransitionResult.Outcome.REJECTED
+            && result.outcome() != CompanionDefaultStateTransitionResult.Outcome.STALE_REVISION) {
+         return DefaultStateRuntimeEvent.DEFAULT_STATE_RETRY_APPLIED;
+      }
+      return DefaultStateRuntimeEvent.DEFAULT_STATE_RETRY_FAILED;
+   }
+
+   /** Production scheduling seam; tests can drive stop/thread races without fabricating a server. */
+   public static final class DefaultStateSchedulingGuard {
+      private final BooleanSupplier stopped;
+      private final BooleanSupplier sameThread;
+
+      public DefaultStateSchedulingGuard(BooleanSupplier stopped, BooleanSupplier sameThread) {
+         this.stopped = java.util.Objects.requireNonNull(stopped, "stopped");
+         this.sameThread = java.util.Objects.requireNonNull(sameThread, "sameThread");
+      }
+
+      public boolean stopped() { return this.stopped.getAsBoolean(); }
+      public boolean sameThread() { return this.sameThread.getAsBoolean(); }
+      public boolean mayQueue() { return !stopped() && !sameThread(); }
+   }
+
+   public boolean isDefaultStateHeroActuallyExecuting() {
+      return this.defaultStateChain != null && this.defaultStateChain.isHeroActuallyExecuting();
+   }
+
+   /**
+    * Delivers a closed default-state runtime event to both audiences without resolving a command callback.
+    * Player chat is scoped to the stable owner UUID; the model note is fixed and bounded by the enum.
+    */
+   public void reportDefaultStateRuntimeEvent(DefaultStateRuntimeEvent event) {
+      DefaultStateRuntimeEvent boundedEvent = java.util.Objects.requireNonNull(event, "event");
+      MinecraftServer server = this.defaultStateServer;
+      if (server == null || server.isStopped() || !server.isSameThread()) return;
+      AiConversationFeedback.deferInfo(this, boundedEvent.modelNote());
+      ServerPlayer stableOwner = this.companionOwnerUuid == null
+            ? null : server.getPlayerList().getPlayer(this.companionOwnerUuid);
+      if (stableOwner != null) {
+         AgentSideEffects.broadcastChatToPlayer(server,
+               Component.translatable(boundedEvent.playerTranslationKey()), stableOwner);
+      }
+   }
+
+   /**
+    * Queues bounded command feedback without touching world/player state on the caller thread. The
+    * closure is the sole owner of server/player access; a missing server or rejected queue is a bounded
+    * unavailable delivery and never causes a duplicate immediate broadcast.
+    */
+   public boolean queuePlayerFeedbackOnServerThread(String translationKey, Object... args) {
+      java.util.Objects.requireNonNull(translationKey, "translationKey");
+      Object[] boundedArgs = args == null ? new Object[0] : args.clone();
+      MinecraftServer server = this.defaultStateServer;
+      if (server == null) return false;
+      try {
+         server.execute(() -> {
+            if (server.isStopped() || !server.isSameThread()) return;
+            ServerPlayer stableOwner = this.companionOwnerUuid == null
+                  ? null : server.getPlayerList().getPlayer(this.companionOwnerUuid);
+            if (stableOwner != null) {
+               AgentSideEffects.broadcastChatToPlayer(server,
+                     Component.translatable(translationKey, boundedArgs), stableOwner);
+            }
+         });
+         return true;
+      } catch (RuntimeException queueFailure) {
+         return false;
+      }
+   }
+
+   public boolean hasCanonicalDefaultStateBinding() {
+      return this.canonicalDefaultStateBinding && this.defaultStateService != null && this.companionOwnerUuid != null
+            && this.companionCharacterId != null
+            && this.defaultStateService.isBoundController(this.companionOwnerUuid,
+                  this.companionCharacterId, this);
    }
 
    public boolean hasActiveNonIdleUserTask() {
@@ -891,6 +1483,19 @@ public class PlayerEngineController {
 
    public Player getOwner() {
       return this.owner;
+   }
+
+   public UUID getCompanionOwnerUuid() {
+      return this.companionOwnerUuid;
+   }
+
+   /** Canonical validated character identity paired with {@link #getCompanionOwnerUuid()}. */
+   public CompanionCharacterId getCompanionCharacterId() {
+      return this.companionCharacterId;
+   }
+
+   public Optional<String> getStableOwnerName() {
+      return Optional.ofNullable(this.stableOwnerName);
    }
 
    public void setOwner(Player owner) {

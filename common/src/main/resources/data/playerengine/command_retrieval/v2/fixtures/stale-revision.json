@@ -1,0 +1,9 @@
+{
+  "fixtureId": "stale-source-intent",
+  "schemaVersion": 2,
+  "locale": "es_es",
+  "commandId": "deposit",
+  "sourceIntentRevision": 0,
+  "canonicalContractHash": "24ad0adb9d26ecc6b1ae53be4603ae76490a31e6cde640384a2d15ba877964e4",
+  "expectedFailure": "PACK_STALE_INTENT"
+}

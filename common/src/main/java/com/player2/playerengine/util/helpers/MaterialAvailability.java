@@ -3,10 +3,11 @@ package com.player2.playerengine.util.helpers;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.agentic.elliegps.EllieGPSCountingService;
 import com.player2.playerengine.agentic.elliegps.EllieGPSCountingServiceStub;
+import com.player2.playerengine.agentic.elliegps.EllieGPSRouter;
+import com.player2.playerengine.agentic.elliegps.EllieGPSRouteFailureReporter;
 import com.player2.playerengine.agentic.elliegps.EllieGPSWaypointCountingService;
 import com.player2.playerengine.agentic.elliegps.WaypointCountResult;
 import com.player2.playerengine.agentic.elliegps.WaypointSearchDegradationReporter;
-import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.util.ItemTarget;
 import java.util.ArrayList;
 import java.util.List;
@@ -118,21 +119,22 @@ public final class MaterialAvailability {
          waypointTerm = 0;
       } else if (ws instanceof EllieGPSWaypointCountingService real) {
          // Real service installed: compute dimension from the bot's world and call 4-arg overload.
-         ServerLevel world = mod.getWorld();
-         String dimensionId = world != null
-               ? world.dimension().location().toString() : null;
-         WaypointCountResult waypointResult = real.estimateNearbyWaypointItemsChecked(
-               target, origin, localSourceBlockRadius, dimensionId);
+          ServerLevel world = mod.getWorld();
+          String dimensionId = world != null
+                ? world.dimension().location().toString() : null;
+          EllieGPSRouter.RouteResult route = world == null
+                ? new EllieGPSRouter.RouteResult(
+                      null, EllieGPSRouter.RouteReason.IDENTITY_UNAVAILABLE)
+                : EllieGPSRouter.forServer(world.getServer()).resolve(mod);
+          EllieGPSRouteFailureReporter.reportOnce(mod, route);
+          WaypointCountResult waypointResult = route.available()
+                ? real.estimateNearbyWaypointItemsChecked(
+                      route.access(), target, origin, localSourceBlockRadius, dimensionId)
+                : real.estimateNearbyWaypointItemsChecked(
+                      target, origin, localSourceBlockRadius, dimensionId);
          waypointTerm = waypointResult.count();
          WaypointSearchDegradationReporter.reportOnce(mod, waypointResult.status());
-         // Debug Breakdown line (runtime test #11's observable): emitted only when the real
-         // service is installed, so it cannot spam per-tick. count() is called only on
-         // source-routing decisions (localSourceCanCoverRemainder / reachableLocalSourceCoversNetDemand).
-         Breakdown bd = new Breakdown(inventory, nearbyDrops, 0, mineableYield, waypointTerm);
-         Debug.logInternal("EllieGPS Breakdown [dim=%s]: inv=%d drops=%d mineable=%d waypoint=%d | sufficiency=%d sourceCapacity=%d",
-               dimensionId, bd.inventory(), bd.nearbyDrops(), bd.mineableYield(), bd.waypointTerm(),
-               bd.sufficiencyCount(), bd.localSourceCapacity());
-         return bd;
+         return new Breakdown(inventory, nearbyDrops, 0, mineableYield, waypointTerm);
       } else {
          // Stub path (service not yet swapped or disabled at field level).
          waypointTerm = ws.estimateNearbyWaypointItems(target, origin, localSourceBlockRadius);

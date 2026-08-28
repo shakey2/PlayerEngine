@@ -93,6 +93,20 @@ public final class FuelPlanner {
     public Optional<FuelPlan> plan(int inputCount, int cookTicksPerItem,
                                    PlayerEngineController controller,
                                    @Nullable MaterialReservationService ledger) {
+        return plan(inputCount, cookTicksPerItem, controller, ledger, null);
+    }
+
+    /**
+     * Plans fuel while excluding one concrete item from consideration.
+     *
+     * <p>This narrow overload is used by durable smelting so its claimed input can never be selected
+     * as fuel. The original overload delegates with no exclusion and therefore preserves legacy
+     * selection and reservation behavior.
+     */
+    public Optional<FuelPlan> plan(int inputCount, int cookTicksPerItem,
+                                   PlayerEngineController controller,
+                                   @Nullable MaterialReservationService ledger,
+                                   @Nullable Item excludedItem) {
         if (inputCount < 1 || cookTicksPerItem < 1) {
             return Optional.empty();
         }
@@ -101,22 +115,23 @@ public final class FuelPlanner {
         Map<Item, Integer> burnMap = getFuelBurnMap();
 
         // ---- 1. Charcoal ----
-        Optional<FuelPlan> result = tryCandidate(Items.CHARCOAL, totalCookTicks, burnMap, controller, ledger);
+        Optional<FuelPlan> result = tryCandidate(
+                Items.CHARCOAL, totalCookTicks, burnMap, controller, ledger, excludedItem);
         if (result.isPresent()) return result;
 
         // ---- 2. Coal ----
-        result = tryCandidate(Items.COAL, totalCookTicks, burnMap, controller, ledger);
+        result = tryCandidate(Items.COAL, totalCookTicks, burnMap, controller, ledger, excludedItem);
         if (result.isPresent()) return result;
 
         // ---- 3. Planks (first species the bot has enough of) ----
         for (Item plank : ItemHelper.PLANKS) {
-            result = tryCandidate(plank, totalCookTicks, burnMap, controller, ledger);
+            result = tryCandidate(plank, totalCookTicks, burnMap, controller, ledger, excludedItem);
             if (result.isPresent()) return result;
         }
 
         // ---- 4. Logs (first species the bot has enough of) ----
         for (Item log : ItemHelper.LOG) {
-            result = tryCandidate(log, totalCookTicks, burnMap, controller, ledger);
+            result = tryCandidate(log, totalCookTicks, burnMap, controller, ledger, excludedItem);
             if (result.isPresent()) return result;
         }
 
@@ -338,11 +353,12 @@ public final class FuelPlanner {
     private static Optional<FuelPlan> tryCandidate(Item candidate, int totalCookTicks,
                                                     Map<Item, Integer> burnMap,
                                                     PlayerEngineController controller,
-                                                    @Nullable MaterialReservationService ledger) {
+                                                    @Nullable MaterialReservationService ledger,
+                                                    @Nullable Item excludedItem) {
         // LAVA_BUCKET: excluded from v1 fuel candidates.
         // Bucket mechanics (container-item return, creative mode, fluid edge cases) need
         // dedicated handling; do NOT remove this guard silently — see FuelPlanner class doc.
-        if (candidate == Items.LAVA_BUCKET) {
+        if (candidate == Items.LAVA_BUCKET || matchesExplicitExclusion(candidate, excludedItem)) {
             return Optional.empty();
         }
 
@@ -360,19 +376,30 @@ public final class FuelPlanner {
         // With a ledger, subtract reservations from the inventory-only held count via the dedicated
         // freeInventoryOnly variant — do NOT switch to the broad ledger.free, which would widen fuel
         // selection to chest stock. Null ledger falls back to the original inventory-only read.
-        int held = ledger != null
-                ? ledger.freeInventoryOnly(controller, candidate)
-                : controller.getItemStorage().getItemCountInventoryOnly(candidate);
+        int held;
+        if (ledger == null) {
+            held = controller.getItemStorage().getItemCountInventoryOnly(candidate);
+        } else if (ledger.mode() == MaterialReservationService.Mode.DURABLE_CLAIMS) {
+            MaterialReservationService.ReadResult read = ledger.readCurrentConsumptiveClaim(candidate);
+            held = read.status() == MaterialReservationService.ReadStatus.DURABLE_AVAILABLE
+                    ? read.freeUnits() : 0;
+        } else {
+            held = ledger.freeInventoryOnly(controller, candidate);
+        }
         if (held >= needed) {
             // Reserve the chosen fuel so a later step cannot also draw it. Commit happens here, in the
             // success branch of tryCandidate (not plan), so only the actually-selected fuel is reserved.
-            if (ledger != null) {
+            if (ledger != null && ledger.mode() == MaterialReservationService.Mode.LEGACY_AGGREGATE) {
                 ledger.reserve(controller, candidate, needed);
             }
             return Optional.of(new FuelPlan(candidate, needed, totalCookTicks));
         }
 
         return Optional.empty();
+    }
+
+    static boolean matchesExplicitExclusion(Object candidate, @Nullable Object excludedItem) {
+        return excludedItem != null && candidate == excludedItem;
     }
 
     /**

@@ -1,6 +1,14 @@
 package com.player2.playerengine.player2api;
 
 import com.google.gson.JsonObject;
+import com.player2.playerengine.commands.LocateStorageCommand;
+import com.player2.playerengine.commands.ScanStorageCommand;
+import com.player2.playerengine.commands.WithdrawFromStorageCommand;
+import com.player2.playerengine.commands.base.CommandException;
+import com.player2.playerengine.retrieval.RagDeepSearchCommands;
+import com.player2.playerengine.retrieval.SeedToolMetadata;
+import com.player2.playerengine.retrieval.ToolDocument;
+import com.player2.playerengine.schematics.SchematicLookupEpisode;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -18,7 +26,132 @@ public final class ConversationControlSelfTest {
         retiredWorkerQuarantineIsBounded();
         queuedCancellationCannotStartDuringShutdown();
         identicalCommandFailuresStopAfterTwo();
+        schematicFailureDiscriminatorsRemainPrivate();
+        modelCommandReceiptLedgerAndPromptContracts();
         userMessageMetadataSurvivesCleaning();
+    }
+
+    private static void modelCommandReceiptLedgerAndPromptContracts() {
+        ModelCommandReceiptLedger ledger = new ModelCommandReceiptLedger();
+        String firstCommand = "@get iron_sword 1";
+        Object firstWork = new Object();
+        ModelCommandReceiptLedger.Claim first = ledger.tryClaim(firstCommand, null, false);
+        require(first != null && first.phase() == ModelCommandReceiptLedger.Phase.DISPATCHING,
+                "first model command must claim a dispatching receipt");
+        require(ledger.bindRunning(first, firstWork, true),
+                "accepted command must bind to its exact running tracked work");
+        require(ledger.tryClaim(firstCommand, firstWork, true) == null,
+                "same exact model command must be suppressed while its tracked work is active");
+        ModelCommandReceiptLedger.Claim unrelated = ledger.tryClaim(firstCommand, new Object(), true);
+        require(unrelated != null && unrelated.token() != first.token(),
+                "same command must be admitted when foreground work belongs to a different tracked identity");
+        require(ledger.bindRunning(unrelated, new Object(), true),
+                "unrelated-identity admission must bind its own tracked work");
+
+        ModelCommandReceiptLedger.Claim retry = ledger.tryClaim(firstCommand, null, false);
+        require(retry != null && retry.token() != first.token(),
+                "same command must be admitted again when the previous work is inactive");
+        Object replacementWork = new Object();
+        require(ledger.bindRunning(retry, replacementWork, true),
+                "retry receipt must bind its own tracked work");
+
+        ModelCommandReceiptLedger.Claim replacement = ledger.tryClaim("@get iron_pickaxe 1", replacementWork, true);
+        require(replacement != null && replacement.token() != retry.token(),
+                "a different model command must explicitly replace active work");
+        require(ledger.bindRunning(replacement, new Object(), true),
+                "replacement command must bind independently");
+        require(!ledger.release(retry), "stale old callback must not clear a replacement receipt");
+        require(ledger.currentForSelfTest() != null
+                        && ledger.currentForSelfTest().token() == replacement.token(),
+                "replacement receipt must remain authoritative after stale release");
+        require(ledger.release(replacement), "current terminal callback must release its own receipt");
+        require(ledger.currentForSelfTest() == null, "current release must clear ledger ownership");
+
+        ModelCommandReceiptLedger identityLedger = new ModelCommandReceiptLedger();
+        Object oldTrackedWork = new Object();
+        ModelCommandReceiptLedger.Claim overlay =
+                identityLedger.tryClaim("@bodylang nod_head", oldTrackedWork, true);
+        require(!identityLedger.bindNewRunning(overlay, oldTrackedWork, oldTrackedWork, true),
+                "an untracked overlay must not borrow the pre-existing tracked execution");
+        require(identityLedger.currentForSelfTest() == null,
+                "pre/post-identical work must clear the unowned dispatch receipt");
+
+        Object newTrackedWork = new Object();
+        ModelCommandReceiptLedger.Claim tracked =
+                identityLedger.tryClaim("@get wooden_sword 1", oldTrackedWork, true);
+        require(identityLedger.bindNewRunning(tracked, oldTrackedWork, newTrackedWork, true),
+                "a newly produced tracked execution must bind to its dispatch receipt");
+        require(identityLedger.release(tracked), "new tracked work must release its own receipt");
+
+        ModelCommandReceiptLedger.Claim synchronous =
+                identityLedger.tryClaim("@locate_storage", null, false);
+        require(identityLedger.release(synchronous), "synchronous terminal route must release inline");
+        require(!identityLedger.bindNewRunning(synchronous, null, new Object(), true),
+                "finally binding must not revive a synchronously released receipt");
+        require(identityLedger.currentForSelfTest() == null,
+                "synchronous release must leave no model-command ownership");
+
+        require(ModelCommandReceiptLedger.isStopCommand("@stop", "@"),
+                "operator stop must be encoded as a safety bypass");
+        require(!ModelCommandReceiptLedger.isStopCommand("@stop now", "@"),
+                "stop bypass must not over-normalize other command text");
+
+        require(RagDeepSearchCommands.promptCommandFieldInstructions()
+                        .contains(RagDeepSearchCommands.SAME_RUNNING_COMMAND_INSTRUCTION),
+                "deep-search command policy must let an already-running identical action continue");
+        require(RagDeepSearchCommands.promptCommandFieldInstructionsDefault()
+                        .contains(RagDeepSearchCommands.SAME_RUNNING_COMMAND_INSTRUCTION),
+                "default command policy must let an already-running identical action continue");
+
+        require(LocateStorageCommand.MODEL_STORAGE_ITEM_GUIDANCE.contains("do not infer a tier"),
+                "direct storage guidance must reject guessed material tiers");
+        require(LocateStorageCommand.MODEL_STORAGE_ITEM_GUIDANCE.contains("exact registry"),
+                "direct storage guidance must require live exact registry IDs");
+        require(LocateStorageCommand.MODEL_STORAGE_ITEM_GUIDANCE.contains("does not mean the"),
+                "direct storage guidance must not equate an absent ID with an empty container");
+        assertStorageDescriptionGuidance();
+        require(WithdrawFromStorageCommand.INSUFFICIENT_ITEMS_RECOVERY_INSTRUCTION
+                        .contains("explicitly asked"),
+                "insufficient-item recovery must forbid unrequested substitutes");
+        require(WithdrawFromStorageCommand.INSUFFICIENT_ITEMS_RECOVERY_INSTRUCTION.length() <= 230,
+                "insufficient-item recovery must stay bounded before command-failure capping");
+        String longBaseFailure = "insufficient_items: requested registry item unavailable; ".repeat(20);
+        String composedFailure = WithdrawFromStorageCommand.modelFailureText(longBaseFailure, true);
+        String finalBoundedFailure = RepeatedCommandFailureGuard.boundedFailureReason(composedFailure);
+        require(finalBoundedFailure.length() <= RepeatedCommandFailureGuard.MAX_MODEL_FAILURE_REASON_CHARS,
+                "composed insufficient-item feedback must fit the final model-failure cap");
+        require(finalBoundedFailure.endsWith(
+                        WithdrawFromStorageCommand.INSUFFICIENT_ITEMS_RECOVERY_INSTRUCTION),
+                "final bounded feedback must preserve the complete no-substitute recovery suffix");
+        require(WithdrawFromStorageCommand.modelFailureText(longBaseFailure, false).equals(longBaseFailure),
+                "non-insufficient failure text must remain unchanged");
+        for (String id : new String[] {"locate_storage", "scan_storage", "withdraw_from_storage"}) {
+            ToolDocument document = SeedToolMetadata.byId(id);
+            require(document != null, "storage seed metadata must include " + id);
+            require(document.whenToUse().contains("do not infer a tier"),
+                    id + " seed metadata must preserve exact-ID guidance");
+            require(document.whenToUse().contains("does not mean the container is empty"),
+                    id + " seed metadata must preserve non-empty-container guidance");
+        }
+        require(SeedToolMetadata.byId("withdraw_from_storage").whenToUse()
+                        .contains(WithdrawFromStorageCommand.INSUFFICIENT_ITEMS_RECOVERY_INSTRUCTION),
+                "withdraw seed metadata must preserve insufficient-item recovery guidance");
+    }
+
+    private static void assertStorageDescriptionGuidance() {
+        try {
+            require(new LocateStorageCommand().getDescription()
+                            .contains(LocateStorageCommand.MODEL_STORAGE_ITEM_GUIDANCE),
+                    "locate_storage description must include exact-ID guidance");
+            require(new ScanStorageCommand().getDescription()
+                            .contains(ScanStorageCommand.MODEL_STORAGE_ITEM_GUIDANCE),
+                    "scan_storage description must include exact-ID guidance");
+            require(new WithdrawFromStorageCommand().getDescription()
+                            .contains(WithdrawFromStorageCommand.MODEL_STORAGE_ITEM_GUIDANCE),
+                    "withdraw_from_storage description must include exact-ID guidance");
+        } catch (CommandException exception) {
+            throw new AssertionError("storage command descriptions must be constructible", exception);
+        }
     }
 
     private static void strictOwnerStopPhrases() {
@@ -55,6 +188,8 @@ public final class ConversationControlSelfTest {
 
     private static void identicalCommandFailuresStopAfterTwo() {
         RepeatedCommandFailureGuard guard = new RepeatedCommandFailureGuard();
+        require(RepeatedCommandFailureGuard.MAX_MODEL_FAILURE_REASON_CHARS == 384,
+                "the schematic feedback fixture must remain tied to the generic model cap");
         require(guard.record("@plant_farm wheat_seeds=20", "invalid planting request")
                         == RepeatedCommandFailureGuard.Decision.REPORT_AND_REPROMPT,
                 "first failure should reach the model once");
@@ -73,6 +208,61 @@ public final class ConversationControlSelfTest {
         require(bounded.length() <= RepeatedCommandFailureGuard.MAX_MODEL_FAILURE_REASON_CHARS,
                 "model-facing command failure must stay bounded");
         require(!bounded.contains("\n"), "model-facing command failure must be single-line curated text");
+    }
+
+    private static void schematicFailureDiscriminatorsRemainPrivate() {
+        SchematicLookupEpisode sameSignatureEpisode = new SchematicLookupEpisode();
+        RepeatedCommandFailureGuard sameSignatureGuard = new RepeatedCommandFailureGuard();
+        sameSignatureEpisode.begin("enchanting station");
+        String firstDiscriminator = sameSignatureEpisode.failureDiscriminator();
+        String firstFeedback = "no reviewed schematic uniquely matched; 0/3 retries used; "
+                + "automatic attempt 1 of 8 used";
+        require(sameSignatureGuard.record("@build",
+                        RepeatedCommandFailureGuard.boundedFailureReason(firstFeedback), firstDiscriminator)
+                        == RepeatedCommandFailureGuard.Decision.REPORT_AND_REPROMPT,
+                "the first real schematic miss must be reported");
+
+        SchematicLookupEpisode.Attempt repeat = sameSignatureEpisode.begin("enchanting station!!!");
+        String repeatDiscriminator = sameSignatureEpisode.failureDiscriminator();
+        String repeatFeedback = "non-material repeat; no material retry consumed; automatic attempt "
+                + "2 of 8 used; 3 material retries remain";
+        require(repeat.decision() == SchematicLookupEpisode.Decision.NON_MATERIAL_REWORD
+                        && firstDiscriminator.equals(repeatDiscriminator)
+                        && !firstFeedback.equals(repeatFeedback)
+                        && firstFeedback.contains("0/3 retries used")
+                        && repeatFeedback.contains("automatic attempt 2 of 8 used"),
+                "same-signature feedback must change its public reason and counters");
+        require(sameSignatureGuard.record("@build",
+                        RepeatedCommandFailureGuard.boundedFailureReason(repeatFeedback), repeatDiscriminator)
+                        == RepeatedCommandFailureGuard.Decision.HALT_AUTOMATIC_RETRY,
+                "a same-signature schematic miss must halt on its second occurrence despite changed feedback");
+
+        SchematicLookupEpisode episode = new SchematicLookupEpisode();
+        RepeatedCommandFailureGuard guard = new RepeatedCommandFailureGuard();
+        String reason = "no reviewed schematic uniquely matched";
+        String previous = "";
+        String[] materialSearches = {
+                "enchanting station",
+                "compact enchanting station",
+                "large enchanting station",
+                "oak enchanting station"
+        };
+        for (String search : materialSearches) {
+            require(episode.begin(search).searchAllowed(),
+                    "each material schematic search must remain eligible");
+            String discriminator = episode.failureDiscriminator();
+            require(!discriminator.equals(previous),
+                    "material schematic searches must have distinct guard identities");
+            require(guard.record("@build", reason, discriminator)
+                            == RepeatedCommandFailureGuard.Decision.REPORT_AND_REPROMPT,
+                    "a distinct schematic miss must not trip the generic two-strike guard");
+            require(!reason.contains(discriminator),
+                    "private schematic guard identities must not enter model-facing feedback");
+            previous = discriminator;
+        }
+        require(guard.record("@build", reason, previous)
+                        == RepeatedCommandFailureGuard.Decision.HALT_AUTOMATIC_RETRY,
+                "an unchanged schematic miss must still trip the generic two-strike guard");
     }
 
     private static void cancelledLlmRequestCannotHoldOrReleaseReplacementBucket() {

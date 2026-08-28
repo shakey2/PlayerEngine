@@ -5,6 +5,7 @@ import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
 import com.player2.playerengine.commands.base.CommandException;
+import com.player2.playerengine.player2api.AgentSideEffects;
 import com.player2.playerengine.tasks.movement.BodyLanguageTask;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -13,6 +14,14 @@ import net.minecraft.server.level.ServerPlayer;
 import java.util.UUID;
 
 public class BodyLanguageCommand extends Command {
+    static final String UNKNOWN_GESTURE_MODEL_ERROR =
+            "Unknown bodylang action. Valid: greeting, nod_head, shake_head, victory.";
+
+    enum GestureAdmission {
+        ADMIT,
+        SKIP_ACTUAL_HERO
+    }
+
     public BodyLanguageCommand() throws CommandException {
         super("bodylang",
                 "Perform a body language gesture. Action must be one of: greeting, nod_head, shake_head, victory.",
@@ -36,11 +45,22 @@ public class BodyLanguageCommand extends Command {
                             Component.translatable("message.playerengine.bodylang.unknown_gesture", action), false);
                 }
             }
-            this.finishWithError(
-                    "Unknown bodylang action '" + action + "'. Valid: greeting, nod_head, shake_head, victory.");
+            this.finishWithError(UNKNOWN_GESTURE_MODEL_ERROR);
+            return;
+        }
+        GestureAdmission admission = admissionFor(mod.isDefaultStateHeroActuallyExecuting());
+        if (admission == GestureAdmission.SKIP_ACTUAL_HERO) {
+            AgentSideEffects.reportHeroGestureSuppressedOnce(mod);
+            this.finish();
             return;
         }
         mod.runUserTask(new BodyLanguageTask(resolvedType), this::finish);
+    }
+
+    static GestureAdmission admissionFor(boolean isHeroActuallyExecuting) {
+        return isHeroActuallyExecuting
+                ? GestureAdmission.SKIP_ACTUAL_HERO
+                : GestureAdmission.ADMIT;
     }
 
 }

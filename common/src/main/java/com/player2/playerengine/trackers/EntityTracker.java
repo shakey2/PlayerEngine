@@ -21,6 +21,7 @@ import com.player2.playerengine.util.helpers.BaritoneHelper;
 import com.player2.playerengine.util.helpers.EntityHelper;
 import com.player2.playerengine.util.helpers.ProjectileHelper;
 import com.player2.playerengine.util.helpers.WorldHelper;
+import com.player2.playerengine.tasks.state.HeroTargetPolicy;
 
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.entity.Entity;
@@ -36,6 +37,7 @@ import net.minecraft.world.entity.projectile.ThrownExperienceBottle;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.AABB;
 
 public class EntityTracker extends Tracker {
    private final HashMap<Item, List<ItemEntity>> itemDropLocations = new HashMap<>();
@@ -211,6 +213,53 @@ public class EntityTracker extends Tracker {
       }
 
       return Optional.ofNullable(closestEntity);
+   }
+
+   /**
+    * HERO-only bounded live query.  It deliberately bypasses the cache and never calls ensureUpdated,
+    * so existing closest-entity callers retain their historical timing and map semantics.
+    */
+   public LiveEntityQueryResult queryClosestLiveEntityWithin(Vec3 center, double radius,
+                                                              Predicate<Entity> predicate) {
+       // Resolve the server from the controller body first: off-thread callers must be rejected
+       // before touching the live Level/entity query.
+       LivingEntity player = this.mod.getPlayer();
+       if (player == null) {
+          return LiveEntityQueryResult.failure(LiveEntityQueryResult.QueryStatus.UNAVAILABLE);
+       }
+       MinecraftServer server = player.getServer();
+       if (server == null || !server.isSameThread()) {
+          return LiveEntityQueryResult.failure(LiveEntityQueryResult.QueryStatus.WRONG_THREAD);
+       }
+       Level world = this.mod.getWorld();
+       if (world == null || world.isClientSide()) {
+          return LiveEntityQueryResult.failure(LiveEntityQueryResult.QueryStatus.UNAVAILABLE);
+       }
+       if (center == null || predicate == null || !Double.isFinite(radius) || radius < 0.0D
+             || !Double.isFinite(center.x) || !Double.isFinite(center.y) || !Double.isFinite(center.z)) {
+         return LiveEntityQueryResult.failure(LiveEntityQueryResult.QueryStatus.UNAVAILABLE);
+      }
+      try {
+         double radiusSq = radius * radius;
+         AABB area = new AABB(center, center).inflate(radius);
+         Entity nearest = null;
+         double nearestSq = Double.POSITIVE_INFINITY;
+         for (Entity entity : world.getEntities(player, area, ignored -> true)) {
+            if (entity == null || entity == this.mod.getEntity() || !entity.isAlive() || entity.isRemoved()
+                  || this.entityBlacklist.unreachable(entity) || !predicate.test(entity)
+                  || !HeroTargetPolicy.qualifies(this.mod, entity)) {
+               continue;
+            }
+            double distanceSq = entity.position().distanceToSqr(center);
+            if (Double.isFinite(distanceSq) && distanceSq <= radiusSq && distanceSq < nearestSq) {
+               nearest = entity;
+               nearestSq = distanceSq;
+            }
+         }
+         return LiveEntityQueryResult.ok(Optional.ofNullable(nearest));
+      } catch (RuntimeException unavailable) {
+         return LiveEntityQueryResult.failure(LiveEntityQueryResult.QueryStatus.UNAVAILABLE);
+      }
    }
 
    public boolean itemDropped(Item... items) {

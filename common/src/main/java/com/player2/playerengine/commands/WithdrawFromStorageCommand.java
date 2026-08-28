@@ -39,6 +39,16 @@ import net.minecraft.core.BlockPos;
  */
 public class WithdrawFromStorageCommand extends Command {
 
+    /** Model-only exact-ID and no-substitute guidance shared with locate/scan metadata. */
+    public static final String MODEL_STORAGE_ITEM_GUIDANCE = LocateStorageCommand.MODEL_STORAGE_ITEM_GUIDANCE;
+    /** Short, bounded recovery text appended only to model-facing insufficient-item failures. */
+    public static final String INSUFFICIENT_ITEMS_RECOVERY_INSTRUCTION =
+            "Requested ID may be a variant; this does not mean container is empty. Locate storage if needed;"
+                    + " run scan_storage <coords> light and use IDs. Do not infer a tier or mine/craft a"
+                    + " substitute unless user explicitly asked fallback.";
+    private static final int MAX_MODEL_FAILURE_TEXT_CHARS = 384;
+    private static final String BASE_FAILURE_TRUNCATED_SUFFIX = " ...[details truncated]";
+
     public WithdrawFromStorageCommand() throws CommandException {
         super(
                 "withdraw_from_storage",
@@ -47,7 +57,8 @@ public class WithdrawFromStorageCommand extends Command {
                         + " by \",\", each \"<item>\" or \"<item> <count>\"; omit the count to take all"
                         + " available. Example: withdraw_from_storage 120 64 -33 iron_ingot 40, coal."
                         + " Explicit counts are atomic: if any cannot be fully satisfied, nothing moves and"
-                        + " the error names the live amount.",
+                        + " the error names the live amount."
+                        + MODEL_STORAGE_ITEM_GUIDANCE,
                 new Arg<>(Integer.class, "x"),
                 new Arg<>(Integer.class, "y"),
                 new Arg<>(Integer.class, "z"),
@@ -168,7 +179,10 @@ public class WithdrawFromStorageCommand extends Command {
                     StorageAccessCode.CONTAINER_UNREACHABLE, "",
                     "transaction ended without a result (session interrupted)"));
         }
-        String text = ScanReportFormatter.transferFailure(failures);
+        String baseText = ScanReportFormatter.transferFailure(failures);
+        boolean hasInsufficientItems =
+                failures.stream().anyMatch(f -> f.code() == StorageAccessCode.INSUFFICIENT_ITEMS);
+        String modelText = modelFailureText(baseText, hasInsufficientItems);
         String where = pos == null ? "storage" : "the " + humanKind(rc) + " at " + humanPos(pos);
         mod.reportAgenticProgress(
                 Component.translatable("message.playerengine.storage.withdraw_fail",
@@ -178,8 +192,26 @@ public class WithdrawFromStorageCommand extends Command {
                 + " pos=" + (pos == null ? "?" : ContainerResolver.formatPos(pos))
                 + " kind=" + kindToken(rc)
                 + " req=" + (reqSummary.isEmpty() ? "?" : reqSummary)
-                + " detail=\"" + text + "\" bot=" + botName(mod));
-        this.finishWithError(text);
+                + " detail=\"" + baseText + "\" bot=" + botName(mod));
+        this.finishWithError(modelText);
+    }
+
+    /**
+     * Keeps the required insufficient-item recovery intact after the conversation layer's
+     * 384-character failure cap by reserving its space and truncating only the variable base detail.
+     */
+    public static String modelFailureText(String baseText, boolean hasInsufficientItems) {
+        String safeBase = baseText == null ? "" : baseText;
+        if (!hasInsufficientItems) {
+            return safeBase;
+        }
+        String requiredSuffix = " " + INSUFFICIENT_ITEMS_RECOVERY_INSTRUCTION;
+        int maxBaseLength = MAX_MODEL_FAILURE_TEXT_CHARS - requiredSuffix.length();
+        if (safeBase.length() > maxBaseLength) {
+            int keep = Math.max(0, maxBaseLength - BASE_FAILURE_TRUNCATED_SUFFIX.length());
+            safeBase = safeBase.substring(0, keep) + BASE_FAILURE_TRUNCATED_SUFFIX;
+        }
+        return safeBase.isEmpty() ? INSUFFICIENT_ITEMS_RECOVERY_INSTRUCTION : safeBase + requiredSuffix;
     }
 
     // ------------------------------------------------------------------ rendering helpers

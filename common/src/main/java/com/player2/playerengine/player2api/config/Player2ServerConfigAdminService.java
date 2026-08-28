@@ -59,7 +59,7 @@ public final class Player2ServerConfigAdminService {
         return new SnapshotResult(snapshotOf(fresh.config()), fresh.loadFailed());
     }
 
-    private static Map<String, String> snapshotOf(Player2ServerRuntimeConfig cfg) {
+    static Map<String, String> snapshotOf(Player2ServerRuntimeConfig cfg) {
         LinkedHashMap<String, String> fields = new LinkedHashMap<>();
 
         fields.put("payerMode", cfg.getPayerMode().name());
@@ -71,6 +71,7 @@ public final class Player2ServerConfigAdminService {
 
         fields.put("ragFallbackToFullList", bool(cfg.isRagFallbackToFullList()));
         fields.put("ragLiveEnabled", bool(cfg.isRagLiveEnabled()));
+        fields.put("localizedCommandAliasesEnabled", bool(cfg.isLocalizedCommandAliasesEnabled()));
         fields.put("ragMinGoalChars", integer(cfg.getRagMinGoalCharsClamped()));
         fields.put("deepCheckMaxAttemptsPerTurn", integer(cfg.getDeepCheckMaxAttemptsPerTurnClamped()));
         fields.put("deepCheckCallsPerWindow", integer(cfg.getDeepCheckCallsPerWindowClamped()));
@@ -104,6 +105,10 @@ public final class Player2ServerConfigAdminService {
 
         fields.put("botTtsPlaybackAckEnabled", bool(cfg.isBotTtsPlaybackAckEnabled()));
         fields.put("serverOverridesPlayerConfig", bool(cfg.isServerOverridesPlayerConfig()));
+        fields.put("companionSpawnAtLastDisconnectLocation",
+                bool(cfg.isCompanionSpawnAtLastDisconnectLocation()));
+        fields.put("freeBuilding", bool(cfg.isFreeBuilding()));
+        fields.put("ignoreBuildReach", bool(cfg.isIgnoreBuildReach()));
         fields.put("botKeepInventoryOverride", cfg.getBotKeepInventoryOverride().name());
         return Collections.unmodifiableMap(fields);
     }
@@ -116,6 +121,15 @@ public final class Player2ServerConfigAdminService {
         if (server == null) {
             return UpdateResult.INVALID_VALUE;
         }
+        return updateAuthorized(server, key, value);
+    }
+
+    /** Test-only route for non-client-synchronized settings when no loader-owned server exists. */
+    static synchronized UpdateResult updateForSelfTest(String key, String value) {
+        return updateAuthorized(null, key, value);
+    }
+
+    private static UpdateResult updateAuthorized(MinecraftServer server, String key, String value) {
         if (key == null) {
             return UpdateResult.UNSUPPORTED_SETTING;
         }
@@ -135,6 +149,9 @@ public final class Player2ServerConfigAdminService {
             return applyResult;
         }
         if (!Player2ServerConfigHolder.hasValidBudgetThresholdPairs(cfg)) {
+            return UpdateResult.INVALID_VALUE;
+        }
+        if (server == null && clientSyncFieldsChanged(previousLive, cfg)) {
             return UpdateResult.INVALID_VALUE;
         }
         try {
@@ -191,7 +208,7 @@ public final class Player2ServerConfigAdminService {
                 || previous.isBodylangGaplessPrefetch() != current.isBodylangGaplessPrefetch();
     }
 
-    private static UpdateResult apply(Player2ServerRuntimeConfig cfg, String key, String value) {
+    static UpdateResult apply(Player2ServerRuntimeConfig cfg, String key, String value) {
         return switch (key) {
             case "payerMode" -> setPayerMode(cfg, value);
             case "ownerOfflineServerContinuation" -> setOwnerOfflineContinuation(cfg, value);
@@ -205,6 +222,7 @@ public final class Player2ServerConfigAdminService {
 
             case "ragFallbackToFullList" -> setBoolean(value, cfg::setRagFallbackToFullList);
             case "ragLiveEnabled" -> setBoolean(value, cfg::setRagLiveEnabled);
+            case "localizedCommandAliasesEnabled" -> setBoolean(value, cfg::setLocalizedCommandAliasesEnabled);
             case "ragMinGoalChars" -> setInteger(value, 1, 16, cfg::setRagMinGoalChars);
             case "deepCheckMaxAttemptsPerTurn" -> setInteger(value, 0, 3,
                     cfg::setDeepCheckMaxAttemptsPerTurn);
@@ -247,6 +265,10 @@ public final class Player2ServerConfigAdminService {
 
             case "botTtsPlaybackAckEnabled" -> setBoolean(value, cfg::setBotTtsPlaybackAckEnabled);
             case "serverOverridesPlayerConfig" -> setBoolean(value, cfg::setServerOverridesPlayerConfig);
+            case "companionSpawnAtLastDisconnectLocation" -> setBoolean(value,
+                    cfg::setCompanionSpawnAtLastDisconnectLocation);
+            case "freeBuilding" -> setBoolean(value, cfg::setFreeBuilding);
+            case "ignoreBuildReach" -> setBoolean(value, cfg::setIgnoreBuildReach);
             case "botKeepInventoryOverride" -> setKeepInventoryOverride(cfg, value);
             default -> UpdateResult.UNSUPPORTED_SETTING;
         };

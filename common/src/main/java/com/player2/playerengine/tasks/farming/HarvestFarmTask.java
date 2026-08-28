@@ -2,7 +2,10 @@ package com.player2.playerengine.tasks.farming;
 
 import com.player2.playerengine.agentic.AgenticRunRegistry.AgenticRunState;
 import com.player2.playerengine.agentic.AgenticRunRegistry.DegradationLevel;
-import com.player2.playerengine.agentic.elliegps.EllieGPSStore;
+import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
+import com.player2.playerengine.agentic.elliegps.EllieGPSLeaseConsumer;
+import com.player2.playerengine.agentic.elliegps.EllieGPSRouter;
+import com.player2.playerengine.agentic.elliegps.EllieGPSRouteFailureReporter;
 import com.player2.playerengine.agentic.elliegps.FarmObservationStatus;
 import com.player2.playerengine.agentic.elliegps.FarmWaypointService;
 import com.player2.playerengine.agentic.elliegps.WaypointMutationResult;
@@ -40,7 +43,7 @@ import java.util.UUID;
  * <p>Every crop action uses normal look/move/break input through
  * {@link VerifiedBreakBlockTask}. World state is never mutated directly.</p>
  */
-public final class HarvestFarmTask extends Task implements TrackedTaskOutcomeProvider {
+public final class HarvestFarmTask extends Task implements TrackedTaskOutcomeProvider, EllieGPSLeaseConsumer {
     public static final int WHOLE_TIMEOUT_TICKS = 6_000;
     public static final int PICKUP_TIMEOUT_TICKS = 200;
     public static final int PICKUP_HORIZONTAL_RADIUS = 8;
@@ -107,6 +110,7 @@ public final class HarvestFarmTask extends Task implements TrackedTaskOutcomePro
     private int pickupTicks;
     private int pickupEmptyTicks;
     private int pickupItemUnitsLeft;
+    private EllieGPSAccess ellieGpsAccess;
 
     public HarvestFarmTask(BlockPos commandAnchor, String commandDimension) {
         this(commandAnchor, commandDimension, null, null, FarmActionStateSource.LIVE);
@@ -147,6 +151,14 @@ public final class HarvestFarmTask extends Task implements TrackedTaskOutcomePro
 
     @Override
     protected void onStart() {
+        if (ellieGpsAccess == null) {
+            ServerLevel routeLevel = controller == null ? null : controller.getWorld();
+            EllieGPSRouter.RouteResult route = routeLevel == null
+                    ? new EllieGPSRouter.RouteResult(null, EllieGPSRouter.RouteReason.RUNTIME_CLOSED)
+                    : EllieGPSRouter.forServer(routeLevel.getServer()).resolve(controller);
+            EllieGPSRouteFailureReporter.reportOnce(controller, route);
+            ellieGpsAccess = route.available() ? route.access() : null;
+        }
         phase = FarmTaskPhase.HARVEST_RESOLVE;
         farm = null;
         center = exactCenter;
@@ -177,6 +189,15 @@ public final class HarvestFarmTask extends Task implements TrackedTaskOutcomePro
     }
 
     @Override
+    public void bindEllieGpsAccess(EllieGPSAccess access) {
+        Objects.requireNonNull(access, "access");
+        if (ellieGpsAccess != null && ellieGpsAccess != access) {
+            throw new IllegalStateException("EllieGPS access is already bound");
+        }
+        ellieGpsAccess = access;
+    }
+
+    @Override
     protected Task onTick() {
         if (terminal) {
             return null;
@@ -196,7 +217,8 @@ public final class HarvestFarmTask extends Task implements TrackedTaskOutcomePro
             fail(FarmTaskReason.ELLIEGPS_DISABLED);
             return null;
         }
-        if (EllieGPSStore.get() == null || PlayerPlacedBlockStore.get() == null) {
+        if (ellieGpsAccess == null || !ellieGpsAccess.isUsable()
+                || PlayerPlacedBlockStore.get() == null) {
             fail(FarmTaskReason.STORE_UNAVAILABLE);
             return null;
         }
@@ -235,11 +257,9 @@ public final class HarvestFarmTask extends Task implements TrackedTaskOutcomePro
     }
 
     private Task tickResolve() {
-        EllieGPSStore store = EllieGPSStore.get();
-
         WaypointRecord resolved;
         if (exactCenter != null) {
-            resolved = store.byPosition(commandDimension, exactCenter);
+            resolved = ellieGpsAccess.byPosition(commandDimension, exactCenter);
             if (resolved == null) {
                 fail(FarmTaskReason.FARM_NOT_FOUND);
                 return null;
@@ -254,6 +274,7 @@ public final class HarvestFarmTask extends Task implements TrackedTaskOutcomePro
             }
         } else {
             WaypointSearchResult search = WaypointSearchService.find(
+                    ellieGpsAccess,
                     "", commandDimension, Set.of(WaypointTypes.FARM), false,
                     WaypointSearchOrder.NEAREST, commandAnchor, 1);
             FarmTaskReason searchFailure = failureForSearch(search.status(), search.records().isEmpty());
@@ -440,9 +461,9 @@ public final class HarvestFarmTask extends Task implements TrackedTaskOutcomePro
         }
         commitAttempted = true;
 
-        EllieGPSStore store = EllieGPSStore.get();
-        WaypointRecord current = store == null ? null : store.byPosition(commandDimension, center);
-        if (store == null) {
+        WaypointRecord current = ellieGpsAccess == null
+                ? null : ellieGpsAccess.byPosition(commandDimension, center);
+        if (ellieGpsAccess == null || !ellieGpsAccess.isUsable()) {
             waypointResult = new WaypointMutationResult(
                     WaypointMutationStatus.FAILED_STORE_UNAVAILABLE, null, null);
         } else if (current == null || current.stale
@@ -455,7 +476,7 @@ public final class HarvestFarmTask extends Task implements TrackedTaskOutcomePro
         } else {
             try {
                 waypointResult = FarmWaypointService.registerOrRefresh(
-                        postPassObservation, current.origin);
+                        ellieGpsAccess, postPassObservation, current.origin);
             } catch (UncheckedIOException jsonFailure) {
                 waypointResult = new WaypointMutationResult(
                         WaypointMutationStatus.FAILED_JSON_COMMIT, current.copy(), current.copy());

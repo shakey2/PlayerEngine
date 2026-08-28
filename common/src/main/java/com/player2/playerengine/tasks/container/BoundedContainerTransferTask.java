@@ -16,7 +16,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.CompoundContainer;
 import net.minecraft.world.Container;
 import net.minecraft.world.WorldlyContainer;
 import net.minecraft.world.item.Item;
@@ -93,6 +95,47 @@ public final class BoundedContainerTransferTask extends Task implements Describe
         UP_TO
     }
 
+    /** Exact-key matcher supplied by a custody owner; false is always a safe result. */
+    @FunctionalInterface
+    public interface ExactStackMatcher {
+        boolean matches(ItemStack candidate);
+    }
+
+    /** Live identity fence called after every non-loading resolve immediately before movement. */
+    @FunctionalInterface
+    public interface IdentityVerifier {
+        boolean matches(ServerLevel level, BlockPos targetPos, ResolvedContainer resolved);
+    }
+
+    /** Additive strict child contract; the legacy item-only constructors remain unchanged. */
+    public record StrictTransferSpec(
+            Item item,
+            String displayId,
+            int count,
+            ItemStack template,
+            com.player2.playerengine.agentic.resume.ResourceKey exactKey,
+            ExactStackMatcher matcher,
+            IdentityVerifier identityVerifier
+    ) {
+        public StrictTransferSpec {
+            item = Objects.requireNonNull(item, "item");
+            displayId = Objects.requireNonNull(displayId, "displayId");
+            if (!displayId.equals(StorageItemArgs.displayIdFor(item))) {
+                throw new IllegalArgumentException("strict display id does not match item");
+            }
+            if (count < 1 || count > StorageItemArgs.MAX_COUNT) {
+                throw new IllegalArgumentException("strict transfer count out of bounds");
+            }
+            template = Objects.requireNonNull(template, "template").copyWithCount(1);
+            if (template.isEmpty() || template.getItem() != item) {
+                throw new IllegalArgumentException("strict template does not match item");
+            }
+            exactKey = Objects.requireNonNull(exactKey, "exactKey");
+            matcher = Objects.requireNonNull(matcher, "matcher");
+            identityVerifier = Objects.requireNonNull(identityVerifier, "identityVerifier");
+        }
+    }
+
     private enum Phase {
         PRECHECK,
         NAVIGATE,
@@ -107,6 +150,7 @@ public final class BoundedContainerTransferTask extends Task implements Describe
     private final BlockPos targetPos;
     private final List<StorageItemArgs.ItemQuery> entries;
     private final WithdrawQuantity withdrawQuantity;
+    private final StrictTransferSpec strictSpec;
 
     private Phase phase = Phase.PRECHECK;
     private boolean finished;
@@ -127,28 +171,48 @@ public final class BoundedContainerTransferTask extends Task implements Describe
     private boolean cacheRefreshed;
     private boolean containerChanged;
     private boolean transferDone;
+    private boolean contextUnavailable;
 
     public BoundedContainerTransferTask(
             ScanReportFormatter.TransferDirection direction,
             BlockPos targetPos,
             List<StorageItemArgs.ItemQuery> entries) {
-        this(direction, targetPos, entries, WithdrawQuantity.EXACT);
+        this(direction, targetPos, entries, WithdrawQuantity.EXACT, null);
+    }
+
+    /** Strict exact-stack constructor used by temporary-storage custody receipts. */
+    public BoundedContainerTransferTask(
+            ScanReportFormatter.TransferDirection direction,
+            BlockPos targetPos,
+            List<StorageItemArgs.ItemQuery> entries,
+            StrictTransferSpec strictSpec) {
+        this(direction, targetPos, entries, WithdrawQuantity.EXACT, strictSpec);
     }
 
     private BoundedContainerTransferTask(
             ScanReportFormatter.TransferDirection direction,
             BlockPos targetPos,
             List<StorageItemArgs.ItemQuery> entries,
-            WithdrawQuantity withdrawQuantity) {
+            WithdrawQuantity withdrawQuantity,
+            StrictTransferSpec strictSpec) {
         this.direction = Objects.requireNonNull(direction, "direction");
         this.targetPos = Objects.requireNonNull(targetPos, "targetPos").immutable();
         this.entries = List.copyOf(Objects.requireNonNull(entries, "entries"));
         this.withdrawQuantity = Objects.requireNonNull(withdrawQuantity, "withdrawQuantity");
+        this.strictSpec = strictSpec;
         if (withdrawQuantity == WithdrawQuantity.UP_TO
                 && (direction != ScanReportFormatter.TransferDirection.WITHDRAW
                 || this.entries.size() != 1
                 || this.entries.get(0).isAll())) {
             throw new IllegalArgumentException("UP_TO requires one explicit withdrawal entry");
+        }
+        if (strictSpec != null
+                && (this.entries.size() != 1
+                || this.entries.get(0).isAll()
+                || this.entries.get(0).item() != strictSpec.item()
+                || !this.entries.get(0).displayId().equals(strictSpec.displayId())
+                || this.entries.get(0).countOrAll() != strictSpec.count())) {
+            throw new IllegalArgumentException("strict transfer requires one matching explicit entry");
         }
     }
 
@@ -171,7 +235,8 @@ public final class BoundedContainerTransferTask extends Task implements Describe
                 targetPos,
                 List.of(new StorageItemArgs.ItemQuery(
                         item, StorageItemArgs.displayIdFor(item), maxCount)),
-                WithdrawQuantity.UP_TO);
+                WithdrawQuantity.UP_TO,
+                null);
     }
 
     // ------------------------------------------------------------------ typed result surface
@@ -205,6 +270,11 @@ public final class BoundedContainerTransferTask extends Task implements Describe
     /** The resolved container view; {@code null} until OPEN succeeded. */
     public ResolvedContainer resolvedContainer() {
         return resolved;
+    }
+
+    /** Frozen strict spec for owner-side receipt/self-test inspection. */
+    public StrictTransferSpec strictTransferSpec() {
+        return strictSpec;
     }
 
     @Override
@@ -284,6 +354,16 @@ public final class BoundedContainerTransferTask extends Task implements Describe
                 return null;
             }
             resolved = resolution.resolved();
+            if (strictSpec != null && !fenceStrictIdentity()) {
+                failSession(
+                        contextUnavailable
+                                ? StorageAccessCode.CONTAINER_UNREACHABLE
+                                : StorageAccessCode.CONTAINER_CHANGED,
+                        contextUnavailable
+                                ? "container context is unavailable"
+                                : "container identity changed before transfer");
+                return null;
+            }
             ContainerAnimationHelper.open(this.controller.getWorld(), resolved);
             openIssued = true;
             holdTicks = 0;
@@ -293,6 +373,19 @@ public final class BoundedContainerTransferTask extends Task implements Describe
         }
 
         if (phase == Phase.VALIDATE) {
+            if (strictSpec != null && !fenceStrictIdentity()) {
+                failSession(
+                        contextUnavailable
+                                ? StorageAccessCode.CONTAINER_UNREACHABLE
+                                : StorageAccessCode.CONTAINER_CHANGED,
+                        contextUnavailable
+                                ? "container context is unavailable"
+                                : "container identity changed before validation");
+                return null;
+            }
+            if (strictSpec == null && !refreshResolvedContainer()) {
+                return null;
+            }
             if (!containerStillPresent()) {
                 handleMidSessionRemoval();
                 return null;
@@ -320,6 +413,19 @@ public final class BoundedContainerTransferTask extends Task implements Describe
         }
 
         if (phase == Phase.TRANSFER) {
+            if (strictSpec != null && !fenceStrictIdentity()) {
+                failSession(
+                        contextUnavailable
+                                ? StorageAccessCode.CONTAINER_UNREACHABLE
+                                : StorageAccessCode.CONTAINER_CHANGED,
+                        contextUnavailable
+                                ? "container context is unavailable"
+                                : "container identity changed immediately before transfer");
+                return null;
+            }
+            if (strictSpec == null && !refreshResolvedContainer()) {
+                return null;
+            }
             Container container = resolved.container();
             LivingEntityInventory inv = this.controller.getInventory();
             if (direction == ScanReportFormatter.TransferDirection.WITHDRAW) {
@@ -385,10 +491,15 @@ public final class BoundedContainerTransferTask extends Task implements Describe
     private void handleMidSessionRemoval() {
         if (outcome == null) {
             // Nothing transferred yet -> the transaction failed outright.
-            code = StorageAccessCode.CONTAINER_MISSING;
+            StorageAccessCode removalCode = contextUnavailable
+                    ? StorageAccessCode.CONTAINER_UNREACHABLE
+                    : StorageAccessCode.CONTAINER_MISSING;
+            code = removalCode;
             failures.add(new ScanReportFormatter.EntryFailure(
-                    StorageAccessCode.CONTAINER_MISSING, "",
-                    "container at " + ContainerResolver.formatPos(targetPos)
+                    removalCode, "",
+                    contextUnavailable
+                            ? "container context became unavailable mid-transaction"
+                            : "container at " + ContainerResolver.formatPos(targetPos)
                             + " was removed mid-transaction"));
             outcome = Outcome.FAILED;
         }
@@ -399,10 +510,15 @@ public final class BoundedContainerTransferTask extends Task implements Describe
     }
 
     private boolean containerStillPresent() {
+        contextUnavailable = false;
         if (resolved == null) {
             return false;
         }
         ServerLevel level = this.controller.getWorld();
+        if (!hasLoadedChunks(level, resolved.canonicalPos(), resolved.secondaryPos())) {
+            contextUnavailable = true;
+            return false;
+        }
         if (!(level.getBlockEntity(resolved.canonicalPos()) instanceof Container)) {
             return false;
         }
@@ -417,15 +533,115 @@ public final class BoundedContainerTransferTask extends Task implements Describe
         }
         if (!closed) {
             closed = true;
-            if (containerStillPresent()) {
+            if (containerStillPresent() && !contextUnavailable) {
                 ContainerAnimationHelper.close(this.controller.getWorld(), resolved);
             }
         }
         if (!cacheRefreshed) {
             cacheRefreshed = true;
-            ContainerScanService.refreshLegacyCache(
-                    this.controller, resolved.canonicalPos(), resolved.secondaryPos());
+            if (hasLoadedChunks(
+                    this.controller.getWorld(), resolved.canonicalPos(), resolved.secondaryPos())) {
+                ContainerScanService.refreshLegacyCache(
+                        this.controller, resolved.canonicalPos(), resolved.secondaryPos());
+            }
         }
+    }
+
+    /** Re-resolves and fences identity immediately before every strict movement boundary. */
+    private boolean fenceStrictIdentity() {
+        contextUnavailable = false;
+        ServerLevel level = this.controller.getWorld();
+        if (!hasLoadedChunks(level, targetPos, resolved == null ? null : resolved.secondaryPos())) {
+            contextUnavailable = true;
+            return false;
+        }
+        ContainerResolver.Resolution current = ContainerResolver.resolve(level, targetPos);
+        if (!current.ok()) {
+            contextUnavailable = current.code() == StorageAccessCode.CONTAINER_UNREACHABLE;
+            return false;
+        }
+        ResolvedContainer live = current.resolved();
+        boolean identityMatches;
+        try {
+            identityMatches = strictSpec.identityVerifier().matches(level, targetPos, live);
+        } catch (RuntimeException invalidIdentity) {
+            identityMatches = false;
+        }
+        if (!identityMatches) {
+            return false;
+        }
+        resolved = live;
+        return true;
+    }
+
+    /** Re-resolves legacy children at every mutation boundary; stale BE objects fail closed. */
+    private boolean refreshResolvedContainer() {
+        contextUnavailable = false;
+        ServerLevel level = this.controller.getWorld();
+        ContainerResolver.Resolution current = ContainerResolver.resolve(level, targetPos);
+        if (!current.ok()) {
+            contextUnavailable = current.code() == StorageAccessCode.CONTAINER_UNREACHABLE;
+            failSession(current.code(), current.detail());
+            return false;
+        }
+        ResolvedContainer live = current.resolved();
+        if (!hasLoadedChunks(level, live.canonicalPos(), live.secondaryPos())) {
+            contextUnavailable = true;
+            failSession(
+                    StorageAccessCode.CONTAINER_UNREACHABLE,
+                    "container context became unavailable before transfer");
+            return false;
+        }
+        Container liveCanonical = level.getBlockEntity(live.canonicalPos()) instanceof Container canonical
+                ? canonical : null;
+        Container liveSecondary = live.secondaryPos() == null
+                ? null
+                : level.getBlockEntity(live.secondaryPos()) instanceof Container secondary
+                ? secondary : null;
+        if (resolved != null && !sameResolvedContainerIdentity(
+                resolved, live, liveCanonical, liveSecondary)) {
+            failSession(
+                    StorageAccessCode.CONTAINER_CHANGED,
+                    "container identity changed before transfer");
+            return false;
+        }
+        resolved = live;
+        return true;
+    }
+
+    /** Compares metadata plus the actual single/double block-entity objects, never mere presence. */
+    static boolean sameResolvedContainerIdentity(
+            ResolvedContainer previous,
+            ResolvedContainer live,
+            Container liveCanonical,
+            Container liveSecondary) {
+        if (previous == null || live == null
+                || previous.kind() != live.kind()
+                || !previous.canonicalPos().equals(live.canonicalPos())
+                || !Objects.equals(previous.secondaryPos(), live.secondaryPos())
+                || previous.totalSlots() != live.totalSlots()) {
+            return false;
+        }
+        if (previous.container() instanceof CompoundContainer previousDouble
+                && live.container() instanceof CompoundContainer liveDouble) {
+            return liveCanonical != null
+                    && liveSecondary != null
+                    && previousDouble.contains(liveCanonical)
+                    && previousDouble.contains(liveSecondary)
+                    && liveDouble.contains(liveCanonical)
+                    && liveDouble.contains(liveSecondary);
+        }
+        return previous.container() == live.container()
+                && liveSecondary == null;
+    }
+
+    private static boolean hasLoadedChunks(ServerLevel level, BlockPos canonical, BlockPos secondary) {
+        if (canonical == null) return false;
+        ChunkPos first = new ChunkPos(canonical);
+        if (!level.getChunkSource().hasChunk(first.x, first.z)) return false;
+        if (secondary == null) return true;
+        ChunkPos second = new ChunkPos(secondary);
+        return level.getChunkSource().hasChunk(second.x, second.z);
     }
 
     // ------------------------------------------------------------------ validation
@@ -443,7 +659,7 @@ public final class BoundedContainerTransferTask extends Task implements Describe
         List<ScanReportFormatter.EntryFailure> fails = new ArrayList<>();
         int emptyBudget = countEmptyMainSlots(inv);
         for (StorageItemArgs.ItemQuery entry : entries) {
-            int present = container.countItem(entry.item());
+            int present = countContainer(container, entry.item());
             int headroom = botMainHeadroom(inv, entry.item());
             int maxStack = maxStackFor(entry.item());
             if (withdrawQuantity == WithdrawQuantity.UP_TO) {
@@ -491,33 +707,31 @@ public final class BoundedContainerTransferTask extends Task implements Describe
      * (empty slots x pre-clamped stack size + same-item headroom, cumulative, command order).
      * ALL entries never validate-fail, but they DO reserve container capacity in command order
      * (same rationale as the withdraw side — the transfer interleaves them in command order).
-     * Headroom is Item-level while the transfer's merges are exact-stack; for tagged stacks
-     * this can overestimate slightly and the residual surfaces as the documented
-     * {@code container_changed} packing edge — never as silent loss.
+     * Legacy item-only entries use item-level headroom; strict children use the frozen exact
+     * probe and matcher, so tagged variants cannot borrow one another's capacity.
      */
     private List<ScanReportFormatter.EntryFailure> validateDeposit(Container container, LivingEntityInventory inv) {
         List<ScanReportFormatter.EntryFailure> fails = new ArrayList<>();
         int emptiesConsumed = 0;
         for (StorageItemArgs.ItemQuery entry : entries) {
+            ItemStack probe = probeFor(entry.item());
             if (entry.isAll()) {
-                ItemStack allProbe = entry.item().getDefaultInstance();
-                if (!itemAllowedInContainer(container, allProbe)) {
+                if (!hasAllowedContainerSlot(container, probe)) {
                     // A disallowed ALL entry moves nothing at transfer time -> reserves nothing.
                     continue;
                 }
                 int botHas = countBotMain(inv, entry.item());
                 int clampedAll = Math.min(container.getMaxStackSize(), maxStackFor(entry.item()));
-                int headroom = containerHeadroom(container, entry.item(), allProbe);
+                int headroom = containerHeadroom(container, entry.item(), probe);
                 int emptiesAvailable =
-                        Math.max(0, countEmptyContainerSlots(container, allProbe) - emptiesConsumed);
+                        Math.max(0, countEmptyContainerSlots(container, probe) - emptiesConsumed);
                 int fromEmpty = Math.max(0, botHas - headroom);
                 int slotsNeeded = (fromEmpty + clampedAll - 1) / clampedAll;
                 emptiesConsumed += Math.min(slotsNeeded, emptiesAvailable);
                 continue;
             }
             int requested = entry.countOrAll();
-            ItemStack probe = entry.item().getDefaultInstance();
-            if (!itemAllowedInContainer(container, probe)) {
+            if (!hasAllowedContainerSlot(container, probe)) {
                 fails.add(new ScanReportFormatter.EntryFailure(
                         StorageAccessCode.ITEM_NOT_ALLOWED, entry.displayId(),
                         "\"" + entry.displayId() + "\" is not allowed in this "
@@ -557,7 +771,7 @@ public final class BoundedContainerTransferTask extends Task implements Describe
     private void transferWithdraw(Container container, LivingEntityInventory inv) {
         for (StorageItemArgs.ItemQuery entry : entries) {
             Item item = entry.item();
-            int present = container.countItem(item);
+            int present = countContainer(container, item);
             boolean all = entry.isAll();
             boolean upTo = withdrawQuantity == WithdrawQuantity.UP_TO;
             int requested = all ? StorageItemArgs.COUNT_ALL : entry.countOrAll();
@@ -567,7 +781,7 @@ public final class BoundedContainerTransferTask extends Task implements Describe
 
             for (int i = 0; i < container.getContainerSize() && moved < want; i++) {
                 ItemStack slotStack = container.getItem(i);
-                if (slotStack.isEmpty() || !slotStack.is(item)) {
+                if (slotStack.isEmpty() || !matchesFor(slotStack, item)) {
                     continue;
                 }
                 int take = Math.min(slotStack.getCount(), want - moved);
@@ -645,11 +859,13 @@ public final class BoundedContainerTransferTask extends Task implements Describe
     private void transferDeposit(Container container, LivingEntityInventory inv) {
         for (StorageItemArgs.ItemQuery entry : entries) {
             Item item = entry.item();
-            ItemStack probe = item.getDefaultInstance();
+            ItemStack probe = strictSpec == null
+                    ? item.getDefaultInstance()
+                    : strictSpec.template().copyWithCount(1);
             int botHas = countBotMain(inv, item);
             boolean all = entry.isAll();
 
-            if (!itemAllowedInContainer(container, probe)) {
+            if (!hasAllowedContainerSlot(container, probe)) {
                 // Explicit disallowed entries already failed validation; only ALL entries
                 // reach here — best-effort zero with the reason on the receipt.
                 entryOutcomes.add(new ScanReportFormatter.EntryOutcome(
@@ -673,7 +889,8 @@ public final class BoundedContainerTransferTask extends Task implements Describe
             // loss/corruption; Decision 4). Untagged stacks behave exactly as before.
             for (int i = 0; i < container.getContainerSize() && moved < want; i++) {
                 ItemStack dst = container.getItem(i);
-                if (dst.isEmpty() || !dst.is(item) || !container.canPlaceItem(i, probe)) {
+                if (dst.isEmpty() || !matchesFor(dst, item)
+                        || !itemAllowedInContainer(container, i, probe)) {
                     continue;
                 }
                 int clamped = Math.min(container.getMaxStackSize(), dst.getMaxStackSize());
@@ -698,7 +915,8 @@ public final class BoundedContainerTransferTask extends Task implements Describe
             // overwrite that variant's data (same rule as Phase A). When the seed's variant
             // runs out, the next variant simply seeds the next empty slot.
             for (int i = 0; i < container.getContainerSize() && moved < want; i++) {
-                if (!container.getItem(i).isEmpty() || !container.canPlaceItem(i, probe)) {
+                if (!container.getItem(i).isEmpty()
+                        || !itemAllowedInContainer(container, i, probe)) {
                     continue;
                 }
                 ItemStack seed = extractSeedFromBot(inv, item, Math.min(clampedNew, want - moved));
@@ -781,19 +999,40 @@ public final class BoundedContainerTransferTask extends Task implements Describe
 
     // ------------------------------------------------------------------ inventory arithmetic
 
-    /** {@code WorldlyContainer} insertion gate (e.g. shulker-in-shulker rejection). The plain
-     * {@code canPlaceItem} default is true and shulkers only override the through-face check,
-     * so both are consulted. */
-    private static boolean itemAllowedInContainer(Container container, ItemStack probe) {
-        if (container instanceof WorldlyContainer worldly && !worldly.canPlaceItemThroughFace(0, probe, null)) {
+    /** Slot-specific insertion gate; never applies a worldly-container rule to slot zero. */
+    private static boolean itemAllowedInContainer(
+            Container container,
+            int slot,
+            ItemStack probe) {
+        if (!container.canPlaceItem(slot, probe)) {
             return false;
         }
-        return true;
+        return !(container instanceof WorldlyContainer worldly)
+                || worldly.canPlaceItemThroughFace(slot, probe, null);
     }
 
-    private static int maxStackFor(Item item) {
-        // Item-level max stack via the default instance — identical lookup on both branches.
-        return item.getDefaultInstance().getMaxStackSize();
+    private static boolean hasAllowedContainerSlot(Container container, ItemStack probe) {
+        for (int slot = 0; slot < container.getContainerSize(); slot++) {
+            if (itemAllowedInContainer(container, slot, probe)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private int maxStackFor(Item item) {
+        // A tagged/unstackable template may have a different effective max than the pristine
+        // item. Strict custody always uses the frozen template's limit.
+        return strictSpec != null && strictSpec.item() == item
+                ? strictSpec.template().getMaxStackSize()
+                : item.getDefaultInstance().getMaxStackSize();
+    }
+
+    /** The frozen exact template is the only valid slot/can-place probe for a strict child. */
+    private ItemStack probeFor(Item item) {
+        return strictSpec != null && strictSpec.item() == item
+                ? strictSpec.template().copyWithCount(1)
+                : item.getDefaultInstance();
     }
 
     private static int countEmptyMainSlots(LivingEntityInventory inv) {
@@ -806,11 +1045,11 @@ public final class BoundedContainerTransferTask extends Task implements Describe
         return empty;
     }
 
-    private static int countBotMain(LivingEntityInventory inv, Item item) {
+    private int countBotMain(LivingEntityInventory inv, Item item) {
         int count = 0;
         for (int i = 0; i < inv.main.size(); i++) {
             ItemStack s = inv.main.get(i);
-            if (!s.isEmpty() && s.is(item)) {
+            if (!s.isEmpty() && matchesFor(s, item)) {
                 count += s.getCount();
             }
         }
@@ -826,11 +1065,11 @@ public final class BoundedContainerTransferTask extends Task implements Describe
     }
 
     /** Headroom in occupied bot main slots already holding {@code item} (Item-level match). */
-    private static int botMainHeadroom(LivingEntityInventory inv, Item item) {
+    private int botMainHeadroom(LivingEntityInventory inv, Item item) {
         int headroom = 0;
         for (int i = 0; i < inv.main.size(); i++) {
             ItemStack s = inv.main.get(i);
-            if (s.isEmpty() || !s.is(item)) {
+            if (s.isEmpty() || !matchesFor(s, item)) {
                 continue;
             }
             int cap = Math.min(inv.getMaxStackSize(), s.getMaxStackSize());
@@ -840,11 +1079,12 @@ public final class BoundedContainerTransferTask extends Task implements Describe
     }
 
     /** Headroom in occupied container slots already holding {@code item}, pre-clamped. */
-    private static int containerHeadroom(Container container, Item item, ItemStack probe) {
+    private int containerHeadroom(Container container, Item item, ItemStack probe) {
         int headroom = 0;
         for (int i = 0; i < container.getContainerSize(); i++) {
             ItemStack s = container.getItem(i);
-            if (s.isEmpty() || !s.is(item) || !container.canPlaceItem(i, probe)) {
+            if (s.isEmpty() || !matchesFor(s, item)
+                    || !itemAllowedInContainer(container, i, probe)) {
                 continue;
             }
             int clamped = Math.min(container.getMaxStackSize(), s.getMaxStackSize());
@@ -853,10 +1093,11 @@ public final class BoundedContainerTransferTask extends Task implements Describe
         return headroom;
     }
 
-    private static int countEmptyContainerSlots(Container container, ItemStack probe) {
+    private int countEmptyContainerSlots(Container container, ItemStack probe) {
         int empty = 0;
         for (int i = 0; i < container.getContainerSize(); i++) {
-            if (container.getItem(i).isEmpty() && container.canPlaceItem(i, probe)) {
+            if (container.getItem(i).isEmpty()
+                    && itemAllowedInContainer(container, i, probe)) {
                 empty++;
             }
         }
@@ -867,11 +1108,13 @@ public final class BoundedContainerTransferTask extends Task implements Describe
      * count-normalized) out of the bot main inventory; returns the count actually taken.
      * Deposit merges must never draw from a merely Item-matching stack — growing the
      * destination by that amount would silently transmute the bot stack's tag data. */
-    private static int takeFromBotMainExact(LivingEntityInventory inv, ItemStack template, int n) {
+    private int takeFromBotMainExact(LivingEntityInventory inv, ItemStack template, int n) {
         int taken = 0;
         for (int j = 0; j < inv.main.size() && taken < n; j++) {
             ItemStack s = inv.main.get(j);
-            if (s.isEmpty() || !exactSameStack(s, template)) {
+            if (s.isEmpty() || !(strictSpec != null
+                    ? matchesFor(s, strictSpec.item())
+                    : exactSameStack(s, template))) {
                 continue;
             }
             int t = Math.min(s.getCount(), n - taken);
@@ -896,10 +1139,10 @@ public final class BoundedContainerTransferTask extends Task implements Describe
 
     /** Splits the first matching bot main stack (up to {@code cap}), preserving its full stack
      * data for the empty-slot seed; {@code ItemStack.EMPTY} when the bot has none. */
-    private static ItemStack extractSeedFromBot(LivingEntityInventory inv, Item item, int cap) {
+    private ItemStack extractSeedFromBot(LivingEntityInventory inv, Item item, int cap) {
         for (int j = 0; j < inv.main.size(); j++) {
             ItemStack s = inv.main.get(j);
-            if (s.isEmpty() || !s.is(item)) {
+            if (s.isEmpty() || !matchesFor(s, item)) {
                 continue;
             }
             ItemStack seed = s.split(Math.min(s.getCount(), cap));
@@ -909,6 +1152,27 @@ public final class BoundedContainerTransferTask extends Task implements Describe
             return seed;
         }
         return ItemStack.EMPTY;
+    }
+
+    private int countContainer(Container container, Item item) {
+        int count = 0;
+        for (int i = 0; i < container.getContainerSize(); i++) {
+            ItemStack stack = container.getItem(i);
+            if (!stack.isEmpty() && matchesFor(stack, item)) {
+                count += stack.getCount();
+            }
+        }
+        return count;
+    }
+
+    private boolean matchesFor(ItemStack stack, Item item) {
+        if (stack == null || stack.isEmpty() || !stack.is(item)) return false;
+        if (strictSpec == null) return true;
+        try {
+            return strictSpec.matcher().matches(stack);
+        } catch (RuntimeException unsupportedIdentity) {
+            return false;
+        }
     }
 
     // ------------------------------------------------------------------ task identity
@@ -921,7 +1185,13 @@ public final class BoundedContainerTransferTask extends Task implements Describe
         return task.direction == this.direction
                 && Objects.equals(task.targetPos, this.targetPos)
                 && Objects.equals(task.entries, this.entries)
-                && task.withdrawQuantity == this.withdrawQuantity;
+                && task.withdrawQuantity == this.withdrawQuantity
+                && Objects.equals(
+                        task.strictSpec == null ? null : task.strictSpec.exactKey(),
+                        this.strictSpec == null ? null : this.strictSpec.exactKey())
+                && Objects.equals(
+                        task.strictSpec == null ? null : task.strictSpec.count(),
+                        this.strictSpec == null ? null : this.strictSpec.count());
     }
 
     @Override

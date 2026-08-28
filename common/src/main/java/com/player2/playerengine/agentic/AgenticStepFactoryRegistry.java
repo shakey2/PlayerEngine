@@ -11,9 +11,13 @@ import com.player2.playerengine.agentic.steps.SetupFarmStepFactory;
 import com.player2.playerengine.agentic.steps.HarvestFarmStepFactory;
 import com.player2.playerengine.agentic.steps.PlantFarmStepFactory;
 import com.player2.playerengine.tasks.base.Task;
+import com.player2.playerengine.agentic.resume.PilotRecoveryStepContracts;
+import com.player2.playerengine.agentic.resume.RecoveryStepContractEnvironment;
+import com.player2.playerengine.agentic.resume.StepRecoveryContractRegistry;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 public final class AgenticStepFactoryRegistry {
 
@@ -45,5 +49,25 @@ public final class AgenticStepFactoryRegistry {
             return Optional.empty();
         }
         return factory.createTask(step, context);
+    }
+
+    public Set<String> registeredKinds() {
+        return Set.copyOf(factories.keySet());
+    }
+
+    /**
+     * Builds the closed recovery-contract registry paired with this task registry. A recovery
+     * registration without a physical task factory is a programming error and fails before the
+     * first side effect; task kinds absent from the closed recovery cohort remain non-ticketable.
+     */
+    public StepRecoveryContractRegistry createRecoveryContractRegistry(
+            RecoveryStepContractEnvironment environment) {
+        StepRecoveryContractRegistry recovery = PilotRecoveryStepContracts.create(environment);
+        for (String kind : recovery.registeredKinds()) {
+            if (!factories.containsKey(kind)) {
+                throw new IllegalStateException("recovery contract has no task factory: " + kind);
+            }
+        }
+        return recovery;
     }
 }

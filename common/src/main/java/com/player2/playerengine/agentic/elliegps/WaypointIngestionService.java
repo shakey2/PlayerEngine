@@ -166,12 +166,21 @@ public final class WaypointIngestionService {
      */
     public static boolean schedulePolishAfterCommit(PlayerEngineController mod,
                                                      WaypointRecord committedRecord) {
-        if (mod == null || committedRecord == null
+        return false;
+    }
+
+    /** Schedules polish while retaining the exact route lease captured by the committing operation. */
+    public static boolean schedulePolishAfterCommit(
+            EllieGPSAccess access,
+            PlayerEngineController mod,
+            WaypointRecord committedRecord) {
+        if (access == null || mod == null || committedRecord == null
                 || !mod.getModSettings().getEllieGpsUseModelDescription()
                 || !WaypointTypes.INVENTORY.equals(committedRecord.type)) {
             return false;
         }
-        return schedulePolish(mod, committedRecord,
+        access.ensureUsable();
+        return schedulePolish(access, mod, committedRecord,
                 committedRecord.keywords != null ? committedRecord.keywords : List.of());
     }
 
@@ -254,9 +263,10 @@ public final class WaypointIngestionService {
      *                      the async path will update only the description field if polish succeeds
      * @param keywords      the deterministic keywords (passed to the prompt for context)
      */
-    private static boolean schedulePolish(PlayerEngineController mod,
-                                          WaypointRecord record,
-                                          List<String> keywords) {
+    private static boolean schedulePolish(EllieGPSAccess access,
+                                           PlayerEngineController mod,
+                                           WaypointRecord record,
+                                           List<String> keywords) {
         // Resolve the server for the marshal callback BEFORE leaving the server thread
         MinecraftServer server = resolveServer(mod);
         if (server == null) {
@@ -303,17 +313,16 @@ public final class WaypointIngestionService {
             // Marshal back to the server thread for store + index update (Decision 7)
             final String finalPolished = polished;
             server.execute(() -> {
-                EllieGPSStore store = EllieGPSStore.get();
-                if (store == null) {
+                if (!access.isUsable()) {
                     PlayerEngine.LOGGER.debug(
-                            "EllieGPS ingestion: polish for id={} arrived after world unload, discarding",
+                            "EllieGPS ingestion: polish for id={} arrived after route close, discarding",
                             recordId);
                     return;
                 }
                 // Find the record in the store (it may have been deleted/modified since dispatch).
                 // Store snapshots are defensive; never mutate the returned object in place.
                 WaypointRecord current = null;
-                for (WaypointRecord r : store.all()) {
+                for (WaypointRecord r : access.all()) {
                     if (recordId.equals(r.id)) {
                         current = r;
                         break;
@@ -330,7 +339,7 @@ public final class WaypointIngestionService {
                 }
                 WaypointRecord candidate = current.copy();
                 candidate.description = finalPolished;
-                WaypointMutationResult mutation = store.upsert(candidate);
+                WaypointMutationResult mutation = access.upsert(candidate);
                 switch (mutation.status()) {
                     case COMMITTED, NO_CHANGE -> PlayerEngine.LOGGER.debug(
                             "EllieGPS ingestion: applied polished description to id={}", recordId);

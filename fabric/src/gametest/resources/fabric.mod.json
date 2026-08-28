@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "playerengine_enchanting_oracle",
+  "version": "1.0.0",
+  "name": "PlayerEngine GameTest Oracles",
+  "description": "Fabric-only native enchanting and companion-experience oracles for PlayerEngine.",
+  "environment": "*",
+  "entrypoints": {
+    "fabric-gametest": [
+      "com.player2.playerengine.enchanting.oracle.EnchantingMenuOracleGameTests",
+      "com.player2.playerengine.experience.oracle.ExperienceRewardOracleGameTests"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.17.2",
+    "minecraft": "~1.21-",
+    "fabric-api": "*"
+  }
+}

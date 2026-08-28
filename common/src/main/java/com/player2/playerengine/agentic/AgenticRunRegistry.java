@@ -1,5 +1,8 @@
 package com.player2.playerengine.agentic;
 
+import com.player2.playerengine.automaton.api.experience.CompanionExperienceRewardFeedback;
+import java.util.EnumSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -75,6 +78,8 @@ public final class AgenticRunRegistry {
         private String waypointDegradationReason = "";
         private DegradationLevel smeltDegradation = DegradationLevel.CLEAN;
         private String smeltDegradationReason = "";
+        private final EnumSet<CompanionExperienceRewardFeedback> smeltExperienceDegradations =
+                EnumSet.noneOf(CompanionExperienceRewardFeedback.class);
         private DegradationLevel smithDegradation = DegradationLevel.CLEAN;
         private String smithDegradationReason = "";
         private DegradationLevel mineDegradation = DegradationLevel.CLEAN;
@@ -173,6 +178,13 @@ public final class AgenticRunRegistry {
             this.smeltDegradationReason = reason != null ? reason : "";
         }
 
+        /** Adds one smelt-experience feedback category; EnumSet order is the declaration order. */
+        public void addSmeltExperienceDegradation(CompanionExperienceRewardFeedback feedback) {
+            if (feedback != null) {
+                smeltExperienceDegradations.add(feedback);
+            }
+        }
+
         /**
          * Records a deferred-smith degradation in the run state. Called by the agentic
          * {@code smith_items} step (via {@code SmithStepFactory}) on any non-clean terminal
@@ -216,6 +228,9 @@ public final class AgenticRunRegistry {
         public String getWaypointDegradationReason() { return waypointDegradationReason; }
         public DegradationLevel getSmeltDegradation() { return smeltDegradation; }
         public String getSmeltDegradationReason() { return smeltDegradationReason; }
+        public List<CompanionExperienceRewardFeedback> getSmeltExperienceDegradations() {
+            return List.copyOf(smeltExperienceDegradations);
+        }
         public DegradationLevel getSmithDegradation() { return smithDegradation; }
         public String getSmithDegradationReason() { return smithDegradationReason; }
         public DegradationLevel getMineDegradation() { return mineDegradation; }

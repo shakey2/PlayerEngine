@@ -1,0 +1,11 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "GNU LGPL 3.0"
+
+[[mods]]
+modId = "playerengine_experience_oracle"
+version = "1"
+displayName = "PlayerEngine Experience GameTests"
+
+[[mixins]]
+config = "playerengine.mixins.json"

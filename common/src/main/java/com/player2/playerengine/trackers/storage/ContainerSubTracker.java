@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
@@ -28,6 +29,12 @@ public class ContainerSubTracker extends Tracker {
    }
 
    public Optional<ContainerCache> WritableCache(PlayerEngineController controller, BlockPos pos) {
+      ChunkPos chunk = new ChunkPos(pos);
+      if (!controller.getWorld().getChunkSource().hasChunk(chunk.x, chunk.z)) {
+         // Cache refresh is best effort. Evict stale state without touching an unloaded world.
+         this.containerCaches.get(WorldHelper.getCurrentDimension(controller)).remove(pos);
+         return Optional.empty();
+      }
       if (controller.getWorld().getBlockEntity(pos) instanceof Container containerInventory) {
          this.lastInteractedContainer = pos;
          Block block = controller.getWorld().getBlockState(pos).getBlock();

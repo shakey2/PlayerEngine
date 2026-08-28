@@ -15,8 +15,8 @@ import java.util.Optional;
  * hard-capped {@code memoryBlock} that the turn-assembly caller injects at the message <b>tail</b>:
  * <ul>
  *   <li>{@link BoundaryVerdict#HAS_MEMORY} → {@code memoryBlock} present, a {@code "[Memory] …"} block.</li>
- *   <li>{@link BoundaryVerdict#NO_MEMORY} → {@code memoryBlock} present, a templated decline note
- *       (truthfulness lever: instructs the model to decline, not fabricate).</li>
+ *   <li>{@link BoundaryVerdict#NO_MEMORY} → {@code memoryBlock} present only for an explicit recall
+ *       request; TELLs, commands, and unrelated questions keep it empty.</li>
  *   <li>{@link BoundaryVerdict#STORE_ABSENT} → {@code memoryBlock} <b>empty</b>; the caller injects
  *       nothing, keeping the request byte-identical to a pre-W5 build (prefix-cache + zero-cost).</li>
  * </ul>
@@ -55,7 +55,7 @@ public final class MemoryRetrievalResult {
     public BoundaryVerdict verdict() { return verdict; }
 
     /**
-     * The serialized, hard-capped tail block to inject (empty when {@link BoundaryVerdict#STORE_ABSENT}).
+     * The serialized, hard-capped tail block to inject (empty for STORE_ABSENT or a silent NO_MEMORY).
      * The turn-assembly caller threads this straight into
      * {@code ConversationHistory.copyThenWrapLatestWithStatus(..., memoryBlock)}.
      */

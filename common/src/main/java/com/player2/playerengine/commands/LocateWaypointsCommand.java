@@ -1,8 +1,10 @@
 package com.player2.playerengine.commands;
 
 import com.player2.playerengine.PlayerEngineController;
-import com.player2.playerengine.agentic.elliegps.EllieGPSStore;
+import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
+import com.player2.playerengine.agentic.elliegps.EllieGPSRouter;
 import com.player2.playerengine.agentic.elliegps.InventoryWaypointData;
+import com.player2.playerengine.agentic.elliegps.StructureWaypointData;
 import com.player2.playerengine.agentic.elliegps.WaypointRecord;
 import com.player2.playerengine.agentic.elliegps.WaypointReportFormatter;
 import com.player2.playerengine.agentic.elliegps.WaypointSearchOrder;
@@ -30,13 +32,20 @@ import java.util.Set;
 public class LocateWaypointsCommand extends Command {
 
     private static final int MAX_HITS = 3;
+    private static final Set<String> SUPPORTED_TYPES = Set.of(
+            WaypointTypes.INVENTORY,
+            WaypointTypes.FARM,
+            WaypointTypes.IN_PROGRESS_BUILD,
+            WaypointTypes.MY_STRUCTURE);
 
     public LocateWaypointsCommand() throws CommandException {
         super(
                 "locate_waypoints",
-                "locate_waypoints <query terms...>. Queries EllieGPS for inventory or farm waypoints"
+                "locate_waypoints <query terms...>. Queries EllieGPS for remembered storage, farms,"
+                        + " unfinished builds, or completed bot structures"
                         + " matching the terms. Returns up to 3 current-dimension results with type,"
-                        + " position, description, and stale state. Takes no coordinates.",
+                        + " position, and bounded description. It is read-only; use repair_structure"
+                        + " to inspect or repair a saved build. Takes no coordinates.",
                 new Arg<>(String.class, "query", "", 0, false));
     }
 
@@ -47,11 +56,9 @@ public class LocateWaypointsCommand extends Command {
             this.finishWithError(WaypointReportFormatter.ellieGpsDisabledModel());
             return;
         }
-
-        EllieGPSStore store = EllieGPSStore.get();
-        if (store != null && store.consumeQuarantineNote()) {
-            mod.reportAgenticProgress(WaypointReportFormatter.quarantineNoteComponent(), true);
-        }
+        ServerLevel level = mod.getWorld();
+        EllieGPSAccess access = resolveAccess(mod, level);
+        if (access == null) return;
 
         String[] units = parser.getArgUnits();
         String query = units.length > 0 ? String.join(" ", units).trim() : "";
@@ -60,12 +67,6 @@ public class LocateWaypointsCommand extends Command {
                     "usage: locate_waypoints <query terms...>");
             return;
         }
-        if (store == null) {
-            failEarly(mod, StorageAccessCode.CONTAINER_UNREACHABLE,
-                    "EllieGPS store not available (no world loaded)");
-            return;
-        }
-        ServerLevel level = mod.getWorld();
         if (level == null) {
             failEarly(mod, StorageAccessCode.CONTAINER_UNREACHABLE, "no world available");
             return;
@@ -73,9 +74,10 @@ public class LocateWaypointsCommand extends Command {
         String dimensionId = level.dimension().location().toString();
 
         WaypointSearchResult search = WaypointSearchService.find(
+                access,
                 query,
                 dimensionId,
-                Set.of(WaypointTypes.INVENTORY, WaypointTypes.FARM),
+                SUPPORTED_TYPES,
                 true,
                 WaypointSearchOrder.RELEVANCE,
                 null,
@@ -115,6 +117,17 @@ public class LocateWaypointsCommand extends Command {
             BlockPos canonical = record.canonicalBlockPos();
             String pos = canonical != null ? ContainerResolver.formatPos(canonical) : "(??,??,??)";
             String kind = record.type != null ? record.type : "unknown";
+            StructureWaypointData structure = record.structureData();
+            if ((WaypointTypes.IN_PROGRESS_BUILD.equals(record.type)
+                    || WaypointTypes.MY_STRUCTURE.equals(record.type))
+                    && structure != null && structure.isSupportedVersion()) {
+                lines.add(WaypointReportFormatter.structureLocateHitModel(
+                        pos, record.type, structure, record.stale));
+                mod.reportAgenticProgress(
+                        WaypointReportFormatter.structureLocateHitComponent(
+                                pos, record.type, structure), true);
+                continue;
+            }
             InventoryWaypointData inventory = record.inventoryData();
             if (inventory != null && inventory.containerKind != null
                     && !inventory.containerKind.isEmpty()) {
@@ -129,7 +142,7 @@ public class LocateWaypointsCommand extends Command {
         AiConversationFeedback.enqueueInfo(mod, payload);
         mod.reportAgenticProgress(
                 WaypointReportFormatter.locateFoundComponent(results.size(), query), true);
-        Debug.logMessage("waypoint-locate ok query=\"" + query + "\" hits=" + results.size()
+        Debug.logMessage("waypoint-locate ok hits=" + results.size()
                 + " dimension=" + dimensionId
                 + " bot=" + mod.getEntity().getName().getString());
         if (fallback) {
@@ -137,6 +150,15 @@ public class LocateWaypointsCommand extends Command {
         } else {
             this.finish();
         }
+    }
+
+    @Override
+    public String feedbackLabel(String executedLine) {
+        return "@locate_waypoints";
+    }
+
+    static Set<String> supportedTypes() {
+        return Set.copyOf(SUPPORTED_TYPES);
     }
 
     private void failEarly(PlayerEngineController mod, StorageAccessCode code, String detail) {
@@ -147,5 +169,15 @@ public class LocateWaypointsCommand extends Command {
         mod.reportAgenticProgress(
                 Component.translatable("message.playerengine.elliegps.locate_fail", bounded), true);
         this.finishWithError(code.token() + ": " + bounded);
+    }
+
+    private EllieGPSAccess resolveAccess(PlayerEngineController mod, ServerLevel level) {
+        EllieGPSRouter.RouteResult route = level == null
+                ? new EllieGPSRouter.RouteResult(null, EllieGPSRouter.RouteReason.RUNTIME_CLOSED)
+                : EllieGPSRouter.forServer(level.getServer()).resolve(mod);
+        if (route.available()) return route.access();
+        mod.reportAgenticProgress(Component.translatable(route.playerTranslationKey()), true);
+        this.finishWithError(route.modelPhrase());
+        return null;
     }
 }

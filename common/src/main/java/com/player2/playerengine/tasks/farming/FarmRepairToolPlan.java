@@ -44,8 +44,9 @@ public final class FarmRepairToolPlan {
         }
 
         public boolean isSatisfiedBy(ItemStack stack) {
-            return FarmBreakToolRequirement.remainingUses(stack) >= useCount
-                    && acceptsEveryBlock(this, stack);
+            return acceptsEveryBlock(this, stack)
+                    && requiredDurability(stack, this)
+                    <= FarmBreakToolRequirement.remainingDurability(stack);
         }
 
         /** Exact minimum-or-stronger vanilla items searched in EllieGPS snapshots. */
@@ -130,10 +131,19 @@ public final class FarmRepairToolPlan {
         this.identity = buildIdentity(this.standardRequirements, this.customNeeds);
     }
 
-    static FarmRepairToolPlan fromClearActions(
+    public static FarmRepairToolPlan fromClearActions(
             List<FarmPlotRepairPlan.ClearAction> actions) {
         Objects.requireNonNull(actions, "actions");
-        if (actions.isEmpty()) {
+        return fromRequirements(actions.stream()
+                .map(FarmPlotRepairPlan.ClearAction::breakToolRequirement)
+                .toList());
+    }
+
+    /** Builds the deterministic tool allocation from a frozen list of exact block requirements. */
+    public static FarmRepairToolPlan fromRequirements(
+            List<FarmBreakToolRequirement> requirements) {
+        Objects.requireNonNull(requirements, "requirements");
+        if (requirements.isEmpty()) {
             return EMPTY;
         }
         EnumMap<FarmBreakToolRequirement.Family, StandardDraft> standard =
@@ -141,9 +151,9 @@ public final class FarmRepairToolPlan {
         LinkedHashMap<BlockState, Integer> customCounts = new LinkedHashMap<>();
         LinkedHashMap<BlockState, FarmBreakToolRequirement> customRequirements =
                 new LinkedHashMap<>();
-        for (FarmPlotRepairPlan.ClearAction action : actions) {
+        for (FarmBreakToolRequirement candidate : requirements) {
             FarmBreakToolRequirement requirement = Objects.requireNonNull(
-                    action.breakToolRequirement(), "clear action breakToolRequirement");
+                    candidate, "tool requirement");
             if (requirement.isStandard()) {
                 StandardDraft draft = standard.get(requirement.family());
                 if (draft == null) {
@@ -219,8 +229,11 @@ public final class FarmRepairToolPlan {
         int bestRemaining = -1;
         for (int i = 0; i < inventory.main.size(); i++) {
             ItemStack stack = inventory.main.get(i);
-            int remaining = FarmBreakToolRequirement.remainingUses(stack);
-            if (remaining < requiredUses || !requirement.accepts(stack)) {
+            int requiredDurability = requiredDurability(stack, requirement, requiredUses);
+            int remaining = FarmBreakToolRequirement.remainingUses(
+                    stack, requirement.expectedState());
+            if (requiredDurability > FarmBreakToolRequirement.remainingDurability(stack)
+                    || !requirement.accepts(stack)) {
                 continue;
             }
             float speed = stack.getDestroySpeed(requirement.expectedState());
@@ -244,7 +257,7 @@ public final class FarmRepairToolPlan {
         Objects.requireNonNull(inventory, "inventory");
         int[] remaining = new int[inventory.main.size()];
         for (int slot = 0; slot < inventory.main.size(); slot++) {
-            remaining[slot] = FarmBreakToolRequirement.remainingUses(
+            remaining[slot] = FarmBreakToolRequirement.remainingDurability(
                     inventory.main.get(slot));
         }
 
@@ -259,7 +272,8 @@ public final class FarmRepairToolPlan {
             if (slot < 0) {
                 customUnsatisfied = true;
             } else {
-                remaining[slot] -= need.useCount();
+                remaining[slot] -= requiredDurability(
+                        inventory.main.get(slot), need.requirement(), need.useCount());
             }
         }
 
@@ -275,7 +289,8 @@ public final class FarmRepairToolPlan {
             if (slot < 0) {
                 missingFamilies.add(requirement.family());
             } else {
-                remaining[slot] -= requirement.useCount();
+                remaining[slot] -= requiredDurability(
+                        inventory.main.get(slot), requirement);
             }
         }
 
@@ -318,7 +333,8 @@ public final class FarmRepairToolPlan {
             int[] remaining) {
         int count = 0;
         for (int slot = 0; slot < inventory.main.size(); slot++) {
-            if (remaining[slot] >= need.useCount()
+            if (remaining[slot] >= requiredDurability(
+                    inventory.main.get(slot), need.requirement(), need.useCount())
                     && accepts(need.requirement(), inventory.main.get(slot))) {
                 count++;
             }
@@ -336,21 +352,24 @@ public final class FarmRepairToolPlan {
         int bestStandardFlexibility = Integer.MAX_VALUE;
         int bestResidual = Integer.MAX_VALUE;
         for (int slot = 0; slot < inventory.main.size(); slot++) {
-            if (remaining[slot] < need.useCount()
+            int requiredDurability = requiredDurability(
+                    inventory.main.get(slot), need.requirement(), need.useCount());
+            if (remaining[slot] < requiredDurability
                     || !accepts(need.requirement(), inventory.main.get(slot))) {
                 continue;
             }
-            int residual = remaining[slot] - need.useCount();
+            int residual = remaining[slot] - requiredDurability;
             int customFlexibility = 0;
             for (CustomNeed other : otherCustom) {
-                if (residual >= other.useCount()
+                if (residual >= requiredDurability(
+                        inventory.main.get(slot), other.requirement(), other.useCount())
                         && accepts(other.requirement(), inventory.main.get(slot))) {
                     customFlexibility++;
                 }
             }
             int standardFlexibility = 0;
             for (Requirement standard : standardRequirements) {
-                if (residual >= standard.useCount()
+                if (residual >= requiredDurability(inventory.main.get(slot), standard)
                         && acceptsEveryBlock(standard, inventory.main.get(slot))) {
                     standardFlexibility++;
                 }
@@ -400,7 +419,8 @@ public final class FarmRepairToolPlan {
             int[] remaining) {
         int count = 0;
         for (int slot = 0; slot < inventory.main.size(); slot++) {
-            if (remaining[slot] >= requirement.useCount()
+            if (remaining[slot] >= requiredDurability(
+                    inventory.main.get(slot), requirement)
                     && acceptsEveryBlock(requirement, inventory.main.get(slot))) {
                 count++;
             }
@@ -418,14 +438,15 @@ public final class FarmRepairToolPlan {
         int bestResidual = Integer.MAX_VALUE;
         for (int slot = 0; slot < inventory.main.size(); slot++) {
             ItemStack stack = inventory.main.get(slot);
-            if (remaining[slot] < requirement.useCount()
+            int requiredDurability = requiredDurability(stack, requirement);
+            if (remaining[slot] < requiredDurability
                     || !acceptsEveryBlock(requirement, stack)) {
                 continue;
             }
-            int residual = remaining[slot] - requirement.useCount();
+            int residual = remaining[slot] - requiredDurability;
             int flexibility = 0;
             for (Requirement other : otherStandard) {
-                if (residual >= other.useCount()
+                if (residual >= requiredDurability(stack, other)
                         && acceptsEveryBlock(other, stack)) {
                     flexibility++;
                 }
@@ -448,6 +469,39 @@ public final class FarmRepairToolPlan {
             }
         }
         return true;
+    }
+
+    private static int requiredDurability(
+            ItemStack stack,
+            Requirement requirement) {
+        int total = 0;
+        for (FarmBreakToolRequirement block : requirement.blockRequirements()) {
+            total = saturatingAdd(total, requiredDurability(stack, block, 1));
+        }
+        return total;
+    }
+
+    private static int requiredDurability(
+            ItemStack stack,
+            FarmBreakToolRequirement requirement,
+            int useCount) {
+        if (useCount < 1) {
+            return Integer.MAX_VALUE;
+        }
+        int cost = FarmBreakToolRequirement.durabilityCost(stack);
+        if (cost == 0) {
+            return 0;
+        }
+        if (cost < 0) {
+            return Integer.MAX_VALUE;
+        }
+        long total = (long) cost * useCount;
+        return total >= Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) total;
+    }
+
+    private static int saturatingAdd(int left, int right) {
+        long total = (long) left + right;
+        return total >= Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) total;
     }
 
     private static boolean accepts(

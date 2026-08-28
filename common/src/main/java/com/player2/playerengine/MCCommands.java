@@ -17,6 +17,7 @@ import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 
+import com.player2.playerengine.commands.ChainTicketCommands;
 import com.player2.playerengine.executor.BudgetFallbackBehavior;
 import com.player2.playerengine.executor.BudgetTracker;
 import com.player2.playerengine.player2api.AiTaskClass;
@@ -35,11 +36,14 @@ import com.player2.playerengine.player2api.BudgetThresholdsResolver;
 import com.player2.playerengine.modintelligence.enrich.ModIntelligenceEnrichmentClient;
 import com.player2.playerengine.modintelligence.enrich.ModIntelligenceSpendSafety;
 import com.player2.playerengine.modintelligence.enrich.ModelBlacklist;
-import com.player2.playerengine.agentic.elliegps.EllieGPSStore;
+import com.player2.playerengine.agentic.elliegps.EllieGPSMigrationPreparation;
+import com.player2.playerengine.agentic.elliegps.EllieGPSMigrationResult;
+import com.player2.playerengine.agentic.elliegps.EllieGPSMigrationService;
+import com.player2.playerengine.agentic.elliegps.EllieGPSRuntimeState;
 import com.player2.playerengine.structureprotection.PlayerPlacedBlockStore;
 import com.player2.playerengine.tasks.deferred.DeferredJobStore;
+import com.player2.playerengine.state.CompanionDefaultStateServiceRegistry;
 import com.player2.playerengine.agentic.elliegps.EllieGPSWaypointCountingService;
-import com.player2.playerengine.agentic.elliegps.EllieGPSWaypointIndex;
 import com.player2.playerengine.util.helpers.MaterialAvailability;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -75,8 +79,12 @@ import com.player2.playerengine.player2api.AgentConversationData;
 import com.player2.playerengine.player2api.Character;
 import com.player2.playerengine.player2api.manager.ConversationManager;
 import com.player2.playerengine.retrieval.RagIndex;
-import com.player2.playerengine.retrieval.RetrievalHit;
+import com.player2.playerengine.retrieval.RetrievalConfidenceThresholds;
+import com.player2.playerengine.retrieval.RetrievalResult;
+import com.player2.playerengine.retrieval.RetrievalTurnCoordinator;
+import com.player2.playerengine.retrieval.RetrievalTurnSnapshot;
 import com.player2.playerengine.retrieval.SeedToolMetadata;
+import com.player2.playerengine.retrieval.ToolRetrievalService;
 import com.player2.playerengine.retrieval.learning.AliasLearningService;
 import com.player2.playerengine.retrieval.ToolDocument;
 import com.player2.playerengine.retrieval.ToolRetriever;
@@ -97,7 +105,6 @@ import com.player2.playerengine.help.HelpRenderer;
 import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Optional;
-import java.util.Set;
 
 public class MCCommands {
 
@@ -120,8 +127,26 @@ public class MCCommands {
             // ellieGpsEnabled toggle is enforced per-call inside count()). Failures log WARN
             // and leave the stub in place — never abort server start.
             try {
-                EllieGPSStore store = EllieGPSStore.loadForServer(server);
-                EllieGPSWaypointIndex.setCurrent(EllieGPSWaypointIndex.loadOrRebuild(store));
+                java.nio.file.Path worldRoot = server.getWorldPath(
+                        net.minecraft.world.level.storage.LevelResource.ROOT);
+                EllieGPSMigrationPreparation preparation;
+                try {
+                    preparation = new EllieGPSMigrationService().prepare(worldRoot);
+                } catch (Exception failure) {
+                    preparation = EllieGPSMigrationPreparation.unavailable(worldRoot);
+                }
+                EllieGPSMigrationResult migration = preparation.result();
+                EllieGPSRuntimeState runtime;
+                try {
+                    runtime = preparation.createRuntime();
+                } catch (Exception failure) {
+                    runtime = EllieGPSRuntimeState.unavailable(worldRoot);
+                }
+                if (!migration.successful()) {
+                    LOGGER.warn("EllieGPS scoped migration unavailable: {}",
+                            migration.reasonToken());
+                }
+                EllieGPSRuntimeState.installForServer(server, runtime);
                 MaterialAvailability.setWaypointSource(new EllieGPSWaypointCountingService());
             } catch (Exception e) {
                 LOGGER.warn("EllieGPS startup wiring failed — waypoint features degrade to the stub: {}",
@@ -168,6 +193,9 @@ public class MCCommands {
             }
         });
         LifecycleEvent.SERVER_STOPPING.register(server -> {
+            // Quiesce callback-free default executors and detach canonical bindings before other
+            // server services or background executors disappear.
+            CompanionDefaultStateServiceRegistry.shutdown(server);
             // On dedicated, drop queued AI work before tearing down executors so the next start
             // doesn't pick up a stuck queue. Integrated server keeps single-player conversation
             // state for the next session.
@@ -183,11 +211,7 @@ public class MCCommands {
             // EllieGPS (C5): clear the per-world store + index so the counting service
             // degrades to 0 until the next SERVER_STARTING reloads them.
             try {
-                EllieGPSStore ellieStore = EllieGPSStore.get();
-                if (ellieStore != null) {
-                    ellieStore.clear();
-                }
-                EllieGPSWaypointIndex.setCurrent(null);
+                EllieGPSRuntimeState.stopServer(server);
             } catch (Exception e) {
                 LOGGER.warn("SERVER_STOPPING EllieGPS cleanup failed: {}", e.getMessage());
             }
@@ -255,6 +279,7 @@ public class MCCommands {
                          .then(registerCapability())
                          .then(registerResolve())
                          .then(registerMemory())
+                         .then(ChainTicketCommands.register())
                         .then(registerHelp()));
         // Coverage authority: walk the live merged dispatcher (both /playerengine and /player2npc
         // roots are already registered via their CommandRegistrationEvent paths before SERVER_STARTING)
@@ -652,8 +677,8 @@ public class MCCommands {
         CommandSourceStack src = ctx.getSource();
         String goal = StringArgumentType.getString(ctx, "goal");
 
-        ToolRetriever retriever = resolveRetriever(src);
-        if (retriever == null) {
+        ResolvedRetrieval resolved = resolveRetrieval(src);
+        if (resolved == null || resolved.service() == null) {
             src.sendFailure(Component.translatable("message.playerengine.rag.not_initialized"));
             return 0;
         }
@@ -661,30 +686,44 @@ public class MCCommands {
         Set<String> filter = categoryTags.isEmpty()
                 ? null
                 : new HashSet<>(categoryTags);
-        List<RetrievalHit> hits = retriever.retrieve(goal, 5, filter);
-
-        StringBuilder sb = new StringBuilder();
-        if (filter != null && !filter.isEmpty()) {
-            sb.append("Categories: ").append(String.join(", ", filter)).append("\n");
+        RetrievalResult result = resolved.service().retrieveWithConfidence(
+                goal, 5, filter, RetrievalConfidenceThresholds.defaults(), resolved.snapshot());
+        List<ToolRetrievalService.RetrievalDiagnostic> diagnostics =
+                resolved.service().diagnostics(result);
+        RetrievalTurnSnapshot snapshot = resolved.service().effectiveSnapshot() == null
+                ? resolved.snapshot() : resolved.service().effectiveSnapshot();
+        src.sendSuccess(() -> Component.translatable(
+                "message.playerengine.rag.retrieve_status",
+                snapshot.activeRetrievalLocale(),
+                snapshot.resolvedPreferenceLocale(),
+                snapshot.packStatusReason(),
+                shortHash(snapshot.packSha256()),
+                shortHash(snapshot.canonicalCommandSetHash()),
+                snapshot.normalizationVersion(),
+                snapshot.learnedRevision(),
+                snapshot.killSwitchState(),
+                result.confidence().reason()), false);
+        if (diagnostics.isEmpty()) {
+            src.sendSuccess(() -> Component.translatable("message.playerengine.rag.retrieve_empty"), false);
+        } else {
+            for (int i = 0; i < diagnostics.size(); i++) {
+                ToolRetrievalService.RetrievalDiagnostic diagnostic = diagnostics.get(i);
+                int rank = i + 1;
+                src.sendSuccess(() -> Component.translatable(
+                        "message.playerengine.rag.retrieve_row",
+                        rank,
+                        diagnostic.commandId(),
+                        diagnostic.source().name(),
+                        diagnostic.exact(),
+                        String.format(Locale.ROOT, "%.4f", diagnostic.score()),
+                        displayRank(diagnostic.canonicalRank()),
+                        displayRank(diagnostic.secondaryRank())), false);
+            }
         }
-        sb.append("RAG top-").append(hits.size())
-          .append(" for \"").append(goal).append("\":\n");
-        for (int i = 0; i < hits.size(); i++) {
-            RetrievalHit h = hits.get(i);
-            sb.append(i + 1).append(". ").append(h.toolId())
-              .append(" (score=").append(String.format("%.4f", h.score()))
-              .append(", bm25=").append(
-                  h.bm25Rank() == Integer.MAX_VALUE ? "-" : h.bm25Rank())
-              .append(", minhash=").append(
-                  h.minHashRank() == Integer.MAX_VALUE ? "-" : h.minHashRank())
-              .append(")\n");
-        }
-        if (hits.isEmpty()) {
-            sb.append("  (no results)");
-        }
-        LOGGER.info(sb.toString());
-        src.sendSuccess(() -> Component.literal(sb.toString()), false);
-        return hits.size();
+        LOGGER.info("RAG diagnostic locale={} requested={} status={} results={}",
+                snapshot.activeRetrievalLocale(), snapshot.resolvedPreferenceLocale(),
+                snapshot.packStatusReason(), diagnostics.size());
+        return diagnostics.size();
     }
 
     /**
@@ -911,10 +950,21 @@ public class MCCommands {
             }
         }
         int count = AliasLearningService.resetLearned(server, ownerUuid, toolId);
-        String scope = allOwners ? "all owners" : ("owner " + ownerUuid);
-        String tool = toolId != null ? (" tool=" + toolId) : " (all tools)";
-        src.sendSuccess(() -> Component.translatable("message.playerengine.rag.reset_learned_success",
-                scope, tool, count), true);
+        Component confirmation;
+        if (allOwners && toolId == null) {
+            confirmation = Component.translatable(
+                    "message.playerengine.rag.reset_learned_rows_all_owners_all_tools_success", count);
+        } else if (allOwners) {
+            confirmation = Component.translatable(
+                    "message.playerengine.rag.reset_learned_rows_all_owners_tool_success", toolId, count);
+        } else if (toolId == null) {
+            confirmation = Component.translatable(
+                    "message.playerengine.rag.reset_learned_rows_owner_all_tools_success", ownerUuid, count);
+        } else {
+            confirmation = Component.translatable(
+                    "message.playerengine.rag.reset_learned_rows_owner_tool_success", ownerUuid, toolId, count);
+        }
+        src.sendSuccess(() -> confirmation, true);
         return 1;
     }
 
@@ -927,6 +977,38 @@ public class MCCommands {
             return RagIndex.getGlobal();
         }
     }
+
+    private static ResolvedRetrieval resolveRetrieval(CommandSourceStack src) {
+        try {
+            ServerPlayer player = src.getPlayerOrException();
+            MinecraftServer server = src.getServer();
+            RetrievalTurnCoordinator turn = RagIndex.beginTurn(server, player.getUUID());
+            if (turn == null) return null;
+            ToolRetrievalService service = RagIndex.getServiceForOwner(server, player.getUUID(), turn);
+            if (service != null && service.effectiveSnapshot() != null) {
+                turn.commitEffectiveSnapshot(service.effectiveSnapshot());
+            }
+            return new ResolvedRetrieval(service, turn.snapshot());
+        } catch (Exception ignored) {
+            RetrievalTurnCoordinator turn = RagIndex.beginGlobalDiagnosticTurn();
+            if (turn == null) return null;
+            ToolRetrievalService service = RagIndex.getGlobalService(turn);
+            if (service != null && service.effectiveSnapshot() != null) {
+                turn.commitEffectiveSnapshot(service.effectiveSnapshot());
+            }
+            return new ResolvedRetrieval(service, turn.snapshot());
+        }
+    }
+
+    private static String shortHash(String hash) {
+        return hash == null || hash.length() < 12 ? "none" : hash.substring(0, 12);
+    }
+
+    private static String displayRank(int rank) {
+        return rank == Integer.MAX_VALUE ? "-" : Integer.toString(rank);
+    }
+
+    private record ResolvedRetrieval(ToolRetrievalService service, RetrievalTurnSnapshot snapshot) {}
 
     private static LiteralArgumentBuilder<CommandSourceStack> registerRelog() {
         

@@ -4,7 +4,6 @@ import com.player2.playerengine.automaton.api.entity.LivingEntityPlacementContex
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.context.BlockPlaceContext;
-import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -54,7 +53,7 @@ public class MixinBlockPlaceContext {
         if (le == null) {
             return;
         }
-        cir.setReturnValue(Direction.fromYRot(le.getYRot()));
+        cir.setReturnValue(Direction.orderedByNearest(le)[0]);
     }
 
     @Inject(method = "getNearestLookingVerticalDirection", at = @At("HEAD"), cancellable = true)
@@ -67,13 +66,6 @@ public class MixinBlockPlaceContext {
         if (le == null) {
             return;
         }
-        Vec3 look = le.getLookAngle();
-        if (look.y > 0.45) {
-            cir.setReturnValue(Direction.UP);
-        } else if (look.y < -0.45) {
-            cir.setReturnValue(Direction.DOWN);
-        } else {
-            cir.setReturnValue(look.y >= 0 ? Direction.UP : Direction.DOWN);
-        }
+        cir.setReturnValue(Direction.getFacingAxis(le, Direction.Axis.Y));
     }
 }

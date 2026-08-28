@@ -1,5 +1,6 @@
 package com.player2.playerengine.tasks.farming;
 
+import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Blocks;
@@ -171,8 +172,14 @@ public final class FarmPlotRepairPlan {
 
     /** Production entry point over the exact live server level. */
     public static ScanResult scan(ServerLevel level, BlockPos center) {
+        return scan(level, null, center);
+    }
+
+    /** Production entry point retaining the caller's EllieGPS operation lease. */
+    public static ScanResult scan(
+            ServerLevel level, EllieGPSAccess ellieGpsAccess, BlockPos center) {
         return scan(FarmSiteWorldView.live(
-                Objects.requireNonNull(level, "level")), center);
+                Objects.requireNonNull(level, "level"), ellieGpsAccess), center);
     }
 
     /** Reads the complete 405-cell task-local envelope exactly once, then derives a pure manifest. */

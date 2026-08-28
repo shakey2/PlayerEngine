@@ -11,6 +11,7 @@ import com.player2.playerengine.tasks.movement.TimeoutWanderTask;
 import com.player2.playerengine.tasks.cooking.FuelPlanner;
 import com.player2.playerengine.tasks.cooking.FuelPlanner.DeficitCandidate;
 import com.player2.playerengine.tasks.cooking.FuelPlanner.FuelPlan;
+import com.player2.playerengine.tasks.cooking.FurnaceExperienceSettlement;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.util.ItemTarget;
 import com.player2.playerengine.util.SmeltTarget;
@@ -181,13 +182,20 @@ public class SmeltInSmokerTask extends ResourceTask {
                if (!outputStack.isEmpty()) {
                   this.setDebugState("Taking smoked items.");
                   LivingEntityInventory playerInv = ((IInventoryProvider)controller.getEntity()).getLivingInventory();
-                  if (!playerInv.insertStack(outputStack)) {
+                  int before = outputStack.getCount();
+                  playerInv.insertStack(outputStack);
+                  int actualTransferred = before - outputStack.getCount();
+                  if (actualTransferred > 0) {
+                     smoker.setChanged();
+                     FurnaceExperienceSettlement.settle(
+                           controller, smoker, this.smokerPos, actualTransferred)
+                           .degradation().ifPresent(feedback -> feedback.report(controller));
+                  }
+                  if (actualTransferred <= 0 || !outputStack.isEmpty()) {
                      this.setDebugState("Inventory full.");
                      return null;
                   }
-
                   smoker.setItem(2, ItemStack.EMPTY);
-                  smoker.setChanged();
                }
 
                if (this.isSmelting) {

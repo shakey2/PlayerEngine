@@ -1,6 +1,7 @@
 package com.player2.playerengine.tasks.construction.compound;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.commands.CompanionBlockObservationBridge;
 import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.TaskCatalogue;
 import com.player2.playerengine.tasks.InteractWithBlockTask;
@@ -59,6 +60,8 @@ public class ConstructNetherPortalObsidianTask extends Task {
    private final TimerGame areaSearchTimer = new TimerGame(5.0);
    private BlockPos origin;
    private BlockPos destroyTarget;
+   private final CompanionBlockObservationBridge.ExactReceiptLatch scannerReceipt =
+         new CompanionBlockObservationBridge.ExactReceiptLatch();
 
    private BlockPos getBuildableAreaNearby(PlayerEngineController mod) {
       BlockPos checkOrigin = mod.getPlayer().blockPosition();
@@ -102,7 +105,9 @@ public class ConstructNetherPortalObsidianTask extends Task {
       PlayerEngineController mod = this.controller;
       if (this.origin != null && mod.getWorld().getBlockState(this.origin.above()).getBlock() == Blocks.NETHER_PORTAL) {
          this.setDebugState("Done constructing nether portal.");
-         mod.getBlockScanner().addBlock(Blocks.NETHER_PORTAL, this.origin.above());
+         if (this.scannerReceipt.claim(true)) {
+            CompanionBlockObservationBridge.exactSuccess(mod, this.origin.above());
+         }
          return null;
       } else {
          int neededObsidian = 10;

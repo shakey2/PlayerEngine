@@ -7,7 +7,13 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.AxeItem;
+import net.minecraft.world.item.HoeItem;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.PickaxeItem;
+import net.minecraft.world.item.ShearsItem;
+import net.minecraft.world.item.ShovelItem;
+import net.minecraft.world.item.SwordItem;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -138,7 +144,7 @@ public record FarmBreakToolRequirement(
         }
         return stack != null
                 && !stack.isEmpty()
-                && remainingUses(stack) > 0
+                && remainingUses(stack, expectedState) > 0
                 && effectiveAndCorrect(stack, expectedState);
     }
 
@@ -154,10 +160,59 @@ public record FarmBreakToolRequirement(
         if (stack == null || stack.isEmpty()) {
             return 0;
         }
+        int cost = durabilityCost(stack);
+        if (cost == 0) {
+            return Integer.MAX_VALUE;
+        }
+        if (cost < 0) {
+            return 0;
+        }
+        return remainingDurability(stack) / cost;
+    }
+
+    /** Returns the number of breaks the stack can complete for the frozen block state. */
+    public static int remainingUses(ItemStack stack, BlockState state) {
+        Objects.requireNonNull(state, "state");
+        return remainingUses(stack);
+    }
+
+    /** Raw damage capacity, retained so a plan can reserve tools with different break costs. */
+    static int remainingDurability(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return 0;
+        }
         int maximum = stack.getMaxDamage();
-        return maximum <= 0
-                ? Integer.MAX_VALUE
-                : Math.max(0, maximum - stack.getDamageValue());
+        if (maximum <= 0) {
+            return Integer.MAX_VALUE;
+        }
+        return durabilityCost(stack) > 0
+                ? Math.max(0, maximum - stack.getDamageValue()) : 0;
+    }
+
+    /**
+     * Proven vanilla durability cost for one accepted break.  A damageable item with an unknown
+     * mineBlock hook is rejected by returning {@code -1}; a non-damageable item has unlimited
+     * durability and returns {@code 0}.
+     */
+    static int durabilityCost(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return -1;
+        }
+        if (stack.getMaxDamage() <= 0) {
+            return 0;
+        }
+        Class<?> itemClass = stack.getItem().getClass();
+        if (itemClass == SwordItem.class) {
+            return 2;
+        }
+        if (itemClass == AxeItem.class
+                || itemClass == HoeItem.class
+                || itemClass == PickaxeItem.class
+                || itemClass == ShovelItem.class
+                || itemClass == ShearsItem.class) {
+            return 1;
+        }
+        return -1;
     }
 
     static List<Item> standardItemsAtOrAbove(

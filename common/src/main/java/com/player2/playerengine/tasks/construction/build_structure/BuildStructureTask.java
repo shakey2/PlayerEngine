@@ -24,6 +24,7 @@ import net.sandrohc.schematic4j.schematic.types.SchematicBlock;
 import com.google.gson.JsonObject;
 import com.mojang.datafixers.util.Either;
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.commands.CompanionBlockObservationBridge;
 import com.player2.playerengine.player2api.AiTaskClass;
 import com.player2.playerengine.player2api.ConversationHistory;
 import com.player2.playerengine.player2api.LLMCompleter;
@@ -224,8 +225,9 @@ public class BuildStructureTask extends Task {
 
                 if (!currentState.getBlock().getName().equals(desiredSchematicBlock.getName())) {
                     LOGGER.info("ASDF REPLACING BLOCK({}): {} -> {} ({})", worldPos, currentState.getBlock().getName(), desiredState.toString());
-                    mod.getWorld().setBlock(worldPos, 
-                    desiredState, 3);
+                    if (mod.getWorld().setBlock(worldPos, desiredState, 3)) {
+                        CompanionBlockObservationBridge.exactSuccess(mod, worldPos);
+                    }
 
                     // block place delay
                     // Hit a target of maximum 3 min build
@@ -379,8 +381,10 @@ public class BuildStructureTask extends Task {
                 // 3 means send to clients (2) and notify neighbors/update block states (1).
                 // maybe do 2 if you dont want
                 // redstone/etc updating/torches falling probably
-                mod.getWorld().setBlock(new BlockPos(setBlockData.x, setBlockData.y, setBlockData.z),
-                        block.defaultBlockState(), 3);
+                BlockPos changedPos = new BlockPos(setBlockData.x, setBlockData.y, setBlockData.z);
+                if (mod.getWorld().setBlock(changedPos, block.defaultBlockState(), 3)) {
+                    CompanionBlockObservationBridge.exactSuccess(mod, changedPos);
+                }
                 blockPlaceTimer.reset();
             }
             return null;

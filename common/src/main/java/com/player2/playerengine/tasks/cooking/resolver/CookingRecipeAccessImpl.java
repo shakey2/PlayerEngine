@@ -1,8 +1,14 @@
 package com.player2.playerengine.tasks.cooking.resolver;
 
+import com.player2.playerengine.agentic.resume.RecoveryRecipeEvidence;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.AbstractCookingRecipe;
@@ -40,6 +46,26 @@ import net.minecraft.world.item.crafting.SmeltingRecipe;
  * calls. It only reads the Minecraft recipe system.
  */
 public final class CookingRecipeAccessImpl implements CookingRecipeAccess {
+
+    @Override
+    public List<RecoveryRecipeEvidence> recoveryEvidenceForInput(
+            RecipeManager mgr,
+            Item input,
+            CookKind kind,
+            RegistryAccess registries,
+            long resourceReloadEpoch) {
+        return switch (kind) {
+            case SMELTING -> recoveryEvidenceFrom(
+                    mgr.getAllRecipesFor(RecipeType.SMELTING), input, kind,
+                    registries, resourceReloadEpoch);
+            case BLASTING -> recoveryEvidenceFrom(
+                    mgr.getAllRecipesFor(RecipeType.BLASTING), input, kind,
+                    registries, resourceReloadEpoch);
+            case SMOKING -> recoveryEvidenceFrom(
+                    mgr.getAllRecipesFor(RecipeType.SMOKING), input, kind,
+                    registries, resourceReloadEpoch);
+        };
+    }
 
     /**
      * Resolves a cooking recipe for {@code input} under the given {@code kind}.
@@ -140,5 +166,59 @@ public final class CookingRecipeAccessImpl implements CookingRecipeAccess {
             return Optional.of(new CookResolution(output, cookTicks, kind));
         }
         return Optional.empty();
+    }
+
+    private <R extends AbstractCookingRecipe> List<RecoveryRecipeEvidence> recoveryEvidenceFrom(
+            List<RecipeHolder<R>> recipes,
+            Item input,
+            CookKind kind,
+            RegistryAccess registries,
+            long resourceReloadEpoch) {
+        ItemStack probe = new ItemStack(input);
+        List<RecoveryRecipeEvidence> result = new ArrayList<>();
+        for (RecipeHolder<R> holder : recipes) {
+            R recipe = holder.value();
+            if (recipe.getIngredients().isEmpty()
+                    || !recipe.getIngredients().get(0).test(probe)) {
+                continue;
+            }
+            ItemStack output = recipe.getResultItem(registries);
+            if (output.isEmpty() || output.getCount() < 1) continue;
+            try {
+                LinkedHashSet<String> accepted = new LinkedHashSet<>();
+                for (ItemStack stack : recipe.getIngredients().get(0).getItems()) {
+                    if (!stack.isEmpty()) accepted.add(itemId(stack.getItem()));
+                }
+                result.add(RecoveryRecipeEvidence.create(
+                        holder.id().toString(),
+                        recipeTypeId(kind),
+                        List.of(new RecoveryRecipeEvidence.IngredientVector(
+                                "input", 0, List.copyOf(accepted), 1L)),
+                        List.of(new RecoveryRecipeEvidence.OutputVector(
+                                itemId(output.getItem()), output.getCount())),
+                        resourceReloadEpoch,
+                        Map.of(
+                                "cook_kind", kind.name().toLowerCase(java.util.Locale.ROOT),
+                                "cook_ticks", Integer.toString(recipe.getCookingTime()))));
+            } catch (IllegalArgumentException unsupported) {
+                // A custom/unbounded ingredient cannot be reconstructed safely; omit it.
+            }
+        }
+        result.sort(Comparator.comparing(RecoveryRecipeEvidence::recipeId));
+        return List.copyOf(result);
+    }
+
+    private static String recipeTypeId(CookKind kind) {
+        return switch (kind) {
+            case SMELTING -> "minecraft:smelting";
+            case BLASTING -> "minecraft:blasting";
+            case SMOKING -> "minecraft:smoking";
+        };
+    }
+
+    private static String itemId(Item item) {
+        var id = BuiltInRegistries.ITEM.getKey(item);
+        if (id == null) throw new IllegalArgumentException("unregistered recipe item");
+        return id.toString();
     }
 }

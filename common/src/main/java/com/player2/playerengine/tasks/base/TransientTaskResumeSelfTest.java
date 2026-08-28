@@ -6,12 +6,43 @@ public final class TransientTaskResumeSelfTest {
     }
 
     public static void runAll() {
+        stoppedEqualChildIsReplacedAndDetached();
         transientInterruptUsesCheckpointHook();
         abandonedResumeUsesTerminalHook();
         deniedCheckpointFallsBackToTerminalStop();
         ordinaryStopNeverUsesResumeHooks();
         preStartDiscardUsesAbandonHook();
         childCleanupPrecedesRootFrameRelease();
+    }
+
+    private static void stoppedEqualChildIsReplacedAndDetached() {
+        RestartingEqualChildParent parent = new RestartingEqualChildParent();
+        FakeChain chain = new FakeChain();
+        parent.tick(chain);
+        EqualForceChild first = parent.cachedChild();
+
+        parent.stop();
+        parent.reset();
+        parent.tick(chain);
+        EqualForceChild replacement = parent.cachedChild();
+
+        require(replacement != first, "restart creates a fresh semantically equal child");
+        require(parent.frameworkChild() == replacement,
+                "stopped equal child is replaced by the parent's fresh authoritative handle");
+        require(first.startCalls == 1 && first.stopCalls == 1,
+                "terminal child is neither restarted nor cleaned up twice");
+        require(replacement.startCalls == 1,
+                "fresh equal replacement receives its first framework tick");
+        require(first.forceCalls == 0,
+                "terminal force-capable child cannot veto its replacement");
+
+        replacement.stop();
+        parent.setReturnChild(false);
+        parent.tick(chain);
+        require(parent.frameworkChild() == null,
+                "terminal child is detached when the parent no longer returns a child");
+        require(replacement.forceCalls == 0,
+                "terminal force-capable child cannot veto its detachment");
     }
 
     private static void transientInterruptUsesCheckpointHook() {
@@ -247,6 +278,84 @@ public final class TransientTaskResumeSelfTest {
         @Override
         protected String toDebugString() {
             return "order-tracking child";
+        }
+    }
+
+    private static final class RestartingEqualChildParent extends Task {
+        private EqualForceChild cachedChild;
+        private boolean returnChild = true;
+
+        @Override
+        protected void onStart() {
+            cachedChild = new EqualForceChild();
+        }
+
+        @Override
+        protected Task onTick() {
+            return returnChild ? cachedChild : null;
+        }
+
+        @Override
+        protected void onStop(Task interruptTask) {
+        }
+
+        @Override
+        protected boolean isEqual(Task other) {
+            return other == this;
+        }
+
+        @Override
+        protected String toDebugString() {
+            return "restarting equal-child parent";
+        }
+
+        private EqualForceChild cachedChild() {
+            return cachedChild;
+        }
+
+        private Task frameworkChild() {
+            return getSub();
+        }
+
+        private void setReturnChild(boolean returnChild) {
+            this.returnChild = returnChild;
+        }
+    }
+
+    private static final class EqualForceChild extends Task implements ITaskCanForce {
+        private int startCalls;
+        private int stopCalls;
+        private int forceCalls;
+
+        @Override
+        protected void onStart() {
+            startCalls++;
+        }
+
+        @Override
+        protected Task onTick() {
+            return null;
+        }
+
+        @Override
+        protected void onStop(Task interruptTask) {
+            stopCalls++;
+        }
+
+        @Override
+        public boolean shouldForce(Task interruptingCandidate) {
+            forceCalls++;
+            return true;
+        }
+
+        @Override
+        protected boolean isEqual(Task other) {
+            return other instanceof EqualForceChild;
+        }
+
+        @Override
+        protected String toDebugString() {
+            return "equal force child";
         }
     }
 }

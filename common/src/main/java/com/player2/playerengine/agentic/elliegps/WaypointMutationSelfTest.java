@@ -612,11 +612,18 @@ public final class WaypointMutationSelfTest {
         assertEquals(WaypointSearchStatus.FAILED_STORE_UNAVAILABLE, unavailable.status(),
                 "missing active store was represented as a successful empty search");
 
-        WaypointCountResult invalidContext = new EllieGPSWaypointCountingService()
-                .estimateNearbyWaypointItemsChecked(null, null, 16.0, OVERWORLD);
-        assertEquals(WaypointSearchStatus.FAILED_SEARCH_ERROR, invalidContext.status(),
-                "invalid required count context was represented as an indexed zero");
-        assertEquals(0, invalidContext.count(), "failed checked count returned a fabricated count");
+        Fixture fixture = fixture("invalid-count-context");
+        try (EllieGPSRuntimeState runtime = new EllieGPSRuntimeState(fixture.store.worldRoot())) {
+            EllieGPSAccess access = new EllieGPSAccess(
+                    EllieGPSStorageScope.global(), fixture.store.location(), fixture.store, runtime);
+            WaypointCountResult invalidContext = new EllieGPSWaypointCountingService()
+                    .estimateNearbyWaypointItemsChecked(
+                            access, null, null, 16.0, OVERWORLD);
+            assertEquals(WaypointSearchStatus.FAILED_SEARCH_ERROR, invalidContext.status(),
+                    "invalid required count context was represented as an indexed zero");
+            assertEquals(0, invalidContext.count(),
+                    "failed checked count returned a fabricated count");
+        }
         assertTrue(WaypointReportFormatter.searchFailedModel().length()
                         <= WaypointReportFormatter.MAX_MODEL_LENGTH,
                 "search-error model feedback exceeds the total cap");

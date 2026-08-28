@@ -41,6 +41,65 @@ dependencies {
     include 'net.sandrohc:schematic4j:1.1.0'
 }
 
+fabricApi {
+    configureTests {
+        createSourceSet = true
+        modId = 'playerengine_enchanting_oracle'
+        enableClientGameTests = false
+    }
+}
+
+def verifyEnchantingOracleNotPackaged = tasks.register('verifyEnchantingOracleNotPackaged') {
+    group = 'verification'
+    description = 'Rejects the Fabric enchanting GameTest oracle from the production release archive.'
+    dependsOn tasks.named('remapJar')
+
+    doLast {
+        File archive = tasks.named('remapJar').get().archiveFile.get().asFile
+        if (!archive.isFile()) {
+            throw new GradleException("Missing remapped release archive: ${archive}")
+        }
+        def zip = new java.util.zip.ZipFile(archive)
+        try {
+            boolean oracleClassPresent = zip.entries().any { entry ->
+                entry.name.startsWith('com/player2/playerengine/enchanting/oracle/')
+            }
+            boolean experienceOracleClassPresent = zip.entries().any { entry ->
+                entry.name.startsWith('com/player2/playerengine/experience/oracle/')
+            }
+            boolean oracleDataPresent = zip.entries().any { entry ->
+                entry.name.startsWith('data/playerengine_enchanting_oracle/')
+            }
+            def modDescriptor = zip.getEntry('fabric.mod.json')
+            String descriptorText = modDescriptor == null
+                    ? ''
+                    : zip.getInputStream(modDescriptor).getText('UTF-8')
+            if (oracleClassPresent || experienceOracleClassPresent || oracleDataPresent
+                    || descriptorText.contains('playerengine_enchanting_oracle')) {
+                throw new GradleException(
+                        'Production Fabric archive contains a PlayerEngine GameTest oracle or its test mod id')
+            }
+        } finally {
+            zip.close()
+        }
+    }
+}
+
+// configureTests creates this task and its source set on Loom 1.11; keep the
+// headless oracle on the normal check path rather than allowing it to drift into
+// an opt-in run configuration.
+tasks.named('test') {
+    dependsOn tasks.named('runGameTest')
+}
+
+tasks.named('runGameTest') {
+    mustRunAfter project(':common').tasks.named('check')
+}
+
+tasks.named('check') {
+    dependsOn verifyEnchantingOracleNotPackaged
+}
+
 processResources {
     inputs.property 'version', project.version
 

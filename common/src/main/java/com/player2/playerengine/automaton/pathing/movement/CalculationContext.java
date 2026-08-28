@@ -238,15 +238,19 @@ public class CalculationContext {
    }
 
    public boolean isProtected(int x, int y, int z) {
-      if (!this.baritone.settings().respectStructuresEnabled.get()) {
-         return false; // toggle off -> legacy behavior (no protection)
-      }
       PlayerPlacedBlockStore store = PlayerPlacedBlockStore.get();
       if (store == null) {
          return false; // no world store loaded -> nothing protected
       }
       this.blockPos.set(x, y, z); // reused mutable pos: contains() reads it synchronously, allocation-free
-      return store.contains(this.protectionDimId, this.blockPos);
+      // A live schematic hard lease is an operation safety fence and cannot be disabled by the
+      // legacy player-structure setting.  The setting only controls persisted SOFT protection.
+      if (store.isHardProtected(this.protectionDimId, this.blockPos)) {
+         return true;
+      }
+      return this.baritone.settings().respectStructuresEnabled.get()
+            && store.protectionLevel(this.protectionDimId, this.blockPos)
+                  == PlayerPlacedBlockStore.ProtectionLevel.SOFT;
    }
 
    public double oxygenCost(double baseCost, BlockState headState) {

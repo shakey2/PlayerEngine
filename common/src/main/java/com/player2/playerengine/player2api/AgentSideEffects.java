@@ -4,13 +4,14 @@ package com.player2.playerengine.player2api;
 import java.util.function.Consumer;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.agentic.AgenticSchemas;
 import com.player2.playerengine.commands.base.CommandExecutor;
 import com.player2.playerengine.commands.base.UnknownCommandException;
 import com.player2.playerengine.retrieval.RagDeepSearchCommands;
 import com.player2.playerengine.retrieval.learning.AliasLearningService;
-import com.player2.playerengine.tasks.LookAtOwnerTask;
 import com.player2.playerengine.player2api.manager.ConversationManager;
 import com.player2.playerengine.player2api.manager.TTSManager;
+import com.player2.playerengine.util.helpers.AutomaticMiningSourcePolicy;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import net.minecraft.ChatFormatting;
@@ -26,15 +27,18 @@ import java.util.UUID;
 
 public class AgentSideEffects {
     private static final Logger LOGGER = LogManager.getLogger();
-    private static final String MIXED_IDLE_MODEL_ERROR =
-            "idle must be sent by itself and cannot be combined with another command";
-    private static final String IGNORED_IDLE_MODEL_NOTE =
-            "idle was ignored because a real user task is still active; use stop to cancel that task";
+    private static final String MIXED_STATE_COMMAND_MODEL_ERROR =
+            "persistent or indefinite state commands must be sent alone";
+    static final String PROTECTED_RECOVERY_MINE_MODEL_ERROR =
+            "automatic command follow-up will not mine placed chests or brick blocks; wait for an explicit user request";
+    static final String HERO_GESTURE_MODEL_NOTE =
+            "gesture animation was skipped because the HERO default state was actually running";
 
     public sealed interface CommandExecutionStopReason
             permits CommandExecutionStopReason.Cancelled,
             CommandExecutionStopReason.Finished,
-            CommandExecutionStopReason.Error {
+            CommandExecutionStopReason.Error,
+            CommandExecutionStopReason.DurablyReported {
         String commandName();
 
         record Cancelled(String commandName) implements CommandExecutionStopReason {
@@ -45,19 +49,15 @@ public class AgentSideEffects {
 
         record Error(String commandName, String errMsg) implements CommandExecutionStopReason {
         }
+
+        record DurablyReported(String commandName, boolean successful)
+                implements CommandExecutionStopReason { }
     }
 
-    enum IdleHandling {
-        NOT_IDLE,
-        IGNORE_ACTIVE_TASK,
-        INSTALL_LOOK_AT_OWNER,
-        LEAVE_WITHOUT_USER_TASK
-    }
-
-    enum IdleCommandShape {
-        NO_IDLE,
-        SOLE_IDLE,
-        MIXED_IDLE
+    enum StateCommandShape {
+        NO_RESTRICTED_COMMAND,
+        SOLE_RESTRICTED_COMMAND,
+        MIXED_RESTRICTED_COMMAND
     }
 
     public static void onEntityMessage(MinecraftServer server, Event.CharacterMessage characterMessage) {
@@ -117,50 +117,81 @@ public class AgentSideEffects {
 
         // command part:
         if (characterMessage.command() != null && !characterMessage.command().isBlank()) {
-            onCommandListGenerated(characterMessage.sendingCharacterData().getMod(), characterMessage.command(),
-                    characterMessage.sendingCharacterData()::onCommandFinish);
+            onModelCommandListGenerated(characterMessage.sendingCharacterData().getMod(), characterMessage.command(),
+                    characterMessage.sendingCharacterData());
         }
     }
 
     public static void onError(MinecraftServer server, String errMsg, ServerPlayer player) {
+        if (Player2FailureMessages.isFailureSignal(errMsg)) {
+            LOGGER.error("Player2 request failed: kind={}", Player2FailureMessages.kindCode(errMsg));
+            MutableComponent output = Component.translatable(Player2FailureMessages.PLAYER_MESSAGE_KEY);
+            output.setStyle(output.getStyle().applyFormat(ChatFormatting.RED));
+            player.displayClientMessage(output, false);
+            return;
+        }
         LOGGER.error(errMsg);
         broadcastErrorMsgToPlayer(server, errMsg, player);
     }
 
+    /**
+     * Reports an actual-HERO animation suppression once for the current model response. Speech/TTS is
+     * already dispatched independently and is intentionally untouched.
+     */
+    public static void reportHeroGestureSuppressedOnce(PlayerEngineController mod) {
+        AgentConversationData data = ConversationManager.getOrCreateEventQueueData(mod);
+        if (!data.claimHeroGestureSuppressionReport()) {
+            return;
+        }
+        MinecraftServer server = mod.getWorld() == null ? null : mod.getWorld().getServer();
+        if (server != null && mod.getOwner() instanceof ServerPlayer owner) {
+            broadcastChatToPlayer(server,
+                    Component.translatable("message.playerengine.bodylang.skipped_active_hero"), owner);
+        }
+        AiConversationFeedback.deferInfo(mod, HERO_GESTURE_MODEL_NOTE);
+    }
+
     public static void onCommandListGenerated(PlayerEngineController mod, String command,
-                                              Consumer<CommandExecutionStopReason> onStop) {
+                                               Consumer<CommandExecutionStopReason> onStop) {
+        onCommandListGeneratedInternal(mod, command, onStop, null);
+    }
+
+    /** Model-only route. Public/internal callers retain the unguarded command-list behavior above. */
+    static void onModelCommandListGenerated(
+            PlayerEngineController mod, String command, AgentConversationData conversationData) {
+        // Freeze the selected queue turn's explicit origin before command execution can outlive this
+        // response. The callback is atomic one-shot; it never rereads mutable chain initiator state.
+        Consumer<CommandExecutionStopReason> executionOriginCallback =
+                conversationData.captureCommandExecutionCallback();
+        onCommandListGeneratedInternal(mod, command, executionOriginCallback, conversationData);
+    }
+
+    private static void onCommandListGeneratedInternal(
+            PlayerEngineController mod,
+            String command,
+            Consumer<CommandExecutionStopReason> onStop,
+            AgentConversationData modelConversationData) {
         CommandExecutor cmdExecutor = mod.getCommandExecutor();
-        String commandWithPrefix = cmdExecutor.isClientCommand(command) ? command
-                : (cmdExecutor.getCommandPrefix() + command);
+        String dispatchCommand = modelConversationData == null ? command : command.trim();
+        String commandWithPrefix = cmdExecutor.isClientCommand(dispatchCommand) ? dispatchCommand
+                : (cmdExecutor.getCommandPrefix() + dispatchCommand);
+        StateCommandShape stateCommandShape = classifyStateCommandLine(
+                commandWithPrefix, cmdExecutor.getCommandPrefix());
+        if (stateCommandShape == StateCommandShape.MIXED_RESTRICTED_COMMAND) {
+            rejectMixedStateCommand(mod, onStop);
+            return;
+        }
+        boolean modelRoute = modelConversationData != null;
+        boolean automaticRecovery = modelRoute && modelConversationData.activeTurnIsAutomaticRecovery();
+        if (shouldRejectProtectedRecoveryMine(
+                modelRoute, automaticRecovery, commandWithPrefix, cmdExecutor.getCommandPrefix())) {
+            rejectProtectedRecoveryMine(mod, onStop);
+            return;
+        }
         if (commandWithPrefix.equals("@stop")) {
             mod.isStopping = true;
         } else {
             mod.isStopping = false;
-        }
-        IdleCommandShape idleShape = classifyIdleCommandLine(
-                commandWithPrefix, cmdExecutor.getCommandPrefix());
-        if (idleShape == IdleCommandShape.MIXED_IDLE) {
-            rejectMixedIdleCommand(mod, onStop);
-            return;
-        }
-        String commandId = idleShape == IdleCommandShape.SOLE_IDLE
-                ? "idle" : firstCommandId(commandWithPrefix, cmdExecutor);
-        IdleHandling idleHandling = classifyIdleHandling(
-                commandId,
-                mod.hasActiveNonIdleUserTask(),
-                mod.getModSettings().isEnableLookAtOwnerIdle());
-        if (idleHandling != IdleHandling.NOT_IDLE) {
-            if (idleHandling == IdleHandling.IGNORE_ACTIVE_TASK) {
-                LOGGER.info("Ignoring idle while a non-idle user task is active (step={})",
-                        mod.getActiveTrackedStep().map(e -> e.getStepKind()).orElse("unknown"));
-                reportIgnoredIdleToPlayer(mod);
-            } else if (idleHandling == IdleHandling.INSTALL_LOOK_AT_OWNER) {
-                mod.runIdleUserTask(new LookAtOwnerTask());
-            } else if (idleHandling == IdleHandling.LEAVE_WITHOUT_USER_TASK) {
-                mod.clearPolicyIdleUserTask();
-            }
-            completeHandledIdle(idleHandling, commandWithPrefix, onStop);
-            return;
         }
 
         // add quotes to build_structure so it gets proccessed as one arg:
@@ -173,42 +204,79 @@ public class AgentSideEffects {
         UUID ownerUuid = mod.getOwner() != null ? mod.getOwner().getUUID() : null;
         UUID botUuid = mod.getPlayer().getUUID();
         String acceptedCommandId = firstCommandId(processedCommandWithPrefix, cmdExecutor);
+        com.player2.playerengine.commands.base.Command acceptedCommand =
+                acceptedCommandId == null ? null : cmdExecutor.get(acceptedCommandId);
+        String feedbackLabel = acceptedCommand == null
+                ? com.player2.playerengine.commands.base.Command.boundFeedbackLabel(commandWithPrefix)
+                : acceptedCommand.feedbackLabel(commandWithPrefix);
         if (RagDeepSearchCommands.isMetaCommandId(acceptedCommandId)) {
             LOGGER.debug("[B5] ignoring virtual command rag_deepsearch in AgentSideEffects");
             return;
         }
+
+        final String modelCommandKey = modelRoute
+                ? canonicalModelCommand(dispatchCommand, cmdExecutor)
+                : null;
+        final boolean modelStopBypass = modelRoute
+                && ModelCommandReceiptLedger.isStopCommand(modelCommandKey, cmdExecutor.getCommandPrefix());
+        final java.util.concurrent.atomic.AtomicReference<ModelCommandReceiptLedger.Claim> modelClaimRef =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        Runnable releaseModelClaim = () -> {
+            if (modelRoute) {
+                modelConversationData.getModelCommandReceiptLedger().release(modelClaimRef.get());
+            }
+        };
+        Runnable clearStagedAgenticSnapshot = () -> {
+            if (AgenticSchemas.PLANNER_COMMAND_ID.equals(acceptedCommandId)) {
+                mod.clearAgenticRetrievalHandoff();
+            }
+        };
 
         // Shared finish handler for both the clean path (note == null) and the success-with-note path
         // (note != null). Behavior is identical apart from the note carried on the Finished reason, so
         // the clean/cancelled paths are byte-for-byte unchanged.
         Consumer<String> onFinishWithNote =
                 (note) -> {
+                    clearStagedAgenticSnapshot.run();
+                    releaseModelClaim.run();
                     if (mod.isStopping) {
                         LOGGER.info(
                                 "[AgentSideEffects/AgentSideEffects]: (%s) was cancelled. Not adding finish event to queue.",
-                                processedCommandWithPrefix);
-                        onStop.accept(new CommandExecutionStopReason.Cancelled(commandWithPrefix));
-                        LOGGER.info("after cancel, not running look at owner");
+                                feedbackLabel);
+                        onStop.accept(new CommandExecutionStopReason.Cancelled(feedbackLabel));
                     } else {
                         if (!commandWithPrefix.equals("@bodylang greeting")) {
-                            LOGGER.info("Running on stop after finish cmd={}", commandWithPrefix);
-                            onStop.accept(new CommandExecutionStopReason.Finished(commandWithPrefix, note));
+                            LOGGER.info("Running on stop after finish cmd={}", feedbackLabel);
+                            onStop.accept(new CommandExecutionStopReason.Finished(feedbackLabel, note));
                         } else {
                             LOGGER.info("Ignore onStop for bodylang greeting");
                         }
-                        // ISSUE 1: gate LookAtOwner scheduling. onStop.accept(Finished) above already ran;
-                        // skipping this leaves the bot idle (no user task), the desired behavior. The
-                        // runUserTask call is the LAST statement in this block, so the finish flow
-                        // (queue events, AliasLearning) is unaffected.
-                        if (mod.getModSettings().isEnableLookAtOwnerIdle()) {
-                            LOGGER.info("Running look at owner task after finish cmd={}", commandWithPrefix);
-                            mod.runIdleUserTask(new LookAtOwnerTask());
-                        }
                     }
-                };
+        };
 
-        Runnable runExecute =
-                () ->
+        Runnable runExecute = () -> {
+            Object activeWorkBeforeDispatch = null;
+            if (modelRoute && !modelStopBypass) {
+                java.util.Optional<com.player2.playerengine.executor.StepExecution> activeStep =
+                        mod.getActiveTrackedStep();
+                activeWorkBeforeDispatch = activeStep
+                        .filter(step -> step.getState() == com.player2.playerengine.executor.StepState.RUNNING)
+                        .orElse(null);
+                ModelCommandReceiptLedger.Claim claim = modelConversationData.getModelCommandReceiptLedger()
+                        .tryClaim(modelCommandKey, activeWorkBeforeDispatch,
+                                mod.getUserTaskChain().hasActiveForegroundTask());
+                if (claim == null) {
+                    LOGGER.info("Suppressing duplicate model command bot={} commandId={}", botUuid,
+                            acceptedCommandId);
+                    return;
+                }
+                modelClaimRef.set(claim);
+                if (AgenticSchemas.PLANNER_COMMAND_ID.equals(acceptedCommandId)) {
+                    mod.stageAgenticRetrievalHandoff(
+                            modelConversationData.sealedRetrievalHandoffForCommand());
+                }
+            }
+            try {
                         cmdExecutor.execute(
                                 processedCommandWithPrefix,
                                 () -> {
@@ -219,7 +287,15 @@ public class AgentSideEffects {
                                 },
                                 () -> onFinishWithNote.accept(null),
                                 onFinishWithNote,
-                                (err) -> {
+                                 successful -> {
+                                     clearStagedAgenticSnapshot.run();
+                                     releaseModelClaim.run();
+                                     onStop.accept(new CommandExecutionStopReason.DurablyReported(
+                                             feedbackLabel, successful));
+                                },
+                                 (err) -> {
+                                     clearStagedAgenticSnapshot.run();
+                                     releaseModelClaim.run();
                                     boolean unknownCommand = err instanceof UnknownCommandException;
                                     // Keep the RAG-learning audit honest: an UnknownCommandException means the
                                     // emitted name resolved to a command that is NOT registered (not a real
@@ -251,16 +327,23 @@ public class AgentSideEffects {
                                                     ownerPlayer);
                                         }
                                     }
-                                    onStop.accept(
-                                            new CommandExecutionStopReason.Error(commandWithPrefix, err.getMessage()));
-                                    // ISSUE 1: gate LookAtOwner scheduling. onStop.accept(Error) above
-                                    // already ran; skipping this leaves the bot idle (no user task). Last
-                                    // statement in the error callback, so the error flow is unaffected.
-                                    if (mod.getModSettings().isEnableLookAtOwnerIdle()) {
-                                        LOGGER.info("Running look at owner aftr error in cmd={}", commandWithPrefix);
-                                        mod.runIdleUserTask(new LookAtOwnerTask());
-                                    }
+                                     onStop.accept(
+                                             new CommandExecutionStopReason.Error(feedbackLabel, err.getMessage()));
                                 });
+            } finally {
+                if (modelRoute && !modelStopBypass) {
+                    java.util.Optional<com.player2.playerengine.executor.StepExecution> runningStep =
+                            mod.getActiveTrackedStep();
+                    Object runningWork = runningStep
+                            .filter(step -> step.getState() == com.player2.playerengine.executor.StepState.RUNNING)
+                            .orElse(null);
+                    modelConversationData.getModelCommandReceiptLedger().bindNewRunning(
+                            modelClaimRef.get(), activeWorkBeforeDispatch, runningWork,
+                            mod.getUserTaskChain().hasActiveForegroundTask());
+                }
+            }
+
+        };
 
         if (server != null && !server.isSameThread()) {
             server.execute(runExecute);
@@ -320,18 +403,35 @@ public class AgentSideEffects {
         }
     }
 
-    /** Classifies idle across the full semicolon command line using CommandExecutor's split rules. */
-    static IdleCommandShape classifyIdleCommandLine(String commandWithPrefix, String commandPrefix) {
+    /** Exact model-route receipt key: trim the outer envelope and add the executor prefix only. */
+    static String canonicalModelCommand(String command, CommandExecutor cmdExecutor) {
+        if (command == null || cmdExecutor == null) {
+            return "";
+        }
+        String trimmed = command.trim();
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        return cmdExecutor.isClientCommand(trimmed)
+                ? trimmed
+                : cmdExecutor.getCommandPrefix() + trimmed;
+    }
+
+    /**
+     * Classifies state-changing and indefinite commands across the whole semicolon line before any
+     * segment can execute. Persistent aliases and transient follow are all standalone by contract.
+     */
+    static StateCommandShape classifyStateCommandLine(String commandWithPrefix, String commandPrefix) {
         if (commandWithPrefix == null || commandWithPrefix.isBlank()) {
-            return IdleCommandShape.NO_IDLE;
+            return StateCommandShape.NO_RESTRICTED_COMMAND;
         }
         String prefix = commandPrefix == null ? "" : commandPrefix;
         String line = commandWithPrefix;
         if (!prefix.isEmpty() && line.startsWith(prefix)) {
             line = line.substring(prefix.length());
         }
-        int commandCount = 0;
-        boolean containsIdle = false;
+        boolean hasSemicolon = line.indexOf(';') >= 0;
+        boolean containsRestricted = false;
         for (String rawPart : line.split(";", -1)) {
             String part = rawPart.trim();
             if (part.isEmpty()) {
@@ -346,69 +446,121 @@ public class AgentSideEffects {
             int space = part.indexOf(' ');
             String rawName = space < 0 ? part : part.substring(0, space);
             String commandId = CommandExecutor.resolveName(rawName.toLowerCase(Locale.ROOT));
-            commandCount++;
-            containsIdle |= "idle".equals(commandId);
+            containsRestricted |= isStandaloneStateCommandId(commandId);
         }
-        if (!containsIdle) {
-            return IdleCommandShape.NO_IDLE;
+        if (!containsRestricted) {
+            return StateCommandShape.NO_RESTRICTED_COMMAND;
         }
-        return commandCount == 1
-                ? IdleCommandShape.SOLE_IDLE : IdleCommandShape.MIXED_IDLE;
+        return hasSemicolon
+                ? StateCommandShape.MIXED_RESTRICTED_COMMAND
+                : StateCommandShape.SOLE_RESTRICTED_COMMAND;
     }
 
-    /** Package-visible pure branch policy exercised by {@link AgentSideEffectsSelfTest}. */
-    static IdleHandling classifyIdleHandling(
-            String commandId,
-            boolean hasActiveNonIdleTask,
-            boolean enableLookAtOwnerIdle) {
-        if (!"idle".equals(commandId)) {
-            return IdleHandling.NOT_IDLE;
-        }
-        if (hasActiveNonIdleTask) {
-            return IdleHandling.IGNORE_ACTIVE_TASK;
-        }
-        return enableLookAtOwnerIdle
-                ? IdleHandling.INSTALL_LOOK_AT_OWNER
-                : IdleHandling.LEAVE_WITHOUT_USER_TASK;
+    static boolean isStandaloneStateCommandId(String commandId) {
+        return "set_default_state".equals(commandId)
+                || "hero".equals(commandId)
+                || "follow".equals(commandId);
     }
 
-    /** Resolves one locally-handled idle command exactly once, including ignored-idle degradation. */
-    static void completeHandledIdle(
-            IdleHandling handling,
-            String commandWithPrefix,
-            Consumer<CommandExecutionStopReason> onStop) {
-        if (handling == null || handling == IdleHandling.NOT_IDLE) {
-            throw new IllegalArgumentException("idle completion requires a handled idle branch");
-        }
-        String note = handling == IdleHandling.IGNORE_ACTIVE_TASK
-                ? IGNORED_IDLE_MODEL_NOTE : null;
-        java.util.Objects.requireNonNull(onStop, "onStop")
-                .accept(new CommandExecutionStopReason.Finished(commandWithPrefix, note));
-    }
-
-    private static void reportIgnoredIdleToPlayer(PlayerEngineController mod) {
-        MinecraftServer server = mod.getWorld() == null ? null : mod.getWorld().getServer();
-        if (server != null && mod.getOwner() instanceof ServerPlayer owner) {
-            broadcastChatToPlayer(server,
-                    Component.translatable("message.playerengine.agent.idle_ignored_active_task"), owner);
-        }
-    }
-
-    private static void rejectMixedIdleCommand(
+    private static void rejectMixedStateCommand(
             PlayerEngineController mod,
             Consumer<CommandExecutionStopReason> onStop) {
         MinecraftServer server = mod.getWorld() == null ? null : mod.getWorld().getServer();
         if (server != null && mod.getOwner() instanceof ServerPlayer owner) {
             broadcastChatToPlayer(server,
-                    Component.translatable("message.playerengine.agent.mixed_idle_commands"), owner);
+                    Component.translatable("message.playerengine.agent.mixed_state_commands"), owner);
         }
-        completeRejectedMixedIdle(onStop);
+        completeRejectedMixedStateCommand(onStop);
     }
 
     /** Package-visible exact terminal exercised without a live server by the self-test. */
-    static void completeRejectedMixedIdle(Consumer<CommandExecutionStopReason> onStop) {
+    static void completeRejectedMixedStateCommand(Consumer<CommandExecutionStopReason> onStop) {
         java.util.Objects.requireNonNull(onStop, "onStop").accept(
-                new CommandExecutionStopReason.Error("idle", MIXED_IDLE_MODEL_ERROR));
+                new CommandExecutionStopReason.Error("state_command", MIXED_STATE_COMMAND_MODEL_ERROR));
+    }
+
+    /** Pure provenance gate: direct/user commands never enter this automatic-follow-up rejection lane. */
+    static boolean shouldRejectProtectedRecoveryMine(
+            boolean modelRoute,
+            boolean automaticRecovery,
+            String commandWithPrefix,
+            String commandPrefix) {
+        return modelRoute && automaticRecovery
+                && containsProtectedRecoveryMine(commandWithPrefix, commandPrefix);
+    }
+
+    /** Pure semicolon-safe parser; every segment is inspected before the executor can run any part. */
+    static boolean containsProtectedRecoveryMine(String commandWithPrefix, String commandPrefix) {
+        if (commandWithPrefix == null || commandWithPrefix.isBlank()) {
+            return false;
+        }
+        String prefix = commandPrefix == null ? "" : commandPrefix;
+        String line = commandWithPrefix.trim();
+        if (!prefix.isEmpty() && line.startsWith(prefix)) {
+            line = line.substring(prefix.length());
+        }
+        for (String rawPart : line.split(";", -1)) {
+            String part = rawPart.trim();
+            if (part.isEmpty()) {
+                continue;
+            }
+            if (!prefix.isEmpty() && part.startsWith(prefix)) {
+                part = part.substring(prefix.length()).trim();
+            }
+            int commandEnd = firstWhitespace(part);
+            String commandId = (commandEnd < 0 ? part : part.substring(0, commandEnd))
+                    .toLowerCase(Locale.ROOT);
+            if (!"mine".equals(CommandExecutor.resolveName(commandId))) {
+                continue;
+            }
+            if (commandEnd < 0) {
+                continue;
+            }
+            String args = part.substring(commandEnd).trim();
+            if (args.isEmpty()) {
+                continue;
+            }
+            int blockEnd = firstWhitespace(args);
+            String blockId = blockEnd < 0 ? args : args.substring(0, blockEnd);
+            if (AutomaticMiningSourcePolicy.isProtectedAutomaticRecoveryMineTarget(blockId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int firstWhitespace(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            if (java.lang.Character.isWhitespace(value.charAt(i))) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static void rejectProtectedRecoveryMine(
+            PlayerEngineController mod,
+            Consumer<CommandExecutionStopReason> onStop) {
+        MinecraftServer server = mod.getWorld() == null ? null : mod.getWorld().getServer();
+        Runnable reject = () -> {
+            if (server != null && mod.getOwner() instanceof ServerPlayer owner) {
+                broadcastChatToPlayer(server,
+                        Component.translatable("message.playerengine.agent.protected_recovery_mine"), owner);
+            }
+            completeRejectedProtectedRecoveryMine(onStop);
+        };
+        // LLM callbacks run off-thread. Keep both player chat and terminal feedback on the server thread.
+        if (server != null && !server.isSameThread()) {
+            server.execute(reject);
+        } else {
+            reject.run();
+        }
+    }
+
+    /** Package-visible terminal seam for the pure self-test; no command segment has executed. */
+    static void completeRejectedProtectedRecoveryMine(Consumer<CommandExecutionStopReason> onStop) {
+        java.util.Objects.requireNonNull(onStop, "onStop").accept(
+                new CommandExecutionStopReason.Error("mine", PROTECTED_RECOVERY_MINE_MODEL_ERROR));
     }
 
     /**

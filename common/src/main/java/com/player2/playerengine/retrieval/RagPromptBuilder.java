@@ -2,11 +2,13 @@ package com.player2.playerengine.retrieval;
 
 import com.player2.playerengine.commands.base.Command;
 import com.player2.playerengine.commands.base.CommandExecutor;
+import com.player2.playerengine.player2api.Prompts;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -19,8 +21,9 @@ public final class RagPromptBuilder {
 
     private static final Logger LOGGER = LogManager.getLogger(RagPromptBuilder.class);
 
-    /** Control-flow commands required even when retrieval misses them. */
-    public static final Set<String> ALWAYS_INCLUDE_IDS = Set.of("idle", "stop", "bodylang");
+    /** State-policy, compatibility, and control-flow commands exposed even when retrieval misses them. */
+    public static final Set<String> ALWAYS_INCLUDE_IDS = Collections.unmodifiableSet(
+            new LinkedHashSet<>(List.of("set_default_state", "idle", "stop", "bodylang")));
 
     private static final int MAX_INJECTED_COMMANDS = 25;
 
@@ -122,10 +125,12 @@ public final class RagPromptBuilder {
         }
         if (doc == null) {
             appendLegacyLine(out, cmd);
+            appendPromptDetails(out, cmd);
             return;
         }
 
         out.append(cmd.getName()).append(": ").append(cmd.getDescription()).append('\n');
+        appendPromptDetails(out, cmd);
         if (!doc.whenToUse().isBlank()) {
             out.append("  whenToUse: ").append(doc.whenToUse()).append('\n');
         }
@@ -135,15 +140,28 @@ public final class RagPromptBuilder {
         if (!doc.keywords().isEmpty()) {
             out.append("  keywords: ").append(String.join(", ", doc.keywords())).append('\n');
         }
-        out.append('\n');
+        if (!Prompts.isCompactAiNpcPromptEnabled()) {
+            out.append('\n');
+        }
     }
 
     private static void appendLegacyLine(StringBuilder out, Command cmd) {
-        int padSize = 10;
         out.append(cmd.getName()).append(": ");
-        int pad = padSize - cmd.getName().length();
-        out.append(" ".repeat(Math.max(0, pad)));
+        if (!Prompts.isCompactAiNpcPromptEnabled()) {
+            int pad = 10 - cmd.getName().length();
+            out.append(" ".repeat(Math.max(0, pad)));
+        }
         out.append(cmd.getDescription()).append('\n');
+    }
+
+    private static void appendPromptDetails(StringBuilder out, Command cmd) {
+        if (!Prompts.isCompactAiNpcPromptEnabled()) {
+            return;
+        }
+        String details = Prompts.commandPromptDetails(cmd);
+        if (details != null && !details.isBlank()) {
+            out.append("  ").append(details.trim()).append('\n');
+        }
     }
 
     private static void warnMissingCommandOnce(String toolId) {

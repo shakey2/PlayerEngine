@@ -164,6 +164,16 @@
   "message.playerengine.rag.audit_no_rows": "(لا توجد صفوف)",
   "message.playerengine.rag.reset_learned_console_error": "يجب على وحدة التحكم استخدام reset_learned --all-owners أو تحديد سياق المالك عبر اللاعب.",
   "message.playerengine.rag.reset_learned_success": "تمت إعادة تعيين الطبقات المتعلمة لـ %1$s%2$s (تم التأثير في %3$d من مجلد(ات) المالك).",
+  "message.playerengine.rag.reset_learned_rows_owner_all_tools_success": "أُزيلت للمالك %1$s صفوف متعلَّمة مصنَّفة حسب اللغة والأداة (جميع الأدوات)، وعددها %2$d.",
+  "message.playerengine.rag.reset_learned_rows_owner_tool_success": "أُزيلت للمالك %1$s وللأداة %2$s صفوف متعلَّمة مصنَّفة حسب اللغة والأداة، وعددها %3$d.",
+  "message.playerengine.rag.reset_learned_rows_all_owners_all_tools_success": "أُزيلت لدى جميع المالكين والأدوات صفوف متعلَّمة مصنَّفة حسب اللغة والأداة، وعددها %1$d.",
+  "message.playerengine.rag.reset_learned_rows_all_owners_tool_success": "أُزيلت للأداة %1$s لدى جميع المالكين صفوف متعلَّمة مصنَّفة حسب اللغة والأداة، وعددها %2$d.",
+  "message.playerengine.rag.retrieve_status": "RAG اللغة=%1$s المطلوبة=%2$s الحالة=%3$s الحزمة=%4$s القياسي=%5$s التطبيع=%6$d المتعلَّم=%7$d مفتاح_الإيقاف=%8$s الثقة=%9$s",
+  "message.playerengine.rag.retrieve_row": "%1$d. %2$s المصدر=%3$s تطابق_تام=%4$s الدرجة=%5$s الترتيب_القياسي=%6$s الترتيب_الثانوي=%7$s",
+  "message.playerengine.rag.retrieve_empty": "لا توجد نتائج لاسترجاع الأوامر.",
+  "message.playerengine.command_locale.pack_fallback": "إرشادات الأوامر للغة %1$s غير متاحة (%2$s). ستُستخدم الإرشادات الإنجليزية لهذه المهمة.",
+  "message.playerengine.command_locale.kill_switch": "عطّل الخادم إرشادات الأوامر المترجمة. ستُستخدم الإرشادات الإنجليزية لهذه المهمة بدلًا من %s.",
+  "message.playerengine.command_locale.retrieval_blocked": "أصبحت إرشادات الأوامر للغة %1$s غير متاحة (%2$s). أُوقف التخطيط الوكيلي قبل إرسال طلب إلى النموذج.",
 
   "message.playerengine.routing.unknown_task_class": "فئة المهمة غير معروفة: '%s'. استخدم RETRIEVAL, RERANKING, SUMMARIZATION, PLANNING, أو DECISION.",
 
@@ -291,6 +301,11 @@
   "message.playerengine.deposit.fail.timeout": "انتهت المهلة.",
 
   "message.playerengine.elliegps.disabled": "EllieGPS معطّل (ellieGpsEnabled=false في الإعدادات).",
+  "message.playerengine.elliegps.character_identity_unavailable": "تعذر استخدام تخزين EllieGPS الخاص بالشخصية لأن هوية المالك أو الشخصية مفقودة.",
+  "message.playerengine.elliegps.scoped_migration_unavailable": "تعذر استخدام تخزين EllieGPS الخاص بالشخصية لأن ترحيل نقاط الطريق في هذا العالم لم يكتمل.",
+  "message.playerengine.elliegps.global_source_unavailable": "تعذر استخدام تخزين EllieGPS القديم المشترك لأن البيانات المحفوظة تعذر تحميلها.",
+  "message.playerengine.elliegps.runtime_closed": "توقفت EllieGPS قبل اكتمال عملية نقطة الطريق هذه.",
+  "message.playerengine.elliegps.scope_mismatch": "توقّف استرداد EllieGPS لأن المالك والشخصية المحفوظين لم يعودا يطابقان هذه الرفيقة.",
   "message.playerengine.elliegps.quarantine_note": "EllieGPS: كان ملف waypoints.json السابق تالفًا وتم عزله؛ بدأ المخزن فارغًا.",
   "message.playerengine.elliegps.waypoint_registered": "تم تسجيل نقطة الطريق عند %s: %s نوعًا من العناصر، %s كلمة مفتاحية.",
   "message.playerengine.elliegps.waypoint_registered_no_snapshot": "تم تسجيل نقطة الطريق عند %s: %s نوع من العناصر، %s كلمة مفتاحية (تم تجاهل اللقطة: عدد الخانات يتجاوز الحد الأقصى)",

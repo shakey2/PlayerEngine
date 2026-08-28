@@ -73,20 +73,15 @@ public final class MemoryBlockSerializer {
             + "recall it — never invent or play along with an event that is not here.";
 
     /**
-     * Templated decline note for {@link BoundaryVerdict#NO_MEMORY}. Static, bounded, author-controlled.
-     * Leads with an unconditional ALWAYS-ACT directive so instructions and new facts are never
-     * caught by this note, then explains this note fires ONLY because the player appears to be
-     * asking about a specific shared past event that is not stored. Mirrors the narrow ASK-only
-     * scope of {@link #HAS_MEMORY_FOOTER}. Kept byte-stable so it never busts the cache with churn.
-     * Char length: 534.
+     * Templated note for an ASK-gated {@link BoundaryVerdict#NO_MEMORY}. Static, bounded, and scoped
+     * strictly to long-term graph memory: a graph miss must never negate relevant visible chat history.
      */
     public static final String NO_MEMORY_NOTE =
-            "[Memory] ALWAYS act on whatever the player just said — instructions and new facts require "
-            + "no memory match. This note fires ONLY because the player appears to be asking about a "
-            + "specific shared past event that is not in your memory store. In that case only: say "
-            + "honestly, in your own in-character voice, that you do not recall that event — never invent "
-            + "or play along with a fabricated shared memory. Then engage with whatever else they said or "
-            + "asked; never ignore the player, change the subject, or greet them again instead of replying.";
+            "[Memory] This explicit recall request has no matching long-term graph memory. This does NOT "
+            + "mean the visible chat history lacks the answer: use relevant prior messages if present. "
+            + "Only if neither chat history nor graph memory provides the requested event or fact, say "
+            + "honestly in-character that you do not recall it. Never invent or play along with a "
+            + "fabricated shared memory; still answer the rest of the player's message.";
 
     /**
      * Builds the tail block for the given verdict.
@@ -95,17 +90,19 @@ public final class MemoryBlockSerializer {
      * @param hits          the fused ranked hits (highest-first); only used for HAS_MEMORY
      * @param graph         the snapshot graph the hit ids resolve against
      * @param blockCharCap  total char cap (≤0 → {@link #DEFAULT_BLOCK_CHAR_CAP})
-     * @return the block to inject, or {@link Optional#empty()} to inject nothing (STORE_ABSENT)
+     * @param explicitRecallRequest true only when the current turn explicitly asks for recall
+     * @return the block to inject, or {@link Optional#empty()} for STORE_ABSENT or a silent graph miss
      */
     public static Optional<String> serialize(BoundaryVerdict verdict,
                                              List<RetrievalHit> hits,
                                              MemoryGraph graph,
-                                             int blockCharCap) {
+                                             int blockCharCap,
+                                             boolean explicitRecallRequest) {
         switch (verdict) {
             case STORE_ABSENT:
                 return Optional.empty();
             case NO_MEMORY:
-                return Optional.of(NO_MEMORY_NOTE);
+                return explicitRecallRequest ? Optional.of(NO_MEMORY_NOTE) : Optional.empty();
             case HAS_MEMORY:
             default:
                 String block = buildHasMemory(hits, graph, blockCharCap);

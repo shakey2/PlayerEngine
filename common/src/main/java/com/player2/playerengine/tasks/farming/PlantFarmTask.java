@@ -1,7 +1,10 @@
 package com.player2.playerengine.tasks.farming;
 
 import com.player2.playerengine.agentic.AgenticRunRegistry.AgenticRunState;
-import com.player2.playerengine.agentic.elliegps.EllieGPSStore;
+import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
+import com.player2.playerengine.agentic.elliegps.EllieGPSLeaseConsumer;
+import com.player2.playerengine.agentic.elliegps.EllieGPSRouter;
+import com.player2.playerengine.agentic.elliegps.EllieGPSRouteFailureReporter;
 import com.player2.playerengine.agentic.elliegps.FarmObservationStatus;
 import com.player2.playerengine.agentic.elliegps.FarmPlantingRestrictionUpdate;
 import com.player2.playerengine.agentic.elliegps.FarmWaypointObservation;
@@ -24,6 +27,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Item;
 
 import java.util.ArrayList;
@@ -33,7 +37,7 @@ import java.util.Set;
 
 /** One finite, ordered, transiently resumable planting operation over one recorded 9x9 farm. */
 public final class PlantFarmTask extends Task
-        implements TrackedTaskOutcomeProvider, TransientlyResumableTask {
+        implements TrackedTaskOutcomeProvider, TransientlyResumableTask, EllieGPSLeaseConsumer {
     public static final int WHOLE_TIMEOUT_TICKS = 24_000;
     private static final int TERMINAL_RESCAN_TRAVEL_GRACE_TICKS = 1_200;
     private static final int TRANSIENT_RECEIPT_SETTLE_TICKS =
@@ -83,6 +87,7 @@ public final class PlantFarmTask extends Task
     private int liveCandidateScans;
     private int liveFullScans;
     private int liveRepairRejected;
+    private EllieGPSAccess ellieGpsAccess;
 
     enum FailureTransition {
         RESCAN,
@@ -149,6 +154,24 @@ public final class PlantFarmTask extends Task
         return PlantFarmPhase.COMMIT;
     }
 
+    /** Pure live-capacity decision shared by the runner and deterministic regression tests. */
+    static PlantFarmReason scanCapacityFailure(
+            int openSlots,
+            int remaining,
+            boolean exactFarmRequested) {
+        if (remaining <= 0) {
+            return PlantFarmReason.NONE;
+        }
+        if (openSlots == 0) {
+            return exactFarmRequested
+                    ? PlantFarmReason.EXACT_FARM_FULL
+                    : PlantFarmReason.ALL_RECORDED_FARMS_FULL;
+        }
+        return openSlots < remaining
+                ? PlantFarmReason.INSUFFICIENT_OPEN_SLOTS
+                : PlantFarmReason.NONE;
+    }
+
     public PlantFarmTask(
             BlockPos commandAnchor,
             String commandDimension,
@@ -191,6 +214,14 @@ public final class PlantFarmTask extends Task
 
     @Override
     protected void onStart() {
+        if (ellieGpsAccess == null) {
+            ServerLevel routeLevel = controller == null ? null : controller.getWorld();
+            EllieGPSRouter.RouteResult route = routeLevel == null
+                    ? new EllieGPSRouter.RouteResult(null, EllieGPSRouter.RouteReason.RUNTIME_CLOSED)
+                    : EllieGPSRouter.forServer(routeLevel.getServer()).resolve(controller);
+            EllieGPSRouteFailureReporter.reportOnce(controller, route);
+            ellieGpsAccess = route.available() ? route.access() : null;
+        }
         boolean resuming = resumeStartPending;
         resumeStartPending = false;
         acquisitionChild = null;
@@ -237,6 +268,15 @@ public final class PlantFarmTask extends Task
     }
 
     @Override
+    public void bindEllieGpsAccess(EllieGPSAccess access) {
+        Objects.requireNonNull(access, "access");
+        if (ellieGpsAccess != null && ellieGpsAccess != access) {
+            throw new IllegalStateException("EllieGPS access is already bound");
+        }
+        ellieGpsAccess = access;
+    }
+
+    @Override
     protected Task onTick() {
         if (terminal) {
             return null;
@@ -272,7 +312,8 @@ public final class PlantFarmTask extends Task
             requestFailure(PlantFarmReason.ELLIEGPS_DISABLED);
             return null;
         }
-        if (EllieGPSStore.get() == null || PlayerPlacedBlockStore.get() == null) {
+        if (ellieGpsAccess == null || !ellieGpsAccess.isUsable()
+                || PlayerPlacedBlockStore.get() == null) {
             requestFailure(PlantFarmReason.STORE_UNAVAILABLE);
             return null;
         }
@@ -300,9 +341,8 @@ public final class PlantFarmTask extends Task
             requestFailure(descriptorFailure);
             return null;
         }
-        EllieGPSStore store = EllieGPSStore.get();
         if (exactCenter != null) {
-            WaypointRecord exact = store.byPosition(commandDimension, exactCenter);
+            WaypointRecord exact = ellieGpsAccess.byPosition(commandDimension, exactCenter);
             PlantFarmReason failure = FarmPlantingSelector.exactMetadataFailure(
                     exact, requests, policy);
             if (failure != PlantFarmReason.NONE) {
@@ -312,6 +352,7 @@ public final class PlantFarmTask extends Task
             candidates = List.of(exact.copy());
         } else {
             WaypointSearchResult search = WaypointSearchService.find(
+                    ellieGpsAccess,
                     "",
                     commandDimension,
                     Set.of(WaypointTypes.FARM),
@@ -379,22 +420,24 @@ public final class PlantFarmTask extends Task
             return null;
         }
         int remaining = remainingTotal();
-        if (current.openCount() == 0) {
+        PlantFarmReason capacityFailure = scanCapacityFailure(
+                current.openCount(), remaining, exactCenter != null);
+        if (capacityFailure == PlantFarmReason.ALL_RECORDED_FARMS_FULL
+                || capacityFailure == PlantFarmReason.EXACT_FARM_FULL) {
             liveFullScans++;
-            rejectCandidateOrFail(exactCenter == null
-                    ? PlantFarmReason.ALL_RECORDED_FARMS_FULL
-                    : PlantFarmReason.EXACT_FARM_FULL);
+            rejectCandidateOrFail(capacityFailure);
             return null;
         }
-        if (current.openCount() < remaining) {
-            rejectCandidateOrFail(PlantFarmReason.INSUFFICIENT_OPEN_SLOTS);
+        if (capacityFailure != PlantFarmReason.NONE) {
+            rejectCandidateOrFail(capacityFailure);
             return null;
         }
 
         WaypointMutationResult refreshed;
         try {
             refreshed = FarmWaypointService.registerOrRefresh(
-                    observation, Objects.toString(farm.origin, WaypointRecord.ORIGIN_BOT_PLACED));
+                    ellieGpsAccess, observation,
+                    Objects.toString(farm.origin, WaypointRecord.ORIGIN_BOT_PLACED));
         } catch (RuntimeException failedRefresh) {
             requestFailure(PlantFarmReason.WAYPOINT_JSON_FAILURE);
             return null;
@@ -569,7 +612,7 @@ public final class PlantFarmTask extends Task
                 : FarmPlantingRestrictionUpdate.preserve();
         try {
             waypointResult = FarmWaypointService.registerOrRefresh(
-                    finalObservation,
+                    ellieGpsAccess, finalObservation,
                     Objects.toString(farm.origin, WaypointRecord.ORIGIN_BOT_PLACED),
                     restriction);
         } catch (RuntimeException failedCommit) {
@@ -831,7 +874,7 @@ public final class PlantFarmTask extends Task
                 phase = phaseAfterObservedRescan();
                 try {
                     waypointResult = FarmWaypointService.registerOrRefresh(
-                            finalObservation,
+                            ellieGpsAccess, finalObservation,
                             Objects.toString(farm.origin, WaypointRecord.ORIGIN_BOT_PLACED));
                     if (!mutationCommitted(waypointResult.status())) {
                         terminalReason = refreshFailure(waypointResult.status());

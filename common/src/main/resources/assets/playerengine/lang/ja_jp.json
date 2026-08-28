@@ -291,6 +291,11 @@
   "message.playerengine.deposit.fail.timeout": "タイムアウトしました",
 
   "message.playerengine.elliegps.disabled": "EllieGPSは無効になっています（設定でellieGpsEnabled=falseとなっています）。",
+  "message.playerengine.elliegps.character_identity_unavailable": "キャラクター別 EllieGPS ストレージには有効なコンパニオンの所有者とキャラクターが必要です。",
+  "message.playerengine.elliegps.scoped_migration_unavailable": "このワールドのウェイポイント移行が完了していないため、キャラクター別 EllieGPS ストレージは利用できません。",
+  "message.playerengine.elliegps.global_source_unavailable": "保存データを読み込めなかったため、共有レガシーグローバル EllieGPS ストレージは利用できません。",
+  "message.playerengine.elliegps.runtime_closed": "このウェイポイント操作が完了する前に EllieGPS が停止しました。",
+  "message.playerengine.elliegps.scope_mismatch": "保存された所有者とキャラクターがこのコンパニオンと一致しなくなったため、EllieGPS の復旧を停止しました。",
   "message.playerengine.elliegps.quarantine_note": "EllieGPS：以前のwaypoints.jsonが破損していたため隔離されました。ストアは空の状態で開始されました。",
   "message.playerengine.elliegps.waypoint_registered": "%sにウェイポイントを登録しました：アイテム種類%s種、キーワード%s件",
   "message.playerengine.elliegps.waypoint_registered_no_snapshot": "ウェイポイントを%sに登録しました：アイテム種類%s件、キーワード%s件（スナップショット省略：スロット数が閾値を超過）",

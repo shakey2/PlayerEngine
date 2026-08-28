@@ -1,0 +1,42 @@
+{
+  "fixtureId": "retrieval-wrong-locale-v2",
+  "schemaVersion": 2,
+  "normalizationVersion": 1,
+  "cases": [
+    {"activeLocale":"fr_fr","inactiveLocale":"es_es","query":"consigue este objeto","forbiddenCommandId":"get"},
+    {"activeLocale":"fr_fr","inactiveLocale":"de_de","query":"besorge diesen Gegenstand","forbiddenCommandId":"get"},
+    {"activeLocale":"fr_fr","inactiveLocale":"ru_ru","query":"получи этот предмет","forbiddenCommandId":"get"},
+    {"activeLocale":"fr_fr","inactiveLocale":"zh_cn","query":"获取这个物品","forbiddenCommandId":"get"},
+    {"activeLocale":"fr_fr","inactiveLocale":"ar_sa","query":"احصل على هذا العنصر","forbiddenCommandId":"get"},
+
+    {"activeLocale":"es_es","inactiveLocale":"fr_fr","query":"obtiens cet objet","forbiddenCommandId":"get"},
+    {"activeLocale":"es_es","inactiveLocale":"de_de","query":"besorge diesen Gegenstand","forbiddenCommandId":"get"},
+    {"activeLocale":"es_es","inactiveLocale":"ru_ru","query":"получи этот предмет","forbiddenCommandId":"get"},
+    {"activeLocale":"es_es","inactiveLocale":"zh_cn","query":"获取这个物品","forbiddenCommandId":"get"},
+    {"activeLocale":"es_es","inactiveLocale":"ar_sa","query":"احصل على هذا العنصر","forbiddenCommandId":"get"},
+
+    {"activeLocale":"de_de","inactiveLocale":"fr_fr","query":"obtiens cet objet","forbiddenCommandId":"get"},
+    {"activeLocale":"de_de","inactiveLocale":"es_es","query":"consigue este objeto","forbiddenCommandId":"get"},
+    {"activeLocale":"de_de","inactiveLocale":"ru_ru","query":"получи этот предмет","forbiddenCommandId":"get"},
+    {"activeLocale":"de_de","inactiveLocale":"zh_cn","query":"获取这个物品","forbiddenCommandId":"get"},
+    {"activeLocale":"de_de","inactiveLocale":"ar_sa","query":"احصل على هذا العنصر","forbiddenCommandId":"get"},
+
+    {"activeLocale":"ru_ru","inactiveLocale":"fr_fr","query":"obtiens cet objet","forbiddenCommandId":"get"},
+    {"activeLocale":"ru_ru","inactiveLocale":"es_es","query":"consigue este objeto","forbiddenCommandId":"get"},
+    {"activeLocale":"ru_ru","inactiveLocale":"de_de","query":"besorge diesen Gegenstand","forbiddenCommandId":"get"},
+    {"activeLocale":"ru_ru","inactiveLocale":"zh_cn","query":"获取这个物品","forbiddenCommandId":"get"},
+    {"activeLocale":"ru_ru","inactiveLocale":"ar_sa","query":"احصل على هذا العنصر","forbiddenCommandId":"get"},
+
+    {"activeLocale":"zh_cn","inactiveLocale":"fr_fr","query":"obtiens cet objet","forbiddenCommandId":"get"},
+    {"activeLocale":"zh_cn","inactiveLocale":"es_es","query":"consigue este objeto","forbiddenCommandId":"get"},
+    {"activeLocale":"zh_cn","inactiveLocale":"de_de","query":"besorge diesen Gegenstand","forbiddenCommandId":"get"},
+    {"activeLocale":"zh_cn","inactiveLocale":"ru_ru","query":"получи этот предмет","forbiddenCommandId":"get"},
+    {"activeLocale":"zh_cn","inactiveLocale":"ar_sa","query":"احصل على هذا العنصر","forbiddenCommandId":"get"},
+
+    {"activeLocale":"ar_sa","inactiveLocale":"fr_fr","query":"obtiens cet objet","forbiddenCommandId":"get"},
+    {"activeLocale":"ar_sa","inactiveLocale":"es_es","query":"consigue este objeto","forbiddenCommandId":"get"},
+    {"activeLocale":"ar_sa","inactiveLocale":"de_de","query":"besorge diesen Gegenstand","forbiddenCommandId":"get"},
+    {"activeLocale":"ar_sa","inactiveLocale":"ru_ru","query":"получи этот предмет","forbiddenCommandId":"get"},
+    {"activeLocale":"ar_sa","inactiveLocale":"zh_cn","query":"获取这个物品","forbiddenCommandId":"get"}
+  ]
+}

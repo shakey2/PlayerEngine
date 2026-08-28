@@ -168,7 +168,9 @@ public final class ToolOverlayMerger {
                     original.whenToUse(),
                     new ArrayList<>(examples),
                     mergedKeywords,
-                    original.categoryTags());
+                    original.categoryTags(),
+                    original.sourceIntentRevision(),
+                    original.canonicalContractHash());
         }
 
         private static List<String> lowerAll(List<String> list) {

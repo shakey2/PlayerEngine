@@ -20,6 +20,7 @@ package com.player2.playerengine.automaton.behavior;
 import com.player2.playerengine.automaton.Baritone;
 import com.player2.playerengine.automaton.api.entity.IInventoryProvider;
 import com.player2.playerengine.automaton.api.entity.LivingEntityInventory;
+import com.player2.playerengine.automaton.api.entity.LivingEntityPlacementContext;
 import com.player2.playerengine.automaton.utils.ToolSet;
 import java.util.ArrayList;
 import java.util.OptionalInt;
@@ -147,33 +148,36 @@ public final class InventoryBehavior extends Behavior {
    public boolean selectThrowawayForLocation(boolean select, int x, int y, int z) {
       BlockState maybe = this.baritone.getBuilderProcess().placeAt(x, y, z, this.baritone.bsi.get0(x, y, z));
       if (maybe != null
-         && this.throwaway(
-            select,
-            stack -> stack.getItem() instanceof BlockItem
-               && maybe.equals(
-                  ((BlockItem)stack.getItem())
-                     .getBlock()
-                     .getStateForPlacement(
-                        new BlockPlaceContext(
-                           new UseOnContext(
-                              this.ctx.world(),
-                              null,
-                              InteractionHand.MAIN_HAND,
-                              stack,
-                              new BlockHitResult(
-                                 new Vec3(this.ctx.entity().getX(), this.ctx.entity().getY(), this.ctx.entity().getZ()),
-                                 Direction.UP,
-                                 this.ctx.feetPos(),
-                                 false
-                              )
-                           ) {
-                              public boolean isSecondaryUseActive() {
-                                 return false;
+         && LivingEntityPlacementContext.withEntity(
+            this.ctx.entity(),
+            () -> this.throwaway(
+               select,
+               stack -> stack.getItem() instanceof BlockItem
+                  && maybe.equals(
+                     ((BlockItem)stack.getItem())
+                        .getBlock()
+                        .getStateForPlacement(
+                           new BlockPlaceContext(
+                              new UseOnContext(
+                                 this.ctx.world(),
+                                 null,
+                                 InteractionHand.MAIN_HAND,
+                                 stack,
+                                 new BlockHitResult(
+                                    new Vec3(this.ctx.entity().getX(), this.ctx.entity().getY(), this.ctx.entity().getZ()),
+                                    Direction.UP,
+                                    this.ctx.feetPos(),
+                                    false
+                                 )
+                              ) {
+                                 public boolean isSecondaryUseActive() {
+                                    return false;
+                                 }
                               }
-                           }
+                           )
                         )
-                     )
-               )
+                  )
+            )
          )) {
          return true;
       } else {

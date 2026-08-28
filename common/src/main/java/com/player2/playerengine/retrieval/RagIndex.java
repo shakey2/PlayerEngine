@@ -1,6 +1,14 @@
 package com.player2.playerengine.retrieval;
 
 import com.player2.playerengine.PlayerEnginePaths;
+import com.player2.playerengine.player2api.Player2NpcOwnerSettingsReader;
+import com.player2.playerengine.player2api.Player2NpcPersistencePaths;
+import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
+import com.player2.playerengine.player2api.network.CommandLocaleHintStore;
+import com.player2.playerengine.retrieval.learning.LearnedAliasIndex;
+import com.player2.playerengine.retrieval.learning.LearnedAliasIndexCache;
+import com.player2.playerengine.retrieval.learning.LearnedAliasStoreV2;
+import com.player2.playerengine.retrieval.locale.SupportedCommandLocales;
 import com.player2.playerengine.retrieval.overlay.ToolOverlay;
 import com.player2.playerengine.retrieval.overlay.ToolOverlayLoader;
 import com.player2.playerengine.retrieval.overlay.ToolOverlayMerger;
@@ -56,6 +64,8 @@ public final class RagIndex {
      * Evicted on reload; lazy rebuilt on next access.
      */
     private static final Map<UUID, ToolRetriever> perOwnerCache = new ConcurrentHashMap<>();
+    private static final LearnedAliasIndexCache learnedAliasCache = new LearnedAliasIndexCache();
+    private static final UUID GLOBAL_DIAGNOSTIC_OWNER = new UUID(0L, 0L);
 
     private RagIndex() {}
 
@@ -72,6 +82,7 @@ public final class RagIndex {
     public static synchronized void initialize() {
         if (globalInstance != null) return;
         globalInstance = buildGlobal();
+        ProductionRetrievalRegistry.initialize();
     }
 
     // -------------------------------------------------------------------------
@@ -110,6 +121,92 @@ public final class RagIndex {
         });
     }
 
+    /** Resolves one immutable locale/revision fence for a new production retrieval turn. */
+    public static RetrievalTurnCoordinator beginTurn(MinecraftServer server, UUID ownerUuid) {
+        return beginTurn(server, ownerUuid, null);
+    }
+
+    /**
+     * Creates an English-only immutable turn for non-player diagnostics. The synthetic UUID is
+     * never persisted or used for learned aliases; it exists only to satisfy cache provenance.
+     */
+    public static RetrievalTurnCoordinator beginGlobalDiagnosticTurn() {
+        return RetrievalTurnCoordinator.begin(
+                GLOBAL_DIAGNOSTIC_OWNER,
+                SupportedCommandLocales.EN_US,
+                SupportedCommandLocales.EN_US,
+                Player2ServerConfigHolder.get().isLocalizedCommandAliasesEnabled(),
+                ProductionRetrievalRegistry.localeCatalog(),
+                0L);
+    }
+
+    public static RetrievalTurnCoordinator beginTurn(
+            MinecraftServer server, UUID ownerUuid, RetrievalPromptCache promptCache) {
+        if (server == null || ownerUuid == null) return null;
+        LearnedAliasStoreV2.ReadResult learned = LearnedAliasStoreV2.load(
+                Player2NpcPersistencePaths.ownerDirectory(server, ownerUuid), ownerUuid);
+        long revision = learned.available() ? learned.data().learnedRevision() : 0L;
+        return RetrievalTurnCoordinator.begin(
+                ownerUuid,
+                Player2NpcOwnerSettingsReader.commandLanguage(server, ownerUuid),
+                CommandLocaleHintStore.get(ownerUuid),
+                Player2ServerConfigHolder.get().isLocalizedCommandAliasesEnabled(),
+                ProductionRetrievalRegistry.localeCatalog(),
+                revision,
+                promptCache);
+    }
+
+    /** Composes the retained heavy English owner index with immutable curated/learned lanes. */
+    public static ToolRetrievalService getServiceForOwner(
+            MinecraftServer server, UUID ownerUuid, RetrievalTurnSnapshot snapshot) {
+        return getServiceForOwner(server, ownerUuid, snapshot, null);
+    }
+
+    /** Composes a service bound to the coordinator that owns this turn's immutable snapshot. */
+    public static ToolRetrievalService getServiceForOwner(
+            MinecraftServer server, UUID ownerUuid, RetrievalTurnCoordinator turn) {
+        if (turn == null) return null;
+        return getServiceForOwner(server, ownerUuid, turn.snapshot(), turn);
+    }
+
+    private static ToolRetrievalService getServiceForOwner(
+            MinecraftServer server, UUID ownerUuid, RetrievalTurnSnapshot snapshot,
+            RetrievalTurnCoordinator turn) {
+        ToolRetriever canonical = getForOwner(server, ownerUuid);
+        if (canonical == null || snapshot == null) return null;
+        LearnedAliasIndex learned = null;
+        if (server != null && snapshot.learningAllowed() && ownerUuid != null
+                && snapshot.ownerUuid().equals(ownerUuid)) {
+            LearnedAliasStoreV2.ReadResult loaded = LearnedAliasStoreV2.load(
+                    Player2NpcPersistencePaths.ownerDirectory(server, ownerUuid), ownerUuid);
+            if (loaded.available() && loaded.data().learnedRevision() == snapshot.learnedRevision()) {
+                try {
+                    learned = learnedAliasCache.getOrBuild(ownerUuid, snapshot.activeRetrievalLocale(),
+                            snapshot.learnedRevision(),
+                            () -> loaded.data().toIndex(snapshot.activeRetrievalLocale()));
+                } catch (RuntimeException learnedFailure) {
+                    // Learned data is lower-authority recall only. A corrupt or oversized owner partition
+                    // must not take down the curated/canonical retrieval service or change the frozen locale.
+                    LOGGER.warn("RAG: learned locale index unavailable code=PERSISTED_LOCALE_INVALID owner={}",
+                            ownerUuid);
+                }
+            }
+        }
+        return turn == null
+                ? ProductionRetrievalRegistry.compose(canonical, snapshot, learned)
+                : ProductionRetrievalRegistry.compose(canonical, turn, learned);
+    }
+
+    public static ToolRetrievalService getGlobalService(RetrievalTurnSnapshot snapshot) {
+        return globalInstance == null || snapshot == null
+                ? null : ProductionRetrievalRegistry.compose(globalInstance, snapshot, null);
+    }
+
+    public static ToolRetrievalService getGlobalService(RetrievalTurnCoordinator turn) {
+        return globalInstance == null || turn == null
+                ? null : ProductionRetrievalRegistry.compose(globalInstance, turn, null);
+    }
+
     /**
      * @deprecated Use {@link #getGlobal()} or {@link #getForOwner(MinecraftServer, UUID)}.
      *             Retained for call-sites that have not yet been migrated.
@@ -133,6 +230,7 @@ public final class RagIndex {
     public static synchronized void reloadGlobal() {
         LOGGER.info("RAG: reloading global retriever.");
         globalInstance = buildGlobal();
+        learnedAliasCache.clear();
     }
 
     /**
@@ -144,6 +242,7 @@ public final class RagIndex {
     public static void invalidateOwnerCache() {
         int count = perOwnerCache.size();
         perOwnerCache.clear();
+        learnedAliasCache.clear();
         LOGGER.info("RAG: evicted {} per-owner retriever(s) from cache.", count);
     }
 
@@ -154,8 +253,10 @@ public final class RagIndex {
      * @param ownerUuid the owner whose cache entry to evict
      */
     public static void invalidateOwner(UUID ownerUuid) {
-        if (ownerUuid != null && perOwnerCache.remove(ownerUuid) != null) {
-            LOGGER.debug("RAG: evicted per-owner retriever for {}.", ownerUuid);
+        if (ownerUuid != null) {
+            boolean removed = perOwnerCache.remove(ownerUuid) != null;
+            learnedAliasCache.invalidateOwner(ownerUuid);
+            if (removed) LOGGER.debug("RAG: evicted per-owner retriever for {}.", ownerUuid);
         }
     }
 
@@ -184,7 +285,8 @@ public final class RagIndex {
             List<ToolOverlay> overlays = new ArrayList<>();
             ToolOverlayLoader.loadGlobal().ifPresent(overlays::add);
 
-            Collection<ToolDocument> merged = ToolOverlayMerger.merge(SeedToolMetadata.all(), overlays);
+            Collection<ToolDocument> merged = ToolOverlayMerger.merge(
+                    SeedToolMetadata.retrievable(), overlays);
             ToolMetadataRegistry registry = ToolMetadataRegistry.create(merged);
             Path indexDir = PlayerEnginePaths.ragIndexRoot();
             ToolRetriever retriever = ToolRetriever.loadOrRebuild(registry, indexDir);
@@ -201,9 +303,9 @@ public final class RagIndex {
         List<ToolOverlay> overlays = new ArrayList<>();
         ToolOverlayLoader.loadGlobal().ifPresent(overlays::add);
         ToolOverlayLoader.loadPerOwner(server, ownerUuid).ifPresent(overlays::add);
-        ToolOverlayLoader.loadLearnedPerOwner(server, ownerUuid).ifPresent(overlays::add);
 
-        Collection<ToolDocument> merged = ToolOverlayMerger.merge(SeedToolMetadata.all(), overlays);
+        Collection<ToolDocument> merged = ToolOverlayMerger.merge(
+                SeedToolMetadata.retrievable(), overlays);
         ToolMetadataRegistry registry = ToolMetadataRegistry.create(merged);
         ToolRetriever retriever = ToolRetriever.buildInMemory(registry);
         LOGGER.debug("RAG: per-owner retriever built for {} ({} documents).",

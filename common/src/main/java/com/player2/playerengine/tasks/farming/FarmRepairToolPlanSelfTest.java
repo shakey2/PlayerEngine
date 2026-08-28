@@ -19,6 +19,8 @@ public final class FarmRepairToolPlanSelfTest {
         mixedFamiliesRemainIndependent();
         capacityAndFullInventorySelectionAreExact();
         customRequirementsAreInventoryOnly();
+        swordDurabilityCostsTwoPerBreak();
+        unknownDamageableToolsFailClosed();
         customDurabilityIsReservedBeforeStandards();
         multitoolDurabilityIsSharedAcrossFamilies();
         constrainedCustomNeedsPreserveSpecializedSlots();
@@ -130,6 +132,36 @@ public final class FarmRepairToolPlanSelfTest {
         }
     }
 
+    private static void swordDurabilityCostsTwoPerBreak() {
+        BlockState cobweb = Blocks.COBWEB.defaultBlockState();
+        FarmBreakToolRequirement custom = FarmBreakToolRequirement.custom(cobweb);
+        ItemStack sword = withRemainingDurability(Items.DIAMOND_SWORD, 3);
+        require(FarmBreakToolRequirement.remainingUses(sword, cobweb) == 1
+                        && custom.accepts(sword),
+                "a sword with three raw durability points has one safe cobweb break");
+
+        FarmRepairToolPlan plan = FarmRepairToolPlan.fromClearActions(List.of(
+                action(0, custom), action(1, custom)));
+        LivingEntityInventory inventory = new LivingEntityInventory(null);
+        inventory.main.set(4, sword);
+        require(plan.hasUnsatisfiedCustom(inventory),
+                "two cobweb breaks reserve four raw durability points from a sword");
+
+        sword.setDamageValue(sword.getMaxDamage() - 4);
+        require(plan.isSatisfied(inventory),
+                "a sword with four raw durability points covers two cobweb breaks");
+    }
+
+    private static void unknownDamageableToolsFailClosed() {
+        BlockState cobweb = Blocks.COBWEB.defaultBlockState();
+        FarmBreakToolRequirement custom = FarmBreakToolRequirement.custom(cobweb);
+        ItemStack stack = new ItemStack(Items.TRIDENT);
+        require(stack.getMaxDamage() > 0
+                        && FarmBreakToolRequirement.remainingUses(stack, cobweb) == 0
+                        && !custom.accepts(stack),
+                "a registered damageable item with no proven break cost is never promised as a tool");
+    }
+
     private static void customDurabilityIsReservedBeforeStandards() {
         FarmBreakToolRequirement custom = FarmBreakToolRequirement.custom(
                 Blocks.VINE.defaultBlockState());
@@ -189,7 +221,7 @@ public final class FarmRepairToolPlanSelfTest {
                 action(0, cobweb), action(1, cobweb),
                 action(2, vine), action(3, vine)));
         LivingEntityInventory inventory = new LivingEntityInventory(null);
-        inventory.main.set(4, withRemainingUses(Items.DIAMOND_SWORD, 2));
+        inventory.main.set(4, withRemainingDurability(Items.DIAMOND_SWORD, 4));
         inventory.main.set(31, withRemainingUses(Items.SHEARS, 2));
 
         require(!plan.hasUnsatisfiedCustom(inventory) && plan.isSatisfied(inventory),
@@ -240,6 +272,18 @@ public final class FarmRepairToolPlanSelfTest {
             throw new IllegalArgumentException("item has insufficient test durability");
         }
         stack.setDamageValue(stack.getMaxDamage() - remainingUses);
+        return stack;
+    }
+
+    private static ItemStack withRemainingDurability(Item item, int remainingDurability) {
+        if (remainingDurability < 1) {
+            throw new IllegalArgumentException("remainingDurability must be positive");
+        }
+        ItemStack stack = new ItemStack(item);
+        if (stack.getMaxDamage() < remainingDurability) {
+            throw new IllegalArgumentException("item has insufficient test durability");
+        }
+        stack.setDamageValue(stack.getMaxDamage() - remainingDurability);
         return stack;
     }
 

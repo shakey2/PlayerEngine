@@ -290,6 +290,11 @@
   "message.playerengine.deposit.fail.timeout": "zaman aşımına uğradı",
 
   "message.playerengine.elliegps.disabled": "EllieGPS devre dışı (ellieGpsEnabled=false ayarlarda).",
+  "message.playerengine.elliegps.character_identity_unavailable": "Karaktere özel EllieGPS depolaması için geçerli bir yardımcı sahibi ve karakter gerekir.",
+  "message.playerengine.elliegps.scoped_migration_unavailable": "Bu dünyanın yol noktası geçişi tamamlanmadığı için karaktere özel EllieGPS depolaması kullanılamıyor.",
+  "message.playerengine.elliegps.global_source_unavailable": "Kaydedilen veriler yüklenemediği için paylaşılan eski EllieGPS küresel depolaması kullanılamıyor.",
+  "message.playerengine.elliegps.runtime_closed": "Bu yol noktası işlemi tamamlanmadan EllieGPS durdu.",
+  "message.playerengine.elliegps.scope_mismatch": "Kaydedilen sahip ve karakter artık bu yardımcıyla eşleşmediği için EllieGPS kurtarması durduruldu.",
   "message.playerengine.elliegps.quarantine_note": "EllieGPS: önceki waypoints.json bozuktu ve karantinaya alındı; depo boş başlatıldı.",
   "message.playerengine.elliegps.waypoint_registered": "%s konumuna yol noktası kaydedildi: %s eşya türü, %s anahtar kelime",
   "message.playerengine.elliegps.waypoint_registered_no_snapshot": "%s konumunda waypoint kaydedildi: %s eşya türü, %s anahtar kelime (anlık görüntü atlandı: yuva sayısı > eşik)",

@@ -27,6 +27,10 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameRules;
 
 public class LivingEntityHungerManager {
+   static final int MIN_DEBUG_FOOD_LEVEL = 0;
+   static final int MAX_DEBUG_FOOD_LEVEL = 20;
+   static final int STARVATION_INTERVAL = 80;
+
    private int foodLevel = 20;
    // Vanilla FoodData initialises saturation to 5.0F (not 20.0F); match that so a fresh/respawned bot
    // experiences saturation drain like a real player rather than starting over-saturated.
@@ -103,17 +107,16 @@ public class LivingEntityHungerManager {
             this.foodTickTimer = 0;
          }
       } else if (this.foodLevel <= 0) {
-         this.foodTickTimer++;
-         if (this.foodTickTimer >= 80) {
+         StarvationStep starvation = nextStarvationStep(
+               this.hungerEnabled, this.foodLevel, this.foodTickTimer);
+         this.foodTickTimer = starvation.nextTimer();
+         if (starvation.damageDue()) {
             // WS2 death gate: vanilla difficulty starve conditions kept intact; outer toggle allows
             // the bar to reach 0 without dealing damage (for servers that want no starvation deaths).
-            if (this.deathByHungerMatchesDifficulty
-                  && (player.getHealth() > 10.0F || difficulty == Difficulty.HARD
-                      || (player.getHealth() > 1.0F && difficulty == Difficulty.NORMAL))) {
+            if (permitsStarvationDamage(
+                  difficulty, player.getHealth(), this.deathByHungerMatchesDifficulty)) {
                player.hurt(player.damageSources().starve(), 1.0F);
             }
-
-            this.foodTickTimer = 0;
          }
       } else {
          this.foodTickTimer = 0;
@@ -168,8 +171,27 @@ public class LivingEntityHungerManager {
       return this.foodSaturationLevel;
    }
 
+   public int getFoodTickTimer() {
+      return this.foodTickTimer;
+   }
+
    public void setFoodLevel(int foodLevel) {
       this.foodLevel = foodLevel;
+   }
+
+   /**
+    * Atomically normalizes every coupled hunger field for the hidden, operator-only debug action.
+    * This intentionally has no entity, network, config, logging, or persistence side effects.
+    */
+   public void setFoodLevelForDebug(int requestedFoodLevel) {
+      if (requestedFoodLevel < MIN_DEBUG_FOOD_LEVEL || requestedFoodLevel > MAX_DEBUG_FOOD_LEVEL) {
+         throw new IllegalArgumentException("food level must be between 0 and 20");
+      }
+      this.foodLevel = requestedFoodLevel;
+      this.prevFoodLevel = requestedFoodLevel;
+      this.foodSaturationLevel = 0.0F;
+      this.exhaustion = 0.0F;
+      this.foodTickTimer = 0;
    }
 
    public void setSaturationLevel(float saturationLevel) {
@@ -182,5 +204,35 @@ public class LivingEntityHungerManager {
 
    public boolean canFoodHeal(LivingEntity entity) {
       return entity.getHealth() > 0.0F && entity.getHealth() < entity.getMaxHealth();
+   }
+
+   /** Pure starvation timer transition shared by production update and deterministic self-tests. */
+   static StarvationStep nextStarvationStep(boolean hungerEnabled, int foodLevel, int currentTimer) {
+      int safeTimer = Math.max(0, currentTimer);
+      if (!hungerEnabled) {
+         return new StarvationStep(safeTimer, false);
+      }
+      if (foodLevel > 0) {
+         return new StarvationStep(0, false);
+      }
+      int nextTimer = safeTimer + 1;
+      if (nextTimer >= STARVATION_INTERVAL) {
+         return new StarvationStep(0, true);
+      }
+      return new StarvationStep(nextTimer, false);
+   }
+
+   /** Pure vanilla difficulty/death-gate predicate shared by production update and self-tests. */
+   static boolean permitsStarvationDamage(
+         Difficulty difficulty, float health, boolean deathByHunger) {
+      if (!deathByHunger || difficulty == null) {
+         return false;
+      }
+      return health > 10.0F
+            || difficulty == Difficulty.HARD
+            || (health > 1.0F && difficulty == Difficulty.NORMAL);
+   }
+
+   record StarvationStep(int nextTimer, boolean damageDue) {
    }
 }

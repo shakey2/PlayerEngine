@@ -107,6 +107,35 @@ public final class WaypointReportFormatter {
                 + bound(description, 320) + (stale ? " [stale]" : ""));
     }
 
+    /** Keyed player row for catalog-controlled structure identity and lifecycle prose. */
+    public static Component structureLocateHitComponent(
+            String pos, String type, StructureWaypointData data) {
+        if (data == null || !data.isSupportedVersion()) {
+            throw new IllegalArgumentException("supported structure waypoint data required");
+        }
+        String typeKey = WaypointTypes.MY_STRUCTURE.equals(type)
+                ? "label.playerengine.elliegps.type.my_structure"
+                : "label.playerengine.elliegps.type.in_progress_build";
+        return Component.translatable(
+                "message.playerengine.elliegps.locate_structure_hit",
+                Component.translatable(typeKey),
+                boundIdentifier(pos),
+                Component.translatable(data.playerNameKeySnapshot()),
+                Component.translatable(data.shortDescriptionKeySnapshot()));
+    }
+
+    /** Bounded reviewed English snapshots only; never accepts or echoes the locate query. */
+    public static String structureLocateHitModel(
+            String pos, String type, StructureWaypointData data, boolean stale) {
+        if (data == null || !data.isSupportedVersion()) {
+            return boundModel(boundIdentifier(pos) + " structure: unavailable typed metadata");
+        }
+        return boundModel(boundIdentifier(pos) + " " + boundIdentifier(type) + ": "
+                + bound(data.canonicalNameSnapshot(), MAX_IDENTIFIER_LENGTH) + " — "
+                + bound(data.shortDescriptionSnapshot(), 240)
+                + (stale ? " [stale]" : ""));
+    }
+
     public static String noWaypointsMatch() {
         return "no waypoints match the query in this dimension.";
     }

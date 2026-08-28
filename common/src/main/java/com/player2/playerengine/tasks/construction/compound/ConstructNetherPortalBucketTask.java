@@ -1,6 +1,7 @@
 package com.player2.playerengine.tasks.construction.compound;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.commands.CompanionBlockObservationBridge;
 import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.TaskCatalogue;
 import com.player2.playerengine.tasks.InteractWithBlockTask;
@@ -74,6 +75,8 @@ public class ConstructNetherPortalBucketTask extends Task {
    private Task getToLakeTask = null;
    private BlockPos currentDestroyTarget = null;
    private boolean firstSearch = false;
+   private final CompanionBlockObservationBridge.ExactReceiptLatch scannerReceipt =
+         new CompanionBlockObservationBridge.ExactReceiptLatch();
 
    private Task getCollectLavaTask() {
       if (this.collectLavaTask == null) {
@@ -109,7 +112,9 @@ public class ConstructNetherPortalBucketTask extends Task {
       PlayerEngineController mod = this.controller;
       if (this.portalOrigin != null && mod.getWorld().getBlockState(this.portalOrigin.above()).getBlock() == Blocks.NETHER_PORTAL) {
          this.setDebugState("Done constructing nether portal.");
-         mod.getBlockScanner().addBlock(Blocks.NETHER_PORTAL, this.portalOrigin.above());
+         if (this.scannerReceipt.claim(true)) {
+            CompanionBlockObservationBridge.exactSuccess(mod, this.portalOrigin.above());
+         }
          return null;
       } else {
          if (mod.getBaritone().getPathingBehavior().isPathing()) {

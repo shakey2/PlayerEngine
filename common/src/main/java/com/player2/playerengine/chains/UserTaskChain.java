@@ -1,6 +1,7 @@
 package com.player2.playerengine.chains;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.agentic.resume.OperationGatedTask;
 import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.tasks.ResourceTask;
 import com.player2.playerengine.tasks.agentic.GatherLooseItemsTask;
@@ -26,8 +27,6 @@ public class UserTaskChain extends SingleTaskChain {
    private final Stopwatch taskStopwatch = new Stopwatch();
    private final RuntimeMode runtimeMode;
    private Runnable currentOnFinish = null;
-   private boolean runningIdleTask;
-   private boolean installingIdleCommandTask;
 
    /**
     * A user task suspended by a TRANSIENT body-language gesture (e.g. an inline {@code [bl:nod_head]}
@@ -69,6 +68,11 @@ public class UserTaskChain extends SingleTaskChain {
     * {@link #resumingSuspended}.
     */
    private boolean firingReplacedTerminal = false;
+   /** Optional durable-operation intercept; ordinary task and same-object gesture paths do not use it. */
+   private DurableHandoffHandler durableHandoffHandler;
+   /** Exact physical root controlled by the durable operation gate; never inferred from task class. */
+   private OperationGatedTask durableGate;
+   private Task durablePhysicalRoot;
 
    public UserTaskChain(TaskRunner runner) {
       this(runner, RuntimeMode.LIVE);
@@ -167,8 +171,155 @@ public class UserTaskChain extends SingleTaskChain {
    protected void onTick() {
       if (this.runtimeMode == RuntimeMode.DETACHED_SELF_TEST
             || PlayerEngineController.inGame()) {
+         if (this.mainTask != null && this.mainTask == this.durablePhysicalRoot
+               && this.durableGate != null && !this.durableGate.isTaskTickAllowed()) {
+            return;
+         }
          super.onTick();
       }
+   }
+
+   @Override
+   public void onInterrupt(com.player2.playerengine.tasks.base.TaskChain other) {
+      Task current = this.mainTask;
+       if (current != null && this.durableHandoffHandler != null
+            && this.durableHandoffHandler.begin(current, other)) {
+         // Phase 1 closed authority. Framework interruption must prepare the exact root before any
+         // bridge captures it; phase 2 begins the durable capture only after this returns.
+         boolean preparedBeforeFirstTick = current.isAssigned() && !current.isActive()
+               && current.discardAssignedBeforeFirstTick();
+         if (!preparedBeforeFirstTick) {
+            super.onInterrupt(other);
+         }
+         this.durableHandoffHandler.afterFrameworkQuiesce(
+               current, other, preparedBeforeFirstTick || current.isTransientlySuspended());
+         return;
+      }
+      super.onInterrupt(other);
+   }
+
+   /** Installs the one controller-owned durable interruption intercept. */
+   public void setDurableHandoffHandler(DurableHandoffHandler handler) {
+      this.durableHandoffHandler = handler;
+   }
+
+   /** Binds the exact installed task to its closed-by-default durable scheduler gate. */
+   public boolean bindDurableRoot(OperationGatedTask gate, Task expectedRoot) {
+      if (gate == null || expectedRoot == null || this.mainTask != expectedRoot) {
+         return false;
+      }
+      this.durableGate = gate;
+      this.durablePhysicalRoot = expectedRoot;
+      return true;
+   }
+
+   /** Clears only the matching durable binding; a stale operation cannot unguard newer work. */
+   public boolean clearDurableRoot(OperationGatedTask gate, Task expectedRoot) {
+      if (this.durableGate != gate || this.durablePhysicalRoot != expectedRoot) {
+         return false;
+      }
+      this.durableGate = null;
+      this.durablePhysicalRoot = null;
+      return true;
+   }
+
+   /**
+    * Detaches the exact quiesced root without firing its attempt callback. Ticket ownership must
+    * already be durably acknowledged before this method is called.
+    */
+   public boolean detachForDurableHandoff(Task expectedRoot) {
+      if (expectedRoot == null) {
+         return false;
+      }
+      if (this.mainTask == null && expectedRoot.stopped()) return false;
+      if (this.mainTask != expectedRoot) return false;
+      if (!expectedRoot.stopped() && !expectedRoot.detachAfterDurableCheckpoint()
+            && !expectedRoot.discardAssignedBeforeFirstTick()) {
+         // A durable handoff may only detach the framework object prepared by the task's explicit
+         // transient checkpoint contract. Ordinary stop/abandon hooks are terminal and must not fire.
+         return false;
+      }
+      this.mainTask = null;
+      this.currentOnFinish = null;
+      this.suspendedTask = null;
+      this.suspendedOnFinish = null;
+      this.suspendedTaskResumePrepared = false;
+      this.pendingGestureResumeOwnership = false;
+      clearDurableRoot(this.durableGate, expectedRoot);
+      return true;
+   }
+
+   /**
+    * Terminal-only teardown for a durable root. Unlike a recoverable handoff this may stop an
+    * actively assigned root, but it always suppresses the task-attempt callback because the durable
+    * coordinator owns the operation terminal callback. A normally reaped root is already detached.
+    */
+   public boolean detachForDurableTerminal(Task expectedRoot) {
+      if (expectedRoot == null) {
+         return false;
+      }
+      if (this.suspendedTask == expectedRoot) {
+         if (!expectedRoot.stopped()) {
+            if (expectedRoot.isTransientlySuspended()) {
+               expectedRoot.abandonTransientResume();
+            } else {
+               expectedRoot.stop(null);
+            }
+         }
+         this.suspendedTask = null;
+         this.suspendedOnFinish = null;
+         this.suspendedTaskResumePrepared = false;
+         this.pendingGestureResumeOwnership = false;
+         clearDurableRoot(this.durableGate, expectedRoot);
+         return true;
+      }
+      if (this.mainTask == null) {
+         if (!expectedRoot.stopped() && !expectedRoot.isFinished()) {
+            return false;
+         }
+      } else if (this.mainTask != expectedRoot) {
+         return false;
+      } else {
+         if (!expectedRoot.stopped()) {
+            if (expectedRoot.isTransientlySuspended()) {
+               expectedRoot.abandonTransientResume();
+            } else {
+               expectedRoot.stop(null);
+            }
+         }
+         this.mainTask = null;
+      }
+      this.currentOnFinish = null;
+      this.suspendedTask = null;
+      this.suspendedOnFinish = null;
+      this.suspendedTaskResumePrepared = false;
+      this.pendingGestureResumeOwnership = false;
+      clearDurableRoot(this.durableGate, expectedRoot);
+      return true;
+   }
+
+   /**
+    * Quiesces the exact scheduler-owned root through the ordinary transient-resume lifecycle.
+    * The caller must close the operation mutation gate before invoking this method.
+    */
+   public boolean prepareForDurableHandoff(
+         Task expectedRoot,
+         TaskSuspensionCause cause) {
+      if (expectedRoot == null || cause == null
+            || this.mainTask != expectedRoot || expectedRoot.stopped()) {
+         return false;
+      }
+      expectedRoot.interrupt(null, cause);
+      return expectedRoot.isTransientlySuspended();
+   }
+
+   public interface DurableHandoffHandler {
+      /** Returns true only after the operation mutation gate has been synchronously closed. */
+      boolean begin(Task currentRoot, com.player2.playerengine.tasks.base.TaskChain interruptingChain);
+
+      void afterFrameworkQuiesce(Task currentRoot,
+            com.player2.playerengine.tasks.base.TaskChain interruptingChain,
+            boolean checkpointPrepared);
    }
 
    public void cancel(PlayerEngineController mod) {
@@ -197,86 +348,12 @@ public class UserTaskChain extends SingleTaskChain {
    }
 
    public void runTask(PlayerEngineController mod, Task task, Runnable onFinish) {
-      if (this.installingIdleCommandTask) {
-         this.runIdleTask(mod, task, onFinish);
-         return;
-      }
       this.runTaskInternal(mod, task, onFinish, false);
    }
 
    /** Tracked-step install path: equality must not retain a task whose callback closes over another instance. */
    public void runTaskReplacing(PlayerEngineController mod, Task task, Runnable onFinish) {
-      if (this.installingIdleCommandTask) {
-         this.runIdleTask(mod, task, onFinish);
-         return;
-      }
       this.runTaskInternal(mod, task, onFinish, true);
-   }
-
-   /**
-    * Atomically installs a policy-idle task only when the chain is empty or already owns policy
-    * idle work. A live, assigned, suspended, or terminal-awaiting-reap non-idle root remains
-    * authoritative: neither its task nor its callback is touched by an opportunistic idle install.
-    */
-   public void runIdleTask(PlayerEngineController mod, Task task, Runnable onFinish) {
-      Task incomingIdle = java.util.Objects.requireNonNull(task, "task");
-      Runnable incomingOnFinish = once(onFinish);
-
-      // A superseded callback cannot use policy idle to displace the task that superseded it. A
-      // suspended root is also authoritative even if a future lifecycle change temporarily leaves
-      // the visible slot empty. Reject only the incoming idle submission and drain its callback.
-      if ((this.firingReplacedTerminal && !this.resumingSuspended)
-            || this.hasProtectedNonIdleOwnership()) {
-         this.rejectPolicyIdleSubmission(mod, incomingIdle, incomingOnFinish);
-         return;
-      }
-
-      Task replacedIdle = this.mainTask;
-      Runnable replacedIdleOnFinish = replacedIdle == null ? null : this.currentOnFinish;
-      this.currentOnFinish = incomingOnFinish;
-      this.runningIdleTask = true;
-      this.taskStopwatch.begin();
-
-      // Force identity replacement even when two idle task instances compare equal. Retaining the
-      // old task while storing the new callback would associate completion with the wrong object.
-      this.replaceTask(incomingIdle);
-      if (this.runtimeMode == RuntimeMode.LIVE) {
-         mod.getTaskRunner().enable();
-         if (mod.getModSettings().failedToLoad()) {
-            Debug.logWarning("Settings file failed to load at some point. Check logs for more info, or delete the file to re-load working settings.");
-         }
-      }
-
-      // Fire only after the new idle task and callback are fully installed. The shared stale guard
-      // prevents the displaced idle callback from replacing the newer policy task.
-      if (replacedIdle != null) {
-         this.abandonAndFinishSuspended(replacedIdle, replacedIdleOnFinish);
-      }
-   }
-
-   private void rejectPolicyIdleSubmission(
-         PlayerEngineController mod,
-         Task incomingIdle,
-         Runnable incomingOnFinish) {
-      incomingIdle.controller = mod;
-      incomingIdle.reset();
-      this.abandonAndFinishSuspended(incomingIdle, incomingOnFinish);
-   }
-
-   /**
-    * Scopes a configurable idle command's synchronous task installation. Any task it submits is
-    * routed through {@link #runIdleTask}, so a re-entrant/configured idle command cannot replace
-    * real work; no marker remains when the command installs no task or fails validation.
-    */
-   public void runIdleCommand(Runnable commandInstaller) {
-      Runnable checked = java.util.Objects.requireNonNull(commandInstaller, "commandInstaller");
-      boolean previous = this.installingIdleCommandTask;
-      this.installingIdleCommandTask = true;
-      try {
-         checked.run();
-      } finally {
-         this.installingIdleCommandTask = previous;
-      }
    }
 
    /**
@@ -288,41 +365,6 @@ public class UserTaskChain extends SingleTaskChain {
       return this.firingReplacedTerminal && !this.resumingSuspended;
    }
 
-   /**
-    * Adapter preflight for a tracked task emitted synchronously by the configured idle command.
-    * It must be queried before the adapter mutates its active execution/completion slot.
-    */
-   public boolean rejectsConfiguredIdleTrackedSubmission() {
-      return this.installingIdleCommandTask && this.hasProtectedNonIdleOwnership();
-   }
-
-   private boolean hasProtectedNonIdleOwnership() {
-      return this.pendingGestureResumeOwnership
-            || this.suspendedTask != null
-            || this.mainTask != null && !this.runningIdleTask;
-   }
-
-   /**
-    * Clears only the currently installed policy-idle task. Real user work is never touched. The
-    * detached idle callback is resolved exactly once without invoking the normal auto-idle fallback.
-    */
-   public boolean clearPolicyIdleTask() {
-      // A displaced idle callback no longer owns the replacement idle slot. It may resolve its own
-      // terminal, but cannot clear policy work installed after it.
-      if (this.firingReplacedTerminal && !this.resumingSuspended) {
-         return false;
-      }
-      if (this.mainTask == null || !this.runningIdleTask) {
-         return false;
-      }
-      Task idleTask = this.mainTask;
-      Runnable idleOnFinish = this.currentOnFinish;
-      this.mainTask = null;
-      this.currentOnFinish = null;
-      this.runningIdleTask = false;
-      this.abandonAndFinishSuspended(idleTask, idleOnFinish);
-      return true;
-   }
 
    private void runTaskInternal(
          PlayerEngineController mod,
@@ -343,7 +385,6 @@ public class UserTaskChain extends SingleTaskChain {
          }
          return;
       }
-      this.runningIdleTask = false;
       Debug.logMessage("User Task Set: " + task.toString());
 
       boolean incomingIsFollow = task instanceof FollowPlayerTask;
@@ -383,7 +424,7 @@ public class UserTaskChain extends SingleTaskChain {
       // user task is a real replacement and clears any stashed task.
       Task droppedSuspendedTask = null;
       Runnable droppedSuspendedOnFinish = null;
-      if (!this.resumingSuspended && !this.runningIdleTask) {
+      if (!this.resumingSuspended) {
          if (incomingIsGesture && existingTask != null) {
             this.suspendedTask = existingTask;
             this.suspendedOnFinish = this.currentOnFinish;  // save BEFORE overwrite below
@@ -453,7 +494,6 @@ public class UserTaskChain extends SingleTaskChain {
       //   - gesture suspend (incomingIsGesture): currentOnFinish was just stashed into suspendedOnFinish
       //     above and is restored/fired on gesture finish — firing here would double-resolve the step.
       //   - resume (resumingSuspended): the restored terminal must survive the re-run.
-      //   - idle (runningIdleTask): the idle task carries no tracked step terminal to resolve.
       //   - firingReplacedTerminal: this is a RE-ENTRANT inner call triggered by an outer fire (below);
       //     the "existingTask" it sees is the outer's just-installed, never-actually-run incoming task,
       //     whose terminal must NOT be fired here — that would orphan/double-resolve the chain.
@@ -467,17 +507,17 @@ public class UserTaskChain extends SingleTaskChain {
       // forever (the exact failure this fix prevents). Firing last means the outer frame has no
       // installation tail after the fire, so a re-entrant inner install survives.
       Runnable replacedActiveOnFinish = null;
-      if (existingTask != null && !this.runningIdleTask && !this.resumingSuspended
+      if (existingTask != null && !this.resumingSuspended
             && !incomingIsGesture && !this.firingReplacedTerminal) {
          replacedActiveOnFinish = this.currentOnFinish;
       }
       Runnable finishedExistingOnFinish = null;
-      if (finishedExistingTask != null && !this.runningIdleTask
+      if (finishedExistingTask != null
             && !this.resumingSuspended && !this.firingReplacedTerminal) {
          finishedExistingOnFinish = this.currentOnFinish;
       }
       Runnable replacedGestureOnFinish = null;
-      if (replacedGestureTask != null && !this.runningIdleTask
+      if (replacedGestureTask != null
             && !this.resumingSuspended && !this.firingReplacedTerminal) {
          replacedGestureOnFinish = this.currentOnFinish;
       }
@@ -486,11 +526,11 @@ public class UserTaskChain extends SingleTaskChain {
       // the replaced-active terminal has been captured into the local above).
       this.currentOnFinish = once(onFinish);
 
-      if (existingIsFollow && !this.runningIdleTask && !(incomingIsGesture && this.suspendedTask != null)) {
+      if (existingIsFollow && !(incomingIsGesture && this.suspendedTask != null)) {
          LOGGER.info("[FollowDiag] FOLLOW-OVERWRITE: active follow '{}' being replaced by '{}' (incoming isFollow={})",
                this.mainTask.toString(), task.toString(), incomingIsFollow);
       }
-      if (incomingIsFollow && !this.runningIdleTask) {
+      if (incomingIsFollow) {
          LOGGER.info("[FollowDiag] FOLLOW-START: FollowPlayerTask assigned to UserTaskChain (existingFollowActive={})",
                existingIsFollow);
       }
@@ -549,27 +589,26 @@ public class UserTaskChain extends SingleTaskChain {
 
    @Override
    protected void onTaskFinish(PlayerEngineController mod) {
-      boolean shouldIdle = this.runtimeMode == RuntimeMode.LIVE
-            && mod.getModSettings().shouldRunIdleCommandWhenNotActive();
+      // Durable baseline policy is owned by DefaultStateChain; foreground completion only resolves
+      // its own task/callback ownership.
       double seconds = this.taskStopwatch.time();
       Task oldTask = this.mainTask;
+      boolean durableCompletion = oldTask != null && oldTask == this.durablePhysicalRoot
+            && this.durableGate != null;
 
-      // Snapshot the transient-overlay resume intent BEFORE anything below can clear it. When
-      // shouldIdle==false, mod.stop() (called further down) re-enters this chain's cancel(), which
+      // Snapshot transient-overlay resume intent before callbacks can clear or replace it.
       // nulls suspendedTask/suspendedOnFinish — so we must capture both here, up front, while they
-      // still reflect the gesture that is finishing.
       Task resumeTask = null;
       Runnable resumeOnFinish = null;
       boolean resumePrepared = false;
       if (oldTask instanceof BodyLanguageTask && this.suspendedTask != null
-            && !this.runningIdleTask && !this.resumingSuspended) {
+            && !this.resumingSuspended) {
          resumeTask = this.suspendedTask;
          resumeOnFinish = this.suspendedOnFinish;
          resumePrepared = this.suspendedTaskResumePrepared;
       }
-      // Keep protected ownership visible after the suspended fields are cleared below. In
-      // particular, a configured idle command submitted by the gesture's completion callback must
-      // fail adapter preflight before it can terminalize the still-authoritative tracked execution.
+      // Keep protected ownership visible after the suspended fields are cleared below so stale
+      // callback submissions cannot terminalize the still-authoritative tracked execution.
       boolean previousPendingGestureResumeOwnership = this.pendingGestureResumeOwnership;
       this.pendingGestureResumeOwnership = previousPendingGestureResumeOwnership
             || resumeTask != null;
@@ -578,44 +617,32 @@ public class UserTaskChain extends SingleTaskChain {
       this.suspendedOnFinish = null;
       this.suspendedTaskResumePrepared = false;
 
-      if (oldTask instanceof FollowPlayerTask && !this.runningIdleTask) {
+      if (oldTask instanceof FollowPlayerTask) {
          // String.format here is intentional: Log4j lazy-eval doesn't apply but the call is
          // at most once per task completion (not a hot path), and "%.1f" is required to keep
          // the output to 1 decimal place (raw double via {} would emit full precision).
-         LOGGER.info("[FollowDiag] FOLLOW-FINISH: FollowPlayerTask ended after {}s; task.isFinished={} task.stopped={} shouldIdle={}",
-               String.format("%.1f", seconds), oldTask.isFinished(), oldTask.stopped(), shouldIdle);
+         LOGGER.info("[FollowDiag] FOLLOW-FINISH: FollowPlayerTask ended after {}s; task.isFinished={} task.stopped={}",
+               String.format("%.1f", seconds), oldTask.isFinished(), oldTask.stopped());
       }
       this.mainTask = null;
       if (this.runtimeMode == RuntimeMode.LIVE) {
-         if (!shouldIdle) {
-            mod.stop();
-         } else {
-            mod.getBaritone().getPathingBehavior().forceCancel();
-            mod.getBaritone().getInputOverrideHandler().clearAllKeys();
-         }
+         mod.getBaritone().getPathingBehavior().forceCancel();
+         mod.getBaritone().getInputOverrideHandler().clearAllKeys();
       }
 
       if (this.currentOnFinish != null) {
          this.currentOnFinish.run();
       }
+      if (durableCompletion) {
+         clearDurableRoot(this.durableGate, oldTask);
+      }
 
       // Transient-overlay finish: a body-language gesture just finished and a non-gesture task was
       // stashed for it. The onFinish callback above (the gesture's finish()) has already run its
-      // executor cleanup. A genuine non-idle task installed by that callback wins; a policy-idle
-      // LookAtOwner/Idle install loses to the exact suspended root below.
-      boolean callbackInstalledPolicyIdle = resumeTask != null
-            && this.mainTask != null
-            && this.runningIdleTask;
-      if (resumeTask != null && (this.mainTask == null || callbackInstalledPolicyIdle)) {
+      // executor cleanup. Genuine foreground work installed by that callback wins.
+      if (resumeTask != null && this.mainTask == null) {
          boolean readyToResume = resumePrepared && isResumeSafe(resumeTask);
          if (readyToResume) {
-            // A post-command LookAtOwner/Idle install is policy, not a genuine replacement. The
-            // exact suspended root and its original callback remain authoritative. Capture the
-            // idle callback before runTask overwrites it, let the resume replace/stop the idle task,
-            // then resolve that displaced idle callback under the stale-submission guard.
-            Task displacedPolicyIdle = callbackInstalledPolicyIdle ? this.mainTask : null;
-            Runnable displacedPolicyIdleOnFinish = callbackInstalledPolicyIdle
-                  ? this.currentOnFinish : null;
             // RESUME path (certified-safe set only): re-run the same task object. reset() (via setTask
             // inside runTask) re-arms it from onStart().
             //   - FollowPlayerTask: self-terminates gracefully if target is gone (FOLLOWED_TARGET_GONE).
@@ -639,10 +666,6 @@ public class UserTaskChain extends SingleTaskChain {
             } finally {
                this.resumingSuspended = false;
             }
-            if (displacedPolicyIdle != null) {
-               this.abandonAndFinishSuspended(
-                     displacedPolicyIdle, displacedPolicyIdleOnFinish);
-            }
             return;
          } else {
             // FAIL-CLEAN path (non-safe tasks): do NOT re-run the task — it is dropped (overwrite-drop,
@@ -655,8 +678,7 @@ public class UserTaskChain extends SingleTaskChain {
             LOGGER.info("[FollowDiag] TASK-DROP-FINISH: gesture finished, non-resume-safe task '{}' dropped; firing its onFinish to resolve the step (no resume)",
                   resumeTask.toString());
             this.abandonAndFinishSuspended(resumeTask, resumeOnFinish);
-            // Fall through to the idle/done bookkeeping below (mainTask stays null unless the fired
-            // callback installed a fresh task).
+            // Fall through to done bookkeeping unless the callback installed fresh work.
          }
       } else if (resumeTask != null) {
          LOGGER.info("[FollowDiag] TASK-SUSPEND-CLEAR: task installed during gesture completion; suspended task '{}' discarded",
@@ -669,30 +691,18 @@ public class UserTaskChain extends SingleTaskChain {
 
       boolean actuallyDone = this.mainTask == null;
       if (actuallyDone) {
-         if (!this.runningIdleTask) {
-            Debug.logMessage("User task FINISHED. Took %s seconds.", prettyPrintTimeDuration(seconds));
-         }
-
-         if (shouldIdle && this.runtimeMode == RuntimeMode.LIVE) {
-            // Guard mirrors FOLLOW-FINISH at line 104: exclude the case where the idle task
-            // itself is a follow invocation, which would emit a spurious "will NOT auto-resume".
-            if (oldTask instanceof FollowPlayerTask && !this.runningIdleTask) {
-               LOGGER.info("[FollowDiag] FOLLOW-IDLE-FALLBACK: follow ended, chain executing idleCommand='{}' - follow will NOT auto-resume",
-                     mod.getModSettings().getIdleCommand());
-            }
-            this.runIdleCommand(() -> this.controller.getCommandExecutor()
-                  .executeWithPrefix(mod.getModSettings().getIdleCommand()));
-            this.runningIdleTask = true;
-         }
+         Debug.logMessage("User task FINISHED. Took %s seconds.", prettyPrintTimeDuration(seconds));
       }
    }
 
-   public boolean isRunningIdleTask() {
-      return this.isActive() && this.runningIdleTask;
+   /** True when user-owned foreground work is active. */
+   public boolean hasActiveNonIdleUserTask() {
+      return this.isActive() && this.mainTask != null;
    }
 
-   /** True when a non-idle user task is active (Part C0 idle guard). */
-   public boolean hasActiveNonIdleUserTask() {
-      return this.isActive() && !this.runningIdleTask && this.mainTask != null;
+   /** Unambiguous foreground scheduler boundary; baseline policy never contributes here. */
+   public boolean hasActiveForegroundTask() {
+      return (this.isActive() && this.mainTask != null)
+            || this.pendingGestureResumeOwnership || this.suspendedTask != null;
    }
 }

@@ -1,5 +1,6 @@
 package com.player2.playerengine.containeraccess;
 
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
@@ -115,6 +116,22 @@ public final class ContainerResolver {
     }
 
     private static Resolution resolveChest(ServerLevel level, BlockPos pos, BlockState state, ChestBlock chestBlock) {
+        ChestType type = state.getValue(ChestBlock.TYPE);
+        BlockPos otherHalf = type == ChestType.SINGLE
+                ? null
+                : pos.relative(ChestBlock.getConnectedDirection(state));
+        BlockPos unloaded = firstUnloadedChestPosition(
+                pos,
+                otherHalf,
+                chunk -> level.getChunkSource().hasChunk(chunk.x, chunk.z));
+        if (unloaded != null) {
+            // Do not call getContainer until both halves are already visible. Vanilla's
+            // double-block combiner reads the neighbor and may synchronously load its chunk.
+            return Resolution.failure(
+                    StorageAccessCode.CONTAINER_UNREACHABLE,
+                    "chunk not loaded at " + formatPos(unloaded));
+        }
+
         // override=true: direct BE access, no GUI — the cat/blocked check must not apply.
         Container container = ChestBlock.getContainer(chestBlock, state, level, pos, true);
         if (container == null) {
@@ -125,15 +142,13 @@ public final class ContainerResolver {
         }
 
         boolean trapped = state.getBlock() instanceof TrappedChestBlock;
-        ChestType type = state.getValue(ChestBlock.TYPE);
         BlockPos canonicalPos = pos;
         BlockPos secondaryPos = null;
         ContainerKind kind = trapped ? ContainerKind.TRAPPED_CHEST : ContainerKind.CHEST;
 
-        if (container instanceof CompoundContainer && type != ChestType.SINGLE) {
+        if (container instanceof CompoundContainer && otherHalf != null) {
             // Canonical pos rule (single source, Decision 2): the DoubleBlockCombiner FIRST half
             // is ChestType.RIGHT and always provides slots 0-26 of the CompoundContainer.
-            BlockPos otherHalf = pos.relative(ChestBlock.getConnectedDirection(state));
             if (type == ChestType.RIGHT) {
                 canonicalPos = pos;
                 secondaryPos = otherHalf;
@@ -146,6 +161,25 @@ public final class ContainerResolver {
 
         return Resolution.success(
                 new ResolvedContainer(container, kind, canonicalPos, secondaryPos, container.getContainerSize()));
+    }
+
+    /**
+     * Returns the first chest half whose chunk is not already visible, or {@code null} when the
+     * canonical position and the optional connected half are both loaded. This intentionally
+     * accepts a non-loading probe so the production resolver and framework-free self-test share
+     * the same canonical-then-secondary gate.
+     */
+    static BlockPos firstUnloadedChestPosition(
+            BlockPos canonicalPos,
+            BlockPos secondaryPos,
+            Predicate<ChunkPos> hasChunk) {
+        ChunkPos canonicalChunk = new ChunkPos(canonicalPos);
+        if (!hasChunk.test(canonicalChunk)) return canonicalPos;
+        if (secondaryPos != null) {
+            ChunkPos secondaryChunk = new ChunkPos(secondaryPos);
+            if (!hasChunk.test(secondaryChunk)) return secondaryPos;
+        }
+        return null;
     }
 
     /**

@@ -21,9 +21,11 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * Per-world authoritative EllieGPS waypoint store.
@@ -35,20 +37,71 @@ import java.util.Objects;
  */
 public final class EllieGPSStore {
 
+    /** Exact compare-and-delete outcome; EXPECTED_CONFLICT is never collapsed into NOT_FOUND. */
+    public record ExpectedDeleteResult(
+            ExpectedDeleteStatus status,
+            WaypointRecord previous,
+            long generation
+    ) {
+        public ExpectedDeleteResult {
+            status = Objects.requireNonNull(status, "expected delete status");
+            previous = previous == null ? null : previous.copy();
+        }
+    }
+
+    public enum ExpectedDeleteStatus {
+        DELETED,
+        /** JSON/memory deletion is durable, but rebuilding the search index failed. */
+        DELETED_INDEX_DEGRADED,
+        ALREADY_DELETED,
+        ALREADY_DELETED_INDEX_DEGRADED,
+        NOT_FOUND,
+        EXPECTED_CONFLICT,
+        FAILED_JSON_COMMIT
+    }
+
+    /** Bounded durable idempotency receipt for one exact proposal-bound deletion. */
+    public record ExpectedDeleteReceipt(
+            UUID proposalId,
+            String waypointId,
+            long expectedGeneration,
+            String expectedRecordDigest,
+            long committedGeneration,
+            boolean indexDegraded
+    ) {
+        public ExpectedDeleteReceipt {
+            proposalId = Objects.requireNonNull(proposalId, "delete receipt proposalId");
+            if (waypointId == null || waypointId.isBlank() || waypointId.length() > 256) {
+                throw new IllegalArgumentException("delete receipt waypointId is invalid");
+            }
+            if (expectedGeneration < 0L || committedGeneration < 0L) {
+                throw new IllegalArgumentException("delete receipt generation is invalid");
+            }
+            if (expectedRecordDigest == null
+                    || !expectedRecordDigest.matches("[0-9a-f]{64}")) {
+                throw new IllegalArgumentException("delete receipt record digest is invalid");
+            }
+        }
+    }
+
     private static volatile EllieGPSStore INSTANCE;
 
     private static final int SUPPORTED_SCHEMA_VERSION = WaypointRecord.WAYPOINT_SCHEMA_VERSION;
     private static final String WAYPOINTS_FILE_NAME = "waypoints.json";
+    private static final String EXPECTED_DELETE_RECEIPTS_FIELD = "expectedDeleteReceipts";
+    private static final int MAX_EXPECTED_DELETE_RECEIPTS = 1024;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final WaypointPersistenceBackend PRODUCTION_PERSISTENCE_BACKEND =
             EllieGPSStore::persistAtomically;
 
+    private final EllieGPSStorageLocation location;
     private final Path worldRoot;
     private final WaypointPersistenceBackend persistenceBackend;
     private final WaypointIndexBackend indexBackend;
 
     /** Server-thread-owned authoritative map. Its mutable records never leave this class. */
     private Map<String, WaypointRecord> records = new LinkedHashMap<>();
+    private Map<UUID, ExpectedDeleteReceipt> expectedDeleteReceipts = new LinkedHashMap<>();
 
     /** Immutable private snapshot; accessors deep-copy its elements before returning. */
     private volatile List<WaypointRecord> publishedSnapshot = List.of();
@@ -61,7 +114,16 @@ public final class EllieGPSStore {
     private JsonObject rootExtras;
 
     private EllieGPSStore(Path worldRoot) {
-        this(worldRoot, PRODUCTION_PERSISTENCE_BACKEND, EllieGPSWaypointIndex.productionBackend());
+        this(
+                Player2NpcPersistencePaths.ellieGpsStorageLocation(
+                        worldRoot, EllieGPSStorageScope.global()),
+                PRODUCTION_PERSISTENCE_BACKEND,
+                EllieGPSWaypointIndex.legacyProductionBackend());
+    }
+
+    /** Constructor used by the routing registry; the location owns all path decisions. */
+    EllieGPSStore(EllieGPSStorageLocation location) {
+        this(location, PRODUCTION_PERSISTENCE_BACKEND, EllieGPSWaypointIndex.productionBackend());
     }
 
     /** Package-private injection constructor used by deterministic store tests. */
@@ -69,7 +131,20 @@ public final class EllieGPSStore {
             Path worldRoot,
             WaypointPersistenceBackend persistenceBackend,
             WaypointIndexBackend indexBackend) {
-        this.worldRoot = Objects.requireNonNull(worldRoot, "worldRoot");
+        this(
+                Player2NpcPersistencePaths.ellieGpsStorageLocation(
+                        worldRoot, EllieGPSStorageScope.global()),
+                persistenceBackend,
+                indexBackend);
+    }
+
+    /** Package-private injection constructor for a typed route and deterministic tests. */
+    EllieGPSStore(
+            EllieGPSStorageLocation location,
+            WaypointPersistenceBackend persistenceBackend,
+            WaypointIndexBackend indexBackend) {
+        this.location = Objects.requireNonNull(location, "location");
+        this.worldRoot = location.worldRoot();
         this.persistenceBackend = Objects.requireNonNull(persistenceBackend, "persistenceBackend");
         this.indexBackend = Objects.requireNonNull(indexBackend, "indexBackend");
     }
@@ -88,6 +163,38 @@ public final class EllieGPSStore {
         return store;
     }
 
+    /** Loads a store for a typed location using its dedicated index backend. */
+    static EllieGPSStore load(EllieGPSStorageLocation location) {
+        EllieGPSStore store = new EllieGPSStore(location);
+        store.load();
+        return store;
+    }
+
+    /**
+     * Builds a store from a migration-validated JSON tree without reopening/quarantining the source
+     * file.  The caller owns the validated tree and remains responsible for source preservation.
+     */
+    static EllieGPSStore fromValidatedDocument(
+            EllieGPSStorageLocation location,
+            JsonObject validatedRoot) {
+        EllieGPSStore store = new EllieGPSStore(location);
+        store.installValidatedRoot(validatedRoot);
+        return store;
+    }
+
+    /** Creates the eager global store from a migration-retained raw document without reopening source. */
+    public static EllieGPSStore fromMigrationDocument(Path worldRoot, EllieGPSMigrationDocument document) {
+        Objects.requireNonNull(worldRoot, "worldRoot");
+        Objects.requireNonNull(document, "document");
+        EllieGPSStorageLocation location = Player2NpcPersistencePaths.ellieGpsStorageLocation(
+                worldRoot, EllieGPSStorageScope.global());
+        return fromValidatedDocument(location, document.root());
+    }
+
+    static WaypointPersistenceBackend productionPersistenceBackend() {
+        return PRODUCTION_PERSISTENCE_BACKEND;
+    }
+
     /** Package-private singleton seam for deterministic FarmWaypointService tests. */
     static AutoCloseable overrideForTest(EllieGPSStore replacement) {
         Objects.requireNonNull(replacement, "replacement");
@@ -102,7 +209,7 @@ public final class EllieGPSStore {
     }
 
     /** Existing lifecycle API: clear memory and detach this active singleton. */
-    public void clear() {
+    public synchronized void clear() {
         records = new LinkedHashMap<>();
         publishedSnapshot = List.of();
         positionTypeIndex = java.util.Set.of();
@@ -114,11 +221,20 @@ public final class EllieGPSStore {
     }
 
     /** Checked insert/refresh at the candidate stable ID. */
-    public WaypointMutationResult upsert(WaypointRecord candidate) {
+    public synchronized WaypointMutationResult upsert(WaypointRecord candidate) {
         WaypointRecord safeCandidate = validatedCopy(candidate);
         WaypointRecord previous = records.get(safeCandidate.id);
+        if (previous == null && isStructureType(safeCandidate.type)
+                && (!WaypointTypes.IN_PROGRESS_BUILD.equals(safeCandidate.type)
+                || safeCandidate.structureData().operationMode() != StructureWaypointData.OperationMode.NEW_BUILD
+                || safeCandidate.structureData().activity() != StructureWaypointData.Activity.ACTIVE)) {
+            return result(WaypointMutationStatus.REJECTED_TARGET_CONFLICT, null, null);
+        }
         if (previous != null && !Objects.equals(previous.type, safeCandidate.type)) {
             return result(WaypointMutationStatus.REJECTED_TYPE_CONFLICT, previous, previous);
+        }
+        if (previous != null && isStructureType(previous.type)) {
+            return result(WaypointMutationStatus.REJECTED_TARGET_CONFLICT, previous, previous);
         }
         if (previous != null && previous.semanticallyEquals(safeCandidate)) {
             WaypointIndexUpdateStatus index = ensureIndexSynchronized();
@@ -145,6 +261,117 @@ public final class EllieGPSStore {
                 : WaypointMutationStatus.COMMITTED_INDEX_DEGRADED;
         PlayerEngine.LOGGER.info("EllieGPS: upserted waypoint id={} status={}", safeCandidate.id, status);
         return result(status, previous, current);
+    }
+
+    /**
+     * Same-type structure progress compare-and-set.  The JSON record is committed before the
+     * derived index is touched; an index failure therefore returns a committed degradation while
+     * retaining the new authoritative payload.
+     */
+    synchronized WaypointMutationResult updateStructureProgress(
+            String id,
+            StructureWaypointData expectedIdentity,
+            StructureWaypointData nextData) {
+        WaypointRecord previous = id == null ? null : records.get(id);
+        if (previous == null) {
+            return result(WaypointMutationStatus.NOT_FOUND, null, null);
+        }
+        if (!WaypointTypes.IN_PROGRESS_BUILD.equals(previous.type)
+                || previous.structureData() == null
+                || !previous.structureData().isSupportedVersion()
+                || expectedIdentity == null
+                || !previous.structureData().sameImmutableIdentity(expectedIdentity)
+                || nextData == null
+                || !nextData.isSupportedVersion()
+                || !previous.structureData().sameImmutableIdentity(nextData)
+                || nextData.operationMode() != previous.structureData().operationMode()
+                || nextData.activity() == StructureWaypointData.Activity.COMPLETE) {
+            return result(WaypointMutationStatus.REJECTED_TARGET_CONFLICT, previous, previous);
+        }
+        WaypointRecord candidate = structureProjection(previous, WaypointTypes.IN_PROGRESS_BUILD, nextData);
+        return commitStructureCandidate(previous, candidate);
+    }
+
+    /**
+     * Guarded same-ID lifecycle transition. Ordinary upsert intentionally rejects type changes;
+     * this is the only store path that can perform the two whitelisted changes.
+     */
+    synchronized WaypointMutationResult reclassifyStructure(
+            String id,
+            String expectedType,
+            StructureWaypointService.StructureIdentity expectedIdentity,
+            StructureWaypointService.Transition transition,
+            StructureWaypointData nextData) {
+        WaypointRecord previous = id == null ? null : records.get(id);
+        if (previous == null) return result(WaypointMutationStatus.NOT_FOUND, null, null);
+        if (!Objects.equals(previous.type, expectedType)
+                || previous.structureData() == null
+                || !previous.structureData().isSupportedVersion()
+                || expectedIdentity == null
+                || !expectedIdentity.matches(previous.structureData())
+                || nextData == null
+                || !nextData.isSupportedVersion()
+                || !previous.structureData().sameImmutableIdentity(nextData)) {
+            return result(WaypointMutationStatus.REJECTED_TARGET_CONFLICT, previous, previous);
+        }
+        boolean valid = switch (transition) {
+            case START_MANUAL_REPAIR -> WaypointTypes.MY_STRUCTURE.equals(expectedType)
+                    && previous.structureData().activity() == StructureWaypointData.Activity.COMPLETE
+                    && nextData.operationMode() == StructureWaypointData.OperationMode.MANUAL_REPAIR
+                    && nextData.activity() == StructureWaypointData.Activity.ACTIVE
+                    && !nextData.lastOperationId().equals(previous.structureData().lastOperationId());
+            case FINISH_STRUCTURE -> WaypointTypes.IN_PROGRESS_BUILD.equals(expectedType)
+                    && previous.structureData().activity() == StructureWaypointData.Activity.COMMIT_PENDING
+                    && nextData.activity() == StructureWaypointData.Activity.COMPLETE
+                    && nextData.lastVerifiedCompleteUnitCount() == nextData.plannedLogicalUnitCount()
+                    && nextData.lastObservedFingerprintSha256().equals(nextData.orientedFingerprintSha256())
+                    && nextData.operationMode() == previous.structureData().operationMode()
+                    && nextData.lastOperationId().equals(previous.structureData().lastOperationId());
+        };
+        if (!valid) return result(WaypointMutationStatus.REJECTED_TARGET_CONFLICT, previous, previous);
+        String targetType = transition == StructureWaypointService.Transition.START_MANUAL_REPAIR
+                ? WaypointTypes.IN_PROGRESS_BUILD : WaypointTypes.MY_STRUCTURE;
+        WaypointRecord candidate = structureProjection(previous, targetType, nextData);
+        return commitStructureCandidate(previous, candidate);
+    }
+
+    private WaypointMutationResult commitStructureCandidate(
+            WaypointRecord previous,
+            WaypointRecord candidate) {
+        WaypointRecord safe = validatedCopy(candidate);
+        Map<String, WaypointRecord> next = new LinkedHashMap<>(records);
+        next.put(safe.id, safe);
+        if (!commitAndPublish(next)) {
+            return result(WaypointMutationStatus.FAILED_JSON_COMMIT, previous, previous);
+        }
+        WaypointIndexUpdateStatus index = synchronizeIndex();
+        WaypointMutationStatus status = index == WaypointIndexUpdateStatus.INDEX_COMMITTED
+                ? WaypointMutationStatus.COMMITTED : WaypointMutationStatus.COMMITTED_INDEX_DEGRADED;
+        return result(status, previous, records.get(safe.id));
+    }
+
+    private static WaypointRecord structureProjection(
+            WaypointRecord previous,
+            String type,
+            StructureWaypointData data) {
+        WaypointRecord candidate = previous.copy();
+        candidate.type = type;
+        candidate.data = data.copy();
+        candidate.description = data.shortDescriptionSnapshot();
+        candidate.updatedGameTime = Math.max(
+                previous.updatedGameTime + 1L, data.lastVerifiedGameTime());
+        LinkedHashSet<String> keywords = new LinkedHashSet<>();
+        if (candidate.keywords != null) keywords.addAll(candidate.keywords);
+        keywords.remove(WaypointTypes.IN_PROGRESS_BUILD);
+        keywords.remove(WaypointTypes.MY_STRUCTURE);
+        keywords.add("structure");
+        keywords.add("schematic");
+        keywords.add(type);
+        keywords.add(data.catalogId());
+        keywords.add(data.canonicalNameSnapshot());
+        keywords.add(data.shortDescriptionSnapshot());
+        candidate.keywords = List.copyOf(keywords);
+        return candidate;
     }
 
     /**
@@ -225,6 +452,142 @@ public final class EllieGPSStore {
                 : WaypointMutationStatus.COMMITTED_INDEX_DEGRADED;
         PlayerEngine.LOGGER.info("EllieGPS: deleted waypoint id={} status={}", id, status);
         return result(status, previous, null);
+    }
+
+    /**
+     * Atomically deletes exactly the expected authoritative projection at the expected store
+     * generation. A caller may not turn a stale read into a deletion by supplying only an ID.
+     */
+    public synchronized ExpectedDeleteResult deleteIfExpected(
+            String id,
+            WaypointRecord expected,
+            long expectedGeneration) {
+        WaypointRecord current = id == null ? null : records.get(id);
+        if (expectedGeneration != mutationGeneration || expected == null
+                || current == null || !Objects.equals(id, current.id)
+                || !exactRecordEquals(current, expected)) {
+            ExpectedDeleteStatus status = current == null
+                    ? ExpectedDeleteStatus.NOT_FOUND : ExpectedDeleteStatus.EXPECTED_CONFLICT;
+            return new ExpectedDeleteResult(status, current, mutationGeneration);
+        }
+        Map<String, WaypointRecord> next = new LinkedHashMap<>(records);
+        next.remove(id);
+        if (!commitAndPublish(next)) {
+            return new ExpectedDeleteResult(
+                    ExpectedDeleteStatus.FAILED_JSON_COMMIT, current, mutationGeneration);
+        }
+        WaypointIndexUpdateStatus index = synchronizeIndex();
+        return new ExpectedDeleteResult(
+                index == WaypointIndexUpdateStatus.INDEX_COMMITTED
+                        ? ExpectedDeleteStatus.DELETED
+                        : ExpectedDeleteStatus.DELETED_INDEX_DEGRADED,
+                current, mutationGeneration);
+    }
+
+    /**
+     * Proposal-bound compare-and-delete. Waypoint absence and a conservative replay receipt are
+     * committed together; a successful derived-index sync then clears the conservative flag in a
+     * second metadata-only commit. A crash can therefore over-report degradation, never erase it.
+     */
+    public synchronized ExpectedDeleteResult deleteIfExpected(
+            UUID proposalId,
+            String id,
+            WaypointRecord expected,
+            long expectedGeneration,
+            String expectedRecordDigest) {
+        ExpectedDeleteResult replay = observeExpectedDelete(
+                proposalId, id, expectedGeneration, expectedRecordDigest);
+        if (replay.status() == ExpectedDeleteStatus.ALREADY_DELETED
+                || replay.status() == ExpectedDeleteStatus.ALREADY_DELETED_INDEX_DEGRADED) {
+            return replay;
+        }
+        WaypointRecord current = id == null ? null : records.get(id);
+        String liveDigest = expected == null ? null : exactRecordDigest(expected);
+        if (proposalId == null || expectedGeneration < 0L || expected == null
+                || current == null || !Objects.equals(id, current.id)
+                || !exactRecordEquals(current, expected)
+                || !Objects.equals(expectedRecordDigest, liveDigest)
+                || expectedDeleteReceipts.size() >= MAX_EXPECTED_DELETE_RECEIPTS) {
+            ExpectedDeleteStatus status = current == null
+                    ? ExpectedDeleteStatus.NOT_FOUND : ExpectedDeleteStatus.EXPECTED_CONFLICT;
+            return new ExpectedDeleteResult(status, current, mutationGeneration);
+        }
+        Map<String, WaypointRecord> next = new LinkedHashMap<>(records);
+        next.remove(id);
+        Map<UUID, ExpectedDeleteReceipt> nextReceipts =
+                new LinkedHashMap<>(expectedDeleteReceipts);
+        ExpectedDeleteReceipt conservative = new ExpectedDeleteReceipt(
+                proposalId, id, expectedGeneration, expectedRecordDigest,
+                mutationGeneration + 1L, true);
+        ExpectedDeleteReceipt prior = nextReceipts.putIfAbsent(proposalId, conservative);
+        if (prior != null && !prior.equals(conservative)) {
+            return new ExpectedDeleteResult(
+                    ExpectedDeleteStatus.EXPECTED_CONFLICT, current, mutationGeneration);
+        }
+        if (!commitAndPublish(next, nextReceipts)) {
+            return new ExpectedDeleteResult(
+                    ExpectedDeleteStatus.FAILED_JSON_COMMIT, current, mutationGeneration);
+        }
+        WaypointIndexUpdateStatus index = synchronizeIndex();
+        if (index == WaypointIndexUpdateStatus.INDEX_COMMITTED) {
+            ExpectedDeleteReceipt clean = new ExpectedDeleteReceipt(
+                    proposalId, id, expectedGeneration, expectedRecordDigest,
+                    conservative.committedGeneration(), false);
+            Map<UUID, ExpectedDeleteReceipt> cleanReceipts =
+                    new LinkedHashMap<>(expectedDeleteReceipts);
+            cleanReceipts.put(proposalId, clean);
+            if (persistReceiptMetadata(cleanReceipts)) {
+                return new ExpectedDeleteResult(
+                        ExpectedDeleteStatus.DELETED, current, mutationGeneration);
+            }
+        }
+        return new ExpectedDeleteResult(
+                ExpectedDeleteStatus.DELETED_INDEX_DEGRADED, current, mutationGeneration);
+    }
+
+    /** Observes an exact durable delete receipt without mutating or synchronizing the store. */
+    public synchronized ExpectedDeleteResult observeExpectedDelete(
+            UUID proposalId,
+            String waypointId,
+            long expectedGeneration,
+            String expectedRecordDigest) {
+        WaypointRecord current = waypointId == null ? null : records.get(waypointId);
+        ExpectedDeleteReceipt receipt = proposalId == null
+                ? null : expectedDeleteReceipts.get(proposalId);
+        if (receipt == null
+                || !Objects.equals(waypointId, receipt.waypointId())
+                || expectedGeneration != receipt.expectedGeneration()
+                || !Objects.equals(expectedRecordDigest, receipt.expectedRecordDigest())
+                || current != null) {
+            return new ExpectedDeleteResult(
+                    current == null ? ExpectedDeleteStatus.NOT_FOUND
+                            : ExpectedDeleteStatus.EXPECTED_CONFLICT,
+                    current, mutationGeneration);
+        }
+        return new ExpectedDeleteResult(
+                receipt.indexDegraded()
+                        ? ExpectedDeleteStatus.ALREADY_DELETED_INDEX_DEGRADED
+                        : ExpectedDeleteStatus.ALREADY_DELETED,
+                null, receipt.committedGeneration());
+    }
+
+    /** Prunes one exact replay receipt after the caller durably acknowledges deletion. */
+    public synchronized boolean pruneExpectedDeleteReceipt(
+            UUID proposalId,
+            String waypointId,
+            long expectedGeneration,
+            String expectedRecordDigest) {
+        ExpectedDeleteReceipt receipt = proposalId == null
+                ? null : expectedDeleteReceipts.get(proposalId);
+        if (receipt == null) return true;
+        if (!Objects.equals(waypointId, receipt.waypointId())
+                || expectedGeneration != receipt.expectedGeneration()
+                || !Objects.equals(expectedRecordDigest, receipt.expectedRecordDigest())) {
+            return false;
+        }
+        Map<UUID, ExpectedDeleteReceipt> next = new LinkedHashMap<>(expectedDeleteReceipts);
+        next.remove(proposalId);
+        return persistReceiptMetadata(next);
     }
 
     /** Checked stale-mark operation. Already-stale is a semantic no-op with index validation. */
@@ -374,6 +737,16 @@ public final class EllieGPSStore {
         return worldRoot;
     }
 
+    /** Typed route location; production consumers should use {@link EllieGPSAccess} instead. */
+    EllieGPSStorageLocation location() {
+        return location;
+    }
+
+    /** Dedicated derived-index directory for this route. */
+    Path indexDirectory() {
+        return location.indexDirectory();
+    }
+
     /**
      * Token prefix 2 covers every supported indexable record, including typed farm payload data.
      * Full record JSON is used so any document-affecting field necessarily invalidates the index.
@@ -437,19 +810,25 @@ public final class EllieGPSStore {
     }
 
     private boolean commitAndPublish(Map<String, WaypointRecord> next) {
+        return commitAndPublish(next, expectedDeleteReceipts);
+    }
+
+    private boolean commitAndPublish(
+            Map<String, WaypointRecord> next,
+            Map<UUID, ExpectedDeleteReceipt> nextReceipts) {
         final List<WaypointRecord> nextSnapshot;
         final java.util.Set<PositionTypeKey> nextPositionTypeIndex;
         final String json;
         try {
             nextSnapshot = copyRecords(next.values());
             nextPositionTypeIndex = buildPositionTypeIndex(next.values());
-            json = serialize(next);
+            json = serialize(next, nextReceipts);
         } catch (RuntimeException e) {
             PlayerEngine.LOGGER.warn("EllieGPS: candidate waypoint set was invalid: {}", e.getMessage());
             return false;
         }
 
-        Path file = Player2NpcPersistencePaths.ellieGpsWaypointsFile(worldRoot);
+        Path file = location.authoritativeFile();
         try {
             persistenceBackend.persist(file, json);
         } catch (Exception e) {
@@ -458,6 +837,7 @@ public final class EllieGPSStore {
         }
 
         records = next;
+        expectedDeleteReceipts = new LinkedHashMap<>(nextReceipts);
         publishedSnapshot = nextSnapshot;
         positionTypeIndex = nextPositionTypeIndex;
         mutationGeneration++;
@@ -465,6 +845,12 @@ public final class EllieGPSStore {
     }
 
     private String serialize(Map<String, WaypointRecord> source) {
+        return serialize(source, expectedDeleteReceipts);
+    }
+
+    private String serialize(
+            Map<String, WaypointRecord> source,
+            Map<UUID, ExpectedDeleteReceipt> receipts) {
         JsonObject root = rootExtras == null ? new JsonObject() : rootExtras.deepCopy();
         root.addProperty("schemaVersion", SUPPORTED_SCHEMA_VERSION);
         JsonArray array = new JsonArray();
@@ -472,7 +858,68 @@ public final class EllieGPSStore {
             array.add(record.toJson());
         }
         root.add("waypoints", array);
+        JsonArray deleteReceipts = new JsonArray();
+        receipts.values().stream()
+                .sorted((left, right) -> left.proposalId().toString()
+                        .compareTo(right.proposalId().toString()))
+                .forEach(receipt -> deleteReceipts.add(deleteReceiptJson(receipt)));
+        root.add(EXPECTED_DELETE_RECEIPTS_FIELD, deleteReceipts);
         return GSON.toJson(root);
+    }
+
+    private boolean persistReceiptMetadata(Map<UUID, ExpectedDeleteReceipt> nextReceipts) {
+        if (nextReceipts == null || nextReceipts.size() > MAX_EXPECTED_DELETE_RECEIPTS) return false;
+        final String json;
+        try {
+            json = serialize(records, nextReceipts);
+        } catch (RuntimeException invalid) {
+            return false;
+        }
+        try {
+            persistenceBackend.persist(location.authoritativeFile(), json);
+        } catch (Exception unavailable) {
+            return false;
+        }
+        expectedDeleteReceipts = new LinkedHashMap<>(nextReceipts);
+        return true;
+    }
+
+    private static JsonObject deleteReceiptJson(ExpectedDeleteReceipt receipt) {
+        JsonObject object = new JsonObject();
+        object.addProperty("proposalId", receipt.proposalId().toString());
+        object.addProperty("waypointId", receipt.waypointId());
+        object.addProperty("expectedGeneration", receipt.expectedGeneration());
+        object.addProperty("expectedRecordDigest", receipt.expectedRecordDigest());
+        object.addProperty("committedGeneration", receipt.committedGeneration());
+        object.addProperty("indexDegraded", receipt.indexDegraded());
+        return object;
+    }
+
+    private static ExpectedDeleteReceipt parseDeleteReceipt(JsonElement element) {
+        if (element == null || !element.isJsonObject()) {
+            throw new IllegalArgumentException("invalid expected-delete receipt");
+        }
+        JsonObject object = element.getAsJsonObject();
+        return new ExpectedDeleteReceipt(
+                UUID.fromString(object.get("proposalId").getAsString()),
+                object.get("waypointId").getAsString(),
+                object.get("expectedGeneration").getAsLong(),
+                object.get("expectedRecordDigest").getAsString(),
+                object.get("committedGeneration").getAsLong(),
+                object.get("indexDegraded").getAsBoolean());
+    }
+
+    public static String exactRecordDigest(WaypointRecord record) {
+        if (record == null) throw new IllegalArgumentException("waypoint record is required");
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256")
+                    .digest(GSON.toJson(record.toJson()).getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(hash.length * 2);
+            for (byte value : hash) hex.append(String.format("%02x", value));
+            return hex.toString();
+        } catch (Exception impossible) {
+            throw new IllegalStateException("SHA-256 unavailable", impossible);
+        }
     }
 
     private static WaypointRecord validatedCopy(WaypointRecord candidate) {
@@ -497,7 +944,32 @@ public final class EllieGPSStore {
                 throw new IllegalArgumentException("cannot mutate an unsupported farm payload");
             }
         }
+        if (WaypointTypes.IN_PROGRESS_BUILD.equals(copy.type)
+                || WaypointTypes.MY_STRUCTURE.equals(copy.type)) {
+            StructureWaypointData structure = copy.structureData();
+            if (structure == null || !structure.isSupportedVersion()) {
+                throw new IllegalArgumentException("cannot mutate an unsupported structure payload");
+            }
+            if (!boundedStructureKeywords(copy.keywords)) {
+                throw new IllegalArgumentException("structure waypoint keywords exceed their bound");
+            }
+        }
         return copy;
+    }
+
+    private static boolean exactRecordEquals(WaypointRecord left, WaypointRecord right) {
+        if (left == null || right == null) return left == right;
+        return GSON.toJson(left.toJson()).equals(GSON.toJson(right.toJson()));
+    }
+
+    private static boolean boundedStructureKeywords(List<String> keywords) {
+        if (keywords == null || keywords.size() > 64) return false;
+        for (String keyword : keywords) {
+            if (keyword == null || keyword.isBlank() || keyword.codePointCount(0, keyword.length()) > 128) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean isIndexable(WaypointRecord record) {
@@ -508,7 +980,16 @@ public final class EllieGPSStore {
             FarmWaypointData farm = record.farmData();
             return farm != null && farm.isSupportedVersion();
         }
+        if (WaypointTypes.IN_PROGRESS_BUILD.equals(record.type)
+                || WaypointTypes.MY_STRUCTURE.equals(record.type)) {
+            StructureWaypointData structure = record.structureData();
+            return structure != null && structure.isSupportedVersion();
+        }
         return false;
+    }
+
+    private static boolean isStructureType(String type) {
+        return WaypointTypes.IN_PROGRESS_BUILD.equals(type) || WaypointTypes.MY_STRUCTURE.equals(type);
     }
 
     private static WaypointMutationResult result(
@@ -529,8 +1010,8 @@ public final class EllieGPSStore {
         return List.copyOf(copies);
     }
 
-    private void load() {
-        Path file = Player2NpcPersistencePaths.ellieGpsWaypointsFile(worldRoot);
+    void load() {
+        Path file = location.authoritativeFile();
         if (!Files.exists(file)) {
             PlayerEngine.LOGGER.info("EllieGPS: no waypoints.json found; starting empty.");
             publishCurrentSnapshot();
@@ -553,9 +1034,12 @@ public final class EllieGPSStore {
                 return;
             }
 
+            installDeleteReceipts(root);
+
             JsonObject extras = root.deepCopy();
             extras.remove("schemaVersion");
             extras.remove("waypoints");
+            extras.remove(EXPECTED_DELETE_RECEIPTS_FIELD);
             rootExtras = extras.size() == 0 ? null : extras;
 
             LinkedHashMap<String, WaypointRecord> loadedRecords = new LinkedHashMap<>();
@@ -578,6 +1062,51 @@ public final class EllieGPSStore {
         }
     }
 
+    /** Installs a tree that was already checked by the side-effect-free migration codec. */
+    private void installValidatedRoot(JsonObject root) {
+        if (root == null || !root.has("waypoints") || !root.get("waypoints").isJsonArray()) {
+            throw new IllegalArgumentException("validated EllieGPS root is missing waypoints");
+        }
+        JsonObject extras = root.deepCopy();
+        extras.remove("schemaVersion");
+        extras.remove("waypoints");
+        installDeleteReceipts(root);
+        extras.remove(EXPECTED_DELETE_RECEIPTS_FIELD);
+        rootExtras = extras.size() == 0 ? null : extras;
+
+        LinkedHashMap<String, WaypointRecord> loadedRecords = new LinkedHashMap<>();
+        for (JsonElement element : root.getAsJsonArray("waypoints")) {
+            WaypointRecord record = WaypointRecord.fromJson(element);
+            if (record == null || record.id == null) {
+                throw new IllegalArgumentException("validated EllieGPS root contains an invalid waypoint");
+            }
+            loadedRecords.put(record.id, record);
+        }
+        records = loadedRecords;
+        publishCurrentSnapshot();
+    }
+
+    private void installDeleteReceipts(JsonObject root) {
+        JsonElement element = root.get(EXPECTED_DELETE_RECEIPTS_FIELD);
+        if (element == null) {
+            expectedDeleteReceipts = new LinkedHashMap<>();
+            return;
+        }
+        if (!element.isJsonArray()
+                || element.getAsJsonArray().size() > MAX_EXPECTED_DELETE_RECEIPTS) {
+            throw new IllegalArgumentException("expected-delete receipt journal is out of bounds");
+        }
+        LinkedHashMap<UUID, ExpectedDeleteReceipt> restored = new LinkedHashMap<>();
+        for (JsonElement value : element.getAsJsonArray()) {
+            ExpectedDeleteReceipt receipt = parseDeleteReceipt(value);
+            ExpectedDeleteReceipt prior = restored.putIfAbsent(receipt.proposalId(), receipt);
+            if (prior != null) {
+                throw new IllegalArgumentException("duplicate expected-delete receipt proposal");
+            }
+        }
+        expectedDeleteReceipts = restored;
+    }
+
     private void quarantine(Path file, String reason) {
         String quarantineName = WAYPOINTS_FILE_NAME + ".corrupt-" + System.currentTimeMillis();
         try {
@@ -597,6 +1126,7 @@ public final class EllieGPSStore {
         publishedSnapshot = List.of();
         positionTypeIndex = java.util.Set.of();
         mutationGeneration++;
+        expectedDeleteReceipts = new LinkedHashMap<>();
         rootExtras = null;
         startedFromQuarantine = true;
     }

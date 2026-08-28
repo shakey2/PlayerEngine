@@ -1,0 +1,157 @@
+{
+  "fixtureId": "retrieval-positive-v2",
+  "schemaVersion": 2,
+  "normalizationVersion": 1,
+  "cases": [
+    {
+      "locale": "fr_fr",
+      "query": "montre les choix d'enchantement pour l'objet en main principale",
+      "expectedCommandId": "enchant_preview",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "récupère des bûches",
+      "expectedCommandId": "get",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "consigue madera",
+      "expectedCommandId": "get",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "räume die Ressourcen weg",
+      "expectedCommandId": "deposit",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "получи древесину",
+      "expectedCommandId": "get",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "获得所需木头",
+      "expectedCommandId": "get",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "احصل على الخشب",
+      "expectedCommandId": "get",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "édifie l'abri en bois validé du catalogue",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "remets en état le chantier inachevé conservé",
+      "expectedCommandId": "repair_structure",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "affiche les points de repère de mes fermes mémorisées",
+      "expectedCommandId": "locate_waypoints",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "Quiero que construyas la cabaña del plano aprobado que figura en el catálogo",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "revisa y repón los bloques que faltan en el refugio registrado",
+      "expectedCommandId": "repair_structure",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "¿Dónde dejé registrados mis almacenes, granjas y construcciones?",
+      "expectedCommandId": "locate_waypoints",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "Errichte den gespeicherten Pavillon aus dem Katalog",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "Setze den gespeicherten Pavillon am markierten Ort instand",
+      "expectedCommandId": "repair_structure",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "Wo befinden sich meine gespeicherten Kisten, Felder oder angefangenen Bauten?",
+      "expectedCommandId": "locate_waypoints",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "возведи постройку по описанию из каталога",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "осмотри сохранённое здание и верни недостающие блоки",
+      "expectedCommandId": "repair_structure",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "перечисли сохранённые места с координатами и описаниями в этом измерении",
+      "expectedCommandId": "locate_waypoints",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "按我说的样式，从已收录图纸里挑出那座带尖顶和窗台的石砖小屋并盖起来",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "核对当前维度已保存的北门小屋记录，只把本次建造还缺的墙砖补齐",
+      "expectedCommandId": "repair_structure",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "看看这个维度之前记下的农场和仓储点分别在哪，并读出记录说明",
+      "expectedCommandId": "locate_waypoints",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "أريد تشييد المبنى المطابق لوصفي من الكتالوج المعتمد.",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "أصلح الهيكل المحفوظ والمسجّل على أنه قيد الإنشاء.",
+      "expectedCommandId": "repair_structure",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "ما السجلات المحفوظة التي يتذكرها المساعد في هذا البعد؟",
+      "expectedCommandId": "locate_waypoints",
+      "minimumEvidence": "CURATED_ALIAS"
+    }
+  ]
+}
