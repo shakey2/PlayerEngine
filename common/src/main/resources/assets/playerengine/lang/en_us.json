@@ -680,6 +680,7 @@
   "command.playerengine.build.ambiguous": "More than one reviewed schematic matched. %s of 3 retries used; %s left.",
   "command.playerengine.build.reword_not_material": "Describe a materially different design; this retry was not counted. %s retries left.",
   "command.playerengine.build.retries_exhausted": "No reviewed schematic matched after 3 retries; no build was started.",
+  "command.playerengine.build.automatic_attempts_exhausted": "Automatic schematic lookup stopped after %s incomplete attempts; no build was started.",
   "command.playerengine.build.selected": "Selected %s (%s × %s × %s); preparing the build.",
   "command.playerengine.schematic.admission_rejected": "The selected schematic could not start during durable safety admission (stage: %s); no world changes were made.",
   "command.playerengine.build.site_unavailable": "No safe site was found for %s; no build was started.",

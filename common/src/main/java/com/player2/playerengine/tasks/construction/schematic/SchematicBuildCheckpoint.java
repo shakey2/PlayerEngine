@@ -163,9 +163,9 @@ public record SchematicBuildCheckpoint(
         semanticHash = token(semanticHash, "semanticHash");
         orientedHash = token(orientedHash, "orientedHash");
         finalObservedFingerprint = token(finalObservedFingerprint, "finalObservedFingerprint");
-        waypointId = token(waypointId, "waypointId");
+        waypointId = waypointToken(waypointId, "waypointId");
         waypointType = token(waypointType, "waypointType");
-        waypointIdentity = token(waypointIdentity, "waypointIdentity");
+        waypointIdentity = waypointToken(waypointIdentity, "waypointIdentity");
         waypointProgress = token(waypointProgress, "waypointProgress");
         frozenSettingsToken = token(frozenSettingsToken, "frozenSettingsToken");
         policyAuthorityToken = token(policyAuthorityToken, "policyAuthorityToken");
@@ -265,8 +265,17 @@ public record SchematicBuildCheckpoint(
     }
 
     private static String token(String value, String field) {
+        return boundedToken(value, field, "[A-Za-z0-9_.:/@-]+");
+    }
+
+    /** EllieGPS ids include the dimension/coordinate delimiters in its canonical identity. */
+    private static String waypointToken(String value, String field) {
+        return boundedToken(value, field, "[A-Za-z0-9_.:/@|,-]+");
+    }
+
+    private static String boundedToken(String value, String field, String allowedCharacters) {
         Objects.requireNonNull(value, field);
-        if (value.isBlank() || value.length() > 160 || !value.matches("[A-Za-z0-9_.:/@-]+")) {
+        if (value.isBlank() || value.length() > 160 || !value.matches(allowedCharacters)) {
             throw new IllegalArgumentException(field + " is not a bounded token");
         }
         return value;

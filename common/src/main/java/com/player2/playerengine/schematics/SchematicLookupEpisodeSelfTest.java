@@ -9,6 +9,7 @@ public final class SchematicLookupEpisodeSelfTest {
         materialAndNonMaterialRewords();
         boundedEpisodeAndReset();
         totalAutomaticAttemptCap();
+        automaticNoCommandTurns();
         lifecycleStateChecks();
         failureDiscriminatorLifecycle();
         inputCaps();
@@ -85,6 +86,33 @@ public final class SchematicLookupEpisodeSelfTest {
         episode.reset();
         check(!episode.hasPendingEpisode() && episode.totalAttemptsUsed() == 0,
                 "total-cap reset clears the episode");
+    }
+
+    private static void automaticNoCommandTurns() {
+        SchematicLookupEpisode episode = new SchematicLookupEpisode();
+        SchematicLookupEpisode.Attempt first = episode.begin("enchant station");
+        String firstDiscriminator = episode.failureDiscriminator();
+        SchematicLookupEpisode.Attempt missing = episode.recordAutomaticNoCommand();
+        check(missing.totalAttemptsUsed() == 2
+                        && missing.searchNumber() == first.searchNumber()
+                        && missing.retriesUsed() == first.retriesUsed()
+                        && episode.searchesUsed() == 1,
+                "a missing automatic command charges only the total-attempt budget");
+        check(episode.failureDiscriminator().equals(firstDiscriminator),
+                "a missing automatic command preserves the private material-search identity");
+
+        SchematicLookupEpisode.Attempt terminal = missing;
+        while (!terminal.totalAttemptCapReached()) {
+            terminal = episode.recordAutomaticNoCommand();
+        }
+        check(terminal.decision() == SchematicLookupEpisode.Decision.EXHAUSTED
+                        && terminal.totalAttemptsUsed() == SchematicLookupEpisode.MAX_TOTAL_ATTEMPTS
+                        && episode.searchesUsed() == 1
+                        && terminal.retriesUsed() == 0,
+                "no-command turns stop at the shared cap without inventing material retries");
+        check(episode.recordAutomaticNoCommand().equals(terminal)
+                        && episode.totalAttemptsUsed() == SchematicLookupEpisode.MAX_TOTAL_ATTEMPTS,
+                "an already-terminal no-command transition is stable and cannot exceed the cap");
     }
 
     private static void lifecycleStateChecks() {

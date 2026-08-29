@@ -27,6 +27,7 @@ public final class ConversationControlSelfTest {
         queuedCancellationCannotStartDuringShutdown();
         identicalCommandFailuresStopAfterTwo();
         schematicFailureDiscriminatorsRemainPrivate();
+        schematicAutomaticNoCommandRecoveryContracts();
         modelCommandReceiptLedgerAndPromptContracts();
         userMessageMetadataSurvivesCleaning();
     }
@@ -263,6 +264,45 @@ public final class ConversationControlSelfTest {
         require(guard.record("@build", reason, previous)
                         == RepeatedCommandFailureGuard.Decision.HALT_AUTOMATIC_RETRY,
                 "an unchanged schematic miss must still trip the generic two-strike guard");
+    }
+
+    private static void schematicAutomaticNoCommandRecoveryContracts() {
+        SchematicLookupEpisode episode = new SchematicLookupEpisode();
+        SchematicLookupEpisode.Attempt first = episode.begin("enchant station");
+        require(!AgentConversationData.resetSchematicLookupAfterResolvedCommand(
+                        episode, "", null, true) && episode.hasPendingEpisode(),
+                "a blank automatic recovery response must preserve the pending lookup");
+        SchematicLookupEpisode.Attempt missing = episode.recordAutomaticNoCommand();
+        String correction = AgentConversationData.automaticSchematicNoCommandRetryFeedback(missing);
+        require(missing.totalAttemptsUsed() == 2
+                        && missing.searchNumber() == first.searchNumber()
+                        && missing.retriesUsed() == first.retriesUsed(),
+                "blank recovery charges only the shared total-attempt budget");
+        require(correction.startsWith("Command feedback:")
+                        && correction.contains("@build")
+                        && correction.length() <= RepeatedCommandFailureGuard.MAX_MODEL_FAILURE_REASON_CHARS
+                        && !correction.contains("enchant station"),
+                "the corrective retry must be dispatchable, bounded, and query-free");
+
+        episode.reset();
+        episode.begin("ordinary blank");
+        require(AgentConversationData.resetSchematicLookupAfterResolvedCommand(
+                        episode, "", null, false) && !episode.hasPendingEpisode(),
+                "an ordinary non-recovery blank response still abandons the lookup");
+        episode.begin("explicit abandonment");
+        require(AgentConversationData.resetSchematicLookupAfterResolvedCommand(
+                        episode, "idle", "idle", true) && !episode.hasPendingEpisode(),
+                "an explicit automatic non-build command still abandons the lookup");
+        episode.begin("real retry");
+        require(!AgentConversationData.resetSchematicLookupAfterResolvedCommand(
+                        episode, "build real retry", "build", true) && episode.hasPendingEpisode(),
+                "a real automatic @build command preserves lookup ownership for command execution");
+
+        String terminal = AgentConversationData.automaticSchematicNoCommandTerminalFeedback();
+        require(terminal.length() <= RepeatedCommandFailureGuard.MAX_MODEL_FAILURE_REASON_CHARS
+                        && terminal.contains("no build was started")
+                        && !terminal.contains("enchant station"),
+                "terminal model feedback must be bounded, truthful, and query-free");
     }
 
     private static void cancelledLlmRequestCannotHoldOrReleaseReplacementBucket() {

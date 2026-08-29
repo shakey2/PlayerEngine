@@ -16,6 +16,7 @@ public final class SchematicBuildResumeSelfTest {
 
     public static void runAll() {
         reconstructKeepsRootAndDeadline();
+        checkpointRetainsCanonicalWaypointId();
         descriptorOwnedProcessLossStaysOnExactChild();
         prestateRecoveryBindsExactBlockEntityEvidence();
         beforeReceiptPersistRetainsPrestateDigest();
@@ -38,6 +39,87 @@ public final class SchematicBuildResumeSelfTest {
         require(restart.remainingUnitIds().equals(List.of("next")), "resume replayed a settled unit");
         require(restart.deadlineEpochMs() == deadline, "resume extended the frozen deadline");
         require(restart.checkpoint().operationId().equals(operation), "resume changed root identity");
+    }
+
+    private static void checkpointRetainsCanonicalWaypointId() {
+        String waypointId = "minecraft:overworld|24,69,70";
+        String negativeWaypointId = "minecraft:overworld|-24,69,-70";
+        SchematicBuildCheckpoint checkpoint = checkpointWithWaypoint(waypointId);
+        require(checkpoint.waypointId().equals(waypointId),
+                "checkpoint changed the canonical EllieGPS waypoint id");
+        require(checkpoint.waypointIdentity().equals(waypointId),
+                "checkpoint changed the durable waypoint identity");
+        require(checkpointWithWaypoint(negativeWaypointId).waypointId().equals(negativeWaypointId),
+                "checkpoint rejected negative canonical coordinates");
+        require(checkpoint.sameRoot(checkpoint.withPhase(
+                        SchematicBuildTask.Phase.RECONCILE, 0, 99L,
+                        checkpoint.attemptId(), List.of(), null)),
+                "checkpoint resume lost the canonical waypoint root");
+        requireRejected(() -> checkpointWithWaypoint(""),
+                "blank waypoint id was accepted");
+        requireRejected(() -> checkpointWithWaypoint("a".repeat(161)),
+                "oversized waypoint id was accepted");
+        requireRejected(() -> checkpointWithWaypoint("minecraft:overworld|24,69,70 "),
+                "whitespace in waypoint id was accepted");
+        requireRejected(() -> checkpointWithWaypoint("minecraft:overworld|24,69,70;"),
+                "unsafe waypoint id was accepted");
+    }
+
+    private static SchematicBuildCheckpoint checkpointWithWaypoint(String waypointId) {
+        UUID operationId = UUID.nameUUIDFromBytes(
+                "schematic-waypoint-checkpoint".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return new SchematicBuildCheckpoint(
+                SchematicBuildCheckpoint.CURRENT_VERSION,
+                operationId,
+                SchematicBuildTask.OperationMode.NEW_BUILD,
+                SchematicBuildTask.Phase.FREEZE,
+                "minecraft:overworld",
+                new BlockPos(24, 69, 70),
+                "NORTH",
+                "1x1x1",
+                "catalog:revision",
+                "catalog:generation",
+                "0".repeat(64),
+                "1".repeat(64),
+                "2".repeat(64),
+                "3".repeat(64),
+                waypointId,
+                "in_progress_build",
+                waypointId,
+                "active",
+                "settings:test",
+                "policy:test",
+                List.of("shopping:test"),
+                List.of("claim:test"),
+                List.of("custody:test"),
+                List.of("storage_stage:ready"),
+                "callback:test",
+                "terminal:durable",
+                List.of("action:test"),
+                List.of(),
+                false,
+                "root",
+                UUID.nameUUIDFromBytes(
+                        "schematic-waypoint-attempt".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                0,
+                0,
+                0,
+                1_900_000_000_000L,
+                100L,
+                List.of(),
+                null,
+                List.of(),
+                List.of(),
+                false);
+    }
+
+    private static void requireRejected(Runnable operation, String message) {
+        try {
+            operation.run();
+        } catch (IllegalArgumentException expected) {
+            return;
+        }
+        throw new AssertionError(message);
     }
 
     private static void callbackOwnershipIsExactOnce() {

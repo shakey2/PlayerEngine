@@ -1462,6 +1462,7 @@ public class AgentConversationData {
             boolean isModelDeepSearchFollowUp,
             long turnTicket) {
         final boolean greetingResponse;
+        final DispatchOrigin responseOrigin;
         synchronized (this) {
             if (!conversationTurnGate.accepts(turnTicket)) {
                 LOGGER.info("Discarding stale model response after authenticated owner stop for bot={}", getName());
@@ -1471,6 +1472,7 @@ public class AgentConversationData {
             // A response reached us = the LLM reply parsed successfully; clear the parse-retry guard.
             this.consecutiveParseFailures = 0;
             greetingResponse = this.isGreetingResponse;
+            responseOrigin = this.activeTurnOrigin;
             this.isGreetingResponse = false;
             if (!isFollowUpDecision && !isModelDeepSearchFollowUp) {
                 handleMoodDeclaration(jsonResp);
@@ -1516,7 +1518,30 @@ public class AgentConversationData {
             cmdId = null;
         }
 
-        resetSchematicLookupAfterResolvedCommand(schematicLookupEpisode, command, cmdId);
+        SchematicLookupEpisode.Attempt automaticNoCommandAttempt = null;
+        boolean automaticNoCommandWasAlreadyTerminal = false;
+        synchronized (this) {
+            if (!conversationTurnGate.accepts(turnTicket)) {
+                LOGGER.info("Discarding stale schematic lookup response after authenticated owner stop for bot={}",
+                        getName());
+                releaseProcessing(turnTicket);
+                return;
+            }
+            boolean automaticRecovery = isAutomaticRecoveryOrigin(responseOrigin);
+            boolean automaticSchematicNoCommand = automaticRecovery
+                    && schematicLookupEpisode.hasPendingEpisode()
+                    && (command == null || command.isBlank());
+            if (automaticSchematicNoCommand) {
+                automaticNoCommandWasAlreadyTerminal = schematicLookupEpisode.exhausted();
+                automaticNoCommandAttempt = schematicLookupEpisode.recordAutomaticNoCommand();
+                command = null;
+                cmdId = null;
+                llmMessage = "";
+            } else {
+                resetSchematicLookupAfterResolvedCommand(
+                        schematicLookupEpisode, command, cmdId, automaticRecovery);
+            }
+        }
 
         String previousAssistant = mod.getAIPersistantData().getLastAssistantContent().orElse("");
         boolean redundantAfterInfo = lastEvent instanceof Event.InfoMessage
@@ -1582,6 +1607,28 @@ public class AgentConversationData {
                         + "Do not claim you performed an invalid gesture.",
                         String.join(", ", invalidTokens))));
             }
+            if (automaticNoCommandAttempt != null) {
+                if (automaticNoCommandWasAlreadyTerminal) {
+                    schematicLookupEpisode.reset();
+                    repeatedCommandFailureGuard.reset();
+                } else if (automaticNoCommandAttempt.totalAttemptCapReached()) {
+                    schematicLookupEpisode.reset();
+                    repeatedCommandFailureGuard.reset();
+                    MinecraftServer server = mod.getWorld() == null ? null : mod.getWorld().getServer();
+                    if (server != null) {
+                        int attemptsUsed = automaticNoCommandAttempt.totalAttemptsUsed();
+                        server.execute(() -> mod.reportAgenticProgress(Component.translatable(
+                                "command.playerengine.build.automatic_attempts_exhausted",
+                                attemptsUsed), true));
+                    }
+                    deferInfo(controlledFailureFeedback(
+                            responseOrigin, automaticSchematicNoCommandTerminalFeedback()));
+                } else {
+                    addEventToQueue(commandFeedback(
+                            responseOrigin,
+                            automaticSchematicNoCommandRetryFeedback(automaticNoCommandAttempt)));
+                }
+            }
             try {
                 // Fire the CharacterMessage when there is stripped text, a command, OR at least one valid
                 // gesture boundary — a marker-only message ("[bl:greeting]") strips to empty text but must
@@ -1639,16 +1686,43 @@ public class AgentConversationData {
     /** A schematic retry survives only while the next resolved model choice is still another build. */
     static boolean resetSchematicLookupAfterResolvedCommand(
             SchematicLookupEpisode episode, String command, String commandId) {
+        return resetSchematicLookupAfterResolvedCommand(episode, command, commandId, false);
+    }
+
+    static boolean resetSchematicLookupAfterResolvedCommand(
+            SchematicLookupEpisode episode,
+            String command,
+            String commandId,
+            boolean automaticRecovery) {
         if (episode == null || !episode.hasPendingEpisode()) {
             return false;
         }
-        boolean resolvedNonBuild = command == null || command.isBlank()
-                || commandId == null || !isSchematicBuildCommand(commandId);
+        boolean blankCommand = command == null || command.isBlank();
+        if (automaticRecovery && blankCommand) {
+            return false;
+        }
+        boolean resolvedNonBuild = blankCommand || commandId == null
+                || !isSchematicBuildCommand(commandId);
         if (!resolvedNonBuild) {
             return false;
         }
         episode.reset();
         return true;
+    }
+
+    static String automaticSchematicNoCommandRetryFeedback(
+            SchematicLookupEpisode.Attempt attempt) {
+        Objects.requireNonNull(attempt, "attempt");
+        return "Command feedback: @build was not issued. Keep the pending schematic lookup: copy the "
+                + "player's exact structure noun/type and stated constraints into @build what, then issue a "
+                + "materially different @build now without asking the player; automatic attempt "
+                + attempt.totalAttemptsUsed() + " of " + SchematicLookupEpisode.MAX_TOTAL_ATTEMPTS
+                + " used.";
+    }
+
+    static String automaticSchematicNoCommandTerminalFeedback() {
+        return "Automatic schematic lookup stopped after the bounded attempt cap; no build was started. "
+                + "Consult the player before proceeding.";
     }
 
     static void resetSchematicLookupAfterJsonRetryGiveUp(SchematicLookupEpisode episode) {
