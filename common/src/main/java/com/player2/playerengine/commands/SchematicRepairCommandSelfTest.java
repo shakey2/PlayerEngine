@@ -13,9 +13,27 @@ public final class SchematicRepairCommandSelfTest {
             require("@repair_structure".equals(
                             command.feedbackLabel("repair_structure private saved-build name")),
                     "repair feedback label must never retain the natural-language slot");
+            require(command.getDescription().contains("repair_structure <what>")
+                            && command.getDescription().contains("exact saved structure name or short description")
+                            && command.getDescription().contains("never emit `repair_structure` alone"),
+                    "repair guidance must require the saved-build selector instead of a bare command ID");
         } catch (Exception constructionFailure) {
             throw new AssertionError("repair command must construct", constructionFailure);
         }
+
+        String blankFeedback = SchematicRepairCommand.invalidRequestModelFeedback("   ");
+        require(blankFeedback.equals(
+                        "repair_structure requires a nonblank what description; retry @repair_structure with the "
+                                + "exact saved structure name or short description; nothing was changed"),
+                "blank repair feedback must give the model a bounded corrective slot instruction");
+        String privateOversizedRequest = "private saved structure ".repeat(30);
+        String oversizedFeedback = SchematicRepairCommand.invalidRequestModelFeedback(privateOversizedRequest);
+        require(oversizedFeedback.equals(
+                        "the repair_structure what description exceeded the bounded input limit; retry "
+                                + "@repair_structure with a shorter exact saved structure name or short description; "
+                                + "nothing was changed")
+                        && !oversizedFeedback.contains("private saved structure"),
+                "oversized repair feedback must stay query-free while explaining the correction");
 
         StructureWaypointData data = new StructureWaypointData(
                 "fixture/site",
