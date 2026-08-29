@@ -150,6 +150,21 @@ public final class MaterialReservationServiceSelfTest {
         require(pendingRead.status() == MaterialReservationService.ReadStatus.DURABLE_PENDING
                         && pendingRead.freeUnits() == 0,
                 "an unacknowledged durable recount must expose typed pending with zero units");
+        pendingSink.recount.complete(new ClaimMutationSink.WriteResult(
+                ClaimMutationSink.WriteStatus.REJECTED, "write_timeout"));
+        MaterialReservationService.ReadResult timedOut = pending.readWithHeld(
+                coal, MaterialReservationService.ReadScope.INVENTORY_ONLY, 0);
+        require(timedOut.status() == MaterialReservationService.ReadStatus.DURABLE_UNAVAILABLE
+                        && timedOut.freeUnits() == 0
+                        && "write_timeout".equals(timedOut.reasonToken()),
+                "the write barrier timeout must become a typed unavailable recount");
+        MaterialReservationService.ReadResult latched = pending.readWithHeld(
+                coal, MaterialReservationService.ReadScope.INVENTORY_ONLY, 0);
+        require(latched.status() == MaterialReservationService.ReadStatus.DURABLE_UNAVAILABLE
+                        && latched.freeUnits() == 0
+                        && "write_timeout".equals(latched.reasonToken())
+                        && pendingSink.reconciliationWrites == 1,
+                "a rejected recount must remain latched instead of retrying into fresh authority");
 
         CustodyIdentity deficitCustody = CustodyIdentity.of(contract, "deficit-owner");
         DesiredClaim deficitClaim = consumptiveClaim(
@@ -611,8 +626,10 @@ public final class MaterialReservationServiceSelfTest {
 
     private static final class PendingRecountSink implements ClaimMutationSink {
         private final CompletableFuture<WriteResult> recount = new CompletableFuture<>();
+        private int reconciliationWrites;
 
         @Override public CompletionStage<WriteResult> persistReconciliation(ReconciliationReport report) {
+            reconciliationWrites++;
             return recount;
         }
 

@@ -238,11 +238,43 @@ public final class ChainTicketStore implements AutoCloseable {
                 this, expected, staged, scopeToken, gate, effect);
     }
 
+    /**
+     * Persists only a fresh reconciliation report while leaving the live operation gate open.
+     * The report remains non-authoritative until this stage returns {@code COMMITTED}; callers
+     * must not advance to a physical effect while the write is pending.
+     */
+    public CompletionStage<TicketMutationResult> compareAndSetReconciliationAsync(
+            UUID operationId,
+            ExpectedVersion expected,
+            ReconciliationReport report,
+            OperationMutationGate gate
+    ) {
+        Objects.requireNonNull(report, "report");
+        return compareAndSetAsync(operationId, expected, (current, nextNonce) -> {
+            ChainTicket.ClaimGroup currentClaims = current.claims();
+            ChainTicket.ClaimGroup reconciled = new ChainTicket.ClaimGroup(
+                    currentClaims.desiredClaims(), currentClaims.effectIntents(),
+                    currentClaims.creditIntents(), report, "reconciled");
+            return current.journalRevision(
+                    current.checkpoint(), reconciled, current.recovery(), nextNonce);
+        }, gate, false);
+    }
+
     public CompletionStage<TicketMutationResult> compareAndSetAsync(
             UUID operationId,
             ExpectedVersion expected,
             CandidateMutation mutation,
             OperationMutationGate gate
+    ) {
+        return compareAndSetAsync(operationId, expected, mutation, gate, true);
+    }
+
+    private CompletionStage<TicketMutationResult> compareAndSetAsync(
+            UUID operationId,
+            ExpectedVersion expected,
+            CandidateMutation mutation,
+            OperationMutationGate gate,
+            boolean closeGate
     ) {
         Objects.requireNonNull(operationId, "operationId");
         Objects.requireNonNull(expected, "expected");
@@ -256,6 +288,10 @@ public final class ChainTicketStore implements AutoCloseable {
             if (durabilityAmbiguous.contains(operationId)) {
                 return completed(rejected(TicketMutationResult.Status.WRITE_FAILED,
                         operationId, "durability_ambiguous"));
+            }
+            if (!closeGate && !operationId.equals(gate.operationId())) {
+                return completed(rejected(TicketMutationResult.Status.STALE_STATE,
+                        operationId, "reconciliation_gate_mismatch"));
             }
             current = published.get(operationId);
             TicketMutationResult mismatch = expectedMismatch(operationId, current, expected);
@@ -283,7 +319,7 @@ public final class ChainTicketStore implements AutoCloseable {
         CompletionStage<TicketMutationResult> stage = writeBarrier.submit(new TicketWriteBarrier.Submission<>(
                 operationId,
                 attemptId,
-                gate,
+                closeGate ? gate : null,
                 () -> {
                     byte[] encoded;
                     try {

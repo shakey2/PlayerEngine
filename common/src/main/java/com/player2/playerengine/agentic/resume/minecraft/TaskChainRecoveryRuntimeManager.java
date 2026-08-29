@@ -413,7 +413,8 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
                 () -> runtime.runtimes().get(operationId).map(value -> value.gate()).orElse(null));
         TicketClaimMutationSink sink = new TicketClaimMutationSink(store, operationId,
                 claimMutationGate::current,
-                port::durableClaimWriteAcknowledged);
+                port::durableClaimWriteAcknowledged,
+                port::durableReconciliationAcknowledged);
         DebitGuard guard = request -> debitDecision(request, snapshot.executionId());
         CreditGuard creditGuard = request -> creditDecision(request, snapshot.executionId());
         ClaimBackedReservationService.OpenResult opened = MinecraftDurableReservationFactory.openStrict(
@@ -725,7 +726,8 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
             RetainedClaimMutationGate claimMutationGate = new RetainedClaimMutationGate(operationId,
                     () -> runtime.runtimes().get(operationId).map(value -> value.gate()).orElse(null));
             TicketClaimMutationSink sink = new TicketClaimMutationSink(store, operationId,
-                    claimMutationGate::current, port::durableClaimWriteAcknowledged);
+                    claimMutationGate::current, port::durableClaimWriteAcknowledged,
+                    port::durableReconciliationAcknowledged);
             DebitGuard guard = request -> debitDecision(request, ticket.identity().executionId());
             CreditGuard creditGuard = request -> creditDecision(request, ticket.identity().executionId());
             UUID authorityId = UUID.nameUUIDFromBytes((operationId + ":schematic-resume-authority")
@@ -1151,7 +1153,8 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
                 .equals(ticket.identity().dimensionId())) return null;
         OperationMutationGate writeGate = new OperationMutationGate(ticket.operationId());
         TicketClaimMutationSink sink = new TicketClaimMutationSink(store, ticket.operationId(),
-                () -> writeGate, port::durableClaimWriteAcknowledged);
+                () -> writeGate, port::durableClaimWriteAcknowledged,
+                port::durableReconciliationAcknowledged);
         Set<String> completed = ticket.checkpoint().boundaryRecords().stream()
                 .filter(boundary -> boundary.kind()
                         == com.player2.playerengine.agentic.resume.StepBoundaryRecord.BoundaryKind.VERIFIED_COMPLETE)

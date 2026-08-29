@@ -29,6 +29,7 @@ public final class TicketClaimMutationSink implements ClaimMutationSink {
     private final UUID operationId;
     private final Supplier<OperationMutationGate> gateSupplier;
     private final Consumer<ChainTicket> durableAcknowledgement;
+    private final Consumer<ChainTicket> durableReconciliationAcknowledgement;
 
     public TicketClaimMutationSink(
             ChainTicketStore store,
@@ -36,19 +37,42 @@ public final class TicketClaimMutationSink implements ClaimMutationSink {
             Supplier<OperationMutationGate> gateSupplier,
             Consumer<ChainTicket> durableAcknowledgement
     ) {
+        this(store, operationId, gateSupplier, durableAcknowledgement, ignored -> { });
+    }
+
+    public TicketClaimMutationSink(
+            ChainTicketStore store,
+            UUID operationId,
+            Supplier<OperationMutationGate> gateSupplier,
+            Consumer<ChainTicket> durableAcknowledgement,
+            Consumer<ChainTicket> durableReconciliationAcknowledgement
+    ) {
         this.store = Objects.requireNonNull(store, "store");
         this.operationId = Objects.requireNonNull(operationId, "operationId");
         this.gateSupplier = Objects.requireNonNull(gateSupplier, "gateSupplier");
         this.durableAcknowledgement = Objects.requireNonNull(
                 durableAcknowledgement, "durableAcknowledgement");
+        this.durableReconciliationAcknowledgement = Objects.requireNonNull(
+                durableReconciliationAcknowledgement, "durableReconciliationAcknowledgement");
     }
 
     @Override
     public CompletionStage<WriteResult> persistReconciliation(ReconciliationReport report) {
         Objects.requireNonNull(report, "report");
-        return mutateClaims(current -> new ChainTicket.ClaimGroup(
-                current.desiredClaims(), current.effectIntents(), current.creditIntents(), report, "reconciled"),
-                true);
+        ChainTicket current = store.get(operationId).orElse(null);
+        if (current != null && current.state().isTerminal()) {
+            return mutateClaims(claims -> new ChainTicket.ClaimGroup(
+                    claims.desiredClaims(), claims.effectIntents(), claims.creditIntents(),
+                    report, "reconciled"), true);
+        }
+        OperationMutationGate gate = gateSupplier.get();
+        if (current == null || gate == null) {
+            return CompletableFuture.completedFuture(
+                    new WriteResult(WriteStatus.REJECTED, "ticket_claim_authority_unavailable"));
+        }
+        return store.compareAndSetReconciliationAsync(
+                        operationId, ChainTicketStore.ExpectedVersion.of(current), report, gate)
+                .thenApply(this::mapReconciliationResult);
     }
 
     @Override
@@ -277,6 +301,18 @@ public final class TicketClaimMutationSink implements ClaimMutationSink {
             durableAcknowledgement.accept(result.publishedTicket());
             return WriteResult.stored();
         }
+        return mapRejectedResult(result);
+    }
+
+    private WriteResult mapReconciliationResult(TicketMutationResult result) {
+        if (result.status() == TicketMutationResult.Status.COMMITTED) {
+            durableReconciliationAcknowledgement.accept(result.publishedTicket());
+            return WriteResult.stored();
+        }
+        return mapRejectedResult(result);
+    }
+
+    private static WriteResult mapRejectedResult(TicketMutationResult result) {
         WriteStatus status = switch (result.status()) {
             case STALE_STATE, STALE_REVISION, STALE_NONCE, WRITE_BARRIER_BUSY ->
                     WriteStatus.STALE_REVISION;

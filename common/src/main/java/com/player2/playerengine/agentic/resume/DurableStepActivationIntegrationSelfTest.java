@@ -10,7 +10,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** Production store/sink/handoff regression for one mine -> smelt boundary. */
 public final class DurableStepActivationIntegrationSelfTest {
@@ -26,6 +28,8 @@ public final class DurableStepActivationIntegrationSelfTest {
     public static void runAll() throws Exception {
         crashBeforeBoundaryAckKeepsOldCursorAndPlannedClaims();
         crashAfterAckBeforeInstallReloadsNewCursorAndDueClaimsBehindClosedGate();
+        reconciliationFailureStaysObservableWithoutClosingLiveGate();
+        lateReconciliationCommitCannotReopenInterruptedRoot();
         installedActivationAllowsBothInputAndFuelDebitsThroughProductionSink();
     }
 
@@ -134,6 +138,114 @@ public final class DurableStepActivationIntegrationSelfTest {
         }
     }
 
+    private static void reconciliationFailureStaysObservableWithoutClosingLiveGate()
+            throws Exception {
+        Path root = Files.createTempDirectory("reconciliation-gate-open-");
+        ArmableWriteFault faults = new ArmableWriteFault();
+        Fixture fixture = fixture();
+        try (ChainTicketStore store = store(root, faults)) {
+            OperationMutationGate gate = new OperationMutationGate(fixture.ticket.operationId());
+            require(await(store.createAsync(fixture.ticket, gate)).committed(),
+                    "reconciliation fixture create failed");
+            ChainTicket revisionOne = establishLiveRevision(store, gate, fixture);
+            openGate(gate, revisionOne);
+            Scenario scenario = scenario(store, gate, fixture);
+
+            faults.arm();
+            ClaimBackedReservationService.RecountResult result = scenario.service.recount();
+            require(!gate.isClosed(),
+                    "submitting reconciliation closed the live physical-task gate");
+            for (int poll = 0;
+                    poll < 200 && result.status() == ClaimBackedReservationService.RecountStatus.PERSIST_PENDING;
+                    poll++) {
+                Thread.sleep(1L);
+                result = scenario.service.recount();
+            }
+            require(result.status() == ClaimBackedReservationService.RecountStatus.PERSIST_REJECTED,
+                    "reconciliation write failure did not become observable to the live task");
+            require(!gate.isClosed(),
+                    "reconciliation rejection stranded the live physical-task gate closed");
+            ChainTicket retained = store.get(fixture.ticket.operationId()).orElseThrow();
+            require("not_reconciled".equals(retained.claims().reconciliationSummaryToken())
+                            && retained.claims().effectIntents().isEmpty()
+                            && retained.checkpoint().receiptLedger().isEmpty(),
+                    "failed reconciliation published authority or physical-effect evidence");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static void lateReconciliationCommitCannotReopenInterruptedRoot()
+            throws Exception {
+        Path root = Files.createTempDirectory("reconciliation-late-ack-");
+        BlockingWriteFault faults = new BlockingWriteFault();
+        Fixture fixture = fixture();
+        try (ChainTicketStore store = store(root, faults)) {
+            try {
+                OperationMutationGate gate = new OperationMutationGate(fixture.ticket.operationId());
+                require(await(store.createAsync(fixture.ticket, gate)).committed(),
+                        "late-ack fixture create failed");
+                ChainTicket revisionOne = establishLiveRevision(store, gate, fixture);
+                ChainResumeRuntimePort.PreparedTask currentTask = new ChainResumeRuntimePort.PreparedTask(
+                        revisionOne.operationId(), revisionOne.identity().executionId(),
+                        revisionOne.checkpoint().current().activeStepId(),
+                        revisionOne.checkpoint().current().attemptId(), UUID.randomUUID(),
+                        ChainResumeRuntimePort.TaskKind.ORIGINAL,
+                        revisionOne.checkpoint().current());
+                OperationGatedTask gatedRoot = new OperationGatedTask(
+                        revisionOne.operationId(), revisionOne.identity().executionId(), gate,
+                        new ChainResumeCoordinatorSelfTest.FakePort());
+                require(gatedRoot.installPrepared(currentTask),
+                        "late-ack fixture could not install its exact root");
+                OperationExecutionRegistry.LiveOwner owner = new OperationExecutionRegistry.LiveOwner(
+                        revisionOne.operationId(), revisionOne.identity().executionId(),
+                        currentTask.attemptId(), UUID.randomUUID());
+                require(gatedRoot.open(revisionOne, owner, CREATED_MS + 1L,
+                                RecoveryFaultInjector.NONE),
+                        "late-ack fixture could not open its exact root");
+
+                AtomicInteger physicalOpenAcknowledgements = new AtomicInteger();
+                AtomicInteger reconciliationRefreshes = new AtomicInteger();
+                TicketClaimMutationSink sink = new TicketClaimMutationSink(
+                        store, fixture.ticket.operationId(), () -> gate,
+                        acknowledged -> {
+                            physicalOpenAcknowledgements.incrementAndGet();
+                            gatedRoot.open(acknowledged, owner, CREATED_MS + 1L,
+                                    RecoveryFaultInjector.NONE);
+                        },
+                        ignored -> reconciliationRefreshes.incrementAndGet());
+                Scenario scenario = scenario(fixture, sink);
+
+                faults.arm();
+                ClaimBackedReservationService.RecountResult result = scenario.service.recount();
+                require(result.status() == ClaimBackedReservationService.RecountStatus.PERSIST_PENDING
+                                && faults.awaitEntered(),
+                        "late-ack reconciliation write never reached the controlled in-flight window");
+                gatedRoot.closeAndQuiesce();
+                faults.release();
+                for (int poll = 0;
+                        poll < 200
+                                && result.status()
+                                == ClaimBackedReservationService.RecountStatus.PERSIST_PENDING;
+                        poll++) {
+                    Thread.sleep(1L);
+                    result = scenario.service.recount();
+                }
+                require(result.status() == ClaimBackedReservationService.RecountStatus.FRESH,
+                        "late-ack reconciliation did not durably commit");
+                require(reconciliationRefreshes.get() == 1
+                                && physicalOpenAcknowledgements.get() == 0,
+                        "reconciliation commit used the physical-gate acknowledgement path");
+                require(gate.isClosed() && !gatedRoot.isTaskTickAllowed(),
+                        "late reconciliation acknowledgement reopened an interrupted exact root");
+            } finally {
+                faults.release();
+            }
+        } finally {
+            deleteTree(root);
+        }
+    }
+
     private static Scenario scenario(
             ChainTicketStore store,
             OperationMutationGate gate,
@@ -141,6 +253,13 @@ public final class DurableStepActivationIntegrationSelfTest {
     ) {
         TicketClaimMutationSink sink = new TicketClaimMutationSink(
                 store, fixture.ticket.operationId(), () -> gate, ignored -> { });
+        return scenario(fixture, sink);
+    }
+
+    private static Scenario scenario(
+            Fixture fixture,
+            TicketClaimMutationSink sink
+    ) {
         LiveCustodyObserver observer = request -> new LiveClaimObservation(
                 request.expectedEpoch(), request.requiredCustodies().stream()
                 .map(identity -> new LiveClaimObservation.CustodyContext(
@@ -304,6 +423,35 @@ public final class DurableStepActivationIntegrationSelfTest {
                 "step-activation-selftest", ticket -> null);
     }
 
+    private static ChainTicket establishLiveRevision(
+            ChainTicketStore store,
+            OperationMutationGate gate,
+            Fixture fixture
+    ) throws Exception {
+        TicketMutationResult revisionResult = await(store.compareAndSetAsync(
+                fixture.ticket.operationId(),
+                ChainTicketStore.ExpectedVersion.of(fixture.ticket),
+                (current, nonce) -> current.journalRevision(
+                        current.checkpoint(), current.claims(), current.recovery(), nonce),
+                gate));
+        require(revisionResult.committed(),
+                "reconciliation fixture live revision did not commit");
+        ChainTicket revisionOne = revisionResult.publishedTicket();
+        require(revisionOne.recordRevision() >= 1L,
+                "reconciliation fixture did not establish a durable live revision");
+        return revisionOne;
+    }
+
+    private static void openGate(OperationMutationGate gate, ChainTicket ticket) {
+        OperationMutationGate.GateToken token = gate.close();
+        OperationMutationGate.OpenPermit permit = new OperationMutationGate.OpenPermit(
+                ticket.operationId(), ticket.state(), ticket.recordRevision(),
+                ticket.ownership().leaseOwner(), ticket.recordNonce(), UUID.randomUUID(),
+                ticket.checkpoint().current().attemptId(), true);
+        require(gate.tryOpen(token, permit, RecoveryFaultInjector.NONE),
+                "reconciliation fixture could not open its live operation gate");
+    }
+
     private static <T> T await(CompletionStage<T> stage) throws Exception {
         return stage.toCompletableFuture().get(10L, TimeUnit.SECONDS);
     }
@@ -351,6 +499,38 @@ public final class DurableStepActivationIntegrationSelfTest {
         @Override public void at(Hook hook, UUID attemptId) throws InjectedFault {
             if (armed && hook == Hook.BEFORE_TICKET_WRITE) {
                 armed = false;
+                throw new InjectedFault(hook, attemptId);
+            }
+        }
+    }
+
+    private static final class BlockingWriteFault implements RecoveryFaultInjector {
+        private final CountDownLatch entered = new CountDownLatch(1);
+        private final CountDownLatch release = new CountDownLatch(1);
+        private boolean armed;
+
+        private void arm() {
+            armed = true;
+        }
+
+        private boolean awaitEntered() throws InterruptedException {
+            return entered.await(5L, TimeUnit.SECONDS);
+        }
+
+        private void release() {
+            release.countDown();
+        }
+
+        @Override public void at(Hook hook, UUID attemptId) throws InjectedFault {
+            if (!armed || hook != Hook.BEFORE_TICKET_WRITE) return;
+            armed = false;
+            entered.countDown();
+            try {
+                if (!release.await(5L, TimeUnit.SECONDS)) {
+                    throw new InjectedFault(hook, attemptId);
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
                 throw new InjectedFault(hook, attemptId);
             }
         }

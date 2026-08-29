@@ -280,6 +280,9 @@ public final class ConversationControlSelfTest {
                 "blank recovery charges only the shared total-attempt budget");
         require(correction.startsWith("Command feedback:")
                         && correction.contains("@build")
+                        && correction.contains("exact structure noun/type unchanged")
+                        && correction.contains("room, alcove, design, layout")
+                        && correction.contains("dimensions cannot replace")
                         && correction.length() <= RepeatedCommandFailureGuard.MAX_MODEL_FAILURE_REASON_CHARS
                         && !correction.contains("enchant station"),
                 "the corrective retry must be dispatchable, bounded, and query-free");

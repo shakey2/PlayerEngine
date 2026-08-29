@@ -25,9 +25,10 @@ public final class SchematicBuildCommandSelfTest {
             command = new SchematicBuildCommand();
             require("@build".equals(command.feedbackLabel("build private design text\nmore text")),
                     "build feedback label must never retain the natural-language slot");
-            require(command.getDescription().contains("exact structure noun/type")
+            require(command.getDescription().contains("thing the player asked")
+                            && command.getDescription().contains("exact structure noun/type")
                             && command.getDescription().contains("stated constraints")
-                            && command.getDescription().contains("layout-only wording")
+                            && command.getDescription().contains("cannot replace the structure noun")
                             && command.getDescription().contains("catalog ID"),
                     "build description must keep the model's first what value grounded");
         } catch (Exception constructionFailure) {
@@ -44,9 +45,9 @@ public final class SchematicBuildCommandSelfTest {
                 "the exact UTF-8 byte boundary must be accepted");
         require(SchematicBuildCommand.LOOKUP_RETRY_GUIDANCE.contains("structure noun/type")
                         && SchematicBuildCommand.LOOKUP_RETRY_GUIDANCE.contains("stated constraints")
-                        && SchematicBuildCommand.LOOKUP_RETRY_GUIDANCE.contains("layout-only wording")
-                        && SchematicBuildCommand.LOOKUP_RETRY_GUIDANCE.contains("relevant design terms")
-                        && SchematicBuildCommand.LOOKUP_RETRY_GUIDANCE.contains("neutral synonym"),
+                        && SchematicBuildCommand.LOOKUP_RETRY_GUIDANCE.contains("non-noun catalog terms")
+                        && SchematicBuildCommand.LOOKUP_RETRY_GUIDANCE.contains("room, alcove, design, layout")
+                        && SchematicBuildCommand.LOOKUP_RETRY_GUIDANCE.contains("dimensions cannot replace"),
                 "model-only retry guidance must preserve structure identity and explicit constraints");
         require(!SchematicBuildCommand.LOOKUP_RETRY_GUIDANCE.contains("private design text"),
                 "model-only retry guidance must remain fixed and query-free");
