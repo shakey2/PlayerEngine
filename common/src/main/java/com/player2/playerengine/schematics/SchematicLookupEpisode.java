@@ -89,6 +89,25 @@ public final class SchematicLookupEpisode {
                 searchedSignatures.size());
     }
 
+    /**
+     * Charges one bounded automatic-recovery turn where the model failed to issue {@code @build}.
+     * The last material lookup identity and retry counters are preserved because no query was searched.
+     */
+    public synchronized Attempt recordAutomaticNoCommand() {
+        if (!hasPendingEpisode()) {
+            throw new IllegalStateException("no pending schematic lookup episode");
+        }
+        if (exhausted()) {
+            return lastAttempt;
+        }
+        totalAttemptsUsed++;
+        if (totalAttemptsUsed >= MAX_TOTAL_ATTEMPTS) {
+            return outcome(Decision.EXHAUSTED, null, 0, 0);
+        }
+        return outcome(lastAttempt.decision(), lastAttempt.signatureSha256(),
+                lastAttempt.uniqueTokenCount(), lastAttempt.searchNumber());
+    }
+
     public synchronized void reset() {
         searchedSignatures.clear();
         totalAttemptsUsed = 0;

@@ -22,6 +22,8 @@ public final class SchematicMatchPolicySelfTest {
                 "family selects only its reviewed default");
         for (String request : List.of(
                 "enchanting setup",
+                "enchant station",
+                "enchanting station",
                 "fresh enchanting setup",
                 "please build maximum level enchanting station",
                 "maximum level enchanting station please",
