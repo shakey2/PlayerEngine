@@ -33,11 +33,12 @@ public final class SchematicRepairCommand extends Command {
     public SchematicRepairCommand() throws CommandException {
         super(
                 "repair_structure",
-                "Inspect and, when necessary, repair one uniquely matching EllieGPS saved build in"
-                        + " the current dimension. The command uses the exact catalog revision, frozen"
-                        + " site, and cardinal rotation stored by the original build. It never chooses"
-                        + " a new site, upgrades a design, clears foreign blocks, or resumes by path or"
-                        + " coordinates. An intact structure is reported without mutation.",
+                "Resume, continue, inspect, or repair one uniquely matching EllieGPS saved build in the"
+                        + " current dimension. For an interrupted unfinished schematic, this starts a fresh"
+                        + " manual-repair operation at the original frozen site using its exact catalog revision"
+                        + " and cardinal rotation; it does not revive the terminal ticket. It never chooses a new"
+                        + " site, upgrades a design, clears foreign blocks, or selects by path or coordinates. An"
+                        + " intact structure is reported without mutation.",
                 new Arg<>(String.class, "what", "", 0, false));
     }
 

@@ -85,11 +85,10 @@ public final class SchematicBuildCommand extends Command {
             new ConcurrentHashMap<>();
     private static final SchematicBuildRecoveryTask.TaskFactory PRODUCTION_FACTORY =
             SchematicBuildCommand::createProductionTask;
-    static final String LOOKUP_RETRY_GUIDANCE =
-            "copy the player's exact structure noun/type and stated constraints into @build what; do not use "
-                    + "layout-only wording or invent constraints; vary only relevant design terms with a neutral "
-                    + "synonym; never emit a "
-                    + "catalog ID";
+    public static final String LOOKUP_RETRY_GUIDANCE =
+            "keep the player's exact structure noun/type unchanged in @build what; change only optional "
+                    + "non-noun catalog terms; room, alcove, design, layout, and dimensions cannot replace "
+                    + "that noun; preserve stated constraints; never emit a catalog ID";
 
     /** Installs the identity-stable recovery factory before any command can admit a root. */
     public static void onServerStarted(MinecraftServer server) {
@@ -109,13 +108,12 @@ public final class SchematicBuildCommand extends Command {
     public SchematicBuildCommand() throws CommandException {
         super(
                 "build",
-                "Build one strictly reviewed, locally packaged schematic matching the natural-language"
-                        + " design description. The `what` value must include the player's exact structure"
-                        + " noun/type and stated constraints; do not use layout-only wording or invent"
-                        + " dimensions, layout, material, or style, and never emit a catalog ID. Catalog misses"
-                        + " retry automatically with"
-                        + " materially different"
-                        + " descriptions up to the bounded limit before consulting the player. The command"
+                "Build one strictly reviewed, locally packaged schematic matching the thing the player asked"
+                        + " to build. The `what` value must keep the player's exact structure noun/type unchanged"
+                        + " and preserve stated constraints. Change only optional non-noun catalog terms; room,"
+                        + " alcove, design, layout, and dimensions cannot replace the structure noun. Never emit"
+                        + " a catalog ID. Catalog misses retry automatically with only those optional terms"
+                        + " changed, up to the bounded limit before consulting the player. The command"
                         + " chooses a nearby loaded site and cardinal orientation, freezes and clears exact"
                         + " breakable terrain conflicts with suitable survival tools, accounts for materials"
                         + " unless Free Building is enabled, records the unfinished build in EllieGPS before"
@@ -297,7 +295,7 @@ public final class SchematicBuildCommand extends Command {
 
     static String nonMaterialLookupModelFeedback(SchematicLookupEpisode.Attempt attempt) {
         return LOOKUP_RETRY_GUIDANCE
-                + "; non-material repeat; retry @build without asking the player; no material retry consumed; "
+                + "; non-material repeat; retry @build; no material retry consumed; "
                 + "automatic attempt " + attempt.totalAttemptsUsed() + " of "
                 + SchematicLookupEpisode.MAX_TOTAL_ATTEMPTS + " used; " + attempt.retriesLeft()
                 + " material retries remain";

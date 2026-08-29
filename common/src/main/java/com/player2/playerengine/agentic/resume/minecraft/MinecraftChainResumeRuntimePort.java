@@ -199,18 +199,24 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             OperationGatedTask root = entry.root();
             var owner = entry.liveOwner();
             if (root != null && owner != null) {
-                ChainTicket acknowledged = ticket;
-                Session session = sessions.get(ticket.operationId());
-                Handle handle = session == null ? null : session.activeHandle;
-                if (handle != null && handle.schematicRuntime != null) {
-                    acknowledged = handle.schematicRuntime
-                            .refreshDurableTicket(ticket).orElse(null);
-                    if (acknowledged == null) return;
-                }
+                ChainTicket acknowledged = refreshDurableClaimTicket(ticket);
+                if (acknowledged == null) return;
                 root.open(acknowledged, owner, System.currentTimeMillis(),
                         com.player2.playerengine.agentic.resume.RecoveryFaultInjector.NONE);
             }
         });
+    }
+
+    /** Refreshes claim/reconciliation authority without granting physical-task execution. */
+    public void durableReconciliationAcknowledged(ChainTicket ticket) {
+        if (ticket != null) refreshDurableClaimTicket(ticket);
+    }
+
+    private ChainTicket refreshDurableClaimTicket(ChainTicket ticket) {
+        Session session = sessions.get(ticket.operationId());
+        Handle handle = session == null ? null : session.activeHandle;
+        if (handle == null || handle.schematicRuntime == null) return ticket;
+        return handle.schematicRuntime.refreshDurableTicket(ticket).orElse(null);
     }
 
     private boolean closeSchedulerGate(

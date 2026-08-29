@@ -45,6 +45,7 @@ public final class ClaimBackedReservationService {
     private LiveClaimObservation currentObservation;
     private List<ClaimDeficit> explicitDeficits;
     private PendingRecount pendingRecount;
+    private String recountPersistenceFailure;
     private PendingTerminalRelease pendingTerminalRelease;
 
     private ClaimBackedReservationService(
@@ -411,6 +412,10 @@ public final class ClaimBackedReservationService {
         if (!authorityRegistry.owns(authorityLease)) {
             return new RecountResult(RecountStatus.AUTHORITY_LOST, null, "authority_lost");
         }
+        if (recountPersistenceFailure != null) {
+            return new RecountResult(
+                    RecountStatus.PERSIST_REJECTED, null, recountPersistenceFailure);
+        }
         if (pendingRecount != null) {
             WritePoll write = pollWrite(pendingRecount.write(), "report_write_rejected");
             if (write.pending()) {
@@ -419,7 +424,7 @@ public final class ClaimBackedReservationService {
             PendingRecount completed = pendingRecount;
             pendingRecount = null;
             if (!write.result().storedSuccessfully()) {
-                return new RecountResult(RecountStatus.PERSIST_REJECTED, null, write.result().reasonToken());
+                return latchRecountPersistenceFailure(write.result().reasonToken());
             }
             if (completed.report().observationEpoch() != allocationEpoch) {
                 return new RecountResult(
@@ -466,6 +471,16 @@ public final class ClaimBackedReservationService {
         CompletionStage<ClaimMutationSink.WriteResult> write = safePersistReportAsync(report);
         pendingRecount = new PendingRecount(observed, report, write);
         return recount();
+    }
+
+    private RecountResult latchRecountPersistenceFailure(String reasonToken) {
+        if (recountPersistenceFailure == null) {
+            recountPersistenceFailure = RecoverySchema.requireToken(
+                    reasonToken, "recount persistence failure");
+        }
+        pendingRecount = null;
+        return new RecountResult(
+                RecountStatus.PERSIST_REJECTED, null, recountPersistenceFailure);
     }
 
     /** Caller-owned claim view. Other consumers' allocations are never exposed here. */

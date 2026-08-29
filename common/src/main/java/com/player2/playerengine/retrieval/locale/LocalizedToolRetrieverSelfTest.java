@@ -52,6 +52,7 @@ public final class LocalizedToolRetrieverSelfTest {
         loaded = requireAllProductionPacks();
         genericToolDocumentsRemainNeutral();
         englishDelegationIsByteStable();
+        englishSchematicResumeRoutesDeterministically();
         englishLearningIsPreservedAndFallbackIsFenced();
         allAuthoredAndHeldOutPositives();
         pairwiseInactiveLocaleIsolation();
@@ -94,6 +95,18 @@ public final class LocalizedToolRetrieverSelfTest {
                     throw new AssertionError("English retrieval emitted localized evidence");
                 }
             }
+        }
+    }
+
+    public static void englishSchematicResumeRoutesDeterministically() {
+        List<RetrievalHit> schematic = english.retrieve(
+                "resume the saved unfinished enchanting station", 5);
+        if (schematic.isEmpty() || !"repair_structure".equals(schematic.get(0).toolId())) {
+            throw new AssertionError("saved schematic resume did not route to repair_structure");
+        }
+        List<RetrievalHit> farm = english.retrieve("resume the unfinished farm", 5);
+        if (farm.isEmpty() || !"setup_farm".equals(farm.get(0).toolId())) {
+            throw new AssertionError("unfinished farm resume was confused with schematic repair");
         }
     }
 

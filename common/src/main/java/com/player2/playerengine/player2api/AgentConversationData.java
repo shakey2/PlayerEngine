@@ -23,6 +23,7 @@ import org.apache.logging.log4j.Logger;
 import com.google.gson.JsonObject;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.commands.SchematicBuildCommand;
 import com.player2.playerengine.agentic.resume.RecoveryFeedbackReceiptLedger;
 import com.player2.playerengine.agentic.resume.RecoveryFaultInjector;
 import com.player2.playerengine.player2api.BotBlacklistPolicy;
@@ -1713,9 +1714,9 @@ public class AgentConversationData {
     static String automaticSchematicNoCommandRetryFeedback(
             SchematicLookupEpisode.Attempt attempt) {
         Objects.requireNonNull(attempt, "attempt");
-        return "Command feedback: @build was not issued. Keep the pending schematic lookup: copy the "
-                + "player's exact structure noun/type and stated constraints into @build what, then issue a "
-                + "materially different @build now without asking the player; automatic attempt "
+        return "Command feedback: @build was not issued; "
+                + SchematicBuildCommand.LOOKUP_RETRY_GUIDANCE
+                + "; retry @build now without asking the player; automatic attempt "
                 + attempt.totalAttemptsUsed() + " of " + SchematicLookupEpisode.MAX_TOTAL_ATTEMPTS
                 + " used.";
     }

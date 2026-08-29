@@ -21,6 +21,7 @@ public final class SchematicBuildResumeSelfTest {
         prestateRecoveryBindsExactBlockEntityEvidence();
         beforeReceiptPersistRetainsPrestateDigest();
         prestatePhaseSurvivesProcessRecovery();
+        preClaimTransientProjectionDoesNotInventMutation();
         prestateNotAppliedBreakResumesFrozenClear();
         terminalDrainFreezesOneDecision();
         callbackOwnershipIsExactOnce();
@@ -163,6 +164,25 @@ public final class SchematicBuildResumeSelfTest {
                         RecoveryCheckpoint.Phase.MUTATING,
                         Map.of("schematic_task_phase", new TypedValue.TokenValue("terminal"))) == null,
                 "a mutating checkpoint accepted a forged terminal task phase");
+    }
+
+    private static void preClaimTransientProjectionDoesNotInventMutation() {
+        require(SchematicBuildTask.recoveryProjectionPhase(
+                        false, SchematicBuildTask.Phase.RECONCILE, false)
+                        == RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS,
+                "a pre-claim reconcile checkpoint invented post-claim mutation authority");
+        require(SchematicBuildTask.recoveryProjectionPhase(
+                        false, SchematicBuildTask.Phase.CLAIM, false)
+                        == RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS,
+                "a pending material claim became a mutating recovery checkpoint");
+        require(SchematicBuildTask.recoveryProjectionPhase(
+                        false, SchematicBuildTask.Phase.RECONCILE, true)
+                        == RecoveryCheckpoint.Phase.MUTATING,
+                "a reconcile checkpoint with effect evidence lost its mutating fence");
+        require(SchematicBuildTask.recoveryProjectionPhase(
+                        false, SchematicBuildTask.Phase.VERIFY, false)
+                        == RecoveryCheckpoint.Phase.VERIFYING,
+                "verification recovery lost its verification fence");
     }
 
     private static void prestateRecoveryBindsExactBlockEntityEvidence() {

@@ -2752,8 +2752,11 @@ public final class SchematicBuildTask extends Task
                     materialReadPending = true;
                     return false;
                 }
-                if (read.status() != MaterialReservationService.ReadStatus.DURABLE_AVAILABLE
-                        || read.freeUnits() < remaining) {
+                if (read.status() != MaterialReservationService.ReadStatus.DURABLE_AVAILABLE) {
+                    finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE, read.reasonToken());
+                    return false;
+                }
+                if (read.freeUnits() < remaining) {
                     recordDeficit(line.item, Math.max(1, remaining - read.freeUnits()),
                             "material_claim_deficit");
                     finish(SchematicBuildOutcome.Status.RESOURCE_DEFICIT, "material_claim_deficit");
@@ -6114,13 +6117,8 @@ public final class SchematicBuildTask extends Task
         }
         bindRecoverySpec(request.frozenSpec());
         RecoveryCheckpoint persisted = request.persistedCheckpoint();
-        RecoveryCheckpoint.Phase genericPhase = terminal
-                ? RecoveryCheckpoint.Phase.COMPLETE
-                : phase == Phase.COMMIT || phase == Phase.VERIFY
-                ? RecoveryCheckpoint.Phase.VERIFYING
-                : activeChild != null || checkpoint != null
-                ? RecoveryCheckpoint.Phase.MUTATING
-                : RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS;
+        RecoveryCheckpoint.Phase genericPhase = recoveryProjectionPhase(
+                terminal, phase, hasPostClaimOrEffectEvidence());
         Map<String, TypedValue> state = recoveryState(genericPhase, persisted.state());
         List<ResourceReceipt> receipts = recoveryReceipts(request);
         RecoveryCheckpoint captured = new RecoveryCheckpoint(
@@ -6135,6 +6133,50 @@ public final class SchematicBuildTask extends Task
                 sha256(frozenWaypointIdentity));
         return new SchematicBuildRecoveryProjection(operationId, request.frozenSpec(), captured,
                 receipts, fingerprints, request.materialAuthority());
+    }
+
+    /** A local checkpoint alone is not proof that a world/item effect crossed its fence. */
+    static RecoveryCheckpoint.Phase recoveryProjectionPhase(
+            boolean terminal,
+            Phase phase,
+            boolean hasPostClaimOrEffectEvidence
+    ) {
+        Objects.requireNonNull(phase, "phase");
+        if (terminal) return RecoveryCheckpoint.Phase.COMPLETE;
+        if (phase == Phase.COMMIT || phase == Phase.VERIFY) {
+            return RecoveryCheckpoint.Phase.VERIFYING;
+        }
+        boolean mayStillBePreEffect = phase == Phase.PREFLIGHT
+                || phase == Phase.FREEZE
+                || phase == Phase.PRESTATE_CLEAR
+                || phase == Phase.RECONCILE
+                || phase == Phase.REGISTER_BUILD_WAYPOINT
+                || phase == Phase.CLAIM;
+        return mayStillBePreEffect && !hasPostClaimOrEffectEvidence
+                ? RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS
+                : RecoveryCheckpoint.Phase.MUTATING;
+    }
+
+    private boolean hasPostClaimOrEffectEvidence() {
+        boolean materialAuthorityEntered = shoppingList.stream().anyMatch(line ->
+                line.reservedUnits > 0 || line.verifiedDebitedUnits > 0)
+                || replacementDebitedUnits.values().stream().anyMatch(units -> units > 0);
+        boolean storageEntered = temporaryStorage != null
+                || (storageStage != StorageStage.NOT_EVALUATED
+                && storageStage != StorageStage.NOT_NEEDED);
+        return activeChild != null
+                || keyedActiveChild != null
+                || recoveredKeyedChild != null
+                || recoveredPending != null
+                || activeMaterialDebitIntent != null
+                || activeMaterialDebitPreparation != null
+                || !settledReceipts.isEmpty()
+                || !ownedPositions.isEmpty()
+                || !ownedScaffold.isEmpty()
+                || cursor > 0
+                || repairPass > 0
+                || materialAuthorityEntered
+                || storageEntered;
     }
 
     @Override
