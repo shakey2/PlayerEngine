@@ -34,7 +34,9 @@ public final class SchematicRepairCommand extends Command {
         super(
                 "repair_structure",
                 "Resume, continue, inspect, or repair one uniquely matching EllieGPS saved build in the"
-                        + " current dimension. For an interrupted unfinished schematic, this starts a fresh"
+                        + " current dimension. `what` is required: emit `repair_structure <what>` with the exact"
+                        + " saved structure name or short description; never emit `repair_structure` alone. For"
+                        + " an interrupted unfinished schematic, this starts a fresh"
                         + " manual-repair operation at the original frozen site using its exact catalog revision"
                         + " and cardinal rotation; it does not revive the terminal ticket. It never chooses a new"
                         + " site, upgrades a design, clears foreign blocks, or selects by path or coordinates. An"
@@ -47,7 +49,7 @@ public final class SchematicRepairCommand extends Command {
         String request = SchematicBuildCommand.joinedRequest(parser);
         if (!SchematicBuildCommand.validRequest(request)) {
             fail(mod, "command.playerengine.repair_structure.invalid_request",
-                    "the structure repair request was invalid; nothing was changed");
+                    invalidRequestModelFeedback(request));
             return;
         }
 
@@ -150,6 +152,16 @@ public final class SchematicRepairCommand extends Command {
     static BlockPos originOf(StructureWaypointData data) {
         int[] origin = data.origin();
         return new BlockPos(origin[0], origin[1], origin[2]);
+    }
+
+    static String invalidRequestModelFeedback(String request) {
+        if (request == null || request.isBlank()) {
+            return "repair_structure requires a nonblank what description; retry @repair_structure with the "
+                    + "exact saved structure name or short description; nothing was changed";
+        }
+        return "the repair_structure what description exceeded the bounded input limit; retry "
+                + "@repair_structure with a shorter exact saved structure name or short description; "
+                + "nothing was changed";
     }
 
     private EllieGPSAccess resolveAccess(PlayerEngineController mod, ServerLevel level) {
