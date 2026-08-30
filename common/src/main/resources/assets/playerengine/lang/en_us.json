@@ -254,6 +254,7 @@
 
   "message.playerengine.bodylang.unknown_gesture": "I don't know that gesture: '%s'.",
   "message.playerengine.bodylang.skipped_active_hero": "Gesture animation skipped while the HERO default state is actively controlling movement.",
+  "message.playerengine.bodylang.skipped_active_task": "Gesture animation skipped while another task is actively controlling the bot.",
 
   "message.playerengine.default_state.active": "Default state %1$s is selected and active (%2$s).",
   "message.playerengine.default_state.saved_deferred": "Default state %1$s is saved; current status: %2$s.",

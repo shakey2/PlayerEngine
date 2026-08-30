@@ -204,7 +204,7 @@ public final class SchematicBuildCommand extends Command {
                         Component.translatable(entry.playerNameKey())), true);
                 finishWithError(site.status() == SchematicBuildSiteSelector.Status.CONTEXT_UNAVAILABLE
                         ? "the required world, protection, or EllieGPS context was unavailable; no build was started"
-                        : "no safe bounded site was found for the selected reviewed schematic; no build was started");
+                        : "no safe bounded site was found for the selected reviewed schematic; the selector did not identify a specific cause, so do not infer flat terrain or another unreported blocker; no build was started");
             }
             return;
         }

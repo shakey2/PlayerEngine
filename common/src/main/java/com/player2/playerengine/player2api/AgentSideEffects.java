@@ -33,6 +33,8 @@ public class AgentSideEffects {
             "automatic command follow-up will not mine placed chests or brick blocks; wait for an explicit user request";
     static final String HERO_GESTURE_MODEL_NOTE =
             "gesture animation was skipped because the HERO default state was actually running";
+    static final String ACTIVE_TASK_GESTURE_MODEL_NOTE =
+            "gesture animation was skipped because another active task could not be safely interrupted";
 
     public sealed interface CommandExecutionStopReason
             permits CommandExecutionStopReason.Cancelled,
@@ -139,16 +141,28 @@ public class AgentSideEffects {
      * already dispatched independently and is intentionally untouched.
      */
     public static void reportHeroGestureSuppressedOnce(PlayerEngineController mod) {
+        reportGestureSuppressedOnce(mod,
+                "message.playerengine.bodylang.skipped_active_hero", HERO_GESTURE_MODEL_NOTE);
+    }
+
+    /** Reports a cosmetic gesture skipped to preserve an authoritative active task. */
+    public static void reportActiveTaskGestureSuppressedOnce(PlayerEngineController mod) {
+        reportGestureSuppressedOnce(mod,
+                "message.playerengine.bodylang.skipped_active_task", ACTIVE_TASK_GESTURE_MODEL_NOTE);
+    }
+
+    private static void reportGestureSuppressedOnce(
+            PlayerEngineController mod, String playerKey, String modelNote) {
+        if (mod == null) return;
         AgentConversationData data = ConversationManager.getOrCreateEventQueueData(mod);
-        if (!data.claimHeroGestureSuppressionReport()) {
+        if (!data.claimGestureSuppressionReport()) {
             return;
         }
         MinecraftServer server = mod.getWorld() == null ? null : mod.getWorld().getServer();
         if (server != null && mod.getOwner() instanceof ServerPlayer owner) {
-            broadcastChatToPlayer(server,
-                    Component.translatable("message.playerengine.bodylang.skipped_active_hero"), owner);
+            broadcastChatToPlayer(server, Component.translatable(playerKey), owner);
         }
-        AiConversationFeedback.deferInfo(mod, HERO_GESTURE_MODEL_NOTE);
+        AiConversationFeedback.deferInfo(mod, modelNote);
     }
 
     public static void onCommandListGenerated(PlayerEngineController mod, String command,

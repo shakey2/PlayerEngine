@@ -2,13 +2,16 @@ package com.player2.playerengine.tasks.construction.schematic;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -32,6 +35,12 @@ public final class SchematicScaffoldFeasibility {
     private static final Comparator<BlockPos> LEXICOGRAPHIC = Comparator
             .comparingInt((BlockPos position) -> position.getX())
             .thenComparingInt(position -> position.getY())
+            .thenComparingInt(position -> position.getZ());
+
+    /** Matches the bottom-up order used by SchematicBuildTask and SchematicRepairPlan. */
+    private static final Comparator<BlockPos> EXECUTION_ORDER = Comparator
+            .comparingInt((BlockPos position) -> position.getY())
+            .thenComparingInt(position -> position.getX())
             .thenComparingInt(position -> position.getZ());
 
     private SchematicScaffoldFeasibility() {
@@ -526,9 +535,10 @@ public final class SchematicScaffoldFeasibility {
     /**
      * Proves a deterministic dirt footprint for the supplied rotated logical actions. Final cells,
      * required-air cells, action-clearance cells, and resolver footprints are hard exclusions.
-     * Existing support is usable only on the exact resolver candidate face; every dirt position must
-     * be loaded, in bounds, unprotected, block-entity-free, and strict live AIR. The path below a
-     * chosen candidate ends only at a live sturdy UP face.
+     * Existing support is usable only on the exact resolver candidate face; a previously staged
+     * final cell is usable only when its desired state proves that same face sturdy. Every dirt
+     * position must be loaded, in bounds, unprotected, block-entity-free, and strict live AIR. The
+     * path below a chosen candidate ends at a live or staged sturdy face.
      */
     public static Plan plan(
             ObservationSource source,
@@ -572,7 +582,9 @@ public final class SchematicScaffoldFeasibility {
             // an untyped extra final position would make the proof non-authoritative.
             return Plan.rejected();
         }
-        actions.sort(Comparator.comparing(ActionRequest::target, LEXICOGRAPHIC));
+        // Support may come from a lower final cell, but only after the runtime has placed that
+        // cell. Keep this planning order separate from Plan's persisted x/y/z canonical order.
+        actions.sort(Comparator.comparing(ActionRequest::target, EXECUTION_ORDER));
 
         // Resolve and fence every exact logical footprint before selecting any support path. This
         // prevents a dirt path for one action from hiding a multipart mate or secondary cell.
@@ -601,6 +613,7 @@ public final class SchematicScaffoldFeasibility {
         }
 
         ArrayList<ActionPlan> plans = new ArrayList<>(resolved.size());
+        Map<BlockPos, BlockState> stagedFinalSupports = new HashMap<>();
         try {
             for (ResolvedAction action : resolved) {
                 VanillaPlacementRecipeResolver.SupportHint selected = null;
@@ -612,7 +625,8 @@ public final class SchematicScaffoldFeasibility {
                     CandidateChoice best = null;
                     for (VanillaPlacementRecipeResolver.SupportHint candidate : candidates) {
                         LinkedHashSet<BlockPos> trial = new LinkedHashSet<>(footprint);
-                        if (buildSupportPath(source, candidate, recipeExcluded, trial)) {
+                        if (buildSupportPath(source, candidate, recipeExcluded, trial,
+                                stagedFinalSupports)) {
                             CandidateChoice choice = new CandidateChoice(
                                     candidate, trial, addedPositions(footprint, trial));
                             if (best == null || CHOICE_LEXICOGRAPHIC.compare(choice, best) < 0) {
@@ -628,6 +642,9 @@ public final class SchematicScaffoldFeasibility {
                 plans.add(new ActionPlan(action.request().target(), action.request().desired(), selected,
                         action.footprint(), action.request().requiresPlacement(),
                         action.request().payloadSemanticSha256()));
+                if (action.request().requiresPlacement()) {
+                    stagedFinalSupports.put(action.request().target(), action.request().desired());
+                }
             }
         } catch (RuntimeException unavailable) {
             return Plan.rejected();
@@ -646,16 +663,20 @@ public final class SchematicScaffoldFeasibility {
             ObservationSource source,
             VanillaPlacementRecipeResolver.SupportHint support,
             Set<BlockPos> excluded,
-            Set<BlockPos> footprint) {
+            Set<BlockPos> footprint,
+            Map<BlockPos, BlockState> stagedFinalSupports) {
         BlockPos current = support.clickedPos().immutable();
         for (int depth = 0; depth <= MAX_VERTICAL_DEPTH; depth++) {
+            Direction requiredFace = depth == 0 ? support.face() : Direction.UP;
             // A dirt position is a full block and therefore supports every resolver face.
             if (footprint.contains(current)) return true;
+            BlockState staged = stagedFinalSupports.get(current);
+            if (staged != null && plannedSupportFace(staged, current, requiredFace)) return true;
             SchematicBuildSiteSelector.CellObservation observation = source.observe(current);
             if (observation == null || !observation.readable() || observation.protectedCell()) {
                 return false;
             }
-            if (observation.faceSturdy(support.face())) {
+            if (observation.faceSturdy(requiredFace)) {
                 // Existing support is borrowed, never replaced or included in the dirt footprint.
                 return true;
             }
@@ -674,6 +695,15 @@ public final class SchematicScaffoldFeasibility {
             current = below;
         }
         return false;
+    }
+
+    private static boolean plannedSupportFace(BlockState state, BlockPos position, Direction face) {
+        if (state == null || position == null || face == null || state.isAir()) return false;
+        try {
+            return state.isFaceSturdy(EmptyBlockGetter.INSTANCE, position, face);
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
     }
 
     private static boolean airAndSafe(ObservationSource source, BlockPos position) {
@@ -717,6 +747,14 @@ public final class SchematicScaffoldFeasibility {
             VanillaPlacementRecipeResolver.SupportHint support,
             LinkedHashSet<BlockPos> footprint,
             List<BlockPos> added) {}
+
+    /** Returns action plans in bottom-up runtime order without changing persisted canonical order. */
+    static List<ActionPlan> executionOrderedActions(List<ActionPlan> actions) {
+        Objects.requireNonNull(actions, "actions");
+        ArrayList<ActionPlan> ordered = new ArrayList<>(actions);
+        ordered.sort(Comparator.comparing(ActionPlan::target, EXECUTION_ORDER));
+        return List.copyOf(ordered);
+    }
 
     private static boolean copyPositions(Set<BlockPos> destination, Set<BlockPos> source) {
         try {

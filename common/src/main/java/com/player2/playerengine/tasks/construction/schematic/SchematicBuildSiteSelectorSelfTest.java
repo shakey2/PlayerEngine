@@ -30,6 +30,7 @@ public final class SchematicBuildSiteSelectorSelfTest {
         companionElevationPinsInteriorOrigin();
         airWithSolidSupportSelects();
         scaffoldNeededSelectsWithStablePlan();
+        multiLayerPlannedSupportSelects();
         resolverSupportCandidatesCoverSideCeilingAndMultipart();
         breakableTerrainProducesExactClearPlan();
         unbreakableTerrainRejectsEveryCandidate();
@@ -111,6 +112,43 @@ public final class SchematicBuildSiteSelectorSelfTest {
                 "the same live facts must produce the same lexicographically stable scaffold plan");
     }
 
+    private static void multiLayerPlannedSupportSelects() {
+        SchematicBlueprint.Point lower = new SchematicBlueprint.Point(0, 0, 0);
+        SchematicBlueprint.Point upper = new SchematicBlueprint.Point(0, 1, 0);
+        SchematicBlueprint.Point navigation = new SchematicBlueprint.Point(1, 0, 0);
+        SchematicBlueprint blueprint = new SchematicBlueprint(
+                new SchematicBlueprint.Dimensions(1, 2, 1), navigation,
+                List.of(
+                        new SchematicBlueprint.Cell(lower, "minecraft:bookshelf", Map.of(),
+                                "playerengine:schematic/minecraft/bookshelf", null),
+                        new SchematicBlueprint.Cell(upper, "minecraft:bookshelf", Map.of(),
+                                "playerengine:schematic/minecraft/bookshelf", null)),
+                List.of(
+                        navigation,
+                        new SchematicBlueprint.Point(-1, 1, 0),
+                        new SchematicBlueprint.Point(1, 1, 0),
+                        new SchematicBlueprint.Point(0, 1, -1),
+                        new SchematicBlueprint.Point(0, 1, 1)),
+                List.of(navigation));
+        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
+                new LayeredAirWorld(), catalogEntry(blueprint),
+                new BlockPos(0, 64, 0), Direction.SOUTH);
+        require(selected.selected(),
+                "a lower final block must be usable as support for a later upper action");
+        BlockPos lowerTarget = selected.origin();
+        BlockPos upperTarget = lowerTarget.above();
+        require(selected.scaffoldPlan().dirtPositions().equals(List.of(lowerTarget.below())),
+                "the lower action should use the ordinary ground path and the upper action should not add dirt");
+        require(selected.scaffoldPlan().actionPlans().stream()
+                        .filter(action -> action.target().equals(upperTarget))
+                        .findFirst()
+                        .map(action -> action.supportHint() != null
+                                && action.supportHint().clickedPos().equals(lowerTarget)
+                                && action.supportHint().face() == Direction.UP)
+                        .orElse(false),
+                "the upper action must freeze the deterministically earlier lower final support");
+    }
+
     private static void resolverSupportCandidatesCoverSideCeilingAndMultipart() {
         BlockPos target = new BlockPos(0, 64, 0);
         BlockState sideState = Blocks.LADDER.defaultBlockState().setValue(
@@ -123,6 +161,10 @@ public final class SchematicBuildSiteSelectorSelfTest {
                 "side-attached actions must freeze the lowest legal side support candidate");
         require(side.positions().equals(List.of(target.relative(Direction.WEST))),
                 "side-attached support must authorize exactly the selected dirt cell");
+        SchematicScaffoldFeasibility.Plan deepSideOnly = planAction(
+                new RecipeWorld(RecipeMode.SIDE_ONLY_DEEP_FACE), target, sideState);
+        require(!deepSideOnly.plannerProven(),
+                "after descending below a dirt support, a side-sturdy but top-nonsturdy block cannot anchor the path");
 
         BlockState ceilingState = Blocks.LANTERN.defaultBlockState()
                 .setValue(LanternBlock.HANGING, true);
@@ -511,8 +553,28 @@ public final class SchematicBuildSiteSelectorSelfTest {
         }
     }
 
+    static final class LayeredAirWorld implements SchematicBuildSiteSelector.WorldView {
+        @Override public void assertServerThread() {}
+
+        @Override public boolean contextAvailable() { return true; }
+
+        @Override
+        public SchematicBuildSiteSelector.CellObservation observe(BlockPos position) {
+            boolean sturdy = position.getY() <= 62;
+            BlockState state = sturdy
+                    ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState();
+            return new SchematicBuildSiteSelector.CellObservation(
+                    true, true, true, state, null, false, sturdy,
+                    sturdy ? java.util.Set.of(Direction.UP) : java.util.Set.of(),
+                    state.isAir() ? 0.0F : 1.0F);
+        }
+
+        @Override public boolean savedStructureAt(BlockPos navigationAnchor) { return false; }
+    }
+
     private enum RecipeMode {
         SIDE,
+        SIDE_ONLY_DEEP_FACE,
         CEILING,
         MULTIPART
     }
@@ -538,9 +600,15 @@ public final class SchematicBuildSiteSelectorSelfTest {
                 sturdy = java.util.Set.of(Direction.UP);
             }
             BlockPos target = new BlockPos(0, 64, 0);
-            if (mode == RecipeMode.SIDE && position.equals(target.below())) {
+            if ((mode == RecipeMode.SIDE || mode == RecipeMode.SIDE_ONLY_DEEP_FACE)
+                    && position.equals(target.below())) {
                 state = Blocks.TALL_GRASS.defaultBlockState();
                 sturdy = java.util.Set.of();
+            }
+            if (mode == RecipeMode.SIDE_ONLY_DEEP_FACE
+                    && position.equals(target.relative(Direction.WEST).below())) {
+                state = Blocks.STONE.defaultBlockState();
+                sturdy = java.util.Set.of(Direction.EAST);
             }
             if (mode == RecipeMode.CEILING && position.equals(target.above())) {
                 state = Blocks.STONE.defaultBlockState();
