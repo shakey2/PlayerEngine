@@ -44,6 +44,8 @@ public final class VanillaPlacementFamilySelfTest {
         VanillaPlacementRecipeResolver resolver = new VanillaPlacementRecipeResolver();
         checkRemovalNeighborMutationGuard();
         checkRemovalPreviewMutationGuard();
+        require(resolver.frozenSupportOrderingFixture(),
+                "admission must retain the selector-frozen support when another legal support sorts first");
         if (!VanillaPlacementRecipeResolver.policyAuthorityAvailable()) {
             require(VanillaPlacementRecipeResolver.policyRows().size() == 1_003,
                     "pending family policy rows remain typed");
@@ -601,6 +603,8 @@ public final class VanillaPlacementFamilySelfTest {
                 "sequence-aware admission rejects a support outside the frozen projection");
         require(fixture.typedProjectionRejected(),
                 "typed host/crop routes never use projected support");
+        require(fixture.frozenTargetClearAccepted(),
+                "ordinary admission must use frozen AIR target plus exact live support after clear");
     }
 
     private static void checkOffTargetPlacementPreview(
@@ -642,6 +646,8 @@ public final class VanillaPlacementFamilySelfTest {
                 "compound cauldron resume derives only exact canonical remaining actions");
         require(fixture.exactInputsAndReturns() && fixture.foreignRejected(),
                 "compound cauldron seals exact inputs, return containers, and foreign-state denial");
+        require(fixture.prestateClearReceiptAccepted(),
+                "compound cauldron receipt survives a frozen ordinary-terrain clear authority");
         require(VanillaPlacementRecipeResolver.compoundCauldronStepSafe(
                         Blocks.AIR.defaultBlockState(),
                         fixture.levelOneFromAir().nextStep().orElseThrow())

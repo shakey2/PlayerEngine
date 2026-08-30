@@ -27,6 +27,7 @@ public final class SchematicBuildSiteSelectorSelfTest {
     public static void runAll() {
         cardinalFrontIsFrozenFromBotFacing();
         candidateEnumerationIsBoundedAndStable();
+        companionElevationPinsInteriorOrigin();
         airWithSolidSupportSelects();
         scaffoldNeededSelectsWithStablePlan();
         resolverSupportCandidatesCoverSideCeilingAndMultipart();
@@ -65,6 +66,17 @@ public final class SchematicBuildSiteSelectorSelfTest {
         require(first.stream().allMatch(offset -> offset.radius() >= SchematicBuildSiteSelector.MIN_RADIUS
                         && offset.radius() <= SchematicBuildSiteSelector.MAX_RADIUS),
                 "candidate offsets must remain inside the frozen annulus");
+    }
+
+    private static void companionElevationPinsInteriorOrigin() {
+        int interiorY = -24;
+        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
+                new FakeWorld(false, false, false), entry(),
+                new BlockPos(0, interiorY, 0), Direction.SOUTH);
+        require(selected.selected(),
+                "ordinary interior terrain must be accepted as clear work at companion elevation");
+        require(selected.origin() != null && selected.origin().getY() == interiorY,
+                "site selection must not replace an underground/interior origin with heightmap Y");
     }
 
     private static void airWithSolidSupportSelects() {
@@ -449,8 +461,6 @@ public final class SchematicBuildSiteSelectorSelfTest {
 
         @Override public boolean contextAvailable() { return true; }
 
-        @Override public int surfaceY(int x, int z) { return 64; }
-
         @Override
         public SchematicBuildSiteSelector.CellObservation observe(BlockPos position) {
             BlockState state;
@@ -519,8 +529,6 @@ public final class SchematicBuildSiteSelectorSelfTest {
 
         @Override public boolean contextAvailable() { return true; }
 
-        @Override public int surfaceY(int x, int z) { return 64; }
-
         @Override
         public SchematicBuildSiteSelector.CellObservation observe(BlockPos position) {
             BlockState state = Blocks.AIR.defaultBlockState();
@@ -576,8 +584,6 @@ public final class SchematicBuildSiteSelectorSelfTest {
         @Override public void assertServerThread() {}
 
         @Override public boolean contextAvailable() { return true; }
-
-        @Override public int surfaceY(int x, int z) { return 64; }
 
         @Override
         public SchematicBuildSiteSelector.CellObservation observe(BlockPos position) {

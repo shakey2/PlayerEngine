@@ -298,7 +298,7 @@ public final class SchematicBuildTask extends Task
                     payloadRuntime, materialReservations);
         }
 
-        /** Binds hard-lease ownership only after the durable operation id has been allocated. */
+        /** Binds hard-lease mutation permission only after the durable operation id is allocated. */
         public BuildPolicy withOperationOwned(Predicate<BlockPos> operationOwned) {
             return new BuildPolicy(freeBuilding, ignoreBuildReach, allowDirtScaffold,
                     hardDeadlineEpochMs, activeTickBudget, maxRepairPasses, maxNoProgressRepeats,
@@ -3389,8 +3389,8 @@ public final class SchematicBuildTask extends Task
         if (!loaded(position)) return SchematicRepairPlan.Observation.unloaded();
         BlockState observed = controller.getWorld().getBlockState(position);
         // A hard lease authorizes this root to mutate declared cells, but it is not provenance:
-        // an observed pre-existing block becomes owned only after a settled/recovered receipt (or
-        // the explicitly injected legacy ownership predicate) proves this operation placed it.
+        // an observed pre-existing block becomes owned only after a settled/recovered receipt proves
+        // this operation placed it. The operationOwned predicate is lease permission, not provenance.
         boolean protectedOther = protectedByOther(position);
         boolean owned = receiptOwned(position);
         PlannedCell planned = cells.stream().filter(cell -> cell.target().equals(position)).findFirst().orElse(null);
@@ -3416,13 +3416,12 @@ public final class SchematicBuildTask extends Task
                 || (store != null && store.allowsOwnedMutation(operationId, dimensionId, position));
     }
 
-    /** Provenance established by a settled/recovered receipt or the caller's legacy owner seam. */
+    /** Provenance established only by a settled or recovered receipt. */
     private boolean receiptOwned(BlockPos position) {
         boolean pendingOwned = recoveredPending != null && recoveredPending.target().equals(position);
         return ownedPositions.contains(position)
                 || ownedScaffold.contains(position)
-                || pendingOwned
-                || policy.operationOwned().test(position);
+                || pendingOwned;
     }
 
     /** Hard protection from another operation or policy authority, not this root's own lease. */
@@ -3434,7 +3433,10 @@ public final class SchematicBuildTask extends Task
                 && store.isHardProtected(dimensionId, position)
                 && !ownProtected
                 && !store.allowsOwnedMutation(operationId, dimensionId, position);
-        boolean policyProtection = policy.hardProtected().test(position) && !receiptOwned(position);
+        // A policy HARD row may be this root's own active lease. Exempt mutation permission here;
+        // provenance remains receipt-only in receiptOwned().
+        boolean policyProtection = policy.hardProtected().test(position)
+                && !leaseAllowsMutation(position);
         return otherLease || policyProtection;
     }
 

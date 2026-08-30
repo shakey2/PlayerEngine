@@ -637,7 +637,7 @@ public final class SchematicBuildCommand extends Command {
         BlockPos origin = new BlockPos(
                 frozen.origin().x(), frozen.origin().y(), frozen.origin().z());
         SchematicBuildTask.BuildPolicy policy = recoveryPolicy(
-                level, request.operationId(), frozen, request.checkpoint(), mode)
+                level, request.operationId(), frozen, request.checkpoint())
                 .withMaterialReservations(request.context().reservations());
         WaypointState waypoint = waypointState(
                 request.context().controller(), resolved.entry(), frozen, origin, request.checkpoint());
@@ -778,25 +778,26 @@ public final class SchematicBuildCommand extends Command {
             ServerLevel level,
             UUID operationId,
             SchematicBuildRecoveryContract.FrozenSpec frozen,
-            RecoveryCheckpoint checkpoint,
-            SchematicBuildTask.OperationMode mode) {
+            RecoveryCheckpoint checkpoint) {
         String dimension = level.dimension().location().toString();
         PlayerPlacedBlockStore store = PlayerPlacedBlockStore.get();
-        boolean rejectSoft = mode == SchematicBuildTask.OperationMode.NEW_BUILD;
         return new SchematicBuildTask.BuildPolicy(
                 frozen.freeBuilding(), frozen.ignoreBuildReach(), frozen.allowDirtScaffold(),
                 checkpoint.hardDeadlineEpochMs(), checkpoint.remainingActiveTickBudget(), 8, 8,
                 position -> {
                     PlayerPlacedBlockStore.ProtectionLevel protection =
                             store.protectionLevel(dimension, position);
-                    return protection == PlayerPlacedBlockStore.ProtectionLevel.HARD
-                            || rejectSoft
-                            && protection == PlayerPlacedBlockStore.ProtectionLevel.SOFT;
+                    return recoveryHardProtected(protection);
                 },
                 position -> store.allowsOwnedMutation(operationId, dimension, position),
                 new SchematicBuildTask.DurableAuthorityCheckpointStore(),
                 SchematicBuildTask.FinalizedProtection.NONE,
                 registryPayloadRuntime(), null);
+    }
+
+    /** Recovery preserves NEW_BUILD's SOFT-remodel policy; only an active HARD lease vetoes. */
+    static boolean recoveryHardProtected(PlayerPlacedBlockStore.ProtectionLevel protection) {
+        return protection == PlayerPlacedBlockStore.ProtectionLevel.HARD;
     }
 
     private static WaypointState waypointState(

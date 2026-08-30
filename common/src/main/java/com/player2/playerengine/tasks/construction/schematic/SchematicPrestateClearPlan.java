@@ -12,8 +12,16 @@ import net.minecraft.world.level.block.state.BlockState;
 
 /** Immutable NEW_BUILD before-state authority for block-to-air clears. */
 public final class SchematicPrestateClearPlan {
-    /** Keep the clear authority bounded by the existing schematic exclusion-cell cap. */
-    public static final int MAX_ENTRIES = SchematicScaffoldFeasibility.MAX_EXCLUDED_CELLS;
+    /**
+     * Covers every distinct clear cell in the already-bounded valid site geometry: final,
+     * required-air and clearance sets, every action footprint, and the complete dirt footprint.
+     * Occupancy therefore adds work but cannot independently make a valid site inadmissible.
+     */
+    public static final int MAX_ENTRIES =
+            3 * SchematicScaffoldFeasibility.MAX_EXCLUDED_CELLS
+                    + SchematicScaffoldFeasibility.MAX_ACTIONS
+                    * (VanillaPlacementRecipeResolver.MAX_ITEM_UNITS_PER_UNIT + 1)
+                    + SchematicScaffoldFeasibility.MAX_SCAFFOLD_BLOCKS;
 
     private static final Comparator<BlockPos> POSITION_ORDER = Comparator
             .comparingInt((BlockPos position) -> position.getX())

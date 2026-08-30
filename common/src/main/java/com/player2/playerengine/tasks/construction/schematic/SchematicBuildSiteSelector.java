@@ -28,7 +28,6 @@ import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
-import net.minecraft.world.level.levelgen.Heightmap;
 
 /** Bounded, deterministic preflight selector for a new reviewed build. */
 public final class SchematicBuildSiteSelector {
@@ -181,8 +180,6 @@ public final class SchematicBuildSiteSelector {
 
         boolean contextAvailable();
 
-        int surfaceY(int x, int z);
-
         @Override
         CellObservation observe(BlockPos position);
 
@@ -243,7 +240,9 @@ public final class SchematicBuildSiteSelector {
             if (inspected >= MAX_CANDIDATES) break;
             int x = botPosition.getX() + offset.x();
             int z = botPosition.getZ() + offset.z();
-            BlockPos origin = new BlockPos(x, world.surfaceY(x, z), z);
+            // The build request owns the decision to remodel this environment. Keep the bounded
+            // horizontal search, but never replace an underground/interior intent with heightmap Y.
+            BlockPos origin = new BlockPos(x, botPosition.getY(), z);
             inspected++;
             Candidate candidate;
             try {
@@ -671,12 +670,6 @@ public final class SchematicBuildSiteSelector {
                     && PlayerPlacedBlockStore.get() == protectionStore
                     && (!requireWaypointContext
                     || waypointAccess != null && waypointAccess.isUsable());
-        }
-
-        @Override
-        public int surfaceY(int x, int z) {
-            assertServerThread();
-            return level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
         }
 
         @Override
