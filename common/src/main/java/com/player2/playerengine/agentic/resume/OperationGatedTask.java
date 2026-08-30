@@ -82,7 +82,10 @@ public final class OperationGatedTask {
                      syntheticFailureBoundary(current), null, 0L,
                      java.util.List.of(), java.util.List.of(), "runtime_identity_mismatch");
         }
-        if (result.status() != ChainResumeRuntimePort.TickStatus.RUNNING) closeAndQuiesce();
+        if (result.status() != ChainResumeRuntimePort.TickStatus.RUNNING
+                && result.status() != ChainResumeRuntimePort.TickStatus.PAUSED) {
+            closeAndQuiesce();
+        }
         return result;
     }
 
