@@ -1,11 +1,14 @@
 package com.player2.playerengine.agentic.resume.minecraft;
 
 import com.player2.playerengine.agentic.resume.SchematicBuildCheckpointAuthority;
+import com.player2.playerengine.agentic.resume.ChainResumeCoordinator;
 import com.player2.playerengine.agentic.resume.ChainTicket;
 import com.player2.playerengine.agentic.resume.ChainTicketStore;
 import com.player2.playerengine.agentic.resume.DurableChainSnapshot;
 import com.player2.playerengine.agentic.resume.OperationMutationGate;
 import com.player2.playerengine.agentic.resume.OperationExecutionRegistry;
+import com.player2.playerengine.agentic.resume.OperationGatedTask;
+import com.player2.playerengine.agentic.resume.ChainResumeRuntimePort;
 import com.player2.playerengine.agentic.resume.RecoveryCheckpoint;
 import com.player2.playerengine.agentic.resume.RecoveryFaultInjector;
 import com.player2.playerengine.agentic.resume.RecoveryRetryBudget;
@@ -26,6 +29,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
@@ -44,6 +48,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 
 /** Executable coverage for the sealed schematic child capability and its monotonic FSM. */
@@ -65,11 +70,277 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
         reconcileNotAppliedReauthorizesSameChild();
         terminalUnknownSettlesWithoutEffectCredit();
         terminalMarkerProjectionIsBoundedAndRestartAuthenticated();
+        canonicalCheckpointCompactionIsAllOrNothing();
         wrongBindingAndLiveEvidenceAreRejected();
         delayedSettleCoalescesAndQuiescenceIsExplicit();
         grantCloseRacesAreFenced();
         duplicateGrantAckIsIdempotentAcrossRestart();
         factoryRegistrationIsServerStartOnly();
+        publishedChildRuntimeWriteAutomaticallyRearmsRoot();
+        publishedChildWriteRearmsOnlyCurrentRoot();
+    }
+
+    private static void publishedChildRuntimeWriteAutomaticallyRearmsRoot() {
+        ConcurrentLinkedQueue<Runnable> queued = new ConcurrentLinkedQueue<>();
+        AtomicBoolean holdWrites = new AtomicBoolean();
+        CountDownLatch acknowledgementQueued = new CountDownLatch(1);
+        Executor writer = command -> {
+            if (holdWrites.get()) {
+                queued.add(command);
+                acknowledgementQueued.countDown();
+            }
+            else command.run();
+        };
+        Path storeRoot = null;
+        MinecraftChainResumeRuntimePort.SchematicChildRuntime childRuntime = null;
+        SchematicBuildCheckpointAuthority authority = null;
+        try {
+            storeRoot = Files.createTempDirectory("schematic-child-write-rearm-");
+            try (ChainTicketStore store = new ChainTicketStore(storeRoot, writer,
+                    RecoveryFaultInjector.NONE, System::currentTimeMillis,
+                    "schematic-child-write-rearm", ticket -> null)) {
+                ChainTicket initial = authenticatedTicket();
+                OperationMutationGate gate = new OperationMutationGate(initial.operationId());
+                ChainTicket expected = createRunning(store, initial, gate);
+                RecoveryCheckpoint checkpoint = expected.checkpoint().current();
+                require(checkpoint.state().size() == RecoverySchema.MAX_TYPED_ARGS_PER_STEP,
+                        "child-write fixture no longer reproduces the full initial checkpoint");
+                ChainResumeRuntimePort.PreparedTask prepared = new ChainResumeRuntimePort.PreparedTask(
+                        expected.operationId(), expected.identity().executionId(),
+                        checkpoint.activeStepId(), checkpoint.attemptId(), UUID.randomUUID(),
+                        ChainResumeRuntimePort.TaskKind.ORIGINAL, checkpoint);
+                ChainResumeRuntimePort inertPort = (ChainResumeRuntimePort) Proxy.newProxyInstance(
+                        ChainResumeRuntimePort.class.getClassLoader(),
+                        new Class<?>[] { ChainResumeRuntimePort.class },
+                        (proxy, method, args) -> method.getName().equals("quiesce")
+                                ? ChainResumeRuntimePort.PortResult.ok() : null);
+                OperationGatedTask root = new OperationGatedTask(
+                        expected.operationId(), expected.identity().executionId(), gate, inertPort);
+                require(root.installPrepared(prepared),
+                        "real child-write fixture could not install its root");
+                OperationExecutionRegistry.LiveOwner owner =
+                        new OperationExecutionRegistry.LiveOwner(
+                                expected.operationId(), expected.identity().executionId(),
+                                checkpoint.attemptId(), UUID.randomUUID());
+                require(root.open(expected, owner, 0L, RecoveryFaultInjector.NONE),
+                        "real child-write fixture could not open its root");
+
+                AtomicInteger callbacks = new AtomicInteger();
+                AtomicReference<MinecraftChainResumeRuntimePort.SchematicChildRuntime> runtimeRef =
+                        new AtomicReference<>();
+                SchematicBuildRecoveryTask recoveryTask = schematicRecoveryTask();
+                childRuntime = new MinecraftChainResumeRuntimePort.SchematicChildRuntime(
+                        store, gate, expected, recoveryTask, (source, published) -> {
+                    require(source == runtimeRef.get(),
+                            "child write acknowledged a replaced runtime");
+                    ChainTicket durableCurrent = store.get(published.operationId()).orElseThrow();
+                    require(MinecraftChainResumeRuntimePort.schematicChildWriteMayRearm(
+                                    root, root, prepared, owner, owner, published, durableCurrent,
+                                    true, false),
+                            "real child write did not pass the exact acknowledgement fence");
+                    require(root.open(published, owner, 0L, RecoveryFaultInjector.NONE),
+                            "real child write callback did not reopen its root");
+                    callbacks.incrementAndGet();
+                });
+                runtimeRef.set(childRuntime);
+                SchematicBuildKeyedStepExecutor.ServerTemplate baseTemplate =
+                        SchematicBuildKeyedStepExecutor.serverTemplate(
+                                childRuntime, childRuntime, childRuntime);
+                authority = new SchematicBuildCheckpointAuthority(
+                        store, gate, expected.operationId(), expected.identity().executionId(), expected,
+                        baseTemplate.serverGeneration());
+                childRuntime.bindAuthority(authority);
+                SchematicBuildKeyedStepExecutor.ServerTemplate template =
+                        baseTemplate.withAuthority(authority);
+                SchematicBuildCheckpointAuthority.CASGrant grant = authority
+                        .acknowledgeGrantAsync(checkpoint, expected.checkpoint().receiptLedger(),
+                                expected.checkpoint().frozenIdentityFingerprints(), expected.recovery())
+                        .toCompletableFuture().join().orElseThrow();
+                childRuntime.bindGrant(grant);
+                SchematicBuildKeyedStepExecutor.Bound bound =
+                        SchematicBuildKeyedStepExecutor.serverOwned(template).bindServer(
+                                SchematicBuildKeyedStepExecutor.ServerBinding.afterCheckpointCas(
+                                        template, grant));
+                SchematicBuildKeyedStepExecutor.RootOwnedChild child = bound.openChild(
+                        bound.childKey("clear-prestate", UUID.randomUUID(), "break_prestate"), task());
+
+                holdWrites.set(true);
+                CompletionStage<SchematicBuildKeyedStepExecutor.JournalResult> pending = child.begin();
+                require(child.state() == SchematicBuildKeyedStepExecutor.State.BEGIN_PENDING,
+                        "real child begin did not remain pending at the durable write barrier");
+                require(gate.isClosed(),
+                        "child write did not close the mutation gate before acknowledgement");
+                require(!root.isTaskTickAllowed(),
+                        "child write did not suppress the root scheduler tick");
+                require(!pending.toCompletableFuture().isDone(),
+                        "child begin completed before queued acknowledgement");
+                require(awaitLatch(acknowledgementQueued) && !queued.isEmpty(),
+                        "real child begin did not reach the durable write barrier");
+                require(callbacks.get() == 0,
+                        "child write callback ran before queued acknowledgement");
+                holdWrites.set(false);
+                Runnable acknowledgement;
+                while ((acknowledgement = queued.poll()) != null) acknowledgement.run();
+
+                require(pending.toCompletableFuture().join().acknowledged(),
+                        "real child begin was not durably acknowledged");
+                ChainTicket published = store.get(expected.operationId()).orElseThrow();
+                RecoveryCheckpoint publishedCheckpoint = published.checkpoint().current();
+                require(expected.plan().snapshot().steps().get(0).canonicalArgs().keySet().stream()
+                                .noneMatch(publishedCheckpoint.state()::containsKey)
+                                && publishedCheckpoint.state().containsKey("schematic_child_intent_id")
+                                && publishedCheckpoint.state().containsKey("schematic_child_effect_kind")
+                                && !publishedCheckpoint.state().containsKey("schematic_task_phase")
+                                && publishedCheckpoint.state().size()
+                                == RecoverySchema.MAX_TYPED_ARGS_PER_STEP,
+                        "child intent CAS did not replace duplicate plan args with its marker");
+                require(MinecraftChainResumeRuntimePort.schematicChildMarkerRestartStateValid(
+                                publishedCheckpoint, published.operationId(),
+                                published.identity().executionId(), published.recordRevision()),
+                        "migrated child marker was not restart-authenticated");
+                require(callbacks.get() == 1 && root.isTaskTickAllowed(),
+                        "published child CAS did not automatically rearm the exact root");
+                require(child.markEffectStarted(),
+                        "maximum-shape child could not enter its effect window");
+                require(child.settle().toCompletableFuture().join().resolution()
+                                == SchematicBuildKeyedStepExecutor.Resolution.RECONCILE_REQUIRED,
+                        "maximum-shape child did not persist its UNKNOWN reconciliation state");
+                RecoveryCheckpoint reconciled = store.get(expected.operationId()).orElseThrow()
+                        .checkpoint().current();
+                require(reconciled.state().size() == RecoverySchema.MAX_TYPED_ARGS_PER_STEP
+                                && !reconciled.state().containsKey("schematic_task_phase")
+                                && reconciled.state().containsKey("schematic_child_effect_payload")
+                                && reconciled.state().containsKey("schematic_storage_snapshot")
+                                && callbacks.get() == 2 && root.isTaskTickAllowed(),
+                        "subsequent child CAS re-added the redundant phase or lost recovery evidence");
+            }
+        } catch (Exception failure) {
+            throw new AssertionError("real child-write rearm fixture failed", failure);
+        } finally {
+            if (childRuntime != null) childRuntime.close();
+            if (authority != null) authority.close();
+            deleteTree(storeRoot, "real child-write rearm cleanup failed");
+        }
+    }
+
+    private static void canonicalCheckpointCompactionIsAllOrNothing() {
+        ChainTicket ticket = authenticatedTicket();
+        Map<String, TypedValue> canonical =
+                ticket.plan().snapshot().steps().get(0).canonicalArgs();
+        Map<String, TypedValue> fullWithDynamic = new LinkedHashMap<>(canonical);
+        TypedValue dynamic = new TypedValue.DigestValue("sha256", HASH);
+        fullWithDynamic.put("final_observed", dynamic);
+        Map<String, TypedValue> compact = MinecraftChainResumeRuntimePort.SchematicChildRuntime
+                .compactCanonicalState(fullWithDynamic, canonical);
+        require(compact.equals(Map.of("final_observed", dynamic)),
+                "canonical compaction changed noncanonical recovery evidence");
+        require(MinecraftChainResumeRuntimePort.SchematicChildRuntime
+                        .compactCanonicalState(compact, canonical).equals(compact),
+                "an already-compact checkpoint was not idempotent");
+
+        Map.Entry<String, TypedValue> first = canonical.entrySet().iterator().next();
+        expectThrows(IllegalArgumentException.class,
+                () -> MinecraftChainResumeRuntimePort.SchematicChildRuntime.compactCanonicalState(
+                        Map.of(first.getKey(), first.getValue()), canonical),
+                "a partial canonical mirror was laundered into a child checkpoint");
+        Map<String, TypedValue> mismatched = new LinkedHashMap<>(canonical);
+        mismatched.put(first.getKey(), new TypedValue.TokenValue("canonical_drift"));
+        expectThrows(IllegalArgumentException.class,
+                () -> MinecraftChainResumeRuntimePort.SchematicChildRuntime.compactCanonicalState(
+                        mismatched, canonical),
+                "a mismatched canonical mirror was laundered into a child checkpoint");
+    }
+
+    private static void publishedChildWriteRearmsOnlyCurrentRoot() {
+        ChainTicket acknowledged = authenticatedTicket();
+        RecoveryCheckpoint checkpoint = acknowledged.checkpoint().current();
+        OperationMutationGate gate = new OperationMutationGate(acknowledged.operationId());
+        ChainResumeRuntimePort.PreparedTask prepared = new ChainResumeRuntimePort.PreparedTask(
+                acknowledged.operationId(), acknowledged.identity().executionId(),
+                checkpoint.activeStepId(), checkpoint.attemptId(), UUID.randomUUID(),
+                ChainResumeRuntimePort.TaskKind.ORIGINAL, checkpoint);
+        ChainResumeRuntimePort inertPort = (ChainResumeRuntimePort) Proxy.newProxyInstance(
+                ChainResumeRuntimePort.class.getClassLoader(),
+                new Class<?>[] { ChainResumeRuntimePort.class },
+                (proxy, method, args) -> method.getName().equals("quiesce")
+                        ? ChainResumeRuntimePort.PortResult.ok() : null);
+        OperationGatedTask root = new OperationGatedTask(
+                acknowledged.operationId(), acknowledged.identity().executionId(), gate, inertPort);
+        require(root.installPrepared(prepared), "child-write fixture could not install its root");
+        OperationExecutionRegistry.LiveOwner owner = new OperationExecutionRegistry.LiveOwner(
+                acknowledged.operationId(), acknowledged.identity().executionId(),
+                checkpoint.attemptId(), UUID.randomUUID());
+        require(root.open(acknowledged, owner, 0L, RecoveryFaultInjector.NONE),
+                "child-write fixture could not open its root");
+
+        gate.close();
+        require(!root.isTaskTickAllowed(), "child-write submission did not close the gate");
+        require(MinecraftChainResumeRuntimePort.schematicChildWriteMayRearm(
+                        root, root, prepared, owner, owner,
+                        acknowledged, acknowledged, true, false),
+                "the exact published child write was not eligible to rearm its root");
+        require(root.open(acknowledged, owner, 0L, RecoveryFaultInjector.NONE)
+                        && root.isTaskTickAllowed(),
+                "the exact published child write did not rearm its root");
+
+        gate.close();
+        ChainTicket newer = acknowledged.journalLease(
+                acknowledged.ownership().leaseOwner(),
+                acknowledged.ownership().leaseExpiryEpochMs(), UUID.randomUUID());
+        require(!MinecraftChainResumeRuntimePort.schematicChildWriteMayRearm(
+                        root, root, prepared, owner, owner,
+                        acknowledged, newer, true, false),
+                "a stale child acknowledgement could rearm a newer durable revision");
+        require(!MinecraftChainResumeRuntimePort.schematicChildWriteMayRearm(
+                        root, root, prepared, owner, owner,
+                        acknowledged, acknowledged, true, true),
+                "an active interruption could rearm the child gate");
+        require(!MinecraftChainResumeRuntimePort.schematicChildWriteMayRearm(
+                        root, root, prepared, owner, owner,
+                        acknowledged, acknowledged, false, false),
+                "a replaced child runtime could rearm the gate");
+        OperationExecutionRegistry.LiveOwner replacementOwner =
+                new OperationExecutionRegistry.LiveOwner(
+                        owner.operationId(), owner.executionId(), owner.attemptId(), UUID.randomUUID());
+        require(!MinecraftChainResumeRuntimePort.schematicChildWriteMayRearm(
+                        root, root, prepared, owner, replacementOwner,
+                        acknowledged, acknowledged, true, false),
+                "a replacement live-owner token inherited an old child acknowledgement");
+        require(gate.isClosed() && !root.isTaskTickAllowed(),
+                "a rejected child acknowledgement changed the closed gate");
+
+        root.markDetached();
+        require(!MinecraftChainResumeRuntimePort.schematicChildWriteMayRearm(
+                        root, root, prepared, owner, owner,
+                        acknowledged, acknowledged, true, false),
+                "a detached child root could be rearmed");
+
+        AtomicInteger cancellations = new AtomicInteger();
+        AtomicReference<String> cancellationReason = new AtomicReference<>();
+        MinecraftChainResumeRuntimePort.LifecycleDispatcher dispatcher =
+                new MinecraftChainResumeRuntimePort.LifecycleDispatcher() {
+                    @Override
+                    public CompletionStage<ChainResumeCoordinator.Result> beginHandoffAsync(
+                            UUID operationId, String causeToken, String reactionKindToken,
+                            long nowEpochMs) {
+                        return CompletableFuture.completedFuture(null);
+                    }
+
+                    @Override
+                    public CompletionStage<ChainResumeCoordinator.Result> cancelAsync(
+                            UUID operationId, String reasonToken, long nowEpochMs) {
+                        require(operationId.equals(acknowledged.operationId()),
+                                "rearm failure cancelled the wrong operation");
+                        cancellationReason.set(reasonToken);
+                        cancellations.incrementAndGet();
+                        return CompletableFuture.completedFuture(null);
+                    }
+                };
+        MinecraftChainResumeRuntimePort.cancelSchematicChildRearmFailure(
+                dispatcher, acknowledged.operationId(), 0L).toCompletableFuture().join();
+        require(cancellations.get() == 1
+                        && "schematic_child_gate_rearm_failed".equals(cancellationReason.get()),
+                "exact-current rearm failure was not routed to controlled cancellation");
     }
 
     private static void terminalUnknownSettlesWithoutEffectCredit() {
@@ -886,6 +1157,41 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
             @Override protected void onStop(Task interruptTask) { }
             @Override protected boolean isEqual(Task other) { return this == other; }
             @Override protected String toDebugString() { return "schematic-keyed-self-test"; }
+        };
+    }
+
+    private static SchematicBuildRecoveryTask schematicRecoveryTask() {
+        return new SchematicBuildRecoveryTask() {
+            @Override
+            public void bindSchematicCheckpointAuthority(
+                    SchematicBuildCheckpointAuthority.Bound authority) { }
+
+            @Override
+            public void bindSchematicKeyedStepExecutor(
+                    SchematicBuildKeyedStepExecutor.Bound executor) { }
+
+            @Override
+            public SchematicBuildRecoveryProjection captureSchematicRecoveryCheckpoint(
+                    CaptureRequest request) {
+                throw new UnsupportedOperationException("unused child-write fixture capture");
+            }
+
+            @Override
+            public ChildRecoveryDescriptor childRecoveryDescriptor(
+                    SchematicBuildKeyedStepExecutor.ChildKey key) {
+                return ChildRecoveryDescriptor.worldWithMaterialBaseline(
+                        new TypedValue.CoordinateValue("minecraft:overworld", 1, 64, 2),
+                        HASH, HASH, HASH,
+                        ResourceKey.simple("minecraft:item", "minecraft:stone"), 1L);
+            }
+
+            @Override
+            public Map<String, TypedValue> schematicCheckpointStateOverlay() {
+                return Map.of(
+                        "final_observed", new TypedValue.DigestValue("sha256", HASH),
+                        "schematic_task_phase", new TypedValue.TokenValue("prestate_clear"),
+                        "schematic_storage_snapshot", new TypedValue.TokenValue("storage_snapshot_1"));
+            }
         };
     }
 

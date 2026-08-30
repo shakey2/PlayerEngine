@@ -3,7 +3,13 @@ package com.player2.playerengine.tasks.construction.schematic;
 import com.player2.playerengine.tasks.farming.FarmBreakToolRequirement;
 import com.player2.playerengine.agentic.resume.SchematicBuildRecoveryAdapter;
 import com.player2.playerengine.agentic.resume.RecoveryCheckpoint;
+import com.player2.playerengine.agentic.resume.RecoveryIds;
+import com.player2.playerengine.agentic.resume.RecoverySchema;
+import com.player2.playerengine.agentic.resume.ResourceKey;
+import com.player2.playerengine.agentic.resume.SchematicBuildRecoveryContract;
 import com.player2.playerengine.agentic.resume.TypedValue;
+import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildKeyedStepExecutor;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -22,6 +28,7 @@ public final class SchematicBuildResumeSelfTest {
         beforeReceiptPersistRetainsPrestateDigest();
         prestatePhaseSurvivesProcessRecovery();
         preClaimTransientProjectionDoesNotInventMutation();
+        maximumChildRecoveryProjectionStaysBounded();
         prestateNotAppliedBreakResumesFrozenClear();
         terminalDrainFreezesOneDecision();
         callbackOwnershipIsExactOnce();
@@ -40,6 +47,89 @@ public final class SchematicBuildResumeSelfTest {
         require(restart.remainingUnitIds().equals(List.of("next")), "resume replayed a settled unit");
         require(restart.deadlineEpochMs() == deadline, "resume extended the frozen deadline");
         require(restart.checkpoint().operationId().equals(operation), "resume changed root identity");
+    }
+
+    private static void maximumChildRecoveryProjectionStaysBounded() {
+        String digest = "a".repeat(64);
+        UUID operationId = UUID.randomUUID();
+        UUID executionId = UUID.randomUUID();
+        UUID checkpointId = UUID.randomUUID();
+        UUID childAttemptId = UUID.randomUUID();
+        String stepId = "place_1";
+        String stepKind = "place";
+        long checkpointRevision = 1L;
+        UUID intentId = RecoveryIds.semanticId("playerengine:schematic-child-intent",
+                operationId.toString(), executionId.toString(), stepId,
+                childAttemptId.toString(), stepKind, checkpointId.toString(),
+                Long.toString(checkpointRevision));
+        Map<String, TypedValue> child = new LinkedHashMap<>();
+        child.put("schematic_child_intent_id", new TypedValue.TokenValue(intentId.toString()));
+        child.put("schematic_child_checkpoint_id", new TypedValue.TokenValue(checkpointId.toString()));
+        child.put("schematic_child_checkpoint_revision", new TypedValue.CountValue(checkpointRevision));
+        child.put("schematic_child_step_id", new TypedValue.TokenValue(stepId));
+        child.put("schematic_child_attempt_id", new TypedValue.TokenValue(childAttemptId.toString()));
+        child.put("schematic_child_step_kind", new TypedValue.TokenValue(stepKind));
+        child.put("schematic_child_status", new TypedValue.TokenValue("intent"));
+        child.put("schematic_child_effect_kind", new TypedValue.TokenValue("world_mutation"));
+        child.put("schematic_child_effect_target",
+                new TypedValue.CoordinateValue("minecraft:overworld", 1, 64, 2));
+        child.put("schematic_child_effect_before", new TypedValue.DigestValue("sha256", digest));
+        child.put("schematic_child_effect_after", new TypedValue.DigestValue("sha256", digest));
+        child.put("schematic_child_effect_payload", new TypedValue.DigestValue("sha256", digest));
+        child.put("schematic_child_effect_resource", new TypedValue.ResourceValue(
+                ResourceKey.simple("minecraft:item", "minecraft:stone")));
+        child.put("schematic_child_effect_units", new TypedValue.CountValue(1L));
+        RecoveryCheckpoint unresolved = recoveryCheckpoint(checkpointId, child);
+        Map<String, TypedValue> overlay = Map.of(
+                "schematic_task_phase", new TypedValue.TokenValue("build_layer"),
+                "schematic_storage_snapshot", new TypedValue.TokenValue("storage_snapshot_1"));
+        Map<String, TypedValue> bounded = SchematicBuildTask.boundedRecoveryState(
+                operationId, executionId, unresolved, digest, overlay, true);
+        require(bounded.size() == RecoverySchema.MAX_TYPED_ARGS_PER_STEP
+                        && !bounded.containsKey("schematic_task_phase")
+                        && bounded.containsKey("schematic_storage_snapshot")
+                        && bounded.containsKey("final_observed")
+                        && child.entrySet().stream().allMatch(entry ->
+                        entry.getValue().equals(bounded.get(entry.getKey()))),
+                "maximum child recovery projection lost evidence or exceeded its schema bound");
+        try {
+            SchematicBuildTask.boundedRecoveryState(
+                    operationId, executionId, unresolved, digest, overlay, false);
+            throw new AssertionError("unresolved child without a live owner was captured");
+        } catch (IllegalStateException expected) {
+            // Fail closed: only a settled authenticated marker may lose its descriptor.
+        }
+
+        Map<String, TypedValue> settledState = new LinkedHashMap<>(child);
+        settledState.put("schematic_child_status", new TypedValue.TokenValue("applied"));
+        Map<String, TypedValue> settled = SchematicBuildTask.boundedRecoveryState(
+                operationId, executionId, recoveryCheckpoint(checkpointId, settledState),
+                digest, overlay, false);
+        require(settled.size() < RecoverySchema.MAX_TYPED_ARGS_PER_STEP
+                        && settled.keySet().stream()
+                        .noneMatch(key -> key.startsWith("schematic_child_effect_"))
+                        && settled.containsKey("schematic_child_intent_id")
+                        && settled.containsKey("schematic_task_phase")
+                        && settled.containsKey("schematic_storage_snapshot"),
+                "settled child capture retained an obsolete descriptor or lost root state");
+
+        RecoveryCheckpoint rootOnly = recoveryCheckpoint(UUID.randomUUID(), Map.of());
+        require(SchematicBuildTask.boundedRecoveryState(
+                        operationId, executionId, rootOnly, digest,
+                        Map.of("schematic_task_phase",
+                                new TypedValue.TokenValue("prestate_clear")), false)
+                        .containsKey("schematic_task_phase"),
+                "root-only recovery unnecessarily discarded its exact task phase");
+    }
+
+    private static RecoveryCheckpoint recoveryCheckpoint(
+            UUID checkpointId,
+            Map<String, TypedValue> state) {
+        return new RecoveryCheckpoint(checkpointId, 0, "schematic",
+                RecoveryCheckpoint.Phase.MUTATING, UUID.randomUUID(),
+                1_900_000_000_000L, 100L,
+                SchematicBuildRecoveryContract.CHECKPOINT_CODEC_ID,
+                SchematicBuildRecoveryContract.CODEC_VERSION, state, List.of());
     }
 
     private static void checkpointRetainsCanonicalWaypointId() {
@@ -167,6 +257,33 @@ public final class SchematicBuildResumeSelfTest {
     }
 
     private static void preClaimTransientProjectionDoesNotInventMutation() {
+        boolean pausedAuthorizedChild = SchematicBuildTask.liveKeyedChildHasPostClaimOrEffectEvidence(
+                true, SchematicBuildKeyedStepExecutor.State.AUTHORIZED, true);
+        require(!pausedAuthorizedChild,
+                "an explicitly pre-effect paused keyed child became mutation evidence");
+        require(SchematicBuildTask.recoveryProjectionPhase(
+                        false, SchematicBuildTask.Phase.RECONCILE, pausedAuthorizedChild)
+                        == RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS,
+                "a paused authorized keyed child projected mutation during reconcile");
+
+        boolean authorizedChildWithoutFence = SchematicBuildTask.liveKeyedChildHasPostClaimOrEffectEvidence(
+                true, SchematicBuildKeyedStepExecutor.State.AUTHORIZED, false);
+        require(authorizedChildWithoutFence,
+                "an authorized keyed child without the pre-effect fence lost mutation evidence");
+        require(SchematicBuildTask.recoveryProjectionPhase(
+                        false, SchematicBuildTask.Phase.RECONCILE, authorizedChildWithoutFence)
+                        == RecoveryCheckpoint.Phase.MUTATING,
+                "an authorized keyed child without the pre-effect fence projected before effects");
+        require(SchematicBuildTask.liveKeyedChildHasPostClaimOrEffectEvidence(
+                        false, SchematicBuildKeyedStepExecutor.State.IN_FLIGHT, true),
+                "an in-flight keyed child lost mutation evidence");
+        require(SchematicBuildTask.liveKeyedChildHasPostClaimOrEffectEvidence(
+                        false, SchematicBuildKeyedStepExecutor.State.SETTLED, true),
+                "a settled keyed child lost mutation evidence");
+        require(SchematicBuildTask.liveKeyedChildHasPostClaimOrEffectEvidence(
+                        true, null, true),
+                "an unkeyed live child lost mutation evidence");
+
         require(SchematicBuildTask.recoveryProjectionPhase(
                         false, SchematicBuildTask.Phase.RECONCILE, false)
                         == RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS,
