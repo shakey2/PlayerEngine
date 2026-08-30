@@ -10,6 +10,35 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class ChainResumeRuntimeRegistry {
     private final ConcurrentHashMap<UUID, Entry> entries = new ConcurrentHashMap<>();
 
+    public enum ActiveTickJournalState { UNJOURNALED, JOURNALED_PENDING_OPEN }
+
+    /** Exact same-process ownership for physical ticks awaiting their durable budget journal. */
+    public record ActiveTickJournal(
+            long consumed,
+            long consumedEpochMs,
+            UUID executionId,
+            UUID attemptId,
+            OperationGatedTask root,
+            ActiveTickJournalState state
+    ) {
+        public ActiveTickJournal {
+            if (consumed <= 0L) throw new IllegalArgumentException("active tick journal must be positive");
+            if (consumedEpochMs < 0L) throw new IllegalArgumentException("active tick journal time is negative");
+            Objects.requireNonNull(executionId, "executionId");
+            Objects.requireNonNull(attemptId, "attemptId");
+            Objects.requireNonNull(root, "root");
+            Objects.requireNonNull(state, "state");
+        }
+
+        ActiveTickJournal journaled() {
+            if (state != ActiveTickJournalState.UNJOURNALED) {
+                throw new IllegalStateException("active tick journal was already durable");
+            }
+            return new ActiveTickJournal(consumed, consumedEpochMs, executionId, attemptId, root,
+                    ActiveTickJournalState.JOURNALED_PENDING_OPEN);
+        }
+    }
+
     public boolean register(Entry entry) {
         Objects.requireNonNull(entry, "entry");
         return entries.putIfAbsent(entry.operationId(), entry) == null;
@@ -37,6 +66,7 @@ public final class ChainResumeRuntimeRegistry {
         private OperationGatedTask root;
         private OperationExecutionRegistry.LiveOwner liveOwner;
         private ChainResumeRuntimePort.ReactionHandle reaction;
+        private ActiveTickJournal pendingActiveTickJournal;
 
         public Entry(UUID operationId, UUID executionId, OperationMutationGate gate) {
             this.operationId = Objects.requireNonNull(operationId, "operationId");
@@ -74,8 +104,56 @@ public final class ChainResumeRuntimeRegistry {
 
         public synchronized void clearLiveRoot(OperationGatedTask expectedRoot) {
             if (root != expectedRoot) throw new IllegalStateException("stale runtime root clear");
+            if (pendingActiveTickJournal != null) {
+                throw new IllegalStateException("live root still owns an active tick journal");
+            }
             root = null;
             liveOwner = null;
+        }
+
+        /** Terminal cleanup may discard only after the terminal ticket is already durable. */
+        public synchronized void clearLiveRootAfterTerminal(OperationGatedTask expectedRoot) {
+            if (root != expectedRoot) throw new IllegalStateException("stale terminal root clear");
+            root = null;
+            liveOwner = null;
+            pendingActiveTickJournal = null;
+        }
+
+        public synchronized ActiveTickJournal retainActiveTickJournal(
+                long consumed,
+                long consumedEpochMs,
+                OperationGatedTask expectedRoot,
+                OperationExecutionRegistry.LiveOwner expectedOwner
+        ) {
+            if (root != expectedRoot || liveOwner != expectedOwner) {
+                throw new IllegalStateException("active tick journal root ownership changed");
+            }
+            if (pendingActiveTickJournal != null) {
+                throw new IllegalStateException("active tick journal already pending");
+            }
+            pendingActiveTickJournal = new ActiveTickJournal(consumed, consumedEpochMs, executionId,
+                    expectedOwner.attemptId(), expectedRoot, ActiveTickJournalState.UNJOURNALED);
+            return pendingActiveTickJournal;
+        }
+
+        public synchronized ActiveTickJournal pendingActiveTickJournal() {
+            return pendingActiveTickJournal;
+        }
+
+        public synchronized ActiveTickJournal markActiveTickJournalDurable(ActiveTickJournal expected) {
+            if (pendingActiveTickJournal != expected
+                    || expected.state() != ActiveTickJournalState.UNJOURNALED) {
+                throw new IllegalStateException("stale active tick journal commit");
+            }
+            pendingActiveTickJournal = expected.journaled();
+            return pendingActiveTickJournal;
+        }
+
+        public synchronized void clearActiveTickJournal(ActiveTickJournal expected) {
+            if (pendingActiveTickJournal != expected) {
+                throw new IllegalStateException("stale active tick journal clear");
+            }
+            pendingActiveTickJournal = null;
         }
 
         public synchronized void setReaction(ChainResumeRuntimePort.ReactionHandle nextReaction) {
