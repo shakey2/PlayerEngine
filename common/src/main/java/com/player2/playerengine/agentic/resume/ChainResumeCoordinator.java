@@ -282,11 +282,19 @@ public final class ChainResumeCoordinator {
 
     /** Ticks only the exact gated root and durably commits every boundary before another child opens. */
     public CompletionStage<Result> tickAsync(UUID operationId, long nowEpochMs) {
-        return guarded(operationId, entry -> {
+        return guarded(operationId, true, entry -> {
             ChainTicket ticket = store.get(operationId).orElse(null);
             OperationGatedTask root = entry.root();
             OperationExecutionRegistry.LiveOwner owner = entry.liveOwner();
-            if (ticket == null || root == null || owner == null || !ticket.state().isMutating()) {
+            if (ticket == null || root == null || owner == null) {
+                return completed(Result.rejected(operationId, "tick_not_eligible"));
+            }
+            ChainResumeRuntimeRegistry.ActiveTickJournal retained = entry.pendingActiveTickJournal();
+            if (retained != null) {
+                // Already-consumed ticks settle before deadline handling or any new physical tick.
+                return journalRetainedActiveTicksAsync(entry, ticket, owner, retained, nowEpochMs);
+            }
+            if (!ticket.state().isMutating()) {
                 return completed(Result.rejected(operationId, "tick_not_eligible"));
             }
             if (nowEpochMs >= ticket.budget().absoluteHardDeadlineEpochMs()) {
@@ -303,7 +311,9 @@ public final class ChainResumeCoordinator {
                     return completed(Result.noChange(ticket, "running"));
                 }
                 root.closeAndQuiesce();
-                return journalActiveTicksAsync(entry, ticket, owner, tick.activeTicksConsumed(), nowEpochMs);
+                ChainResumeRuntimeRegistry.ActiveTickJournal pending = entry.retainActiveTickJournal(
+                        tick.activeTicksConsumed(), nowEpochMs, root, owner);
+                return journalRetainedActiveTicksAsync(entry, ticket, owner, pending, nowEpochMs);
             }
             if (tick.status().isTerminal()) {
                 ChainTicketState terminal = switch (tick.status()) {
@@ -458,26 +468,23 @@ public final class ChainResumeCoordinator {
 
     /** Completes a crash-visible immutable COMPLETING envelope without re-running any task. */
     public CompletionStage<Result> finalizeCompletingAsync(UUID operationId) {
-        return guarded(operationId, entry -> {
+        return guarded(operationId, true, entry -> {
             ChainTicket ticket = store.get(operationId).orElse(null);
             if (ticket == null || ticket.state() != ChainTicketState.COMPLETING
                     || !ticket.completion().isDurablyComplete()) {
                 return completed(Result.rejected(operationId, "completing_not_finalizable"));
             }
-            ChainTicketState target = ticket.completion().terminalOutcome().terminalState();
-            return transitionAsync(ticket, target, ticket.checkpoint(), ticket.claims(), ticket.recovery(),
-                    null, 0L, ticket.completion(), entry.gate())
-                    .thenCompose(terminal -> finishCallbackAndOutbox(entry, terminal));
+            return finalizeCompletingEntryAsync(entry, ticket);
         });
     }
 
     /** Retries only same-process cleanup/callback after an already durable terminal transition. */
     public CompletionStage<Result> finalizeTerminalRuntimeAsync(UUID operationId) {
-        return guarded(operationId, entry -> {
+        return guarded(operationId, true, entry -> {
             ChainTicket ticket = store.get(operationId).orElse(null);
             return ticket == null || !ticket.state().isTerminal()
                     ? completed(Result.rejected(operationId, "terminal_not_finalizable"))
-                    : finishCallbackAndOutbox(entry, Result.noChange(ticket, "terminal_cleanup_retry"));
+                    : finishCallbackAndOutbox(entry, Result.committed(ticket));
         });
     }
 
@@ -631,14 +638,15 @@ public final class ChainResumeCoordinator {
     private CompletionStage<Result> journalActiveTicksAsync(
             ChainResumeRuntimeRegistry.Entry entry,
             ChainTicket ticket,
-            OperationExecutionRegistry.LiveOwner owner,
             long consumed,
-            long nowEpochMs
+            long accountingEpochMs,
+            long terminalEpochMs
     ) {
-        RecoveryRetryBudget.Update spent = ticket.recovery().retryBudget().spendActiveTicks(nowEpochMs, consumed);
+        RecoveryRetryBudget.Update spent = ticket.recovery().retryBudget()
+                .spendActiveTicks(accountingEpochMs, consumed);
         if (!spent.allowed()) {
             return terminalAsync(entry, ticket, ChainTicketState.FAILED,
-                    spent.status().name().toLowerCase(), nowEpochMs);
+                    spent.status().name().toLowerCase(), terminalEpochMs);
         }
         RecoveryCheckpoint current = ticket.checkpoint().current();
         RecoveryCheckpoint reduced = copyCheckpoint(current,
@@ -646,15 +654,112 @@ public final class ChainResumeCoordinator {
         ChainTicket.CheckpointGroup checkpoint = withCurrent(ticket.checkpoint(), reduced);
         ChainTicket.RecoveryGroup recovery = new ChainTicket.RecoveryGroup(ticket.recovery().overlay(),
                 spent.budget(), ticket.recovery().nextEligibleTick(), ticket.recovery().statusReasonToken());
-        return journalAsync(ticket, checkpoint, ticket.claims(), recovery, entry.gate()).thenCompose(result -> {
-            if (!result.committed()) return completed(result);
-            OperationGatedTask root = entry.root();
-            if (root == null || !root.open(result.ticket(), owner, nowEpochMs, faults)) {
-                return terminalAsync(entry, result.ticket(), ChainTicketState.FAILED,
-                        "mutation_gate_reopen_failed", nowEpochMs);
+        return journalAsync(ticket, checkpoint, ticket.claims(), recovery, entry.gate());
+    }
+
+    /**
+     * Persists an already-consumed active-tick delta exactly once. Retryable ticket-write races
+     * retain the delta and keep the physical root closed; only the successful budget journal may
+     * acknowledge the delta and reopen that exact root.
+     */
+    private CompletionStage<Result> journalRetainedActiveTicksAsync(
+            ChainResumeRuntimeRegistry.Entry entry,
+            ChainTicket ticket,
+            OperationExecutionRegistry.LiveOwner owner,
+            ChainResumeRuntimeRegistry.ActiveTickJournal pending,
+            long nowEpochMs
+    ) {
+        if (ticket.state() == ChainTicketState.COMPLETING
+                && ticket.completion().isDurablyComplete()) {
+            return finalizeCompletingEntryAsync(entry, ticket);
+        }
+        if (ticket.state().isTerminal()) {
+            return finishCallbackAndOutbox(entry, Result.committed(ticket));
+        }
+        if (!ticket.state().isMutating()) {
+            return terminalAsync(entry, ticket, ChainTicketState.FAILED,
+                    "active_tick_journal_state_conflict", nowEpochMs);
+        }
+        if (pending.state() == ChainResumeRuntimeRegistry.ActiveTickJournalState.JOURNALED_PENDING_OPEN) {
+            return reopenJournaledActiveTicksAsync(entry, owner, pending, nowEpochMs);
+        }
+        return journalActiveTicksAsync(entry, ticket, pending.consumed(),
+                pending.consumedEpochMs(), nowEpochMs).thenCompose(result -> {
+            // A budget/deadline terminal may have durably cleaned the runtime and its pending state.
+            if (entry.pendingActiveTickJournal() != pending) return completed(result);
+            if (!result.committed()) {
+                ChainTicket latest = store.get(ticket.operationId()).orElse(null);
+                if (retryableActiveTickJournal(result.reasonToken(), latest, entry, owner, pending)) {
+                    return completed(Result.noChange(latest, "active_tick_journal_pending"));
+                }
+                return completed(result);
             }
-            return completed(result);
+            if (!result.ticket().state().isMutating()) return completed(result);
+            ChainResumeRuntimeRegistry.ActiveTickJournal journaled =
+                    entry.markActiveTickJournalDurable(pending);
+            return reopenJournaledActiveTicksAsync(entry, owner, journaled, nowEpochMs);
         });
+    }
+
+    private CompletionStage<Result> reopenJournaledActiveTicksAsync(
+            ChainResumeRuntimeRegistry.Entry entry,
+            OperationExecutionRegistry.LiveOwner owner,
+            ChainResumeRuntimeRegistry.ActiveTickJournal journaled,
+            long nowEpochMs
+    ) {
+        ChainTicket latest = store.get(entry.operationId()).orElse(null);
+        if (latest == null) return completed(Result.rejected(entry.operationId(), "ticket_not_found"));
+        if (latest.state() == ChainTicketState.COMPLETING
+                && latest.completion().isDurablyComplete()) {
+            return finalizeCompletingEntryAsync(entry, latest);
+        }
+        if (latest.state().isTerminal()) {
+            return finishCallbackAndOutbox(entry, Result.committed(latest));
+        }
+        if (!latest.state().isMutating()) {
+            return terminalAsync(entry, latest, ChainTicketState.FAILED,
+                    "active_tick_journal_state_conflict", nowEpochMs);
+        }
+        if (nowEpochMs >= latest.budget().absoluteHardDeadlineEpochMs()) {
+            return terminalAsync(entry, latest, ChainTicketState.FAILED,
+                    "hard_deadline_exhausted", nowEpochMs);
+        }
+        OperationGatedTask root = entry.root();
+        if (root != journaled.root() || entry.liveOwner() != owner
+                || !latest.identity().executionId().equals(journaled.executionId())
+                || !owner.attemptId().equals(journaled.attemptId())) {
+            return terminalAsync(entry, latest, ChainTicketState.FAILED,
+                    "runtime_identity_mismatch", nowEpochMs);
+        }
+        if (!root.open(latest, owner, nowEpochMs, faults)) {
+            return terminalAsync(entry, latest, ChainTicketState.FAILED,
+                    "mutation_gate_reopen_failed", nowEpochMs);
+        }
+        entry.clearActiveTickJournal(journaled);
+        return completed(Result.committed(latest));
+    }
+
+    private static boolean retryableActiveTickJournal(
+            String reasonToken,
+            ChainTicket latest,
+            ChainResumeRuntimeRegistry.Entry entry,
+            OperationExecutionRegistry.LiveOwner owner,
+            ChainResumeRuntimeRegistry.ActiveTickJournal pending
+    ) {
+        boolean retryableWriteRace = "write_barrier_busy".equals(reasonToken)
+                || "write_queue_full".equals(reasonToken)
+                || "stale_state".equals(reasonToken)
+                || "stale_revision".equals(reasonToken)
+                || "stale_nonce".equals(reasonToken);
+        RecoveryCheckpoint current = latest == null ? null : latest.checkpoint().current();
+        return retryableWriteRace
+                && latest != null
+                && latest.state().isMutating()
+                && latest.identity().executionId().equals(entry.executionId())
+                && current != null
+                && current.attemptId().equals(owner.attemptId())
+                && pending.root() == entry.root()
+                && pending.attemptId().equals(owner.attemptId());
     }
 
     private CompletionStage<Result> commitStepBoundaryAsync(
@@ -1076,6 +1181,16 @@ public final class ChainResumeCoordinator {
                 .thenCompose(terminal -> finishCallbackAndOutbox(entry, terminal));
     }
 
+    private CompletionStage<Result> finalizeCompletingEntryAsync(
+            ChainResumeRuntimeRegistry.Entry entry,
+            ChainTicket ticket
+    ) {
+        ChainTicketState target = ticket.completion().terminalOutcome().terminalState();
+        return transitionAsync(ticket, target, ticket.checkpoint(), ticket.claims(), ticket.recovery(),
+                null, 0L, ticket.completion(), entry.gate())
+                .thenCompose(terminal -> finishCallbackAndOutbox(entry, terminal));
+    }
+
     private static String normalizeTerminalReason(
             ChainTicket ticket, ChainTicketState target, String reasonToken) {
         if (target == ChainTicketState.SUCCEEDED) return "succeeded";
@@ -1192,13 +1307,29 @@ public final class ChainResumeCoordinator {
             UUID operationId,
             java.util.function.Function<ChainResumeRuntimeRegistry.Entry, CompletionStage<Result>> action
     ) {
+        return guarded(operationId, false, action);
+    }
+
+    private CompletionStage<Result> guarded(
+            UUID operationId,
+            boolean settleActiveTickJournal,
+            java.util.function.Function<ChainResumeRuntimeRegistry.Entry, CompletionStage<Result>> action
+    ) {
         Objects.requireNonNull(operationId, "operationId");
         ChainResumeRuntimeRegistry.Entry entry = runtimes.get(operationId).orElse(null);
         if (entry == null) return completed(Result.rejected(operationId, "runtime_not_found"));
         if (!entry.tryBeginTransition()) return completed(Result.busy(operationId));
         CompletionStage<Result> stage;
         try {
-            stage = Objects.requireNonNull(action.apply(entry), "coordinator stage");
+            ChainResumeRuntimeRegistry.ActiveTickJournal pending = entry.pendingActiveTickJournal();
+            if (!settleActiveTickJournal && pending != null) {
+                ChainTicket ticket = store.get(operationId).orElse(null);
+                stage = ticket == null
+                        ? completed(Result.rejected(operationId, "ticket_not_found"))
+                        : completed(Result.noChange(ticket, "active_tick_journal_pending"));
+            } else {
+                stage = Objects.requireNonNull(action.apply(entry), "coordinator stage");
+            }
         } catch (RuntimeException failure) {
             entry.endTransition();
             return completed(Result.rejected(operationId, "coordinator_fault"));
@@ -1274,7 +1405,7 @@ public final class ChainResumeCoordinator {
         }
         if (liveOwners.release(entry.operationId(), owner.ownerToken(), owner.attemptId())
                 != OperationExecutionRegistry.ReleaseResult.RELEASED) return false;
-        entry.clearLiveRoot(root);
+        entry.clearLiveRootAfterTerminal(root);
         return true;
     }
 
