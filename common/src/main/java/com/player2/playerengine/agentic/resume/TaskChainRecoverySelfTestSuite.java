@@ -9,6 +9,7 @@ import com.player2.playerengine.agentic.resume.minecraft.FrozenFurnaceCustodyGat
 import com.player2.playerengine.agentic.resume.minecraft.MinecraftCustodyTransferLineageSelfTest;
 import com.player2.playerengine.agentic.resume.minecraft.LiveTaskRecoveryBridgeSelfTest;
 import com.player2.playerengine.agentic.resume.minecraft.MinecraftDurableReservationFactorySelfTest;
+import com.player2.playerengine.agentic.resume.minecraft.MinecraftChainResumeRuntimePortActiveTickSelfTest;
 import com.player2.playerengine.agentic.resume.minecraft.MinecraftChainResumeRuntimePortDebitAttachmentSelfTest;
 import com.player2.playerengine.agentic.resume.minecraft.OperationLifecycleQueueSelfTest;
 import com.player2.playerengine.agentic.resume.minecraft.RecoveryStatusTransitionSelfTest;
@@ -70,6 +71,7 @@ public final class TaskChainRecoverySelfTestSuite {
         FrozenFurnaceCustodyGateSelfTest.runAll();
         LiveTaskRecoveryBridgeSelfTest.runAll();
         MinecraftDurableReservationFactorySelfTest.runAll();
+        MinecraftChainResumeRuntimePortActiveTickSelfTest.runAll();
         MinecraftChainResumeRuntimePortDebitAttachmentSelfTest.runAll();
         RecoveryStatusTransitionSelfTest.runAll();
         RetainedTerminalClaimReleaseSelfTest.runAll();
