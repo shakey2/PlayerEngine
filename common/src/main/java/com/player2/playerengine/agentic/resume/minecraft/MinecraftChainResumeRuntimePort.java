@@ -25,6 +25,7 @@ import com.player2.playerengine.agentic.resume.LiveCustodyObserver;
 import com.player2.playerengine.agentic.resume.MineBlockRecoveryAdapter;
 import com.player2.playerengine.agentic.resume.OperationGatedTask;
 import com.player2.playerengine.agentic.resume.OperationMutationGate;
+import com.player2.playerengine.agentic.resume.OperationExecutionRegistry;
 import com.player2.playerengine.agentic.resume.ChainTicketStore;
 import com.player2.playerengine.agentic.resume.ReconciliationReport;
 import com.player2.playerengine.agentic.resume.RecoveryCheckpoint;
@@ -224,6 +225,97 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         Handle handle = session == null ? null : session.activeHandle;
         if (handle == null || handle.schematicRuntime == null) return ticket;
         return handle.schematicRuntime.refreshDurableTicket(ticket).orElse(null);
+    }
+
+    /** Rearms only the exact live root whose schematic-child write just became durable. */
+    private void durableSchematicChildWriteAcknowledged(
+            OperationGatedTask expectedRoot,
+            Handle expectedHandle,
+            SchematicChildRuntime expectedRuntime,
+            OperationExecutionRegistry.LiveOwner expectedOwner,
+            ChainTicket acknowledged
+    ) {
+        ChainResumeWorldRuntime runtime = worldRuntime;
+        Session session = acknowledged == null ? null : sessions.get(acknowledged.operationId());
+        ChainResumeRuntimeRegistry.Entry entry = runtime == null || acknowledged == null
+                ? null : runtime.runtimes().get(acknowledged.operationId()).orElse(null);
+        OperationExecutionRegistry.LiveOwner currentOwner = entry == null ? null : entry.liveOwner();
+        ChainTicket durableCurrent = runtime == null || acknowledged == null
+                ? null : runtime.store().get(acknowledged.operationId()).orElse(null);
+        boolean exactHandleInstalled = session != null
+                && session.activeHandle == expectedHandle
+                && expectedHandle.installed
+                && !expectedHandle.detachedFromChain
+                && expectedHandle.schematicRuntime == expectedRuntime;
+        boolean interruptionActive = session == null
+                || session.interruptingChain != null
+                || session.reactionHandle != null
+                || (entry != null && entry.reaction() != null);
+        if (!schematicChildWriteMayRearm(expectedRoot,
+                entry == null ? null : entry.root(), expectedHandle.prepared,
+                expectedOwner, currentOwner, acknowledged, durableCurrent,
+                exactHandleInstalled, interruptionActive)) {
+            return;
+        }
+        long nowEpochMs = System.currentTimeMillis();
+        boolean reopened;
+        try {
+            reopened = expectedRoot.open(acknowledged, currentOwner, nowEpochMs,
+                    RecoveryFaultInjector.NONE);
+        } catch (RuntimeException reopenFailure) {
+            reopened = false;
+        }
+        if (!reopened) {
+            cancelSchematicChildRearmFailure(
+                    lifecycleDispatcher, acknowledged.operationId(), nowEpochMs);
+        }
+    }
+
+    /** Exact-current rearm failures cannot remain as an authorized child behind a closed gate. */
+    static CompletionStage<com.player2.playerengine.agentic.resume.ChainResumeCoordinator.Result>
+    cancelSchematicChildRearmFailure(
+            LifecycleDispatcher dispatcher,
+            UUID operationId,
+            long nowEpochMs
+    ) {
+        Objects.requireNonNull(dispatcher, "schematic child lifecycle dispatcher");
+        Objects.requireNonNull(operationId, "schematic child operation");
+        CompletionStage<com.player2.playerengine.agentic.resume.ChainResumeCoordinator.Result> cancellation =
+                dispatcher.cancelAsync(operationId, "schematic_child_gate_rearm_failed", nowEpochMs);
+        return Objects.requireNonNull(cancellation, "schematic child cancellation");
+    }
+
+    /** Package-private regression seam for the exact child-write acknowledgement fence. */
+    static boolean schematicChildWriteMayRearm(
+            OperationGatedTask expectedRoot,
+            OperationGatedTask registeredRoot,
+            PreparedTask prepared,
+            OperationExecutionRegistry.LiveOwner expectedOwner,
+            OperationExecutionRegistry.LiveOwner currentOwner,
+            ChainTicket acknowledged,
+            ChainTicket durableCurrent,
+            boolean exactHandleInstalled,
+            boolean interruptionActive
+    ) {
+        if (!exactHandleInstalled || interruptionActive || expectedRoot == null
+                || registeredRoot != expectedRoot || expectedRoot.isDetached()
+                || prepared == null || expectedRoot.current() != prepared
+                || expectedOwner == null || currentOwner != expectedOwner
+                || acknowledged == null || durableCurrent == null
+                || !acknowledged.equals(durableCurrent)
+                || acknowledged.checkpoint().current() == null) {
+            return false;
+        }
+        RecoveryCheckpoint checkpoint = acknowledged.checkpoint().current();
+        return acknowledged.state().isMutating()
+                && expectedRoot.operationId().equals(acknowledged.operationId())
+                && expectedRoot.executionId().equals(acknowledged.identity().executionId())
+                && prepared.operationId().equals(acknowledged.operationId())
+                && prepared.executionId().equals(acknowledged.identity().executionId())
+                && prepared.attemptId().equals(checkpoint.attemptId())
+                && expectedOwner.operationId().equals(acknowledged.operationId())
+                && expectedOwner.executionId().equals(acknowledged.identity().executionId())
+                && expectedOwner.attemptId().equals(prepared.attemptId());
     }
 
     private boolean closeSchedulerGate(
@@ -618,9 +710,11 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         ChainResumeWorldRuntime runtime = worldRuntime;
         ChainResumeRuntimeRegistry.Entry entry = runtime == null ? null
                 : runtime.runtimes().get(root.operationId()).orElse(null);
+        OperationExecutionRegistry.LiveOwner installedOwner = entry == null ? null : entry.liveOwner();
         ChainTicket durable = runtime == null ? null : runtime.store().get(root.operationId()).orElse(null);
         RecoveryCheckpoint durableCurrent = durable == null ? null : durable.checkpoint().current();
         if (entry == null || entry.root() != root || entry.executionId() == null
+                || installedOwner == null
                 || durable == null || !root.operationId().equals(durable.operationId())
                 || !root.executionId().equals(durable.identity().executionId())
                 || !root.executionId().equals(entry.executionId())
@@ -636,9 +730,14 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             if (bridge == null || !(handle.task instanceof SchematicBuildRecoveryTask)) {
                 return PortResult.failed("schematic_install_bridge_missing");
             }
+            if (lifecycleDispatcher == null) {
+                return PortResult.failed("schematic_install_lifecycle_dispatcher_missing");
+            }
             try {
                 schematicRuntime = new SchematicChildRuntime(runtime.store(), entry.gate(),
-                        durable, (SchematicBuildRecoveryTask) handle.task);
+                        durable, (SchematicBuildRecoveryTask) handle.task,
+                        (source, acknowledged) -> durableSchematicChildWriteAcknowledged(
+                                root, handle, source, installedOwner, acknowledged));
                 RecoveryCheckpoint recoveredCheckpoint = durable.checkpoint().current();
                 if (!schematicChildMarkerRestartStateValid(recoveredCheckpoint,
                         durable.operationId(), durable.identity().executionId(),
@@ -1828,8 +1927,13 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                 checkpoint, operationId, executionId, recordRevision);
     }
 
+    @FunctionalInterface
+    interface SchematicChildWriteAcknowledgement {
+        void published(SchematicChildRuntime source, ChainTicket acknowledged);
+    }
+
     /** Runtime-owned durable child authorities for one installed schematic root. */
-    private static final class SchematicChildRuntime implements
+    static final class SchematicChildRuntime implements
             SchematicBuildKeyedStepExecutor.CheckpointJournal,
             SchematicBuildKeyedStepExecutor.LiveReconciler,
             SchematicBuildKeyedStepExecutor.EffectReceiptProvider {
@@ -1849,34 +1953,39 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         private static final String EFFECT_PAYLOAD = "schematic_child_effect_payload";
         private static final String EFFECT_RESOURCE = "schematic_child_effect_resource";
         private static final String EFFECT_UNITS = "schematic_child_effect_units";
+        private static final String TASK_PHASE = "schematic_task_phase";
 
         private final ChainTicketStore store;
         private final OperationMutationGate gate;
         private final AtomicReference<ChainTicket> expected;
         private final SchematicBuildRecoveryTask task;
+        private final SchematicChildWriteAcknowledgement writeAcknowledgement;
         private final AtomicReference<SchematicBuildCheckpointAuthority> authority =
                 new AtomicReference<>();
         private final AtomicReference<SchematicBuildCheckpointAuthority.CASGrant> grant =
                 new AtomicReference<>();
         private volatile boolean closed;
 
-        private SchematicChildRuntime(
+        SchematicChildRuntime(
                 ChainTicketStore store,
                 OperationMutationGate gate,
                 ChainTicket expected,
-                SchematicBuildRecoveryTask task
+                SchematicBuildRecoveryTask task,
+                SchematicChildWriteAcknowledgement writeAcknowledgement
         ) {
             this.store = Objects.requireNonNull(store, "schematic child store");
             this.gate = Objects.requireNonNull(gate, "schematic child gate");
             this.expected = new AtomicReference<>(Objects.requireNonNull(
                     expected, "schematic child expected ticket"));
             this.task = Objects.requireNonNull(task, "schematic child task");
+            this.writeAcknowledgement = Objects.requireNonNull(
+                    writeAcknowledgement, "schematic child write acknowledgement");
             if (!expected.operationId().equals(gate.operationId())) {
                 throw new IllegalArgumentException("schematic child gate identity drift");
             }
         }
 
-        private void bindAuthority(SchematicBuildCheckpointAuthority next) {
+        void bindAuthority(SchematicBuildCheckpointAuthority next) {
             Objects.requireNonNull(next, "schematic child authority");
             if (!expected.get().operationId().equals(next.operationId())
                     || !expected.get().identity().executionId().equals(next.executionId())) {
@@ -1887,7 +1996,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             }
         }
 
-        private void bindGrant(SchematicBuildCheckpointAuthority.CASGrant next) {
+        void bindGrant(SchematicBuildCheckpointAuthority.CASGrant next) {
             Objects.requireNonNull(next, "schematic child grant");
             if (authority.get() == null || !next.operationId().equals(operationId())
                     || !next.executionId().equals(executionId())
@@ -1959,7 +2068,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                 return completed(SchematicBuildKeyedStepExecutor.JournalResult.rejected(
                         intent, SchematicBuildKeyedStepExecutor.Reason.EFFECT_EVIDENCE_MISSING));
             }
-            return cas(intent, current, mark(current.checkpoint().current(), intent,
+            return cas(intent, current, mark(current, intent,
                             "intent", null, descriptor),
                     List.of(), SchematicBuildKeyedStepExecutor.Resolution.INTENT_ACKNOWLEDGED,
                     SchematicBuildKeyedStepExecutor.Reason.INTENT_PERSIST_FAILED);
@@ -1986,11 +2095,11 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             }
             return switch (receipt.kind()) {
                 case EFFECT_UNKNOWN -> cas(intent, current,
-                        mark(current.checkpoint().current(), intent, "unknown", null), List.of(),
+                        mark(current, intent, "unknown", null), List.of(),
                         SchematicBuildKeyedStepExecutor.Resolution.RECONCILE_REQUIRED,
                         SchematicBuildKeyedStepExecutor.Reason.RECEIPT_PERSIST_FAILED);
                 case EFFECT_NOT_APPLIED -> cas(intent, current,
-                        mark(current.checkpoint().current(), intent, "not_applied", null), List.of(),
+                        mark(current, intent, "not_applied", null), List.of(),
                         SchematicBuildKeyedStepExecutor.Resolution.SETTLED,
                         SchematicBuildKeyedStepExecutor.Reason.RECEIPT_PERSIST_FAILED);
                 case EFFECT_APPLIED -> {
@@ -2000,7 +2109,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                                 intent, SchematicBuildKeyedStepExecutor.Reason.EFFECT_EVIDENCE_MISSING));
                     }
                     yield cas(intent, current,
-                            mark(current.checkpoint().current(), intent, "applied", evidence),
+                            mark(current, intent, "applied", evidence),
                             List.of(evidence), SchematicBuildKeyedStepExecutor.Resolution.SETTLED,
                             SchematicBuildKeyedStepExecutor.Reason.RECEIPT_PERSIST_FAILED);
                 }
@@ -2025,7 +2134,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                 case EFFECT_UNKNOWN -> completed(SchematicBuildKeyedStepExecutor.JournalResult.retry(
                         intent, SchematicBuildKeyedStepExecutor.Reason.RECONCILE_FAILED));
                 case EFFECT_NOT_APPLIED -> cas(intent, current,
-                        mark(current.checkpoint().current(), intent, "retry_effect", null), List.of(),
+                        mark(current, intent, "retry_effect", null), List.of(),
                         SchematicBuildKeyedStepExecutor.Resolution.EFFECT_NOT_APPLIED,
                         SchematicBuildKeyedStepExecutor.Reason.RECONCILE_FAILED);
                 case EFFECT_APPLIED -> {
@@ -2035,7 +2144,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                                 intent, SchematicBuildKeyedStepExecutor.Reason.RECONCILE_FAILED));
                     }
                     yield cas(intent, current,
-                            mark(current.checkpoint().current(), intent, "applied", evidence),
+                            mark(current, intent, "applied", evidence),
                             List.of(evidence), SchematicBuildKeyedStepExecutor.Resolution.SETTLED,
                             SchematicBuildKeyedStepExecutor.Reason.RECONCILE_FAILED);
                 }
@@ -2102,12 +2211,14 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                         intent, SchematicBuildKeyedStepExecutor.Reason.AUTHORITY_DRIFT));
             }
             try {
-                RecoveryCheckpoint committed = mergeTaskOverlay(next);
+                RecoveryCheckpoint committed = mergeTaskOverlay(next, intent);
                 return currentAuthority.bound().acknowledgeAsync(committed, evidence, List.of(),
                                 current.recovery())
                         .thenApply(acknowledgement -> {
                             if (acknowledgement.published()) {
-                                expected.set(acknowledgement.publishedTicket());
+                                ChainTicket published = acknowledgement.publishedTicket();
+                                expected.set(published);
+                                writeAcknowledgement.published(this, published);
                                 return SchematicBuildKeyedStepExecutor.JournalResult.acknowledge(
                                         intent, resolution);
                             }
@@ -2118,15 +2229,20 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             }
         }
 
-        private RecoveryCheckpoint mergeTaskOverlay(RecoveryCheckpoint base) {
+        private RecoveryCheckpoint mergeTaskOverlay(
+                RecoveryCheckpoint base,
+                SchematicBuildKeyedStepExecutor.ChildIntent intent) {
             Map<String, TypedValue> overlay = task.schematicCheckpointStateOverlay();
             if (overlay == null || overlay.isEmpty()) return base;
             Map<String, TypedValue> state = new LinkedHashMap<>(base.state());
+            boolean childDescriptorOwnsExactPhase = marker(base).matches(intent)
+                    && descriptor(base) != null;
             overlay.forEach((key, value) -> {
                 String checked = RecoverySchema.requireToken(key, "schematic checkpoint overlay key");
                 if (checked.startsWith("schematic_child_") || value == null) {
                     throw new IllegalArgumentException("schematic checkpoint overlay is not task-owned");
                 }
+                if (TASK_PHASE.equals(checked) && childDescriptorOwnsExactPhase) return;
                 state.put(checked, value);
             });
             return new RecoveryCheckpoint(base.checkpointId(), base.cursor(), base.activeStepId(),
@@ -2186,29 +2302,64 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         }
 
         private static RecoveryCheckpoint mark(
-                RecoveryCheckpoint base,
+                ChainTicket current,
                 SchematicBuildKeyedStepExecutor.ChildIntent intent,
                 String status,
                 ResourceReceipt evidence
         ) {
-            return mark(base, intent, status, evidence, null);
+            return mark(current, intent, status, evidence, null);
         }
 
         private static RecoveryCheckpoint mark(
-                RecoveryCheckpoint base,
+                ChainTicket current,
                 SchematicBuildKeyedStepExecutor.ChildIntent intent,
                 String status,
                 ResourceReceipt evidence,
                 SchematicBuildRecoveryTask.ChildRecoveryDescriptor descriptor
         ) {
-            Map<String, TypedValue> state = new LinkedHashMap<>(base.state());
+            if (!SchematicBuildRecoveryContract.isAuthenticated(current)) {
+                throw new IllegalArgumentException("schematic child ticket is not authenticated");
+            }
+            RecoveryCheckpoint base = current.checkpoint().current();
+            StepRecoveryContract contract = current.plan().snapshot().steps().get(base.cursor());
+            // The immutable plan is the canonical source for these values. The initial checkpoint
+            // mirrors them, so remove that duplicate copy atomically with the first child intent;
+            // otherwise the sixteen plan fields leave no bounded room for the child marker.
+            Map<String, TypedValue> state = compactCanonicalState(
+                    base.state(), contract.canonicalArgs());
             putMarker(state, intent, status);
             if (descriptor != null) putDescriptor(state, descriptor);
+            if (descriptor(state) != null) state.remove(TASK_PHASE);
             return new RecoveryCheckpoint(base.checkpointId(), base.cursor(), base.activeStepId(),
                     base.phase(), base.attemptId(), base.hardDeadlineEpochMs(),
                     base.remainingActiveTickBudget(), base.checkpointCodecId(),
                     base.checkpointCodecVersion(), state, evidence == null
                     ? base.settledReceipts() : mergeReceipt(base.settledReceipts(), evidence));
+        }
+
+        /** Legacy canonical mirrors may be removed only as one exact, authenticated copy. */
+        static Map<String, TypedValue> compactCanonicalState(
+                Map<String, TypedValue> persistedState,
+                Map<String, TypedValue> canonicalArgs
+        ) {
+            Map<String, TypedValue> state = new LinkedHashMap<>(Objects.requireNonNull(
+                    persistedState, "schematic child persisted state"));
+            Map<String, TypedValue> canonical = Objects.requireNonNull(
+                    canonicalArgs, "schematic child canonical args");
+            int present = 0;
+            for (Map.Entry<String, TypedValue> entry : canonical.entrySet()) {
+                if (!state.containsKey(entry.getKey())) continue;
+                present++;
+                if (!entry.getValue().equals(state.get(entry.getKey()))) {
+                    throw new IllegalArgumentException("schematic child canonical checkpoint drift");
+                }
+            }
+            if (present == 0) return state;
+            if (present != canonical.size()) {
+                throw new IllegalArgumentException("schematic child canonical checkpoint is partial");
+            }
+            canonical.keySet().forEach(state::remove);
+            return state;
         }
 
         private static void putMarker(
@@ -2331,7 +2482,11 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
 
         private static SchematicBuildRecoveryTask.ChildRecoveryDescriptor descriptor(
                 RecoveryCheckpoint checkpoint) {
-            Map<String, TypedValue> state = checkpoint.state();
+            return descriptor(checkpoint.state());
+        }
+
+        private static SchematicBuildRecoveryTask.ChildRecoveryDescriptor descriptor(
+                Map<String, TypedValue> state) {
             String rawKind = token(state.get(EFFECT_KIND));
             if (rawKind == null) return null;
             try {
@@ -2348,9 +2503,12 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                         TypedValue units = state.get(EFFECT_UNITS);
                         if (!(target instanceof TypedValue.CoordinateValue coordinate)
                                 || !(before instanceof TypedValue.DigestValue beforeDigest)
-                                || !(after instanceof TypedValue.DigestValue afterDigest)) yield null;
-                        String payloadDigest = payload instanceof TypedValue.DigestValue digest
-                                ? digest.digest() : null;
+                                || !(after instanceof TypedValue.DigestValue afterDigest)
+                                || (payload != null && !(payload instanceof TypedValue.DigestValue))) {
+                            yield null;
+                        }
+                        String payloadDigest = payload == null ? null
+                                : ((TypedValue.DigestValue) payload).digest();
                         if (resource == null && units == null) {
                             yield SchematicBuildRecoveryTask.ChildRecoveryDescriptor.world(
                                     coordinate, beforeDigest.digest(), afterDigest.digest(), payloadDigest);
@@ -2364,13 +2522,21 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                     case MATERIAL_PRESENCE -> {
                         TypedValue resource = state.get(EFFECT_RESOURCE);
                         TypedValue units = state.get(EFFECT_UNITS);
+                        if (state.get(EFFECT_TARGET) != null || state.get(EFFECT_BEFORE) != null
+                                || state.get(EFFECT_AFTER) != null || state.get(EFFECT_PAYLOAD) != null) {
+                            yield null;
+                        }
                         if (!(resource instanceof TypedValue.ResourceValue exact)
                                 || !(units instanceof TypedValue.CountValue count)) yield null;
                         yield SchematicBuildRecoveryTask.ChildRecoveryDescriptor.material(
                                 exact.value(), count.value());
                     }
-                    case STORAGE_TRANSFER ->
-                            SchematicBuildRecoveryTask.ChildRecoveryDescriptor.storageTransfer();
+                    case STORAGE_TRANSFER -> state.get(EFFECT_TARGET) == null
+                            && state.get(EFFECT_BEFORE) == null && state.get(EFFECT_AFTER) == null
+                            && state.get(EFFECT_PAYLOAD) == null && state.get(EFFECT_RESOURCE) == null
+                            && state.get(EFFECT_UNITS) == null
+                            ? SchematicBuildRecoveryTask.ChildRecoveryDescriptor.storageTransfer()
+                            : null;
                 };
             } catch (RuntimeException invalid) {
                 return null;
@@ -2391,7 +2557,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             return CompletableFuture.completedFuture(result);
         }
 
-        private void close() { closed = true; }
+        void close() { closed = true; }
 
         private record ChildMarker(
                 boolean anyPresent,

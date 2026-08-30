@@ -6119,7 +6119,8 @@ public final class SchematicBuildTask extends Task
         RecoveryCheckpoint persisted = request.persistedCheckpoint();
         RecoveryCheckpoint.Phase genericPhase = recoveryProjectionPhase(
                 terminal, phase, hasPostClaimOrEffectEvidence());
-        Map<String, TypedValue> state = recoveryState(genericPhase, persisted.state());
+        Map<String, TypedValue> state = recoveryState(
+                request.operationId(), request.executionId(), genericPhase, persisted);
         List<ResourceReceipt> receipts = recoveryReceipts(request);
         RecoveryCheckpoint captured = new RecoveryCheckpoint(
                 persisted.checkpointId(), persisted.cursor(), persisted.activeStepId(), genericPhase,
@@ -6164,8 +6165,10 @@ public final class SchematicBuildTask extends Task
         boolean storageEntered = temporaryStorage != null
                 || (storageStage != StorageStage.NOT_EVALUATED
                 && storageStage != StorageStage.NOT_NEEDED);
-        return activeChild != null
-                || keyedActiveChild != null
+        return liveKeyedChildHasPostClaimOrEffectEvidence(
+                activeChild != null,
+                keyedActiveChild == null ? null : keyedActiveChild.state(),
+                keyedChildPausedBeforeEffect)
                 || recoveredKeyedChild != null
                 || recoveredPending != null
                 || activeMaterialDebitIntent != null
@@ -6177,6 +6180,18 @@ public final class SchematicBuildTask extends Task
                 || repairPass > 0
                 || materialAuthorityEntered
                 || storageEntered;
+    }
+
+    /** A keyed child paused before its effect is durable intent, not post-effect evidence. */
+    static boolean liveKeyedChildHasPostClaimOrEffectEvidence(
+            boolean activeChildPresent,
+            SchematicBuildKeyedStepExecutor.State keyedChildState,
+            boolean keyedChildPausedBeforeEffect) {
+        boolean liveChildPresent = activeChildPresent || keyedChildState != null;
+        boolean explicitlyPausedBeforeEffect = keyedChildState
+                == SchematicBuildKeyedStepExecutor.State.AUTHORIZED
+                && keyedChildPausedBeforeEffect;
+        return liveChildPresent && !explicitlyPausedBeforeEffect;
     }
 
     @Override
@@ -6878,22 +6893,173 @@ public final class SchematicBuildTask extends Task
     }
 
     private Map<String, TypedValue> recoveryState(
+            UUID operationId,
+            UUID executionId,
             RecoveryCheckpoint.Phase genericPhase,
-            Map<String, TypedValue> persistedState) {
-        Map<String, TypedValue> values = new java.util.LinkedHashMap<>();
+            RecoveryCheckpoint persistedCheckpoint) {
         Objects.requireNonNull(genericPhase, "generic recovery phase");
-        Objects.requireNonNull(persistedState, "persisted recovery state").forEach((key, value) -> {
+        return boundedRecoveryState(
+                operationId, executionId, persistedCheckpoint, finalObservedFingerprint,
+                schematicCheckpointStateOverlay(),
+                activeChildKind != ChildKind.NONE);
+    }
+
+    /** Keeps the exact child descriptor while omitting a redundant root-phase overlay. */
+    static Map<String, TypedValue> boundedRecoveryState(
+            UUID operationId,
+            UUID executionId,
+            RecoveryCheckpoint persistedCheckpoint,
+            String finalObservedFingerprint,
+            Map<String, TypedValue> taskOverlay,
+            boolean liveChildOwnsExactPhase) {
+        Objects.requireNonNull(operationId, "schematic recovery operation");
+        Objects.requireNonNull(executionId, "schematic recovery execution");
+        RecoveryCheckpoint persisted = Objects.requireNonNull(
+                persistedCheckpoint, "persisted recovery checkpoint");
+        ChildMarkerCaptureDisposition markerDisposition = authenticatedChildMarkerDisposition(
+                operationId, executionId, persisted);
+        if (!liveChildOwnsExactPhase
+                && markerDisposition == ChildMarkerCaptureDisposition.UNRESOLVED) {
+            throw new IllegalStateException("unresolved schematic child lacks a live owner");
+        }
+        Map<String, TypedValue> values = new java.util.LinkedHashMap<>();
+        persisted.state().forEach((key, value) -> {
             if (key.startsWith("schematic_child_")
                     || TASK_PHASE_OVERLAY_KEY.equals(key)
                     || TemporaryStorageRuntime.STORAGE_SNAPSHOT_OVERLAY_KEY.equals(key)) {
                 values.put(key, value);
             }
         });
+        if (!liveChildOwnsExactPhase
+                && markerDisposition == ChildMarkerCaptureDisposition.SETTLED) {
+            removeChildEffectDescriptor(values);
+        }
         // FrozenSpec and the site authority sidecar already own every immutable identity. Keep the
         // generic checkpoint small enough for one complete child marker plus its effect descriptor.
         values.put("final_observed", new TypedValue.DigestValue("sha256", finalObservedFingerprint));
-        values.putAll(schematicCheckpointStateOverlay());
+        values.putAll(Objects.requireNonNull(taskOverlay, "schematic task overlay"));
+        if (liveChildOwnsExactPhase
+                && markerDisposition != ChildMarkerCaptureDisposition.ABSENT) {
+            // The generic phase conservatively restores RECONCILE and the authenticated child
+            // marker restores the exact child. Keeping both phase copies can make the legal
+            // marker(7)+descriptor(7)+final/storage shape exceed the sixteen-field schema bound.
+            values.remove(TASK_PHASE_OVERLAY_KEY);
+        }
+        if (values.size() > RecoverySchema.MAX_TYPED_ARGS_PER_STEP) {
+            throw new IllegalStateException("schematic recovery checkpoint state exceeds bound");
+        }
         return Map.copyOf(values);
+    }
+
+    private enum ChildMarkerCaptureDisposition { ABSENT, UNRESOLVED, SETTLED, TERMINAL }
+
+    private static ChildMarkerCaptureDisposition authenticatedChildMarkerDisposition(
+            UUID operationId,
+            UUID executionId,
+            RecoveryCheckpoint checkpoint) {
+        Map<String, TypedValue> state = checkpoint.state();
+        boolean anyPresent = state.keySet().stream()
+                .anyMatch(key -> key.startsWith("schematic_child_"));
+        if (!anyPresent) return ChildMarkerCaptureDisposition.ABSENT;
+        String intentId = childToken(state, "schematic_child_intent_id");
+        String checkpointId = childToken(state, "schematic_child_checkpoint_id");
+        TypedValue revisionValue = state.get("schematic_child_checkpoint_revision");
+        String stepId = childToken(state, "schematic_child_step_id");
+        String attemptId = childToken(state, "schematic_child_attempt_id");
+        String stepKind = childToken(state, "schematic_child_step_kind");
+        String status = childToken(state, "schematic_child_status");
+        if (intentId == null || checkpointId == null
+                || !(revisionValue instanceof TypedValue.CountValue revision)
+                || stepId == null || attemptId == null || stepKind == null || status == null) {
+            throw new IllegalStateException("schematic child marker is incomplete");
+        }
+        try {
+            UUID parsedIntent = UUID.fromString(intentId);
+            UUID parsedCheckpoint = UUID.fromString(checkpointId);
+            UUID.fromString(attemptId);
+            RecoverySchema.requireToken(stepId, "schematic child step id");
+            RecoverySchema.requireToken(stepKind, "schematic child step kind");
+            RecoverySchema.requireToken(status, "schematic child status");
+            UUID expectedIntent = RecoveryIds.semanticId(
+                    "playerengine:schematic-child-intent",
+                    operationId.toString(), executionId.toString(), stepId, attemptId,
+                    stepKind, checkpointId, Long.toString(revision.value()));
+            if (!parsedCheckpoint.equals(checkpoint.checkpointId())
+                    || !parsedIntent.equals(expectedIntent)) {
+                throw new IllegalStateException("schematic child marker identity drift");
+            }
+        } catch (IllegalStateException invalid) {
+            throw invalid;
+        } catch (RuntimeException invalid) {
+            throw new IllegalStateException("schematic child marker identity is invalid", invalid);
+        }
+        boolean effectPresent = state.keySet().stream()
+                .anyMatch(key -> key.startsWith("schematic_child_effect_"));
+        return switch (status) {
+            case "intent", "unknown", "retry_effect" -> {
+                if (!effectPresent || !validChildEffectDescriptor(state)) {
+                    throw new IllegalStateException("unresolved schematic child descriptor is invalid");
+                }
+                yield ChildMarkerCaptureDisposition.UNRESOLVED;
+            }
+            case "applied", "not_applied" -> {
+                if (effectPresent && !validChildEffectDescriptor(state)) {
+                    throw new IllegalStateException("settled schematic child descriptor is invalid");
+                }
+                yield ChildMarkerCaptureDisposition.SETTLED;
+            }
+            case "terminal_unresolved" -> {
+                if (effectPresent
+                        || childToken(state, "schematic_child_terminal_outcome") == null
+                        || childToken(state, "schematic_child_terminal_reason") == null) {
+                    throw new IllegalStateException("terminal schematic child marker is invalid");
+                }
+                yield ChildMarkerCaptureDisposition.TERMINAL;
+            }
+            default -> throw new IllegalStateException("schematic child status is invalid");
+        };
+    }
+
+    private static boolean validChildEffectDescriptor(Map<String, TypedValue> state) {
+        Set<String> known = Set.of(
+                "schematic_child_effect_kind", "schematic_child_effect_target",
+                "schematic_child_effect_before", "schematic_child_effect_after",
+                "schematic_child_effect_payload", "schematic_child_effect_resource",
+                "schematic_child_effect_units");
+        if (state.keySet().stream().anyMatch(key -> key.startsWith("schematic_child_effect_")
+                && !known.contains(key))) return false;
+        String kind = childToken(state, "schematic_child_effect_kind");
+        TypedValue target = state.get("schematic_child_effect_target");
+        TypedValue before = state.get("schematic_child_effect_before");
+        TypedValue after = state.get("schematic_child_effect_after");
+        TypedValue payload = state.get("schematic_child_effect_payload");
+        TypedValue resource = state.get("schematic_child_effect_resource");
+        TypedValue units = state.get("schematic_child_effect_units");
+        if (kind == null) return false;
+        return switch (kind) {
+            case "world_mutation" -> target instanceof TypedValue.CoordinateValue
+                    && before instanceof TypedValue.DigestValue
+                    && after instanceof TypedValue.DigestValue
+                    && (payload == null || payload instanceof TypedValue.DigestValue)
+                    && ((resource == null && units == null)
+                    || (resource instanceof TypedValue.ResourceValue
+                    && units instanceof TypedValue.CountValue));
+            case "material_presence" -> target == null && before == null && after == null
+                    && payload == null && resource instanceof TypedValue.ResourceValue
+                    && units instanceof TypedValue.CountValue;
+            case "storage_transfer" -> target == null && before == null && after == null
+                    && payload == null && resource == null && units == null;
+            default -> false;
+        };
+    }
+
+    private static String childToken(Map<String, TypedValue> state, String key) {
+        TypedValue value = state.get(key);
+        return value instanceof TypedValue.TokenValue token ? token.value() : null;
+    }
+
+    private static void removeChildEffectDescriptor(Map<String, TypedValue> state) {
+        state.keySet().removeIf(key -> key.startsWith("schematic_child_effect_"));
     }
 
     private List<ResourceReceipt> recoveryReceipts(SchematicBuildRecoveryTask.CaptureRequest request) {
