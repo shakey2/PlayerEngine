@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 /** Executable codec fixtures for restart authority, corruption rejection, and frozen-empty state. */
@@ -18,6 +19,7 @@ public final class SchematicBuildSiteSelectionCodecSelfTest {
 
     public static void runAll() {
         roundTripRetainsEveryFrozenField();
+        completeClearCapacityRoundTripsWithinEnvelope();
         corruptionFailsClosed();
         prestateRowsRejectTampering();
         compatibilityConstructorsRemainNoClear();
@@ -55,6 +57,38 @@ public final class SchematicBuildSiteSelectionCodecSelfTest {
                 "all prestate clear rows must survive restart");
         require(restored.selection().prestateClearPlan().entries().get(2).hasBlockEntityContent(),
                 "block-entity content hash must survive restart");
+    }
+
+    private static void completeClearCapacityRoundTripsWithinEnvelope() {
+        Fixture fixture = fixture(false);
+        BlockState stone = Blocks.STONE.defaultBlockState();
+        FarmBreakToolRequirement tool = FarmBreakToolRequirement.none(stone);
+        ArrayList<SchematicPrestateClearPlan.Entry> rows = new ArrayList<>(
+                SchematicPrestateClearPlan.MAX_ENTRIES);
+        int side = 21;
+        for (int index = 0; index < SchematicPrestateClearPlan.MAX_ENTRIES; index++) {
+            rows.add(new SchematicPrestateClearPlan.Entry(
+                    new BlockPos(32 + index % side,
+                            32 + (index / side) % side,
+                            32 + index / (side * side)), stone, "", tool,
+                    SchematicPrestateClearPlan.Reason.FINAL_CONFLICT));
+        }
+        SchematicBuildSiteSelector.Selection base = fixture.selection();
+        SchematicBuildSiteSelector.Selection maximum = new SchematicBuildSiteSelector.Selection(
+                base.status(), base.origin(), base.rotationToken(), base.collisionAnchor(),
+                base.candidatesInspected(), base.scaffoldPlan(),
+                new SchematicPrestateClearPlan(rows));
+        SchematicBuildSiteSelectionCodec.Authority authority =
+                SchematicBuildSiteSelectionCodec.Authority.freeze(
+                        maximum, fixture.identity(), fixture.dimensions(),
+                        fixture.orientedFingerprint());
+        byte[] encoded = SchematicBuildSiteSelectionCodec.encode(authority);
+        require(encoded.length <= SchematicBuildSiteSelectionCodec.MAX_BYTES,
+                "complete ordinary-terrain clear authority must fit the durable envelope");
+        require(SchematicBuildSiteSelectionCodec.decode(encoded).selection()
+                        .prestateClearPlan().entries().size()
+                        == SchematicPrestateClearPlan.MAX_ENTRIES,
+                "complete ordinary-terrain clear authority must survive restart exactly");
     }
 
     private static void corruptionFailsClosed() {

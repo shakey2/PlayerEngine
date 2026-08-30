@@ -7,6 +7,7 @@ import com.player2.playerengine.agentic.resume.SchematicBuildRecoveryContract;
 import com.player2.playerengine.agentic.resume.protocol.InventoryCustodyRecoveryProtocol;
 import com.player2.playerengine.schematics.SchematicCatalogService;
 import com.player2.playerengine.schematics.SchematicLookupEpisode;
+import com.player2.playerengine.structureprotection.PlayerPlacedBlockStore;
 import com.player2.playerengine.tasks.construction.schematic.SchematicBuildTask;
 import com.player2.playerengine.tasks.construction.schematic.SchematicScaffoldFeasibility;
 import java.util.List;
@@ -41,6 +42,13 @@ public final class SchematicBuildCommandSelfTest {
                 "the frozen code-point boundary must be accepted");
         require(!SchematicBuildCommand.validRequest("x".repeat(513)),
                 "a request over the frozen code-point boundary must reject");
+        require(!SchematicBuildCommand.recoveryHardProtected(
+                        PlayerPlacedBlockStore.ProtectionLevel.SOFT)
+                        && !SchematicBuildCommand.recoveryHardProtected(
+                        PlayerPlacedBlockStore.ProtectionLevel.NONE)
+                        && SchematicBuildCommand.recoveryHardProtected(
+                        PlayerPlacedBlockStore.ProtectionLevel.HARD),
+                "recovery must keep SOFT remodelable while preserving HARD lease exclusion");
         require(SchematicBuildCommand.validRequest("😀".repeat(512)),
                 "the exact UTF-8 byte boundary must be accepted");
         require(SchematicBuildCommand.LOOKUP_RETRY_GUIDANCE.contains("structure noun/type")

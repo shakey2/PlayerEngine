@@ -8,6 +8,7 @@ import com.player2.playerengine.mixins.BlockItemPlacementAccessor;
 import com.player2.playerengine.schematics.SchematicBlueprintCodec;
 import com.player2.playerengine.schematics.SchematicCatalogEntry;
 import com.player2.playerengine.schematics.VanillaPlacementPolicy;
+import com.player2.playerengine.tasks.farming.FarmBreakToolRequirement;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
@@ -1153,7 +1154,8 @@ public final class VanillaPlacementRecipeResolver {
     static record SequencePreviewFixture(
             boolean issuedAgainstEmptyLiveSupport,
             boolean invalidPlanRejected,
-            boolean typedProjectionRejected
+            boolean typedProjectionRejected,
+            boolean frozenTargetClearAccepted
     ) {
     }
 
@@ -1182,6 +1184,7 @@ public final class VanillaPlacementRecipeResolver {
             boolean canonicalResumeStates,
             boolean foreignRejected,
             boolean exactInputsAndReturns,
+            boolean prestateClearReceiptAccepted,
             CompoundCauldronPlan levelOneFromAir,
             CompoundCauldronPlan levelOneHostResume,
             CompoundCauldronPlan levelOneResume,
@@ -1409,6 +1412,16 @@ public final class VanillaPlacementRecipeResolver {
                     new SchematicScaffoldFeasibility.ActionPlan(
                             upper, desired,
                             new SupportHint(lower, Direction.UP), List.of(upper), true);
+            Resolution ordinary = resolve(desired, ExecutionMode.SURVIVAL_RECIPE);
+            boolean frozenTargetClearAccepted = ordinary.supported()
+                    && projectedAdmissionGeometry(
+                    ordinary.recipe(), lowerAction, Blocks.AIR.defaultBlockState(),
+                    null, false, Blocks.STONE.defaultBlockState(), true,
+                    Blocks.AIR.defaultBlockState(), Blocks.TALL_GRASS.defaultBlockState()).isPresent()
+                    && projectedAdmissionGeometry(
+                    ordinary.recipe(), lowerAction, Blocks.AIR.defaultBlockState(),
+                    null, false, Blocks.STONE.defaultBlockState(), true,
+                    null, Blocks.TALL_GRASS.defaultBlockState()).isEmpty();
             SchematicScaffoldFeasibility.Plan priorPlacementPlan =
                     SchematicScaffoldFeasibility.Plan.plannerWithoutScaffold(
                             List.of(lowerAction, upperAction), finalCells, Set.of(), Set.of());
@@ -1455,7 +1468,7 @@ public final class VanillaPlacementRecipeResolver {
                     pottedResolution.recipe(), pottedAction, typedProjection).isEmpty();
             return Optional.of(new SequencePreviewFixture(
                     issued.isPresent() && priorPlacement.isPresent(), invalid.isEmpty(),
-                    typedProjectionRejected));
+                    typedProjectionRejected, frozenTargetClearAccepted));
         } finally {
             if (prior == null) PREVIEW_TEST_AUTHORITY.remove();
             else PREVIEW_TEST_AUTHORITY.set(prior);
@@ -1625,12 +1638,85 @@ public final class VanillaPlacementRecipeResolver {
             PlacementInputDemand admissionDemand = admissionInputDemand(waterOne).orElseThrow();
             CompoundCauldronPlan levelOneHostResume = compoundCauldronPlan(
                     target, waterOne, Blocks.CAULDRON.defaultBlockState()).orElseThrow();
+            boolean prestateClearReceiptAccepted = compoundPrestateClearReceiptAccepted(
+                    target, waterOne, levelOne);
             return Optional.of(new ApprovedCompoundCauldronFixture(
                     canonicalSequences, canonicalResumeStates, foreignRejected,
-                    exactInputsAndReturns, levelOne, levelOneHostResume, levelOneResume, admissionDemand));
+                    exactInputsAndReturns, prestateClearReceiptAccepted,
+                    levelOne, levelOneHostResume, levelOneResume, admissionDemand));
         } finally {
             if (prior == null) PREVIEW_TEST_AUTHORITY.remove();
             else PREVIEW_TEST_AUTHORITY.set(prior);
+        }
+    }
+
+    /** Durable regression for a reviewed compound host placed after one exact terrain clear. */
+    private boolean compoundPrestateClearReceiptAccepted(
+            BlockPos target,
+            BlockState desired,
+            CompoundCauldronPlan compound) {
+        try {
+            Resolution resolution = resolve(desired, ExecutionMode.SURVIVAL_RECIPE);
+            if (!resolution.supported()) return false;
+            SchematicScaffoldFeasibility.ActionPlan action =
+                    new SchematicScaffoldFeasibility.ActionPlan(
+                            target, desired, new SupportHint(target, Direction.UP),
+                            List.of(target), true);
+            if (!projectedCompoundCauldronAccepted(resolution.recipe(), action, compound)) {
+                return false;
+            }
+            SchematicScaffoldFeasibility.Plan plan =
+                    SchematicScaffoldFeasibility.Plan.plannerWithoutScaffold(
+                            List.of(action), Set.of(target), Set.of(), Set.of());
+            String fingerprint = "d".repeat(64);
+            SchematicBuildSiteSelectionCodec.Identity identity =
+                    new SchematicBuildSiteSelectionCodec.Identity(
+                            "compound_clear_fixture@1:" + fingerprint, 1, fingerprint,
+                            "e".repeat(64), loadedPolicyAuthorityDigest(), true);
+            Optional<SchematicResolverPreviewReceipt> issued = issuePreviewReceipt(
+                    identity, "f".repeat(64), plan, (frozenAction, frozenRecipe) -> {
+                        if (!projectedCompoundCauldronAccepted(
+                                frozenRecipe, frozenAction, compound)) {
+                            return Optional.empty();
+                        }
+                        Vec3 hit = Vec3.atCenterOf(target).add(0.0D, 0.5D, 0.0D);
+                        InteractionPlan geometry = new InteractionPlan(
+                                target, target, Direction.UP, hit,
+                                0.0F, 0.0F, false, frozenAction.placementFootprint());
+                        HostInteractionPlan handoff = new HostInteractionPlan(
+                                geometry, null, null, null, null, compound,
+                                frozenRecipe.contract().reconciliationVerifier());
+                        return Optional.of(geometry.withHostHandoff(handoff));
+                    });
+            if (issued.isEmpty()) return false;
+            BlockState stone = Blocks.STONE.defaultBlockState();
+            SchematicPrestateClearPlan clearPlan = new SchematicPrestateClearPlan(List.of(
+                    new SchematicPrestateClearPlan.Entry(
+                            target, stone, "", FarmBreakToolRequirement.none(stone),
+                            SchematicPrestateClearPlan.Reason.FINAL_CONFLICT)));
+            SchematicBuildSiteSelector.Selection selection =
+                    new SchematicBuildSiteSelector.Selection(
+                            SchematicBuildSiteSelector.Status.SELECTED, target, "NORTH", null, 1,
+                            plan, clearPlan);
+            SchematicBuildSiteSelector.Selection sealed =
+                    SchematicBuildSiteSelectionCodec.withResolverInteractions(
+                            selection, issued.orElseThrow());
+            SchematicBuildSiteSelectionCodec.Authority restored =
+                    SchematicBuildSiteSelectionCodec.decode(
+                            SchematicBuildSiteSelectionCodec.encode(
+                                    SchematicBuildSiteSelectionCodec.Authority.freeze(
+                                            sealed, identity,
+                                            new SchematicBlueprint.Dimensions(1, 1, 1),
+                                            "f".repeat(64))));
+            InteractionPlan restoredInteraction = restored.selection().scaffoldPlan()
+                    .actionPlans().get(0).interactionPlan();
+            return restored.selection().prestateClearPlan().contains(target)
+                    && restoredInteraction != null
+                    && restoredInteraction.hostHandoff() != null
+                    && restoredInteraction.hostHandoff().isCompound()
+                    && restoredInteraction.hostHandoff().compound().equals(compound);
+        } catch (RuntimeException invalidFixture) {
+            return false;
         }
     }
 
@@ -1771,14 +1857,16 @@ public final class VanillaPlacementRecipeResolver {
             String adapter = resolve(action.desired()).supported()
                     && !resolve(action.desired()).recipe().contract().actionSequence().isEmpty()
                     ? resolve(action.desired()).recipe().contract().actionSequence().get(0).adapterId() : "";
-            if (frozenPrestate != null && (isPottedAdapter(adapter) || isCauldronAdapter(adapter)
-                    || isFluidSourceAdapter(adapter) || isCropAdapter(adapter))) {
+            Optional<CompoundCauldronPlan> compound = isCauldronAdapter(adapter)
+                    ? compoundCauldronPlan(action.target(), action.desired(), observed) : Optional.empty();
+            boolean projectedCompound = frozenPrestate != null
+                    && compound.filter(value -> projectedCompoundCauldronAccepted(
+                    recipe, action, value)).isPresent();
+            if (frozenPrestate != null && (isPottedAdapter(adapter)
+                    || isFluidSourceAdapter(adapter) || isCropAdapter(adapter)
+                    || isCauldronAdapter(adapter) && !projectedCompound)) {
                 return Optional.empty();
             }
-            Optional<CompoundCauldronPlan> compound = isCauldronAdapter(
-                    recipe.contract().actionSequence().isEmpty() ? ""
-                            : recipe.contract().actionSequence().get(0).adapterId())
-                    ? compoundCauldronPlan(action.target(), action.desired(), observed) : Optional.empty();
             ItemStack stack = compound.flatMap(CompoundCauldronPlan::nextStep)
                     .map(CompoundCauldronStep::inputTemplate)
                     .orElseGet(() -> new ItemStack(recipe.item(), recipe.itemUnits()));
@@ -1794,14 +1882,16 @@ public final class VanillaPlacementRecipeResolver {
             }
             if (isPottedAdapter(adapter) || isCauldronAdapter(adapter)
                     || isFluidSourceAdapter(adapter) || isCropAdapter(adapter)) {
-                Optional<InteractionPlan> preview = plan(level, placer, stack, action.target(),
-                        action.desired(), observed, loaded, writable)
-                        .map(value -> value.geometry().withHostHandoff(value));
+                Optional<InteractionPlan> preview = projectedCompound
+                        ? previewCompoundAgainstProjectedClear(
+                        level, placer, recipe, action, compound.orElseThrow(), loaded, writable)
+                        : plan(level, placer, stack, action.target(), action.desired(), observed,
+                        loaded, writable).map(value -> value.geometry().withHostHandoff(value));
                 preview.ifPresent(value -> rememberProjectedAction(projectedStates, action));
                 return preview;
             }
             Optional<InteractionPlan> preview = plan(level, placer, stack, action.target(),
-                    action.desired(), observed);
+                    action.desired(), observed, action.supportHint());
             if (preview.isEmpty()) {
                 preview = previewAgainstProjectedSupport(level, placer, recipe, action, observed,
                         loaded, writable, projectedStates);
@@ -1838,10 +1928,9 @@ public final class VanillaPlacementRecipeResolver {
     }
 
     /**
-     * Read-only admission fallback for an ordinary item whose frozen support is a planned scaffold
-     * or an earlier action.  The normal BlockItem preview remains authoritative whenever the live
-     * support exists.  This fallback only supplies the missing support state to geometry; it does
-     * not preview typed host/crop handoffs and never changes the live Level.
+     * Read-only admission fallback for an ordinary item whose frozen support or target differs from
+     * the future clear/placement projection. The exact frozen support remains authoritative. This
+     * does not preview typed host/crop handoffs and never changes the live Level.
      */
     private static Optional<InteractionPlan> previewAgainstProjectedSupport(
             Level level,
@@ -1861,10 +1950,15 @@ public final class VanillaPlacementRecipeResolver {
         BlockPos clicked = support.clickedPos();
         BlockState projectedSupport = projectedStates.get(clicked);
         BlockState liveSupport = level.getBlockState(clicked);
-        Optional<ProjectedSupportGeometry> geometry = projectedSupportGeometry(
-                recipe, action, observed, projectedSupport,
-                projectedSupport != null && projectedSupport.isFaceSturdy(level, clicked, support.face()),
-                liveSupport.isFaceSturdy(level, clicked, support.face()));
+        BlockState projectedTarget = projectedStates.get(action.target());
+        BlockState liveTarget = level.getBlockState(action.target());
+        Optional<ProjectedSupportGeometry> geometry = projectedAdmissionGeometry(
+                recipe, action, observed,
+                projectedSupport,
+                projectedSupport != null
+                        && projectedSupport.isFaceSturdy(level, clicked, support.face()),
+                liveSupport, liveSupport.isFaceSturdy(level, clicked, support.face()),
+                projectedTarget, liveTarget);
         if (geometry.isEmpty()
                 || !loaded.test(clicked)
                 || !writable.test(clicked)
@@ -1882,6 +1976,101 @@ public final class VanillaPlacementRecipeResolver {
     }
 
     /**
+     * Read-only admission of the reviewed AIR-to-water-cauldron compound sequence after an exact
+     * selector-owned clear. The live target is still the frozen prestate here; the clear receipt
+     * independently proves its AIR transition before the compound host placement may execute.
+     */
+    private static Optional<InteractionPlan> previewCompoundAgainstProjectedClear(
+            Level level,
+            LivingEntity placer,
+            PlacementRecipe recipe,
+            SchematicScaffoldFeasibility.ActionPlan action,
+            CompoundCauldronPlan compound,
+            Predicate<BlockPos> loaded,
+            Predicate<BlockPos> writable) {
+        if (level == null || placer == null || loaded == null || writable == null
+                || !projectedCompoundCauldronAccepted(recipe, action, compound)) {
+            return Optional.empty();
+        }
+        BlockPos target = action.target();
+        if (!loaded.test(target) || !writable.test(target)
+                || !hasLoadedPreviewHalo(level, target, action.desired(), target)
+                || !listenerFenceSafe(level, target, loaded, writable)
+                || !livePropagationSafe(level, previewReadHalo(target, action.desired(), target), loaded)
+                || !liveMutationClosureSafe(level, target, action.desired(), loaded)) {
+            return Optional.empty();
+        }
+        for (BlockPos position : action.placementFootprint()) {
+            if (!loaded.test(position) || !writable.test(position)) return Optional.empty();
+        }
+        try {
+            for (BlockPos position : liveMutationFootprint(level, target, action.desired(), loaded)) {
+                if (!loaded.test(position) || !writable.test(position)) return Optional.empty();
+            }
+        } catch (RuntimeException unavailable) {
+            return Optional.empty();
+        }
+        Vec3 hit = Vec3.atCenterOf(target).add(0.0D, 0.5D, 0.0D);
+        float[] aim = aim(placer, hit);
+        InteractionPlan geometry = new InteractionPlan(target, target, Direction.UP, hit,
+                aim[0], aim[1], false, action.placementFootprint());
+        HostInteractionPlan handoff = new HostInteractionPlan(
+                geometry, null, null, null, null, compound,
+                recipe.contract().reconciliationVerifier());
+        return Optional.of(geometry.withHostHandoff(handoff));
+    }
+
+    /** Pure identity/geometry gate shared by live admission and the durable-authority regression. */
+    static boolean projectedCompoundCauldronAccepted(
+            PlacementRecipe recipe,
+            SchematicScaffoldFeasibility.ActionPlan action,
+            CompoundCauldronPlan compound) {
+        if (recipe == null || action == null || compound == null
+                || recipe.contract().safetyClassification()
+                != VanillaPlacementPolicy.SafetyClassification.SURVIVAL_RECIPE
+                || recipe.contract().actionSequence().isEmpty()
+                || !isCauldronAdapter(recipe.contract().actionSequence().get(0).adapterId())
+                || !recipe.contract().contractId().equals(compound.contractId())
+                || !action.target().equals(compound.target())
+                || !action.desired().equals(compound.desiredState())
+                || action.supportHint() == null
+                || !action.supportHint().clickedPos().equals(action.target())
+                || action.supportHint().face() != Direction.UP
+                || !recipe.contract().hitFaces().contains(faceToken(Direction.UP))
+                || !action.placementFootprint().equals(footprint(action.target(), action.desired()))) {
+            return false;
+        }
+        return compound.nextStep()
+                .filter(step -> step.kind() == CompoundStepKind.HOST_PLACEMENT)
+                .filter(step -> compoundCauldronStepSafe(Blocks.AIR.defaultBlockState(), step))
+                .isPresent();
+    }
+
+    /** Pure decision shared by the live wrapper and projected-clear regression fixture. */
+    static Optional<ProjectedSupportGeometry> projectedAdmissionGeometry(
+            PlacementRecipe recipe,
+            SchematicScaffoldFeasibility.ActionPlan action,
+            BlockState observed,
+            BlockState projectedSupport,
+            boolean projectedFaceSturdy,
+            BlockState liveSupport,
+            boolean liveFaceSturdy,
+            BlockState projectedTarget,
+            BlockState liveTarget) {
+        Optional<ProjectedSupportGeometry> geometry = projectedSupportGeometry(
+                recipe, action, observed, projectedSupport,
+                projectedFaceSturdy, liveFaceSturdy);
+        boolean targetWillBeCleared = projectedTarget != null && projectedTarget.isAir()
+                && liveTarget != null && !liveTarget.isAir();
+        if (geometry.isPresent() || !targetWillBeCleared) return geometry;
+        BlockState effectiveSupport = projectedSupport == null ? liveSupport : projectedSupport;
+        boolean effectiveFaceSturdy = projectedSupport == null
+                ? liveFaceSturdy : projectedFaceSturdy;
+        return frozenSupportGeometry(
+                recipe, action, observed, effectiveSupport, effectiveFaceSturdy);
+    }
+
+    /**
      * Pure projected-support admission rule.  The live wrapper supplies sturdy/live-state and
      * loaded/protection evidence; the fixture calls this exact rule with deterministic evidence.
      */
@@ -1892,13 +2081,24 @@ public final class VanillaPlacementRecipeResolver {
             BlockState projectedSupport,
             boolean projectedFaceSturdy,
             boolean liveFaceSturdy) {
-        if (recipe == null || action == null || observed == null || projectedSupport == null
+        if (liveFaceSturdy) return Optional.empty();
+        return frozenSupportGeometry(
+                recipe, action, observed, projectedSupport, projectedFaceSturdy);
+    }
+
+    private static Optional<ProjectedSupportGeometry> frozenSupportGeometry(
+            PlacementRecipe recipe,
+            SchematicScaffoldFeasibility.ActionPlan action,
+            BlockState observed,
+            BlockState supportState,
+            boolean supportFaceSturdy) {
+        if (recipe == null || action == null || observed == null || supportState == null
                 || recipe.contract().safetyClassification()
                         != VanillaPlacementPolicy.SafetyClassification.SURVIVAL_RECIPE
                 || !recipe.contract().support().required()
                 || recipe.contract().secondaryUse() == VanillaPlacementPolicy.SecondaryUse.REQUIRED
                 || action.supportHint() == null || !observed.isAir()
-                || projectedSupport.isAir() || !projectedFaceSturdy || liveFaceSturdy) {
+                || supportState.isAir() || !supportFaceSturdy) {
             return Optional.empty();
         }
         String adapter = recipe.contract().actionSequence().isEmpty()
@@ -3849,6 +4049,17 @@ public final class VanillaPlacementRecipeResolver {
             BlockPos target,
             BlockState desired,
             BlockState observed) {
+        return plan(level, placer, stack, target, desired, observed, null);
+    }
+
+    private Optional<InteractionPlan> plan(
+            Level level,
+            LivingEntity placer,
+            ItemStack stack,
+            BlockPos target,
+            BlockState desired,
+            BlockState observed,
+            SupportHint frozenSupport) {
         Objects.requireNonNull(level, "level");
         Objects.requireNonNull(placer, "placer");
         Objects.requireNonNull(stack, "stack");
@@ -3874,6 +4085,7 @@ public final class VanillaPlacementRecipeResolver {
         List<Candidate> candidates = candidates(placementTarget, desired, observed,
                 resolution.recipe().family());
         for (Candidate candidate : candidates) {
+            if (!matchesFrozenSupport(frozenSupport, candidate.clickedPos(), candidate.face())) continue;
             if (!resolution.recipe().contract().hitFaces().contains(faceToken(candidate.face()))) continue;
             if (candidate.secondaryUse()
                     && resolution.recipe().contract().secondaryUse()
@@ -3896,6 +4108,27 @@ public final class VanillaPlacementRecipeResolver {
                     candidate.hitLocation(), aim[0], aim[1], candidate.secondaryUse(), footprint));
         }
         return Optional.empty();
+    }
+
+    private static boolean matchesFrozenSupport(
+            SupportHint frozenSupport, BlockPos clickedPos, Direction face) {
+        return frozenSupport == null
+                || frozenSupport.clickedPos().equals(clickedPos) && frozenSupport.face() == face;
+    }
+
+    /** Regression fixture for two legal supports whose unconstrained and frozen order differ. */
+    boolean frozenSupportOrderingFixture() {
+        BlockPos target = new BlockPos(8, 64, 8);
+        List<Candidate> ordered = candidates(target, Blocks.BOOKSHELF.defaultBlockState(),
+                Blocks.AIR.defaultBlockState(), Family.SIMPLE);
+        if (ordered.size() < 2) return false;
+        Candidate unconstrained = ordered.get(0);
+        Candidate frozenCandidate = ordered.get(1);
+        SupportHint frozen = new SupportHint(
+                frozenCandidate.clickedPos(), frozenCandidate.face());
+        return !matchesFrozenSupport(frozen, unconstrained.clickedPos(), unconstrained.face())
+                && matchesFrozenSupport(
+                frozen, frozenCandidate.clickedPos(), frozenCandidate.face());
     }
 
     /** Ordered support/hit candidates used by the root's frozen scaffold plan. */

@@ -36,17 +36,31 @@ public final class SchematicPrestateClearPlanSelfTest {
     private static void duplicateAndBoundedValidation() {
         BlockState stone = Blocks.STONE.defaultBlockState();
         FarmBreakToolRequirement requirement = FarmBreakToolRequirement.none(stone);
+        int completeSiteCapacity = 3 * SchematicScaffoldFeasibility.MAX_EXCLUDED_CELLS
+                + SchematicScaffoldFeasibility.MAX_ACTIONS
+                * (VanillaPlacementRecipeResolver.MAX_ITEM_UNITS_PER_UNIT + 1)
+                + SchematicScaffoldFeasibility.MAX_SCAFFOLD_BLOCKS;
+        require(SchematicPrestateClearPlan.MAX_ENTRIES == completeSiteCapacity
+                        && completeSiteCapacity > SchematicScaffoldFeasibility.MAX_EXCLUDED_CELLS,
+                "clear capacity must cover complete valid geometry, not the old obstruction cap");
         SchematicPrestateClearPlan.Entry entry = new SchematicPrestateClearPlan.Entry(
                 new BlockPos(0, 64, 0), stone, "", requirement,
                 SchematicPrestateClearPlan.Reason.REQUIRED_AIR);
         expectFailure(() -> new SchematicPrestateClearPlan(List.of(entry, entry)),
                 "duplicate positions must reject");
-        ArrayList<SchematicPrestateClearPlan.Entry> tooMany = new ArrayList<>();
-        for (int index = 0; index <= SchematicPrestateClearPlan.MAX_ENTRIES; index++) {
-            tooMany.add(new SchematicPrestateClearPlan.Entry(
+        ArrayList<SchematicPrestateClearPlan.Entry> atCapacity = new ArrayList<>();
+        for (int index = 0; index < SchematicPrestateClearPlan.MAX_ENTRIES; index++) {
+            atCapacity.add(new SchematicPrestateClearPlan.Entry(
                     new BlockPos(index, 64, 0), stone, "", requirement,
                     SchematicPrestateClearPlan.Reason.REQUIRED_AIR));
         }
+        require(new SchematicPrestateClearPlan(atCapacity).entries().size()
+                        == SchematicPrestateClearPlan.MAX_ENTRIES,
+                "every obstruction in a maximum valid site must remain admissible");
+        ArrayList<SchematicPrestateClearPlan.Entry> tooMany = new ArrayList<>(atCapacity);
+        tooMany.add(new SchematicPrestateClearPlan.Entry(
+                new BlockPos(SchematicPrestateClearPlan.MAX_ENTRIES, 64, 0),
+                stone, "", requirement, SchematicPrestateClearPlan.Reason.REQUIRED_AIR));
         expectFailure(() -> new SchematicPrestateClearPlan(tooMany),
                 "entry cap must reject unbounded authority");
     }
