@@ -48,6 +48,32 @@ public final class ChainResumeCoordinatorSelfTest {
         callbackCasFaultFailsClosedAndStillResolvesOnce();
         hardDeadlineNeverRenewsAcrossHandoff();
         runnerShutdownIsDurableAndCallbackRemainsExactlyOnce();
+        transientPausePreservesOpenGateForContinuation();
+    }
+
+    private static void transientPausePreservesOpenGateForContinuation() throws Exception {
+        Path root = Files.createTempDirectory("chain-resume-transient-pause-");
+        FakePort port = new FakePort();
+        port.tickModes.addLast(TickMode.PAUSE);
+        try (ChainTicketStore store = store(root, RecoveryFaultInjector.NONE)) {
+            ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(
+                    store, port, RecoveryFaultInjector.NONE);
+            ChainTicket initial = fixture();
+            require(await(runtime.acceptAsync(initial, ignored -> {}, CREATED_MS + 1L)).committed(),
+                    "transient-pause fixture acceptance failed");
+
+            await(runtime.tickAsync(initial.operationId(), CREATED_MS + 2L));
+            ChainResumeRuntimeRegistry.Entry entry = runtime.runtimes()
+                    .get(initial.operationId()).orElseThrow();
+            require(entry.root().isTaskTickAllowed() && !port.events.contains("quiesce"),
+                    "transient pause closed or quiesced the durable root");
+
+            await(runtime.tickAsync(initial.operationId(), CREATED_MS + 3L));
+            require(port.tickCount == 2 && entry.root().isTaskTickAllowed(),
+                    "durable root did not continue after transient pause");
+        } finally {
+            deleteTree(root);
+        }
     }
 
     private static void freshSchematicAdmissionPublishesRunningBeforeCapabilityGrant()
@@ -787,7 +813,7 @@ public final class ChainResumeCoordinatorSelfTest {
         }
     }
 
-    private enum TickMode { CONTINUE, SUCCEED, SPEND_TWENTY }
+    private enum TickMode { PAUSE, CONTINUE, SUCCEED, SPEND_TWENTY }
 
     static final class FakePort implements ChainResumeRuntimePort {
         private final Deque<TickMode> tickModes = new ArrayDeque<>();
@@ -898,6 +924,7 @@ public final class ChainResumeCoordinatorSelfTest {
                 return new TickResult(TickStatus.RUNNING, task.operationId(), task.stepId(),
                         task.attemptId(), null, null, 0L, List.of(), List.of(), "running");
             }
+            if (mode == TickMode.PAUSE) return TickResult.paused(task);
             if (mode == TickMode.SPEND_TWENTY) {
                 return new TickResult(TickStatus.RUNNING, task.operationId(), task.stepId(),
                         task.attemptId(), null, null, 20L, List.of(), List.of(), "running");
