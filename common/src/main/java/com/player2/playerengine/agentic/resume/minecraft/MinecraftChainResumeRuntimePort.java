@@ -84,6 +84,13 @@ import net.minecraft.world.phys.Vec3;
 public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntimePort {
     private static final int ACTIVE_TICK_JOURNAL_INTERVAL = 20;
 
+    record ActiveTickAccounting(long unjournaledTicks, TickResult result) {
+        ActiveTickAccounting {
+            if (unjournaledTicks < 0L) throw new IllegalArgumentException("unjournaledTicks");
+            Objects.requireNonNull(result, "result");
+        }
+    }
+
     private final AgenticStepFactoryRegistry taskFactories;
     private final LiveTaskRecoveryBridgeRegistry recoveryBridges;
     private final RecoveryFaultInjector faults;
@@ -843,15 +850,10 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                             "recoverable_interrupt_scheduled");
                 }
             }
-            handle.unjournaledTicks++;
-            if (handle.unjournaledTicks < ACTIVE_TICK_JOURNAL_INTERVAL) {
-                return new TickResult(TickStatus.RUNNING, task.operationId(), task.stepId(),
-                        task.attemptId(), null, null, 0L, List.of(), List.of(), "running");
-            }
-            long spent = handle.unjournaledTicks;
-            handle.unjournaledTicks = 0L;
-            return new TickResult(TickStatus.RUNNING, task.operationId(), task.stepId(),
-                    task.attemptId(), null, null, spent, List.of(), List.of(), "running");
+            ActiveTickAccounting accounting = accountActiveTick(task, handle.task,
+                    session.controller.getUserTaskChain().getCurrentTask(), handle.unjournaledTicks);
+            handle.unjournaledTicks = accounting.unjournaledTicks();
+            return accounting.result();
         }
         long spent = Math.max(1L, handle.unjournaledTicks);
         handle.unjournaledTicks = 0L;
@@ -905,6 +907,34 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         return new TickResult(TickStatus.STEP_COMPLETED, task.operationId(), task.stepId(),
                 task.attemptId(), boundary, next.task(), spent, evidence.receipts(),
                 evidence.fingerprints(), "step_completed");
+    }
+
+    static ActiveTickAccounting accountActiveTick(
+            PreparedTask task,
+            Task registeredRoot,
+            Task currentUserTask,
+            long unjournaledTicks
+    ) {
+        Objects.requireNonNull(task, "task");
+        Objects.requireNonNull(registeredRoot, "registeredRoot");
+        if (unjournaledTicks < 0L || unjournaledTicks >= ACTIVE_TICK_JOURNAL_INTERVAL) {
+            throw new IllegalArgumentException("unjournaledTicks out of range");
+        }
+        if (registeredRoot != currentUserTask) {
+            return new ActiveTickAccounting(unjournaledTicks,
+                    new TickResult(TickStatus.PAUSED, task.operationId(), task.stepId(),
+                            task.attemptId(), null, null, 0L, List.of(), List.of(),
+                            "physical_root_suspended"));
+        }
+        long next = unjournaledTicks + 1L;
+        if (next < ACTIVE_TICK_JOURNAL_INTERVAL) {
+            return new ActiveTickAccounting(next,
+                    new TickResult(TickStatus.RUNNING, task.operationId(), task.stepId(),
+                            task.attemptId(), null, null, 0L, List.of(), List.of(), "running"));
+        }
+        return new ActiveTickAccounting(0L,
+                new TickResult(TickStatus.RUNNING, task.operationId(), task.stepId(),
+                        task.attemptId(), null, null, next, List.of(), List.of(), "running"));
     }
 
     @Override

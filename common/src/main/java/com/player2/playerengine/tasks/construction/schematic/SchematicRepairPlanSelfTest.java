@@ -28,9 +28,50 @@ public final class SchematicRepairPlanSelfTest {
     private SchematicRepairPlanSelfTest() {}
 
     public static void runAll() {
+        productionUnitIdsAreBoundedCanonicalTokens();
         classificationsAreFailClosed();
         actionOrderIsBottomUpAndStable();
         neighborDerivedPredecessorsAreBounded();
+    }
+
+    private static void productionUnitIdsAreBoundedCanonicalTokens() {
+        BlockPos target = new BlockPos(-12, 70, 345);
+        String planned = SchematicBuildTask.repairUnitId("minecraft:oak_planks", target);
+        String requiredAir = SchematicBuildTask.repairUnitId("required_air", target);
+        String actionClearance = SchematicBuildTask.repairUnitId("action_clearance", target);
+        require(planned.equals("minecraft:oak_planks/-12:70:345"),
+                "planned-cell identity lost its recipe or canonical absolute coordinate");
+        require(requiredAir.equals("required_air/-12:70:345")
+                        && actionClearance.equals("action_clearance/-12:70:345"),
+                "repair-only unit identities did not use canonical absolute coordinates");
+        require(!planned.equals(SchematicBuildTask.repairUnitId(
+                        "minecraft:oak_planks", target.east()))
+                        && !planned.equals(SchematicBuildTask.repairUnitId(
+                        "minecraft:spruce_planks", target)),
+                "planned-cell identity no longer distinguishes recipe plus coordinate");
+
+        String longIdentity = "r".repeat(128);
+        String bounded = SchematicBuildTask.repairUnitId(longIdentity, target);
+        require(bounded.length() <= 128 && bounded.endsWith("/-12:70:345")
+                        && bounded.equals(SchematicBuildTask.repairUnitId(longIdentity, target)),
+                "long production identity was not deterministically bounded around its coordinate");
+
+        new SchematicRepairPlan.DesiredUnit(planned, target,
+                Blocks.OAK_PLANKS.defaultBlockState(), "minecraft:oak_planks", false, false);
+        new SchematicRepairPlan.DesiredUnit(requiredAir, target,
+                Blocks.AIR.defaultBlockState(), "minecraft:air", true, false);
+        new SchematicRepairPlan.DesiredUnit(actionClearance, target,
+                Blocks.AIR.defaultBlockState(), "minecraft:air", false, true);
+        new SchematicRepairPlan.DesiredUnit(bounded, target,
+                Blocks.STONE.defaultBlockState(), "minecraft:stone", false, false);
+        requireRejected(() -> new SchematicRepairPlan.DesiredUnit(
+                        "minecraft:oak_planks@-12:70:345", target,
+                        Blocks.OAK_PLANKS.defaultBlockState(), "minecraft:oak_planks", false, false),
+                "repair-plan token contract accepted the legacy at-sign producer");
+        requireRejected(() -> new SchematicRepairPlan.DesiredUnit(
+                        "required_air@" + target, target,
+                        Blocks.AIR.defaultBlockState(), "minecraft:air", true, false),
+                "repair-plan token contract accepted BlockPos.toString punctuation");
     }
 
     private static void classificationsAreFailClosed() {
@@ -213,5 +254,14 @@ public final class SchematicRepairPlanSelfTest {
 
     private static void require(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
+    }
+
+    private static void requireRejected(Runnable operation, String message) {
+        try {
+            operation.run();
+        } catch (IllegalArgumentException expected) {
+            return;
+        }
+        throw new AssertionError(message);
     }
 }

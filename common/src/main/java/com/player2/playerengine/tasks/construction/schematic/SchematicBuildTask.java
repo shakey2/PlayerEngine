@@ -546,7 +546,7 @@ public final class SchematicBuildTask extends Task
 
     private record PlannedCell(CellSpec source, BlockPos target, BlockState desired) {
         String unitId() {
-            return source.recipeId() + "@" + target.getX() + ":" + target.getY() + ":" + target.getZ();
+            return repairUnitId(source.recipeId(), target);
         }
     }
 
@@ -2298,11 +2298,11 @@ public final class SchematicBuildTask extends Task
                     cell.source().payload() != null || footprintRequired));
         }
         for (BlockPos position : requiredAir) {
-            desired.add(new SchematicRepairPlan.DesiredUnit("required_air@" + position, position,
+            desired.add(new SchematicRepairPlan.DesiredUnit(repairUnitId("required_air", position), position,
                     Blocks.AIR.defaultBlockState(), "minecraft:air", true, false));
         }
         for (BlockPos position : actionClearance) {
-            desired.add(new SchematicRepairPlan.DesiredUnit("action_clearance@" + position, position,
+            desired.add(new SchematicRepairPlan.DesiredUnit(repairUnitId("action_clearance", position), position,
                     Blocks.AIR.defaultBlockState(), "minecraft:air", false, true));
         }
         repairPlan = SchematicRepairPlan.scan(desired, this::observe, repairPass, noProgressRepeats);
@@ -7536,6 +7536,15 @@ public final class SchematicBuildTask extends Task
 
     private static String encodePosition(BlockPos position) {
         return position.getX() + ":" + position.getY() + ":" + position.getZ();
+    }
+
+    static String repairUnitId(String identity, BlockPos position) {
+        String checkedIdentity = token(identity, "repair unit identity");
+        String coordinates = encodePosition(Objects.requireNonNull(position, "position"));
+        String candidate = checkedIdentity + "/" + coordinates;
+        return candidate.length() <= 128
+                ? candidate
+                : sha256(checkedIdentity) + "/" + coordinates;
     }
 
     private static BlockPos decodePosition(String value) {
