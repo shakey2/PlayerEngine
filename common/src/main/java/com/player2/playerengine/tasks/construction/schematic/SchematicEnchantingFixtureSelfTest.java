@@ -58,6 +58,18 @@ public final class SchematicEnchantingFixtureSelfTest {
         }
         require(blueprint.canonicalCells().get(0).position().y() == 0,
                 "decoded fixture order is not bottom-up");
+        SchematicBuildSiteSelector.Selection layeredAirSelection =
+                SchematicBuildSiteSelector.select(
+                        new SchematicBuildSiteSelectorSelfTest.LayeredAirWorld(),
+                        packaged, new BlockPos(0, 64, 0), Direction.SOUTH);
+        require(layeredAirSelection.selected()
+                        && layeredAirSelection.scaffoldPlan().actionPlans().size() == 16,
+                "the packaged two-tier station must admit above ordinary ground with live air between layers");
+        long upperActions = layeredAirSelection.scaffoldPlan().actionPlans().stream()
+                .filter(action -> action.target().getY() == layeredAirSelection.origin().getY() + 1)
+                .count();
+        require(upperActions == 7,
+                "the packaged site proof must retain all seven upper-tier bookshelf actions");
         require(VanillaPlacementRecipeResolver.canonicalRecipeId(
                         ResourceLocation.fromNamespaceAndPath("minecraft", "bookshelf"))
                         .equals("playerengine:schematic/minecraft/bookshelf"),

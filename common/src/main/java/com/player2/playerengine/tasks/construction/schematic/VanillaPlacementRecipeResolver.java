@@ -1155,7 +1155,9 @@ public final class VanillaPlacementRecipeResolver {
             boolean issuedAgainstEmptyLiveSupport,
             boolean invalidPlanRejected,
             boolean typedProjectionRejected,
-            boolean frozenTargetClearAccepted
+            boolean frozenTargetClearAccepted,
+            boolean previewUsedExecutionOrder,
+            boolean receiptRetainedCanonicalOrder
     ) {
     }
 
@@ -1466,9 +1468,48 @@ public final class VanillaPlacementRecipeResolver {
                     cropResolution.recipe(), cropAction, typedProjection).isEmpty()
                     && projectedFixtureInteraction(
                     pottedResolution.recipe(), pottedAction, typedProjection).isEmpty();
+
+            // Force canonical x/y/z order to disagree with runtime y/x/z order. Preview must
+            // execute bottom-up, while the opaque receipt and attached plan remain canonical.
+            BlockPos runtimeFirst = new BlockPos(20, 64, 20);
+            BlockPos canonicalFirst = new BlockPos(8, 65, 8);
+            SchematicScaffoldFeasibility.ActionPlan runtimeFirstAction =
+                    new SchematicScaffoldFeasibility.ActionPlan(
+                            runtimeFirst, desired,
+                            new SupportHint(runtimeFirst.below(), Direction.UP),
+                            List.of(runtimeFirst), true);
+            SchematicScaffoldFeasibility.ActionPlan canonicalFirstAction =
+                    new SchematicScaffoldFeasibility.ActionPlan(
+                            canonicalFirst, desired,
+                            new SupportHint(canonicalFirst.below(), Direction.UP),
+                            List.of(canonicalFirst), true);
+            SchematicScaffoldFeasibility.Plan orderConflictPlan =
+                    SchematicScaffoldFeasibility.Plan.plannerWithoutScaffold(
+                            List.of(runtimeFirstAction, canonicalFirstAction),
+                            Set.of(runtimeFirst, canonicalFirst), Set.of(), Set.of());
+            Map<BlockPos, BlockState> orderProjection = new HashMap<>();
+            orderProjection.put(runtimeFirst.below(), Blocks.DIRT.defaultBlockState());
+            orderProjection.put(canonicalFirst.below(), Blocks.DIRT.defaultBlockState());
+            List<BlockPos> previewOrder = new ArrayList<>();
+            Optional<SchematicResolverPreviewReceipt> orderedReceipt = issuePreviewReceipt(
+                    identity, orientedFingerprint, orderConflictPlan, (action, recipe) -> {
+                        previewOrder.add(action.target());
+                        return projectedFixtureInteraction(recipe, action, orderProjection);
+                    });
+            boolean previewUsedExecutionOrder = previewOrder.equals(
+                    List.of(runtimeFirst, canonicalFirst));
+            boolean receiptRetainedCanonicalOrder = orderedReceipt
+                    .map(receipt -> receipt.attachTo(orderConflictPlan))
+                    .filter(attachedPlan -> attachedPlan.actionPlans().stream()
+                            .map(SchematicScaffoldFeasibility.ActionPlan::target)
+                            .toList().equals(List.of(canonicalFirst, runtimeFirst)))
+                    .filter(attachedPlan -> SchematicResolverPreviewReceipt.expectedDigest(
+                            identity, orientedFingerprint, attachedPlan) != null)
+                    .isPresent();
             return Optional.of(new SequencePreviewFixture(
                     issued.isPresent() && priorPlacement.isPresent(), invalid.isEmpty(),
-                    typedProjectionRejected, frozenTargetClearAccepted));
+                    typedProjectionRejected, frozenTargetClearAccepted,
+                    previewUsedExecutionOrder, receiptRetainedCanonicalOrder));
         } finally {
             if (prior == null) PREVIEW_TEST_AUTHORITY.remove();
             else PREVIEW_TEST_AUTHORITY.set(prior);
@@ -2348,8 +2389,9 @@ public final class VanillaPlacementRecipeResolver {
                 || !actionTargets.contains(position))) {
             return Optional.empty();
         }
-        List<InteractionPlan> interactions = new ArrayList<>();
-        for (SchematicScaffoldFeasibility.ActionPlan action : scaffoldPlan.actionPlans()) {
+        Map<BlockPos, InteractionPlan> interactionsByTarget = new HashMap<>();
+        for (SchematicScaffoldFeasibility.ActionPlan action
+                : SchematicScaffoldFeasibility.executionOrderedActions(scaffoldPlan.actionPlans())) {
             // A checkpoint action may not bring its own InteractionPlan into the receipt.  The
             // resolver must derive it from the live state and the typed policy row below.
             if (action.interactionPlan() != null
@@ -2384,6 +2426,14 @@ public final class VanillaPlacementRecipeResolver {
                     || (typedAdapter && !hostHandoffMatchesAdapter(interaction.hostHandoff(), adapter))) {
                 return Optional.empty();
             }
+            if (interactionsByTarget.put(action.target(), interaction) != null) {
+                return Optional.empty();
+            }
+        }
+        List<InteractionPlan> interactions = new ArrayList<>(scaffoldPlan.actionPlans().size());
+        for (SchematicScaffoldFeasibility.ActionPlan action : scaffoldPlan.actionPlans()) {
+            InteractionPlan interaction = interactionsByTarget.get(action.target());
+            if (interaction == null) return Optional.empty();
             interactions.add(interaction);
         }
         if (interactions.isEmpty()) return Optional.empty();

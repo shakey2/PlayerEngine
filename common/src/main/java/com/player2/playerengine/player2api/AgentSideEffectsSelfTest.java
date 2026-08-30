@@ -140,6 +140,10 @@ public final class AgentSideEffectsSelfTest {
                         && !AgentSideEffects.HERO_GESTURE_MODEL_NOTE.contains("Exception")
                         && !AgentSideEffects.HERO_GESTURE_MODEL_NOTE.contains(".log"),
                 "actual-HERO suppression feedback must be a fixed bounded template");
+        require(AgentSideEffects.ACTIVE_TASK_GESTURE_MODEL_NOTE.length() <= 96
+                        && !AgentSideEffects.ACTIVE_TASK_GESTURE_MODEL_NOTE.contains("Exception")
+                        && !AgentSideEffects.ACTIVE_TASK_GESTURE_MODEL_NOTE.contains(".log"),
+                "active-task suppression feedback must be a fixed bounded template");
     }
 
     private static void require(boolean condition, String message) {

@@ -606,6 +606,10 @@ public final class VanillaPlacementFamilySelfTest {
                 "typed host/crop routes never use projected support");
         require(fixture.frozenTargetClearAccepted(),
                 "ordinary admission must use frozen AIR target plus exact live support after clear");
+        require(fixture.previewUsedExecutionOrder(),
+                "resolver preview must consume actions in bottom-up runtime order");
+        require(fixture.receiptRetainedCanonicalOrder(),
+                "bottom-up preview must retain canonical receipt order and digest authority");
     }
 
     private static void checkOffTargetPlacementPreview(

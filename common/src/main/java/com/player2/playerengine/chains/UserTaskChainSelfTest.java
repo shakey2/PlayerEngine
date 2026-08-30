@@ -25,6 +25,9 @@ public final class UserTaskChainSelfTest {
     public static void runAll() {
         preTickCancelResolvesAndClearsAssignment();
         preTickReplacementResolvesOldAndRetainsNew();
+        nonResumableGestureIsSkippedWithoutDroppingTask();
+        activeResumableGestureIsSkippedWithoutCheckpointing();
+        idleGestureStillRunsToCompletion();
         gestureBeforeFirstTickPreservesRoot();
         repeatedSameGesturePreservesSuspendedRoot();
         followDuringGestureAbandonsSuspendedRoot();
@@ -33,7 +36,7 @@ public final class UserTaskChainSelfTest {
         durableHandoffDetachesWithoutFiringAttemptCallback();
         durableHandoffBeforeFirstTickDiscardsWithoutTerminalCallback();
         durableTerminalDetachHandlesActiveAndAlreadyReapedRoots();
-        durableTerminalDetachSuppressesSuspendedRootCallback();
+        durableTerminalDetachSuppressesPreStartOverlayRootCallback();
         foregroundBoundaryIsUnambiguous();
         taskCompletionEstablishedDuringTickIsReapedImmediately();
         UnstuckChainSelfTest.runAll();
@@ -68,6 +71,65 @@ public final class UserTaskChainSelfTest {
                 "replaced pre-tick root cannot be orphaned");
     }
 
+    private static void nonResumableGestureIsSkippedWithoutDroppingTask() {
+        UserTaskChain chain = chain();
+        FakeNonResumableTask root = new FakeNonResumableTask();
+        FakeGesture gesture = new FakeGesture();
+        AtomicInteger rootCallbacks = new AtomicInteger();
+        AtomicInteger gestureCallbacks = new AtomicInteger();
+
+        chain.runTaskReplacing(null, root, rootCallbacks::incrementAndGet);
+        chain.tick();
+        chain.runTaskReplacing(null, gesture, gestureCallbacks::incrementAndGet);
+
+        require(chain.getCurrentTask() == root && root.isActive() && !root.stopped(),
+                "non-resume-safe authoritative task remains current after a cosmetic gesture request");
+        require(rootCallbacks.get() == 0,
+                "skipping a gesture cannot fire the authoritative command completion callback");
+        require(gestureCallbacks.get() == 1 && !gesture.isAssigned() && !gesture.stopped(),
+                "skipped gesture resolves its own command path without entering the user chain");
+    }
+
+    private static void idleGestureStillRunsToCompletion() {
+        UserTaskChain chain = chain();
+        FakeGesture gesture = new FakeGesture();
+        AtomicInteger callbacks = new AtomicInteger();
+
+        chain.runTaskReplacing(null, gesture, callbacks::incrementAndGet);
+        chain.tick();
+        require(chain.getCurrentTask() == gesture && gesture.isActive(),
+                "an idle cosmetic gesture is still admitted normally");
+        gesture.finish();
+        chain.tick();
+        require(chain.getCurrentTask() == null && gesture.stopped() && callbacks.get() == 1,
+                "an admitted cosmetic gesture completes exactly once");
+    }
+
+    private static void activeResumableGestureIsSkippedWithoutCheckpointing() {
+        UserTaskChain chain = chain();
+        FakeResumableTask root = new FakeResumableTask();
+        FakeGesture gesture = new FakeGesture();
+        FakeNonResumableTask staleContinuation = new FakeNonResumableTask();
+        AtomicInteger rootCallbacks = new AtomicInteger();
+        AtomicInteger gestureCallbacks = new AtomicInteger();
+        AtomicInteger staleCallbacks = new AtomicInteger();
+
+        chain.runTaskReplacing(null, root, rootCallbacks::incrementAndGet);
+        chain.tick();
+        chain.runTaskReplacing(null, gesture, () -> {
+            gestureCallbacks.incrementAndGet();
+            chain.runTaskReplacing(null, staleContinuation, staleCallbacks::incrementAndGet);
+        });
+
+        require(chain.getCurrentTask() == root && root.isActive() && !root.stopped(),
+                "a cosmetic gesture cannot probe or replace an active typed task");
+        require(root.prepareCalls == 0 && rootCallbacks.get() == 0,
+                "skipping the gesture preserves the typed task without a destructive checkpoint probe");
+        require(gestureCallbacks.get() == 1 && !gesture.isAssigned() && !gesture.stopped()
+                        && staleContinuation.stopped() && staleCallbacks.get() == 1,
+                "the skipped gesture drains its command path without allowing callback reentry to displace the root");
+    }
+
     private static void gestureBeforeFirstTickPreservesRoot() {
         UserTaskChain chain = chain();
         FakeResumableTask root = new FakeResumableTask();
@@ -94,12 +156,11 @@ public final class UserTaskChainSelfTest {
         FakeGesture first = new FakeGesture();
         FakeGesture second = new FakeGesture();
         chain.runTaskReplacing(null, root, rootCallbacks::incrementAndGet);
-        chain.tick();
         chain.runTaskReplacing(null, first, firstGestureCallbacks::incrementAndGet);
         chain.runTaskReplacing(null, second, () -> { });
         require(chain.getCurrentTask() == second && first.stopped(),
                 "equal repeated gesture force-replaces by identity");
-        require(firstGestureCallbacks.get() == 1 && root.prepareCalls == 1,
+        require(firstGestureCallbacks.get() == 1 && root.prepareCalls == 0,
                 "repeated overlay resolves only the replaced gesture");
         chain.tick();
         second.finish();
@@ -107,7 +168,7 @@ public final class UserTaskChainSelfTest {
         require(chain.getCurrentTask() == root && rootCallbacks.get() == 0,
                 "repeated gesture retains the original suspended root");
         chain.tick();
-        require(root.startCalls == 2, "active root restarts once after repeated overlays");
+        require(root.startCalls == 1, "pre-start root starts exactly once after repeated overlays");
     }
 
     private static void followDuringGestureAbandonsSuspendedRoot() {
@@ -118,12 +179,11 @@ public final class UserTaskChainSelfTest {
         FakeGesture gesture = new FakeGesture();
         FollowPlayerTask follow = new FollowPlayerTask("self-test");
         chain.runTaskReplacing(null, root, rootCallbacks::incrementAndGet);
-        chain.tick();
         chain.runTaskReplacing(null, gesture, gestureCallbacks::incrementAndGet);
         chain.runTaskReplacing(null, follow, () -> { });
         require(chain.getCurrentTask() == follow,
                 "follow is a genuine replacement while a gesture is active");
-        require(root.abandonCalls == 1 && root.stopped() && rootCallbacks.get() == 1,
+        require(root.stopped() && rootCallbacks.get() == 1,
                 "follow terminalizes and resolves the suspended root");
         require(gesture.stopped() && gestureCallbacks.get() == 1,
                 "follow also resolves the displaced gesture submission");
@@ -247,19 +307,18 @@ public final class UserTaskChainSelfTest {
                 "already-reaped terminal root was not accepted as physically detached");
     }
 
-    private static void durableTerminalDetachSuppressesSuspendedRootCallback() {
+    private static void durableTerminalDetachSuppressesPreStartOverlayRootCallback() {
         UserTaskChain chain = chain();
         FakeResumableTask root = new FakeResumableTask();
         FakeGesture gesture = new FakeGesture();
         AtomicInteger callbacks = new AtomicInteger();
         chain.runTaskReplacing(null, root, callbacks::incrementAndGet);
-        chain.tick();
         chain.runTaskReplacing(null, gesture, () -> { });
-        require(root.isTransientlySuspended(),
-                "terminal suspended-root fixture did not prepare transient resume");
+        require(root.isAssigned() && !root.isActive() && !root.stopped(),
+                "terminal overlay fixture did not retain the untouched pre-start root");
         require(chain.detachForDurableTerminal(root) && root.stopped()
                         && chain.getCurrentTask() == gesture && callbacks.get() == 0,
-                "terminal teardown did not suppress the suspended durable callback");
+                "terminal teardown did not suppress the pre-start overlay root callback");
     }
 
     private static void foregroundBoundaryIsUnambiguous() {
@@ -419,6 +478,36 @@ public final class UserTaskChainSelfTest {
         @Override
         public boolean isFinished() {
             return finished;
+        }
+    }
+
+    private static final class FakeNonResumableTask extends Task {
+        @Override
+        protected void onStart() {
+        }
+
+        @Override
+        protected Task onTick() {
+            return null;
+        }
+
+        @Override
+        protected void onStop(Task interruptTask) {
+        }
+
+        @Override
+        public boolean isFinished() {
+            return false;
+        }
+
+        @Override
+        protected boolean isEqual(Task other) {
+            return other == this;
+        }
+
+        @Override
+        protected String toDebugString() {
+            return "user-chain non-resumable self-test";
         }
     }
 

@@ -2,6 +2,7 @@ package com.player2.playerengine.chains;
 
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.agentic.resume.OperationGatedTask;
+import com.player2.playerengine.player2api.AgentSideEffects;
 import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.tasks.ResourceTask;
 import com.player2.playerengine.tasks.agentic.GatherLooseItemsTask;
@@ -141,6 +142,25 @@ public class UserTaskChain extends SingleTaskChain {
             delegate.run();
          }
       };
+   }
+
+   private void finishSkippedGesture(PlayerEngineController mod, Runnable onFinish) {
+      try {
+         AgentSideEffects.reportActiveTaskGestureSuppressedOnce(mod);
+      } catch (RuntimeException reportFailure) {
+         // Reporting is best-effort; never strand the skipped command callback.
+         LOGGER.warn("Unable to report a gesture skipped for an active task", reportFailure);
+      }
+      Runnable skippedGestureOnFinish = once(onFinish);
+      if (skippedGestureOnFinish != null) {
+         boolean alreadyFiring = this.firingReplacedTerminal;
+         this.firingReplacedTerminal = true;
+         try {
+            skippedGestureOnFinish.run();
+         } finally {
+            this.firingReplacedTerminal = alreadyFiring;
+         }
+      }
    }
 
    private static String prettyPrintTimeDuration(double seconds) {
@@ -411,17 +431,23 @@ public class UserTaskChain extends SingleTaskChain {
       Task existingTask = existingIsActive ? this.mainTask : null;
       boolean installAsTransientOverlay = false;
 
-      // Transient-overlay rule: a body-language gesture overwriting an active non-gesture user task
-      // stashes that task and its onFinish callback here. ONLY a task in the certified-safe set
-      // (see {@link #isResumeSafe}) is actually re-run on gesture finish; every OTHER task type is
-      // dropped (overwrite-drop, pre-fix behaviour, no re-run). We still stash the non-safe task's
-      // onFinish so the gesture-finish path can fire it (fail-clean) — a tracked non-safe task carries
-      // the StepExecution adapter lambda, and if it were simply lost on overwrite (setTask does NOT
-      // fire the old onFinish) the StepExecution would never resolve and the CommandExecutor chain
-      // would freeze. Firing it resolves the step truthfully (the adapter records a FAILED stop —
-      // the gesture interrupted the step). For untracked non-safe tasks the stashed onFinish is a
-      // harmless no-op, so firing it is equivalent to the pre-fix drop. Any OTHER genuine non-gesture
-      // user task is a real replacement and clears any stashed task.
+      // Cosmetic gestures must not replace an authoritative task that lacks a safe restart.
+      // Active typed tasks are also skipped before checkpoint preparation: a declined checkpoint
+      // is terminal by contract, so probing it merely for animation would itself destroy the task.
+      // Assigned-but-not-started typed tasks may still be detached without touching live state.
+      boolean activeTypedTask = existingTask instanceof TransientlyResumableTask
+            && existingTask.isActive();
+      if (!this.resumingSuspended && incomingIsGesture && existingTask != null
+            && (!isResumeSafe(existingTask) || activeTypedTask)) {
+         LOGGER.info("[FollowDiag] TASK-SKIP: authoritative task '{}' retains the user chain; gesture '{}' skipped",
+               existingTask.toString(), task.toString());
+         finishSkippedGesture(mod, onFinish);
+         return;
+      }
+
+      // Transient-overlay rule: only a statically safe legacy task, or a typed task assigned before
+      // its first tick, can reach this path. Intrinsically unsafe and active typed tasks returned
+      // above with both tasks' callbacks still owned by their original commands.
       Task droppedSuspendedTask = null;
       Runnable droppedSuspendedOnFinish = null;
       if (!this.resumingSuspended) {
@@ -430,14 +456,9 @@ public class UserTaskChain extends SingleTaskChain {
             this.suspendedOnFinish = this.currentOnFinish;  // save BEFORE overwrite below
              boolean willResume = isResumeSafe(existingTask);
              if (willResume && existingTask instanceof TransientlyResumableTask) {
-                if (existingTask.isActive()) {
-                   existingTask.interrupt(task, TaskSuspensionCause.GESTURE_OVERLAY);
-                   willResume = existingTask.isTransientlySuspended();
-                } else {
-                   // It has been assigned but has not started, so there is no state to checkpoint
-                   // and no terminal stop hook should run merely to display a gesture overlay.
-                   willResume = existingTask.isAssigned();
-                }
+                // Active typed tasks were rejected above. An assigned task has no live state to
+                // checkpoint and can be detached without invoking a terminal stop hook.
+                willResume = existingTask.isAssigned() && !existingTask.isActive();
                 installAsTransientOverlay = willResume;
              } else if (willResume && existingTask.isAssigned()) {
                 installAsTransientOverlay = true;
@@ -448,11 +469,6 @@ public class UserTaskChain extends SingleTaskChain {
                      existingTask.toString(), task.toString());
             } else if (willResume) {
                LOGGER.info("[FollowDiag] TASK-SUSPEND: resume-safe task '{}' suspended by transient gesture '{}' (will resume on finish)",
-                     existingTask.toString(), task.toString());
-            } else {
-               // Non-safe: NOT resumed. Stashed only so its onFinish can be fired fail-clean on
-               // gesture finish (a tracked step would otherwise freeze the CommandExecutor chain).
-               LOGGER.info("[FollowDiag] TASK-DROP: non-resume-safe task '{}' dropped by transient gesture '{}' (will NOT resume; step resolved fail-clean on finish)",
                      existingTask.toString(), task.toString());
             }
          } else if (!incomingIsGesture) {

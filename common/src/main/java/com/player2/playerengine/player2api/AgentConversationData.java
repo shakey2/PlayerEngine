@@ -204,8 +204,8 @@ public class AgentConversationData {
      * are NOT stored here — they are reported to both audiences at parse time and never fire.
      */
     private volatile List<MarkerParser.SegmentBoundary> pendingSegmentActions = List.of();
-    /** One both-audience actual-HERO gesture-suppression report per parsed model response. */
-    private final TurnOnceGate heroGestureSuppressionReportGate = new TurnOnceGate();
+    /** One both-audience gesture-suppression report per parsed model response. */
+    private final TurnOnceGate gestureSuppressionReportGate = new TurnOnceGate();
 
     static final class TurnOnceGate {
         private boolean claimed;
@@ -365,9 +365,9 @@ public class AgentConversationData {
         return pendingSegmentActions;
     }
 
-    /** Returns true only for the first actual-HERO gesture suppression in the current response. */
-    public boolean claimHeroGestureSuppressionReport() {
-        return heroGestureSuppressionReportGate.claim();
+    /** Returns true only for the first gesture suppression in the current response. */
+    public boolean claimGestureSuppressionReport() {
+        return gestureSuppressionReportGate.claim();
     }
 
     /** Wire chunk list for the most recent message (read by onEntityMessage for the stream_tts payload). */
@@ -1064,7 +1064,7 @@ public class AgentConversationData {
             pendingSegmentActions = List.of();
             pendingChunks = List.of();
             pendingInvalidMarkers = List.of();
-            heroGestureSuppressionReportGate.reset();
+            gestureSuppressionReportGate.reset();
         }
         boolean requestStillDraining = cancellation == LLMCompleter.CancellationOutcome.RETIREMENT_LIMIT_REACHED;
         String modelNote = requestStillDraining
@@ -1595,7 +1595,7 @@ public class AgentConversationData {
             this.pendingSegmentActions = List.copyOf(validBoundaries);
             this.pendingChunks = List.copyOf(parsed.chunks());
             this.pendingInvalidMarkers = List.copyOf(invalidTokens);
-            this.heroGestureSuppressionReportGate.reset();
+            this.gestureSuppressionReportGate.reset();
             // DESIGN.md §3 (truthfulness): an unknown marker is NOT silently dropped. Report it to the
             // MODEL here via an InfoMessage so the AI knows that gesture did not fire and cannot claim it
             // did. (The player-facing chat line is emitted in AgentSideEffects — Workstream 6.) Do NOT
