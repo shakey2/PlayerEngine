@@ -93,6 +93,7 @@ import net.minecraft.world.level.block.Blocks;
 
 /** One per-server/save owner of durable ticket execution and adjacent terminal delivery. */
 public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
+    private static final long TERMINAL_LIFECYCLE_POLL_MS = 10L;
     public static final long CAPABILITY_BITMAP = 1L;
     private static final RecoveryServerRuntimeRegistry<MinecraftServer, TaskChainRecoveryRuntimeManager>
             SERVER_RUNTIMES = new RecoveryServerRuntimeRegistry<>();
@@ -646,8 +647,6 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
                     action = () -> runtime.finalizeTerminalRuntimeAsync(operationId);
                 } else {
                     terminalCommitted(operationId, ticket.completion().terminalOutcome());
-                    Session session = sessions.get(operationId);
-                    if (session != null && session.callbackDelivered.get()) dispatchOutbox(ticket, now);
                 }
             }
             if (action != null) {
@@ -1303,6 +1302,12 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
                         }
                     });
             case ACKNOWLEDGE_TICKET -> acknowledgeTicket(ticket, current, now);
+            case WAIT_FOR_DESTINATION_CALLBACK -> {
+                TicketOutboxDispatcher.DeliveryRecord recovered =
+                        recoverOrphanedOutboxDelivery(outbox, decision);
+                yield persistDelivery(ticket, current, recovered).thenApply(ignored -> null);
+            }
+            case WAIT_FOR_RETRY_TIME -> CompletableFuture.completedFuture(null);
             case NONE -> {
                 if (current.state() == TicketOutboxDispatcher.DeliveryState.ACKNOWLEDGED) {
                     markDestinationTerminal(ticket.operationId(), current, true);
@@ -1581,6 +1586,7 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
 
     private void advanceTerminalLifecycle(UUID operationId, Session session) {
         if (session.terminalLifecycle.isDone()
+                || session.terminalRetryScheduled.get()
                 || !session.terminalAdvancing.compareAndSet(false, true)) return;
         boolean retry = false;
         try {
@@ -1601,8 +1607,9 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
             session.context.runState().terminal(outcome.terminalState() == ChainTicketState.SUCCEEDED
                     ? "succeeded" : "failed", outcome.reasonToken());
             AgenticRunRegistry.clear(session.controller.getEntity().getUUID());
-            if (session.stopReasonToken != null) {
-                session.controller.completeDurableStop(session.stopReasonToken);
+            String stopReason = session.stopReasonToken;
+            if (terminalStopMayRun(session.durableStopCompleted, stopReason)) {
+                session.controller.completeDurableStop(stopReason);
             }
             if (session.callbackDelivered.compareAndSet(false, true) && session.onTerminal != null) {
                 try {
@@ -1622,35 +1629,87 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
                         // retry must remain schedulable instead of stranding the lease.
                         if (sessions.containsKey(operationId)) {
                             session.outboxStarted.set(false);
-                            scheduleTerminalLifecycleRetry(operationId, session);
+                            scheduleTerminalLifecycleRetry(operationId, session,
+                                    terminalLifecycleRetryDelay(operationId,
+                                            System.currentTimeMillis()));
                         } else {
                             session.terminalLifecycle.complete(null);
                         }
                     } else {
                         session.outboxStarted.set(false);
-                        scheduleTerminalLifecycleRetry(operationId, session);
+                        scheduleTerminalLifecycleRetry(operationId, session,
+                                terminalLifecycleRetryDelay(operationId,
+                                        System.currentTimeMillis()));
                     }
                 });
             }
         } finally {
             session.terminalAdvancing.set(false);
-            if (retry) scheduleTerminalLifecycleRetry(operationId, session);
+            if (retry) scheduleTerminalLifecycleRetry(
+                    operationId, session, TERMINAL_LIFECYCLE_POLL_MS);
         }
     }
 
     private void scheduleTerminalLifecycleRetry(UUID operationId, Session session) {
+        scheduleTerminalLifecycleRetry(operationId, session, TERMINAL_LIFECYCLE_POLL_MS);
+    }
+
+    private void scheduleTerminalLifecycleRetry(
+            UUID operationId,
+            Session session,
+            long delayMillis) {
         if (session.terminalLifecycle.isDone()
                 || !session.terminalRetryScheduled.compareAndSet(false, true)) return;
         CompletableFuture.runAsync(() -> {
+            if (server.isStopped()) {
+                session.terminalRetryScheduled.set(false);
+                session.terminalLifecycle.complete(null);
+                return;
+            }
             try {
                 server.execute(() -> {
                     session.terminalRetryScheduled.set(false);
-                    advanceTerminalLifecycle(operationId, session);
+                    if (server.isStopped()) {
+                        session.terminalLifecycle.complete(null);
+                    } else {
+                        advanceTerminalLifecycle(operationId, session);
+                    }
                 });
             } catch (RuntimeException unavailable) {
                 session.terminalRetryScheduled.set(false);
             }
-        }, CompletableFuture.delayedExecutor(10L, TimeUnit.MILLISECONDS));
+        }, CompletableFuture.delayedExecutor(
+                Math.max(TERMINAL_LIFECYCLE_POLL_MS, delayMillis), TimeUnit.MILLISECONDS));
+    }
+
+    private long terminalLifecycleRetryDelay(UUID operationId, long nowEpochMs) {
+        ChainTicket ticket = store.get(operationId).orElse(null);
+        return terminalLifecycleRetryDelayMillis(ticket == null
+                ? null : ticket.completion().delivery(), nowEpochMs);
+    }
+
+    static long terminalLifecycleRetryDelayMillis(
+            TicketOutboxDispatcher.DeliveryRecord delivery,
+            long nowEpochMs) {
+        if (delivery == null || delivery.state().isTerminal()
+                || delivery.nextEligibleEpochMs() <= nowEpochMs) {
+            return TERMINAL_LIFECYCLE_POLL_MS;
+        }
+        return delivery.nextEligibleEpochMs() - nowEpochMs;
+    }
+
+    static boolean terminalStopMayRun(AtomicBoolean completed, String stopReasonToken) {
+        return stopReasonToken != null && completed.compareAndSet(false, true);
+    }
+
+    static TicketOutboxDispatcher.DeliveryRecord recoverOrphanedOutboxDelivery(
+            TicketOutboxDispatcher dispatcher,
+            TicketOutboxDispatcher.Decision decision) {
+        if (decision.action()
+                != TicketOutboxDispatcher.NextAction.WAIT_FOR_DESTINATION_CALLBACK) {
+            throw new IllegalArgumentException("outbox delivery is not orphaned");
+        }
+        return dispatcher.recoverAfterRestart(decision.candidate());
     }
 
     private void finishSession(UUID operationId, ChainTicket.TerminalOutcome outcome) {
@@ -2540,6 +2599,7 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
         private final AtomicBoolean terminalAdvancing = new AtomicBoolean();
         private final AtomicBoolean terminalRetryScheduled = new AtomicBoolean();
         private final AtomicBoolean outboxStarted = new AtomicBoolean();
+        private final AtomicBoolean durableStopCompleted = new AtomicBoolean();
         private final CompletableFuture<Void> terminalLifecycle = new CompletableFuture<>();
         private final SchematicBuildTerminalLeaseGate terminalLeaseGate;
         private final boolean retainedSchematic;

@@ -9,6 +9,7 @@ import com.player2.playerengine.agentic.resume.ResourceKey;
 import com.player2.playerengine.agentic.resume.SchematicBuildRecoveryContract;
 import com.player2.playerengine.agentic.resume.TypedValue;
 import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildKeyedStepExecutor;
+import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildRecoveryTask;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -379,6 +380,19 @@ public final class SchematicBuildResumeSelfTest {
         SchematicPrestateClearPlan frozenPlan = new SchematicPrestateClearPlan(List.of(entry));
         require(frozenPlan.contains(target),
                 "recovered prestate break lost its frozen clear target");
+        String beforeDigest = "a".repeat(64);
+        require(SchematicBuildTask.exactPrestateNotAppliedEvidence(
+                        SchematicBuildRecoveryTask.ChildEvidence.notApplied(),
+                        beforeDigest, beforeDigest),
+                "exact pre-effect NOT_APPLIED evidence remained blocked behind the AIR after-state");
+        require(!SchematicBuildTask.exactPrestateNotAppliedEvidence(
+                        SchematicBuildRecoveryTask.ChildEvidence.notApplied(),
+                        beforeDigest, "b".repeat(64)),
+                "foreign live prestate was accepted as a retryable untouched block");
+        require(!SchematicBuildTask.exactPrestateNotAppliedEvidence(
+                        SchematicBuildRecoveryTask.ChildEvidence.unknown(),
+                        beforeDigest, beforeDigest),
+                "UNKNOWN child evidence acquired NOT_APPLIED authority");
         require(SchematicBuildTask.phaseAfterNotAppliedChild("break_prestate")
                         == SchematicBuildTask.Phase.PRESTATE_CLEAR,
                 "NOT_APPLIED BREAK_PRESTATE resumed through ordinary reconcile");

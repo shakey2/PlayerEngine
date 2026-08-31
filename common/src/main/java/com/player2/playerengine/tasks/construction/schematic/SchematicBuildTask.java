@@ -400,6 +400,17 @@ public final class SchematicBuildTask extends Task
         }
     }
 
+    /** Admits only exact attempt-local NOT_APPLIED evidence against the frozen before-state. */
+    static boolean exactPrestateNotAppliedEvidence(
+            SchematicBuildRecoveryTask.ChildEvidence evidence,
+            String expectedBeforeDigest,
+            String liveDigest) {
+        return evidence != null
+                && evidence.kind() == SchematicBuildRecoveryTask.ChildEvidence.Kind.NOT_APPLIED
+                && expectedBeforeDigest != null
+                && expectedBeforeDigest.equals(liveDigest);
+    }
+
     /** Restores the exact root phase only for an in-progress generic recovery checkpoint. */
     static Phase recoverableTaskPhase(
             RecoveryCheckpoint.Phase genericPhase,
@@ -6318,6 +6329,13 @@ public final class SchematicBuildTask extends Task
             SchematicBuildRecoveryTask.ChildEvidence recovered = recoveredChildEvidence(key);
             return materialDebitGatedEvidence(key, recovered);
         }
+        if (activeChildKind == ChildKind.BREAK_PRESTATE) {
+            preparePhysicalReceiptEvidence();
+            SchematicBuildRecoveryTask.ChildEvidence local = localChildEvidence(key);
+            if (livePrestateBreakStillExpected(local)) {
+                return materialDebitGatedEvidence(key, local);
+            }
+        }
         if (!liveChildStateMatches(key)) return SchematicBuildRecoveryTask.ChildEvidence.unknown();
         preparePhysicalReceiptEvidence();
         if (activeChildKind == ChildKind.GATHER
@@ -6333,6 +6351,24 @@ public final class SchematicBuildTask extends Task
         }
         SchematicBuildRecoveryTask.ChildEvidence evidence = localChildEvidence(key);
         return materialDebitGatedEvidence(key, evidence);
+    }
+
+    private boolean livePrestateBreakStillExpected(
+            SchematicBuildRecoveryTask.ChildEvidence local) {
+        Task physical = physicalChildForEvidence();
+        if (!(physical instanceof BreakSchematicBlockTask broken)
+                || activeChildKind != ChildKind.BREAK_PRESTATE
+                || activePrestateEntry == null
+                || !activePrestateEntry.position().equals(broken.target())) {
+            return false;
+        }
+        try {
+            return exactPrestateNotAppliedEvidence(local,
+                    prestateWorldDigest(activePrestateEntry, false),
+                    recoveredWorldDigest(ChildKind.BREAK_PRESTATE, broken.target()));
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
     }
 
     private SchematicBuildRecoveryTask.ChildEvidence materialDebitGatedEvidence(
