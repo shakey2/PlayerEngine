@@ -25,6 +25,25 @@ public final class SchematicProtectionSelfTest {
                 Blocks.DIRT.defaultBlockState(), true, false, true, false))
                 == SchematicRepairPlan.Classification.FOREIGN_CONFLICT,
                 "foreign hard protection was not fail-closed");
+        SchematicRepairPlan.DesiredUnit requiredAir = new SchematicRepairPlan.DesiredUnit(
+                "required-air", new BlockPos(2, 0, 0), Blocks.AIR.defaultBlockState(),
+                "minecraft:air", true, false);
+        boolean ownLeaseProtection = SchematicBuildTask.policyProtectionCountsAsOther(
+                true, true, false);
+        require(!ownLeaseProtection,
+                "the operation's own protected-only lease cell was treated as foreign protection");
+        require(SchematicRepairPlan.classify(requiredAir, new SchematicRepairPlan.Observation(
+                Blocks.AIR.defaultBlockState(), true, false, ownLeaseProtection, true))
+                == SchematicRepairPlan.Classification.EXACT,
+                "an already-air own protected-only cell was not exact");
+        boolean foreignLeaseProtection = SchematicBuildTask.policyProtectionCountsAsOther(
+                true, false, false);
+        require(foreignLeaseProtection,
+                "foreign hard-lease protection was accidentally exempted");
+        require(SchematicRepairPlan.classify(requiredAir, new SchematicRepairPlan.Observation(
+                Blocks.AIR.defaultBlockState(), true, false, foreignLeaseProtection, false))
+                == SchematicRepairPlan.Classification.FOREIGN_CONFLICT,
+                "foreign lease protection did not remain foreign");
 
         BlockPos target = new BlockPos(4, 64, -2);
         BlockPos support = target.below();

@@ -30,8 +30,50 @@ public final class SchematicRepairPlanSelfTest {
     public static void runAll() {
         productionUnitIdsAreBoundedCanonicalTokens();
         classificationsAreFailClosed();
+        terminalReasonUsesTerminalClassification();
         actionOrderIsBottomUpAndStable();
         neighborDerivedPredecessorsAreBounded();
+    }
+
+    private static void terminalReasonUsesTerminalClassification() {
+        BlockPos missingPos = new BlockPos(0, 64, 0);
+        BlockPos foreignPos = new BlockPos(1, 64, 0);
+        BlockPos unsafePos = new BlockPos(2, 64, 0);
+        SchematicRepairPlan.DesiredUnit missing = new SchematicRepairPlan.DesiredUnit(
+                "missing", missingPos, Blocks.STONE.defaultBlockState(),
+                "minecraft:stone", false, false);
+        SchematicRepairPlan.DesiredUnit foreign = new SchematicRepairPlan.DesiredUnit(
+                "foreign", foreignPos, Blocks.STONE.defaultBlockState(),
+                "minecraft:stone", false, false);
+        SchematicRepairPlan.DesiredUnit unsafe = new SchematicRepairPlan.DesiredUnit(
+                "unsafe", unsafePos, Blocks.AIR.defaultBlockState(),
+                "minecraft:air", true, false);
+        SchematicRepairPlan plan = SchematicRepairPlan.scan(
+                List.of(missing, foreign, unsafe),
+                position -> {
+                    if (position.equals(missingPos)) {
+                        return new SchematicRepairPlan.Observation(
+                                Blocks.AIR.defaultBlockState(), true, false, false, true);
+                    }
+                    if (position.equals(foreignPos)) {
+                        return new SchematicRepairPlan.Observation(
+                                Blocks.DIRT.defaultBlockState(), true, false, false, true);
+                    }
+                    return new SchematicRepairPlan.Observation(
+                            Blocks.DIRT.defaultBlockState(), true, true, false, true);
+                },
+                0, 0);
+        require(plan.units().get(0).classification()
+                        == SchematicRepairPlan.Classification.REPAIRABLE_MISSING,
+                "mixed-plan fixture must preserve missing-first ordering");
+        require("foreign_conflict".equals(SchematicBuildTask.firstReasonForClassification(
+                        plan, SchematicRepairPlan.Classification.FOREIGN_CONFLICT)),
+                "foreign terminal reason was masked by an earlier missing unit");
+        require("unsafe".equals(SchematicBuildTask.firstReasonForClassification(
+                        plan, SchematicRepairPlan.Classification.UNSAFE)),
+                "unsafe terminal reason was masked by an earlier missing unit");
+        require("internal_contract_failure".equals(SchematicBuildTask.firstReasonForClassification(plan, null)),
+                "unknown terminal classification did not use the controlled fallback");
     }
 
     private static void productionUnitIdsAreBoundedCanonicalTokens() {

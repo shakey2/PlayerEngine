@@ -53,6 +53,7 @@ import com.player2.playerengine.tasks.farming.FarmBreakToolRequirement;
 import com.player2.playerengine.tasks.farming.FarmRepairToolPlan;
 import com.player2.playerengine.tasks.ResourceTask;
 import com.player2.playerengine.tasks.container.BoundedContainerTransferTask;
+import com.player2.playerengine.util.Debug;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -2318,11 +2319,21 @@ public final class SchematicBuildTask extends Task
         }
         repairPlan = SchematicRepairPlan.scan(desired, this::observe, repairPass, noProgressRepeats);
         if (repairPlan.hasForeignConflict()) {
-            finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT, firstNonExactReason(repairPlan));
+            String terminalReason = firstReasonForClassification(
+                    repairPlan, SchematicRepairPlan.Classification.FOREIGN_CONFLICT);
+            logTerminalPlanDiagnostic(
+                    SchematicBuildOutcome.Status.FOREIGN_CONFLICT,
+                    SchematicRepairPlan.Classification.FOREIGN_CONFLICT, terminalReason);
+            finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT, terminalReason);
             return false;
         }
         if (repairPlan.hasUnsafe()) {
-            finish(SchematicBuildOutcome.Status.UNSAFE, firstNonExactReason(repairPlan));
+            String terminalReason = firstReasonForClassification(
+                    repairPlan, SchematicRepairPlan.Classification.UNSAFE);
+            logTerminalPlanDiagnostic(
+                    SchematicBuildOutcome.Status.UNSAFE,
+                    SchematicRepairPlan.Classification.UNSAFE, terminalReason);
+            finish(SchematicBuildOutcome.Status.UNSAFE, terminalReason);
             return false;
         }
         if (repairPlan.hasUnloaded()) {
@@ -3454,9 +3465,14 @@ public final class SchematicBuildTask extends Task
                 && !store.allowsOwnedMutation(operationId, dimensionId, position);
         // A policy HARD row may be this root's own active lease. Exempt mutation permission here;
         // provenance remains receipt-only in receiptOwned().
-        boolean policyProtection = policy.hardProtected().test(position)
-                && !leaseAllowsMutation(position);
+        boolean policyProtection = policyProtectionCountsAsOther(
+                policy.hardProtected().test(position), ownProtected, leaseAllowsMutation(position));
         return otherLease || policyProtection;
+    }
+
+    static boolean policyProtectionCountsAsOther(
+            boolean policyProtected, boolean ownLeaseProtected, boolean leaseAllowsMutation) {
+        return policyProtected && !ownLeaseProtected && !leaseAllowsMutation;
     }
 
     /** Reclassifies a completed manual-repair record immediately before its first mutation. */
@@ -7701,9 +7717,58 @@ public final class SchematicBuildTask extends Task
         return (int) Math.min(cells.size(), ownedPositions.size());
     }
 
-    private static String firstNonExactReason(SchematicRepairPlan plan) {
-        return plan.units().stream().filter(unit -> unit.classification() != SchematicRepairPlan.Classification.EXACT)
-                .map(SchematicRepairPlan.Unit::reasonToken).findFirst().orElse("foreign_conflict");
+    static String firstReasonForClassification(
+            SchematicRepairPlan plan, SchematicRepairPlan.Classification classification) {
+        if (classification == null) return "internal_contract_failure";
+        String fallback = switch (classification) {
+            case FOREIGN_CONFLICT -> "foreign_conflict";
+            case UNSAFE -> "unsafe";
+            default -> "internal_contract_failure";
+        };
+        if (plan == null) return fallback;
+        return plan.units().stream()
+                .filter(unit -> unit.classification() == classification)
+                .map(SchematicRepairPlan.Unit::reasonToken)
+                .filter(reasonToken -> reasonToken != null && !reasonToken.isBlank())
+                .findFirst()
+                .orElse(fallback);
+    }
+
+    /** Disk-only bounded evidence for a terminal live-plan classification. */
+    private void logTerminalPlanDiagnostic(
+            SchematicBuildOutcome.Status status,
+            SchematicRepairPlan.Classification classification,
+            String reasonToken) {
+        SchematicRepairPlan.Unit blocker = repairPlan == null ? null : repairPlan.units().stream()
+                .filter(unit -> unit.classification() == classification)
+                .findFirst()
+                .orElse(null);
+        String blockerDetails = blocker == null
+                ? "none"
+                : "pos=" + bounded(encodePosition(blocker.target()))
+                        + ",expected=" + bounded(blocker.desiredState().toString())
+                        + ",observed=" + bounded(blocker.observed().toString());
+        Debug.logInternal(
+                "[SchematicBuildTask] terminal-plan operation=%s status=%s classification=%s reason=%s "
+                        + "counts=exact:%d,missing:%d,owned_drift:%d,foreign_conflict:%d,unloaded:%d,unsafe:%d "
+                        + "blocker=%s",
+                operationId,
+                status == null ? "unknown" : status.name().toLowerCase(java.util.Locale.ROOT),
+                classification == null ? "unknown" : classification.name().toLowerCase(java.util.Locale.ROOT),
+                bounded(reasonToken),
+                classificationCount(SchematicRepairPlan.Classification.EXACT),
+                classificationCount(SchematicRepairPlan.Classification.REPAIRABLE_MISSING),
+                classificationCount(SchematicRepairPlan.Classification.REPAIRABLE_OWNED_DRIFT),
+                classificationCount(SchematicRepairPlan.Classification.FOREIGN_CONFLICT),
+                classificationCount(SchematicRepairPlan.Classification.UNLOADED),
+                classificationCount(SchematicRepairPlan.Classification.UNSAFE),
+                blockerDetails);
+    }
+
+    private long classificationCount(SchematicRepairPlan.Classification classification) {
+        return repairPlan == null ? 0L : repairPlan.units().stream()
+                .filter(unit -> unit.classification() == classification)
+                .count();
     }
 
     private void beginStep(String stepId) {
