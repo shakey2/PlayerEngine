@@ -227,15 +227,20 @@ public final class SchematicBuildCommand extends Command {
                 (success, reason) -> {
                     SchematicBuildTask task = taskRef.get();
                     if (task != null) task.acknowledgeDurableTerminalSettlement();
+                    SchematicBuildOutcome outcome = terminalOutcomeForCallback(
+                            task == null ? null : task.outcome().orElse(null));
+                    episode.reset();
+                    if (outcome != null) {
+                        finishFromOutcome(mod, entry, outcome);
+                        return;
+                    }
                     if (!success) {
-                        episode.reset();
                         finishWithError(isPreExecutionAdmissionFailure(reason)
                                 ? admissionModelFeedback("build", reason)
                                 : reason);
                         return;
                     }
-                    episode.reset();
-                    finishFromOutcome(mod, entry, task == null ? null : task.outcome().orElse(null));
+                    finishFromOutcome(mod, entry, null);
                 });
         if (!admission.accepted()) {
             episode.reset();
@@ -271,6 +276,10 @@ public final class SchematicBuildCommand extends Command {
 
     static boolean isPreExecutionAdmissionFailure(String reason) {
         return SchematicBuildRecoveryContract.CHECKPOINT_GRANT_UNAVAILABLE_REASON.equals(reason);
+    }
+
+    static SchematicBuildOutcome terminalOutcomeForCallback(SchematicBuildOutcome outcome) {
+        return outcome != null && outcome.terminal() ? outcome : null;
     }
 
     static String admissionModelFeedback(

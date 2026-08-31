@@ -8,10 +8,12 @@ import com.player2.playerengine.agentic.resume.protocol.InventoryCustodyRecovery
 import com.player2.playerengine.schematics.SchematicCatalogService;
 import com.player2.playerengine.schematics.SchematicLookupEpisode;
 import com.player2.playerengine.structureprotection.PlayerPlacedBlockStore;
+import com.player2.playerengine.tasks.construction.schematic.SchematicBuildOutcome;
 import com.player2.playerengine.tasks.construction.schematic.SchematicBuildTask;
 import com.player2.playerengine.tasks.construction.schematic.SchematicScaffoldFeasibility;
 import java.util.List;
 import java.util.UUID;
+import net.minecraft.core.BlockPos;
 
 /** Query-bound and redaction fixtures for the reviewed build command. */
 public final class SchematicBuildCommandSelfTest {
@@ -95,7 +97,30 @@ public final class SchematicBuildCommandSelfTest {
                         && admissionFeedback.contains("no world changes were made")
                         && admissionFeedback.contains("did not establish a material shortage"),
                 "typed schematic admission feedback was not truthful and bounded");
+        terminalFailureUsesTypedOutcome();
         productionClaimsUseLiveInventoryCustodyProtocol();
+    }
+
+    private static void terminalFailureUsesTypedOutcome() {
+        SchematicBuildOutcome failed = SchematicBuildOutcome.failure(
+                UUID.fromString("11111111-2222-3333-4444-555555555556"),
+                SchematicBuildTask.OperationMode.NEW_BUILD,
+                SchematicBuildOutcome.Status.UNSAFE,
+                "unsafe",
+                "minecraft:overworld",
+                new BlockPos(4, 70, -2),
+                "north",
+                "revision",
+                0,
+                1,
+                List.of(),
+                List.of(),
+                List.of());
+        require(!failed.successful(), "failed outcome fixture unexpectedly reported success");
+        require(SchematicBuildCommand.terminalOutcomeForCallback(failed) == failed,
+                "failed terminal outcome did not select typed completion feedback");
+        require(SchematicBuildCommand.terminalOutcomeForCallback(null) == null,
+                "null outcome did not retain the generic callback fallback");
     }
 
     private static void productionClaimsUseLiveInventoryCustodyProtocol() {

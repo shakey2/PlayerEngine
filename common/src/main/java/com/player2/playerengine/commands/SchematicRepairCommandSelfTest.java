@@ -1,6 +1,10 @@
 package com.player2.playerengine.commands;
 
 import com.player2.playerengine.agentic.elliegps.StructureWaypointData;
+import com.player2.playerengine.tasks.construction.schematic.SchematicBuildOutcome;
+import com.player2.playerengine.tasks.construction.schematic.SchematicBuildTask;
+import java.util.List;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 
 /** Pinned-site and feedback-redaction fixtures for manual schematic repair. */
@@ -60,6 +64,29 @@ public final class SchematicRepairCommandSelfTest {
                 "none");
         require(new BlockPos(12, 64, -8).equals(SchematicRepairCommand.originOf(data)),
                 "repair must use the exact saved origin without site reselection");
+        terminalFailureUsesTypedOutcome();
+    }
+
+    private static void terminalFailureUsesTypedOutcome() {
+        SchematicBuildOutcome failed = SchematicBuildOutcome.failure(
+                UUID.fromString("11111111-2222-3333-4444-555555555557"),
+                SchematicBuildTask.OperationMode.MANUAL_REPAIR,
+                SchematicBuildOutcome.Status.FOREIGN_CONFLICT,
+                "foreign_conflict",
+                "minecraft:overworld",
+                new BlockPos(12, 64, -8),
+                "north",
+                "revision",
+                0,
+                1,
+                List.of(),
+                List.of(),
+                List.of());
+        require(!failed.successful(), "failed repair fixture unexpectedly reported success");
+        require(SchematicBuildCommand.terminalOutcomeForCallback(failed) == failed,
+                "failed repair outcome did not select typed completion feedback");
+        require(SchematicBuildCommand.terminalOutcomeForCallback(null) == null,
+                "missing repair outcome did not retain the generic callback fallback");
     }
 
     private static void require(boolean condition, String message) {

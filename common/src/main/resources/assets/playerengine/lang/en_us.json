@@ -637,7 +637,7 @@
   "message.playerengine.recovery.unsupported_replay": "This task could not be safely replayed.",
   "message.playerengine.recovery.ambiguity": "Task recovery stopped because the world state could not be verified.",
   "message.playerengine.recovery.cancelled": "The interrupted task was cancelled.",
-  "message.playerengine.recovery.terminal_failure": "The interrupted task could not be recovered.",
+  "message.playerengine.recovery.terminal_failure": "The task ended without completing.",
   "message.playerengine.recovery.claim_release_blocked": "Task completion is blocked because durable resource claims could not be released safely.",
   "message.playerengine.recovery.outbox_undeliverable": "A task recovery result could not be delivered. The operation remains available for inspection.",
   "message.playerengine.recovery.outbox_undeliverable_admin": "A task recovery result is still undelivered; inspect the recovery ticket.",
