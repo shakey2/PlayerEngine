@@ -28,6 +28,18 @@ public interface ChainResumeRuntimePort {
         return detachGatedRoot(root);
     }
 
+    /**
+     * Captures a bounded typed terminal snapshot before an externally requested terminal detach.
+     * Non-schematic ports return {@code null}; callers validate operation, delivery, and status.
+     */
+    default TerminalTruthCapture captureTerminalTruth(
+            OperationGatedTask root,
+            ChainTicketState target,
+            String reasonToken,
+            UUID deliveryId) {
+        return TerminalTruthCapture.notApplicable();
+    }
+
     PortResult quiesce(PreparedTask task);
 
     TickResult tick(PreparedTask task);
@@ -112,6 +124,37 @@ public interface ChainResumeRuntimePort {
         public boolean succeeded() { return status == Status.OK; }
     }
 
+    enum TerminalTruthStatus { NOT_APPLICABLE, READY, RETRY }
+
+    /** Distinguishes a generic task from a schematic whose terminal truth is not durable yet. */
+    record TerminalTruthCapture(
+            TerminalTruthStatus status,
+            SchematicBuildTruth truth,
+            String reasonToken) {
+        public TerminalTruthCapture {
+            Objects.requireNonNull(status, "status");
+            reasonToken = RecoverySchema.requireToken(reasonToken, "terminal truth capture reason");
+            if ((status == TerminalTruthStatus.READY) != (truth != null)) {
+                throw new IllegalArgumentException("terminal truth capture status mismatch");
+            }
+        }
+
+        public static TerminalTruthCapture notApplicable() {
+            return new TerminalTruthCapture(
+                    TerminalTruthStatus.NOT_APPLICABLE, null, "terminal_truth_not_applicable");
+        }
+
+        public static TerminalTruthCapture ready(SchematicBuildTruth truth) {
+            return new TerminalTruthCapture(
+                    TerminalTruthStatus.READY, Objects.requireNonNull(truth, "truth"),
+                    "terminal_truth_ready");
+        }
+
+        public static TerminalTruthCapture retry(String reasonToken) {
+            return new TerminalTruthCapture(TerminalTruthStatus.RETRY, null, reasonToken);
+        }
+    }
+
     record StepActivation(Status status, ChainTicket.ClaimGroup claims, String reasonToken) {
         public StepActivation {
             Objects.requireNonNull(status, "status");
@@ -141,8 +184,17 @@ public interface ChainResumeRuntimePort {
             long activeTicksConsumed,
             List<ResourceReceipt> receipts,
             List<String> frozenIdentityFingerprints,
-            String reasonToken
+            String reasonToken,
+            SchematicBuildTruth terminalTruth
     ) {
+        public TickResult(TickStatus status, UUID operationId, String stepId, UUID attemptId,
+                StepBoundaryRecord boundary, PreparedTask nextTask, long activeTicksConsumed,
+                List<ResourceReceipt> receipts, List<String> frozenIdentityFingerprints,
+                String reasonToken) {
+            this(status, operationId, stepId, attemptId, boundary, nextTask, activeTicksConsumed,
+                    receipts, frozenIdentityFingerprints, reasonToken, null);
+        }
+
         public TickResult {
             Objects.requireNonNull(status, "status");
             Objects.requireNonNull(operationId, "operationId");
@@ -168,6 +220,9 @@ public interface ChainResumeRuntimePort {
                     || !attemptId.equals(boundary.checkpoint().attemptId()))) {
                 throw new IllegalArgumentException("tick result boundary identity mismatch");
             }
+            if (terminalTruth != null && (!status.isTerminal()
+                    || !operationId.equals(terminalTruth.operationId())))
+                throw new IllegalArgumentException();
         }
 
         public static TickResult paused(PreparedTask task) {

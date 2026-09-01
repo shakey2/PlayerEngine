@@ -1,5 +1,6 @@
 package com.player2.playerengine.tasks.construction.schematic;
 
+import com.player2.playerengine.agentic.resume.SchematicBuildTruth;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -25,10 +26,30 @@ public record SchematicBuildOutcome(
         int totalUnits,
         List<Deficit> deficits,
         List<String> residueTokens,
-        List<String> degradationTokens
+        List<String> degradationTokens,
+        SchematicBuildTruth truth
 ) {
     public static final int MAX_DEFICITS = 256;
     public static final int MAX_TOKENS = 64;
+
+    public SchematicBuildOutcome(UUID operationId, SchematicBuildTask.OperationMode mode, Status status,
+            String reasonToken, String dimensionId, BlockPos origin, String rotationToken,
+            String catalogRevision, String catalogGeneration, String payloadHash,
+            String semanticFingerprint, String orientedFingerprint, String finalObservedFingerprint,
+            String finalWaypointCategory, int completedUnits, int totalUnits, List<Deficit> deficits,
+            List<String> residueTokens, List<String> degradationTokens) {
+        this(operationId, mode, status, reasonToken, dimensionId, origin, rotationToken,
+                catalogRevision, catalogGeneration, payloadHash, semanticFingerprint, orientedFingerprint,
+                finalObservedFingerprint, finalWaypointCategory, completedUnits, totalUnits, deficits,
+                residueTokens, degradationTokens, SchematicBuildTruth.fromLegacy(operationId,
+                        SchematicBuildTruth.Mode.valueOf(mode.name()),
+                        SchematicBuildTruth.Status.valueOf(status.name()), reasonToken, dimensionId,
+                        new SchematicBuildTruth.Coordinate(origin.getX(), origin.getY(), origin.getZ()),
+                        rotationToken, new SchematicBuildTruth.ReviewedStructure(finalWaypointCategory,
+                                SchematicFeedback.reasonKey(Status.INTERNAL_FAILURE), catalogRevision,
+                                catalogGeneration, payloadHash, semanticFingerprint, orientedFingerprint),
+                        completedUnits, totalUnits, residueTokens, degradationTokens));
+    }
 
     public enum Status {
         SUCCESS,
@@ -97,15 +118,37 @@ public record SchematicBuildOutcome(
         deficits = List.copyOf(deficits);
         residueTokens = checkedTokens(residueTokens, "residueTokens");
         degradationTokens = checkedTokens(degradationTokens, "degradationTokens");
+        truth = Objects.requireNonNull(truth);
+        if (!operationId.equals(truth.operationId())
+                || truth.mode() != SchematicBuildTruth.Mode.valueOf(mode.name())
+                || truth.status() != SchematicBuildTruth.Status.valueOf(status.name())
+                || !reasonToken.equals(truth.reasonToken())
+                || !dimensionId.equals(truth.dimensionId())
+                || origin.getX() != truth.origin().x()
+                || origin.getY() != truth.origin().y()
+                || origin.getZ() != truth.origin().z()
+                || !rotationToken.equals(truth.rotationToken())
+                || !catalogRevision.equals(truth.structure().catalogRevision())
+                || !catalogGeneration.equals(truth.structure().catalogGeneration())
+                || !payloadHash.equals(truth.structure().payloadHash())
+                || !semanticFingerprint.equals(truth.structure().semanticFingerprint())
+                || !orientedFingerprint.equals(truth.structure().orientedFingerprint())
+                || completedUnits != truth.completedLogicalUnits()
+                || totalUnits != truth.totalLogicalUnits()
+                || !residueTokens.equals(truth.residueTokens())
+                || !degradationTokens.equals(truth.degradationTokens())) {
+            throw new IllegalArgumentException("schematic terminal truth drift");
+        }
     }
 
     public boolean successful() {
-        return status == Status.SUCCESS || status == Status.ALREADY_INTACT;
+        return truth.status() == SchematicBuildTruth.Status.SUCCESS
+                || truth.status() == SchematicBuildTruth.Status.ALREADY_INTACT;
     }
 
     public boolean terminal() { return true; }
 
-    public String controlledReason() { return reasonToken; }
+    public String controlledReason() { return truth.reasonToken(); }
 
     public static SchematicBuildOutcome success(
             UUID operationId, SchematicBuildTask.OperationMode mode, String dimensionId,

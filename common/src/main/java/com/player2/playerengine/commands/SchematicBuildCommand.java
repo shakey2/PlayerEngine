@@ -191,21 +191,8 @@ public final class SchematicBuildCommand extends Command {
         SchematicBuildSiteSelector.Selection site = SchematicBuildSiteSelector.select(
                 level, access, entry, mod.getEntity().blockPosition(), mod.getEntity().getDirection());
         if (!site.selected()) {
-            if (site.status() == SchematicBuildSiteSelector.Status.SAVED_STRUCTURE_AT_SITE
-                    && site.collisionAnchor() != null) {
-                mod.reportAgenticProgress(Component.translatable(
-                        "command.playerengine.build.saved_structure_at_site",
-                        SchematicFeedback.formatPosition(site.collisionAnchor())), true);
-                finishWithError("a saved structure already occupies the selected navigation anchor; use "
-                        + "repair_structure instead");
-            } else {
-                mod.reportAgenticProgress(Component.translatable(
-                        "command.playerengine.build.site_unavailable",
-                        Component.translatable(entry.playerNameKey())), true);
-                finishWithError(site.status() == SchematicBuildSiteSelector.Status.CONTEXT_UNAVAILABLE
-                        ? "the required world, protection, or EllieGPS context was unavailable; no build was started"
-                        : "no safe bounded site was found for the selected reviewed schematic; the selector did not identify a specific cause, so do not infer flat terrain or another unreported blocker; no build was started");
-            }
+            mod.reportAgenticProgress(SchematicFeedback.siteRejectedBuildPlayer(entry, site), true);
+            finishWithError(SchematicFeedback.siteRejectedModel(site, false));
             return;
         }
 

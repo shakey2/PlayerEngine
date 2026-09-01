@@ -79,6 +79,8 @@ import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.ScaffoldingBlock;
 import net.minecraft.world.level.block.SculkSensorBlock;
 import net.minecraft.world.level.block.SeagrassBlock;
+import net.minecraft.world.level.block.SnowLayerBlock;
+import net.minecraft.world.level.block.SnowyDirtBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.SporeBlossomBlock;
 import net.minecraft.world.level.block.TripWireHookBlock;
@@ -169,7 +171,11 @@ public final class VanillaPlacementRecipeResolver {
             "minecraft:sculk_sensor", "minecraft:calibrated_sculk_sensor",
             "minecraft:fire", "minecraft:soul_fire", "minecraft:campfire",
             "minecraft:soul_campfire", "minecraft:water", "minecraft:lava",
-            "minecraft:bubble_column", "minecraft:scaffolding");
+            "minecraft:bubble_column", "minecraft:scaffolding",
+            "minecraft:vine", "minecraft:cave_vines", "minecraft:cave_vines_plant",
+            "minecraft:weeping_vines", "minecraft:twisting_vines", "minecraft:bamboo",
+            "minecraft:sugar_cane", "minecraft:cactus", "minecraft:kelp",
+            "minecraft:kelp_plant", "minecraft:seagrass", "minecraft:tall_seagrass");
     private final MinecraftResourceKeyAdapter resourceKeys;
 
     public VanillaPlacementRecipeResolver() {
@@ -1380,11 +1386,21 @@ public final class VanillaPlacementRecipeResolver {
             BlockPos lower = new BlockPos(8, 64, 8);
             BlockPos upper = lower.above();
             Set<BlockPos> finalCells = Set.of(lower, upper);
-            SchematicScaffoldFeasibility.ObservationSource emptySupportWorld = position -> {
-                boolean sturdy = position.getY() <= 62;
-                return new SchematicBuildSiteSelector.CellObservation(
-                        true, true, true, sturdy ? Blocks.STONE.defaultBlockState()
-                                : Blocks.AIR.defaultBlockState(), false, sturdy);
+            SchematicScaffoldFeasibility.ObservationSource emptySupportWorld =
+                    new SchematicScaffoldFeasibility.ObservationSource() {
+                @Override
+                public SchematicBuildSiteSelector.CellObservation observe(BlockPos position) {
+                    boolean sturdy = position.getY() <= 62;
+                    return new SchematicBuildSiteSelector.CellObservation(
+                            true, true, true, sturdy ? Blocks.STONE.defaultBlockState()
+                                    : Blocks.AIR.defaultBlockState(), false, sturdy);
+                }
+
+                @Override
+                public boolean finalStateSurvivesSupportRemoval(
+                        BlockPos dependent, BlockState finalState, BlockPos support) {
+                    return true;
+                }
             };
             SchematicScaffoldFeasibility.Plan plan = SchematicScaffoldFeasibility.plan(
                     emptySupportWorld, finalCells, Set.of(), Set.of(),
@@ -2649,7 +2665,7 @@ public final class VanillaPlacementRecipeResolver {
         if (desiredState.getBlock() instanceof BaseRailBlock) {
             return rejected(Kind.UNSUPPORTED_ITEM, "rail_state_oracle_unimplemented");
         }
-        if (isUnboundedLivePropagation(desiredState) && !fluidSource) {
+        if (isUnboundedPlacementPropagation(desiredState) && !fluidSource) {
             return rejected(Kind.UNSUPPORTED_ITEM, "live_propagation_unbounded");
         }
         if (isUnsupportedAttachmentState(desiredState)) {
@@ -4181,6 +4197,48 @@ public final class VanillaPlacementRecipeResolver {
                 frozen, frozenCandidate.clickedPos(), frozenCandidate.face());
     }
 
+    /** One finite physics dependency admitted by the removal-closure authority. */
+    public record RemovalDependencyHint(
+            BlockPos dependent,
+            BlockPos prerequisite,
+            SchematicPrestateClearPlan.ClosureFamily family) {
+        public RemovalDependencyHint {
+            dependent = Objects.requireNonNull(dependent, "dependent").immutable();
+            prerequisite = Objects.requireNonNull(prerequisite, "prerequisite").immutable();
+            family = Objects.requireNonNull(family, "removal family");
+            if (dependent.equals(prerequisite)) {
+                throw new IllegalArgumentException("removal dependency cannot self-reference");
+            }
+        }
+    }
+
+    /**
+     * Returns only reviewed, finite removal dependencies.  Double plants always include their mate;
+     * attachment support is merely an edge candidate and is admitted by the selector only when the
+     * support is already part of the explicit clear set.  No generic neighbor graph is inferred.
+     */
+    public static List<RemovalDependencyHint> removalDependencyHints(
+            BlockPos target, BlockState state) {
+        Objects.requireNonNull(target, "target");
+        Objects.requireNonNull(state, "state");
+        ArrayList<RemovalDependencyHint> result = new ArrayList<>();
+        if (state.getBlock() instanceof DoublePlantBlock
+                && state.hasProperty(DoublePlantBlock.HALF)) {
+            DoubleBlockHalf half = state.getValue(DoublePlantBlock.HALF);
+            BlockPos lower = half == DoubleBlockHalf.UPPER ? target.below() : target;
+            BlockPos upper = lower.above();
+            result.add(new RemovalDependencyHint(upper, lower,
+                    SchematicPrestateClearPlan.ClosureFamily.DOUBLE_PLANT));
+        }
+        Optional<SupportHint> support = exclusiveSupportHint(target, state);
+        if (support.isPresent() && !support.get().clickedPos().equals(target)
+                && !(state.getBlock() instanceof DoublePlantBlock)) {
+            result.add(new RemovalDependencyHint(target, support.get().clickedPos(),
+                    SchematicPrestateClearPlan.ClosureFamily.ATTACHED_SUPPORT));
+        }
+        return List.copyOf(result);
+    }
+
     /** Ordered support/hit candidates used by the root's frozen scaffold plan. */
     public static List<SupportHint> supportHints(BlockPos target, BlockState desired) {
         Objects.requireNonNull(target, "target");
@@ -4230,6 +4288,9 @@ public final class VanillaPlacementRecipeResolver {
         if (isPottedAdapter(adapter)) return Optional.of(new SupportHint(target, Direction.UP));
         if (isCauldronAdapter(adapter)) return Optional.of(new SupportHint(target, Direction.UP));
         if (isFluidSourceAdapter(adapter)) return Optional.of(new SupportHint(target.below(), Direction.UP));
+        if (desired.getBlock() instanceof SnowLayerBlock) {
+            return Optional.of(new SupportHint(target.below(), Direction.UP));
+        }
         if ("adapter.amethyst_attachment.v2".equals(adapter)) {
             return directionalSupport(target, directionProperty(desired, "facing"));
         }
@@ -4496,6 +4557,297 @@ public final class VanillaPlacementRecipeResolver {
         }
     }
 
+    /** Immutable native-removal stages, indexed by the count of ordered members already removed. */
+    public record RemovalClosurePrestateProof(List<List<BlockState>> statesByPrefix) {
+        public RemovalClosurePrestateProof {
+            Objects.requireNonNull(statesByPrefix, "removal closure stages");
+            ArrayList<List<BlockState>> immutable = new ArrayList<>(statesByPrefix.size());
+            for (List<BlockState> stage : statesByPrefix) {
+                immutable.add(List.copyOf(Objects.requireNonNull(stage, "removal closure stage")));
+            }
+            statesByPrefix = List.copyOf(immutable);
+        }
+
+        public List<BlockState> statesAtPrefix(int prefix) {
+            if (prefix < 0 || prefix >= statesByPrefix.size()) {
+                throw new IllegalArgumentException("removal closure prefix is out of bounds");
+            }
+            return statesByPrefix.get(prefix);
+        }
+    }
+
+    private record RemovalShapeEvent(BlockPos position, BlockState state) {}
+
+    /**
+     * Replays the frozen dependent-before-support order without writing the world. Every native
+     * updateShape transition must stay inside the closure. The only non-final intermediate retained
+     * today is vanilla's exact snowy-dirt transition after its owned snow cover is removed.
+     */
+    public static RemovalClosurePrestateProof removalClosurePrestateProof(
+            LevelAccessor level,
+            SchematicPrestateClearPlan.RemovalClosure closure,
+            Predicate<BlockPos> loaded) {
+        if (level == null || closure == null || loaded == null) return null;
+        try {
+            List<SchematicPrestateClearPlan.RemovalMember> members = closure.orderedMembers();
+            if (members.isEmpty()
+                    || members.size() > SchematicPrestateClearPlan.MAX_CLOSURE_MEMBERS
+                    || !closure.footprint().containsAll(members.stream()
+                    .map(SchematicPrestateClearPlan.RemovalMember::position).toList())) {
+                return null;
+            }
+
+            Map<BlockPos, SchematicPrestateClearPlan.RemovalMember> byPosition = new HashMap<>();
+            LevelAccessor staged = level;
+            for (SchematicPrestateClearPlan.RemovalMember member : members) {
+                BlockPos position = member.position();
+                BlockState after = member.expectedAfterState();
+                if (byPosition.put(position, member) != null
+                        || !loaded.test(position)
+                        || !after.equals(member.expectedState().getFluidState().createLegacyBlock())) {
+                    return null;
+                }
+                staged = removalPreviewLevel(staged, position, member.expectedState());
+            }
+
+            ArrayList<List<BlockState>> stages = new ArrayList<>(members.size() + 1);
+            stages.add(removalClosureSnapshot(staged, members));
+            for (SchematicPrestateClearPlan.RemovalMember member : members) {
+                BlockState current = staged.getBlockState(member.position());
+                if (!current.equals(member.expectedAfterState())) {
+                    if (!current.equals(member.expectedState())
+                            && !ownedSnowyDirtIntermediate(member, member.position().above(),
+                            Blocks.AIR.defaultBlockState(), current)) {
+                        return null;
+                    }
+                    staged = applyRemovalShapeCascade(
+                            staged, member, byPosition, loaded);
+                    if (staged == null) return null;
+                }
+                stages.add(removalClosureSnapshot(staged, members));
+            }
+            List<BlockState> finalStage = stages.get(stages.size() - 1);
+            for (int index = 0; index < members.size(); index++) {
+                if (!finalStage.get(index).equals(members.get(index).expectedAfterState())) return null;
+            }
+            return new RemovalClosurePrestateProof(stages);
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+    }
+
+    private static List<BlockState> removalClosureSnapshot(
+            LevelAccessor staged,
+            List<SchematicPrestateClearPlan.RemovalMember> members) {
+        ArrayList<BlockState> result = new ArrayList<>(members.size());
+        for (SchematicPrestateClearPlan.RemovalMember member : members) {
+            result.add(staged.getBlockState(member.position()));
+        }
+        return List.copyOf(result);
+    }
+
+    private static LevelAccessor applyRemovalShapeCascade(
+            LevelAccessor staged,
+            SchematicPrestateClearPlan.RemovalMember active,
+            Map<BlockPos, SchematicPrestateClearPlan.RemovalMember> byPosition,
+            Predicate<BlockPos> loaded) {
+        BlockState replacement = active.expectedAfterState();
+        staged = removalPreviewLevel(staged, active.position(), replacement);
+        ArrayList<RemovalShapeEvent> queue = new ArrayList<>();
+        queue.add(new RemovalShapeEvent(active.position(), replacement));
+        int transitionCap = Math.multiplyExact(
+                SchematicPrestateClearPlan.MAX_CLOSURE_MEMBERS, 2);
+        for (int cursor = 0; cursor < queue.size(); cursor++) {
+            if (queue.size() > transitionCap) return null;
+            RemovalShapeEvent event = queue.get(cursor);
+            for (Direction changedToNeighbor : List.of(
+                    Direction.WEST, Direction.EAST, Direction.NORTH,
+                    Direction.SOUTH, Direction.DOWN, Direction.UP)) {
+                BlockPos neighbor = event.position().relative(changedToNeighbor).immutable();
+                if (!loaded.test(neighbor)) return null;
+                BlockState neighborState = staged.getBlockState(neighbor);
+                if (neighborState == null) return null;
+                BlockState updated = neighborState.updateShape(
+                        changedToNeighbor.getOpposite(), event.state(),
+                        staged, neighbor, event.position());
+                if (updated == null) return null;
+                if (neighborState.equals(updated)) continue;
+                SchematicPrestateClearPlan.RemovalMember owned = byPosition.get(neighbor);
+                if (owned == null || !authorizedRemovalClosureTransition(
+                        owned, event.position(), event.state(), neighborState, updated)) {
+                    return null;
+                }
+                staged = removalPreviewLevel(staged, neighbor, updated);
+                queue.add(new RemovalShapeEvent(neighbor, updated));
+            }
+        }
+        return staged;
+    }
+
+    private static boolean authorizedRemovalClosureTransition(
+            SchematicPrestateClearPlan.RemovalMember member,
+            BlockPos changedPosition,
+            BlockState changedState,
+            BlockState current,
+            BlockState updated) {
+        return updated.equals(member.expectedAfterState())
+                || ownedSnowyDirtIntermediate(member, changedPosition, changedState, updated)
+                && (current.equals(member.expectedState())
+                || ownedSnowyDirtIntermediate(member, changedPosition, changedState, current));
+    }
+
+    private static boolean ownedSnowyDirtIntermediate(
+            SchematicPrestateClearPlan.RemovalMember member,
+            BlockPos changedPosition,
+            BlockState changedState,
+            BlockState candidate) {
+        BlockState frozen = member.expectedState();
+        return frozen.getBlock() instanceof SnowyDirtBlock
+                && frozen.hasProperty(SnowyDirtBlock.SNOWY)
+                && Boolean.TRUE.equals(frozen.getValue(SnowyDirtBlock.SNOWY))
+                && member.position().above().equals(changedPosition)
+                && !changedState.is(net.minecraft.tags.BlockTags.SNOW)
+                && candidate.equals(frozen.setValue(SnowyDirtBlock.SNOWY, false));
+    }
+
+    /** Staged read-only proof for one frozen removal closure. */
+    public static boolean removalClosureNeighborStatesUnchanged(
+            LevelAccessor level,
+            SchematicPrestateClearPlan.RemovalClosure closure,
+            Predicate<BlockPos> loaded) {
+        if (level == null || closure == null || loaded == null) return false;
+        try {
+            List<SchematicPrestateClearPlan.RemovalMember> members = closure.orderedMembers();
+            if (members.isEmpty()
+                    || members.size() > SchematicPrestateClearPlan.MAX_CLOSURE_MEMBERS
+                    || !closure.footprint().containsAll(members.stream()
+                    .map(SchematicPrestateClearPlan.RemovalMember::position).toList())) {
+                return false;
+            }
+            if (!closure.compound()) {
+                SchematicPrestateClearPlan.RemovalMember member = members.get(0);
+                return level.getBlockState(member.position()).equals(member.expectedState())
+                        && removalNeighborStatesUnchanged(level, member.position(), loaded);
+            }
+
+            Set<BlockPos> closurePositions = new HashSet<>();
+            for (SchematicPrestateClearPlan.RemovalMember member : members) {
+                BlockPos position = member.position();
+                BlockState after = member.expectedAfterState();
+                if (!closurePositions.add(position)
+                        || !loaded.test(position)
+                        || !level.getBlockState(position).equals(member.expectedState())
+                        || !after.equals(member.expectedState().getFluidState().createLegacyBlock())) {
+                    return false;
+                }
+            }
+            return removalClosurePrestateProof(level, closure, loaded) != null;
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    /** Live pre-effect fence used by one physical child of an exact frozen closure. */
+    public static boolean removalTaskNeighborStatesUnchanged(
+            LevelAccessor level,
+            BlockPos target,
+            BlockState expected,
+            SchematicPrestateClearPlan.RemovalClosure reviewedRemovalClosure,
+            int memberIndex,
+            Predicate<BlockPos> loaded) {
+        if (level == null || target == null || expected == null || loaded == null) return false;
+        if (reviewedRemovalClosure == null) {
+            if (!loaded.test(target) || !level.getBlockState(target).equals(expected)) return false;
+            return removalNeighborStatesUnchanged(level, target, loaded);
+        }
+        List<SchematicPrestateClearPlan.RemovalMember> members =
+                reviewedRemovalClosure.orderedMembers();
+        if (memberIndex < 0 || memberIndex >= members.size()
+                || !members.get(memberIndex).position().equals(target)) return false;
+        RemovalClosurePrestateProof proof = removalClosurePrestateProof(
+                level, reviewedRemovalClosure, loaded);
+        if (proof == null) return false;
+        List<BlockState> stage = proof.statesAtPrefix(memberIndex);
+        if (!expected.equals(stage.get(memberIndex))
+                || expected.equals(members.get(memberIndex).expectedAfterState())) return false;
+        for (int index = 0; index < members.size(); index++) {
+            if (!loaded.test(members.get(index).position())
+                    || !level.getBlockState(members.get(index).position()).equals(stage.get(index))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Live post-effect fence used when the child reconciles a completed removal. */
+    public static boolean removalTaskAfterEffectNeighborStatesUnchanged(
+            LevelAccessor level,
+            BlockPos target,
+            BlockState expected,
+            SchematicPrestateClearPlan.RemovalClosure reviewedRemovalClosure,
+            int memberIndex,
+            Predicate<BlockPos> loaded) {
+        if (level == null || target == null || expected == null || loaded == null) return false;
+        if (reviewedRemovalClosure != null) {
+            List<SchematicPrestateClearPlan.RemovalMember> members =
+                    reviewedRemovalClosure.orderedMembers();
+            if (memberIndex < 0 || memberIndex >= members.size()
+                    || !members.get(memberIndex).position().equals(target)) return false;
+            RemovalClosurePrestateProof proof = removalClosurePrestateProof(
+                    level, reviewedRemovalClosure, loaded);
+            if (proof == null) return false;
+            List<BlockState> stage = proof.statesAtPrefix(memberIndex + 1);
+            for (int index = 0; index < members.size(); index++) {
+                if (!loaded.test(members.get(index).position())
+                        || !level.getBlockState(members.get(index).position()).equals(stage.get(index))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        BlockState live = level.getBlockState(target);
+        if (live.equals(expected)) {
+            return removalTaskNeighborStatesUnchanged(
+                    level, target, expected, null, -1, loaded);
+        }
+        BlockState after = level.getFluidState(target).createLegacyBlock();
+        return live.equals(after) && removalNeighborStatesUnchanged(level, target, loaded);
+    }
+
+    /**
+     * Read-only exact-state proof for removing one temporary support after a final placement.
+     * Both the dependent final state and the support's fluid replacement are overlaid without a
+     * world write; native survival and update-shape behavior must retain the desired state exactly.
+     */
+    public static boolean finalStateSurvivesSupportRemoval(
+            LevelAccessor level,
+            BlockPos dependent,
+            BlockState desired,
+            BlockPos support,
+            Predicate<BlockPos> loaded) {
+        if (level == null || dependent == null || desired == null || support == null || loaded == null
+                || desired.isAir() || dependent.equals(support)
+                || !loaded.test(dependent) || !loaded.test(support)) return false;
+        Direction supportDirection = null;
+        for (Direction direction : Direction.values()) {
+            if (dependent.relative(direction).equals(support)) {
+                supportDirection = direction;
+                break;
+            }
+        }
+        if (supportDirection == null) return false;
+        try {
+            BlockState replacement = level.getFluidState(support).createLegacyBlock();
+            LevelAccessor supportRemoved = removalPreviewLevel(level, support, replacement);
+            LevelAccessor finalView = removalPreviewLevel(supportRemoved, dependent, desired);
+            BlockState updated = desired.updateShape(
+                    supportDirection, replacement, finalView, dependent, support);
+            return desired.canSurvive(finalView, dependent) && desired.equals(updated);
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
     /**
      * Read-only preflight for removing one target with vanilla's fluid replacement.  Level
      * removal notifies all six neighbors; a neighbor's updateShape result is an additional world
@@ -4681,6 +5033,14 @@ public final class VanillaPlacementRecipeResolver {
 
     /** Pure fixture seam for the fail-closed live propagation veto. */
     public static boolean isUnboundedLivePropagation(BlockState state) {
+        if (state == null || state.isAir()) return false;
+        return (state.hasProperty(BlockStateProperties.WATERLOGGED)
+                && Boolean.TRUE.equals(state.getValue(BlockStateProperties.WATERLOGGED)))
+                || isUnboundedPlacementPropagation(state);
+    }
+
+    /** Waterlogging is a reviewed placement transition, but remains unsafe to clear generically. */
+    public static boolean isUnboundedPlacementPropagation(BlockState state) {
         if (state == null || state.isAir()) return false;
         if (state.getBlock() instanceof RedStoneWireBlock
                 || state.getBlock() instanceof BaseRailBlock

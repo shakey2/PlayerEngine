@@ -325,7 +325,7 @@ public final class ChainResumeCoordinator {
                 return journalBoundaryThenTerminalAsync(entry, ticket, tick.boundary(),
                         tick.boundary().checkpoint(), tick.activeTicksConsumed(), tick.receipts(),
                         tick.frozenIdentityFingerprints(), terminal,
-                        tick.reasonToken(), nowEpochMs);
+                        tick.reasonToken(), nowEpochMs, tick.terminalTruth());
             }
             return commitStepBoundaryAsync(entry, ticket, owner, tick, nowEpochMs);
         });
@@ -796,7 +796,8 @@ public final class ChainResumeCoordinator {
             return journalBoundaryThenTerminalAsync(entry, ticket, tick.boundary(),
                     tick.boundary().checkpoint(), tick.activeTicksConsumed(), tick.receipts(),
                     tick.frozenIdentityFingerprints(),
-                    ChainTicketState.SUCCEEDED, tick.reasonToken(), nowEpochMs);
+                    ChainTicketState.SUCCEEDED, tick.reasonToken(), nowEpochMs,
+                    tick.terminalTruth());
         }
         if (!ticket.operationId().equals(next.operationId())
                 || !ticket.identity().executionId().equals(next.executionId())) {
@@ -923,7 +924,8 @@ public final class ChainResumeCoordinator {
             List<String> frozenIdentityFingerprints,
             ChainTicketState terminal,
             String reasonToken,
-            long nowEpochMs
+            long nowEpochMs,
+            SchematicBuildTruth terminalTruth
     ) {
         RecoveryRetryBudget.Update spent = ticket.recovery().retryBudget()
                 .spendActiveTicks(nowEpochMs, activeTicksConsumed);
@@ -938,7 +940,8 @@ public final class ChainResumeCoordinator {
                 ticket.recovery().statusReasonToken());
         return journalAsync(ticket, nextCheckpoint, ticket.claims(), recovery, entry.gate())
                 .thenCompose(journaled -> journaled.committed()
-                        ? terminalAsync(entry, journaled.ticket(), terminal, reasonToken, nowEpochMs)
+                        ? terminalAsync(entry, journaled.ticket(), terminal, reasonToken, nowEpochMs,
+                                terminalTruth)
                         : completed(journaled));
     }
 
@@ -1139,17 +1142,62 @@ public final class ChainResumeCoordinator {
             String reasonToken,
             long nowEpochMs
     ) {
-        String terminalReason = normalizeTerminalReason(ticket, target, reasonToken);
+        return terminalAsync(entry, ticket, target, reasonToken, nowEpochMs, null);
+    }
+
+    private CompletionStage<Result> terminalAsync(
+            ChainResumeRuntimeRegistry.Entry entry,
+            ChainTicket ticket,
+            ChainTicketState target,
+            String reasonToken,
+            long nowEpochMs,
+            SchematicBuildTruth terminalTruth
+    ) {
         if (ticket.state().isTerminal()) return completed(Result.noChange(ticket, "already_terminal"));
         if (!target.isTerminal() || target == ChainTicketState.QUARANTINED
                 || target == ChainTicketState.ORPHANED) {
             return completed(Result.rejected(ticket.operationId(), "invalid_terminal_target"));
         }
+        String terminalReason = normalizeTerminalReason(ticket, target, reasonToken);
+        SchematicBuildTruth expectedTruth = terminalTruth;
+        SchematicBuildTruth capturedTruth = null;
+        if (entry.root() != null) {
+            entry.root().closeAndQuiesce();
+            try {
+                ChainResumeRuntimePort.TerminalTruthCapture capture = port.captureTerminalTruth(
+                        entry.root(), target, terminalReason,
+                        ticket.identity().completionReceiptId());
+                if (capture.status() == ChainResumeRuntimePort.TerminalTruthStatus.RETRY) {
+                    return completed(Result.noChange(ticket, capture.reasonToken()));
+                }
+                if (capture.status() == ChainResumeRuntimePort.TerminalTruthStatus.READY) {
+                    capturedTruth = capture.truth();
+                }
+            } catch (RuntimeException unavailable) {
+                return completed(Result.noChange(ticket, "terminal_truth_capture_failed"));
+            }
+        }
+        if (expectedTruth != null && (capturedTruth == null
+                || !ticket.operationId().equals(expectedTruth.operationId())
+                || !ticket.identity().completionReceiptId().equals(expectedTruth.deliveryId())
+                || !truthMatchesTerminal(target, expectedTruth))) {
+            return completed(Result.noChange(ticket, "terminal_truth_identity_mismatch"));
+        }
+        if (capturedTruth != null && (!ticket.operationId().equals(capturedTruth.operationId())
+                || !ticket.identity().completionReceiptId().equals(capturedTruth.deliveryId())
+                || !truthMatchesTerminal(target, capturedTruth))) {
+            return completed(Result.noChange(ticket, "terminal_truth_identity_mismatch"));
+        }
+        final SchematicBuildTruth durableTruth = capturedTruth;
         if (ticket.state() == ChainTicketState.RUNNING) {
             ChainTicket.TerminalOutcome outcome = new ChainTicket.TerminalOutcome(
-                    target, terminalReason, nowEpochMs);
-            ChainTicket.CompletionOutbox outbox = ChainTicket.CompletionOutbox.pending(
-                    ticket.identity().completionReceiptId(), terminalReason);
+                    target, terminalReason, nowEpochMs, durableTruth);
+            ChainTicket.CompletionOutbox outbox = durableTruth == null
+                    ? ChainTicket.CompletionOutbox.pending(
+                            ticket.identity().completionReceiptId(), terminalReason)
+                    : ChainTicket.CompletionOutbox.pending(
+                            ticket.identity().completionReceiptId(), terminalReason,
+                            terminalReason, List.of(), durableTruth);
             ChainTicket.CompletionGroup completion = ChainTicket.CompletionGroup.complete(
                     ticket.operationId(), outcome, outbox);
             return transitionAsync(ticket, ChainTicketState.COMPLETING, ticket.checkpoint(), ticket.claims(),
@@ -1168,9 +1216,13 @@ public final class ChainResumeCoordinator {
         return store.compareAndSetAsync(ticket.operationId(), ChainTicketStore.ExpectedVersion.of(ticket),
                 (current, nonce) -> {
                     ChainTicket.TerminalOutcome outcome = new ChainTicket.TerminalOutcome(
-                            target, terminalReason, nowEpochMs);
-                    ChainTicket.CompletionOutbox outbox = ChainTicket.CompletionOutbox.pending(
-                            current.identity().completionReceiptId(), terminalReason);
+                            target, terminalReason, nowEpochMs, durableTruth);
+                    ChainTicket.CompletionOutbox outbox = durableTruth == null
+                            ? ChainTicket.CompletionOutbox.pending(
+                                    current.identity().completionReceiptId(), terminalReason)
+                            : ChainTicket.CompletionOutbox.pending(
+                                    current.identity().completionReceiptId(), terminalReason,
+                                    terminalReason, List.of(), durableTruth);
                     ChainTicket.CompletionGroup completion = ChainTicket.CompletionGroup.complete(
                             current.operationId(), outcome, outbox);
                     return new ChainTicket(current.identity(), current.budget(), current.plan(),
@@ -1199,7 +1251,7 @@ public final class ChainResumeCoordinator {
         if (target == ChainTicketState.CANCELLED) {
             return switch (reason) {
                 case "runner_shutdown", "owner_cancelled", "operator_cancelled",
-                        "owner_disconnected", "owner_despawned" -> reason;
+                        "owner_disconnected", "owner_despawned", "replaced_terminal" -> reason;
                 default -> "cancelled";
             };
         }
@@ -1228,6 +1280,19 @@ public final class ChainResumeCoordinator {
                     "smelt_output_ambiguous", "farm_center_drift", "farm_identity_drift",
                     "world_effect_identity_drift" -> "ambiguity";
             default -> "terminal_failure";
+        };
+    }
+
+    private static boolean truthMatchesTerminal(
+            ChainTicketState target, SchematicBuildTruth truth) {
+        return switch (target) {
+            case SUCCEEDED -> truth.status() == SchematicBuildTruth.Status.SUCCESS
+                    || truth.status() == SchematicBuildTruth.Status.ALREADY_INTACT;
+            case CANCELLED -> truth.status() == SchematicBuildTruth.Status.CANCELLED;
+            case FAILED -> truth.status() != SchematicBuildTruth.Status.SUCCESS
+                    && truth.status() != SchematicBuildTruth.Status.ALREADY_INTACT
+                    && truth.status() != SchematicBuildTruth.Status.CANCELLED;
+            default -> false;
         };
     }
 

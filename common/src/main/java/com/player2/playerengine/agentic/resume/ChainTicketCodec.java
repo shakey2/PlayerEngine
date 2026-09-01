@@ -111,6 +111,8 @@ public final class ChainTicketCodec {
             JsonElement normalized = parsed.deepCopy();
             if (version == RecoverySchema.LEGACY_TICKET_SCHEMA_VERSION) {
                 normalizeLegacyEllieGpsScope(normalized.getAsJsonObject());
+            } else if (version < RecoverySchema.TICKET_SCHEMA_VERSION) {
+                normalizeLegacySchemaVersion(normalized.getAsJsonObject());
             }
             installMissingTransferJournalDefaults(normalized.getAsJsonObject());
             installMissingFurnaceSettlementDefaults(normalized.getAsJsonObject());
@@ -142,6 +144,12 @@ public final class ChainTicketCodec {
                 ChainTicket.EllieGPSScopeToken.global(), ChainTicket.EllieGPSScopeToken.class));
     }
 
+    /** v2 already had the current executable shape except for typed schematic terminal truth. */
+    private static void normalizeLegacySchemaVersion(JsonObject root) throws CodecException {
+        JsonObject identity = requireObject(root, "identity");
+        identity.addProperty("schemaVersion", RecoverySchema.TICKET_SCHEMA_VERSION);
+    }
+
     public ChainTicket roundTripValidate(ChainTicket ticket) throws CodecException {
         ChainTicket decoded = decode(encode(ticket));
         if (!ticket.equals(decoded)) throw new CodecException(Reason.NON_CANONICAL_RECORD);
@@ -149,8 +157,13 @@ public final class ChainTicketCodec {
     }
 
     private static Reason classify(RuntimeException invalid) {
-        String simple = invalid.getClass().getSimpleName();
-        if ("IllegalArgumentException".equals(simple)) return Reason.INVALID_RECORD;
+        Throwable cause = invalid;
+        while (cause != null) {
+            if (cause instanceof IllegalArgumentException) return Reason.INVALID_RECORD;
+            Throwable next = cause.getCause();
+            if (next == cause) break;
+            cause = next;
+        }
         return Reason.MALFORMED_JSON;
     }
 

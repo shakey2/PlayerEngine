@@ -48,7 +48,18 @@ public final class ChainResumeCoordinatorSelfTest {
         callbackCasFaultFailsClosedAndStillResolvesOnce();
         hardDeadlineNeverRenewsAcrossHandoff();
         runnerShutdownIsDurableAndCallbackRemainsExactlyOnce();
+        terminalTickTruthIsCapturedBeforeTerminalCas();
+        terminalTruthRetryBlocksTerminalCasAndCaptureFollowsQuiesce();
         transientPausePreservesOpenGateForContinuation();
+    }
+
+    /** Entry point for the composed schematic acceptance matrix. */
+    public static void runTerminalTruthFenceAcceptance() {
+        try {
+            terminalTickTruthIsCapturedBeforeTerminalCas();
+        } catch (Exception failure) {
+            throw new AssertionError("terminal truth fence acceptance failed", failure);
+        }
     }
 
     private static void transientPausePreservesOpenGateForContinuation() throws Exception {
@@ -234,8 +245,10 @@ public final class ChainResumeCoordinatorSelfTest {
         Path root = Files.createTempDirectory("chain-resume-shutdown-");
         AtomicInteger callbacks = new AtomicInteger();
         try (ChainTicketStore store = store(root, RecoveryFaultInjector.NONE)) {
+            FakePort port = new FakePort();
+            port.captureSchematicTruth = true;
             ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(
-                    store, new FakePort(), RecoveryFaultInjector.NONE);
+                    store, port, RecoveryFaultInjector.NONE);
             ChainTicket initial = fixture();
             require(await(runtime.acceptAsync(initial, ignored -> callbacks.incrementAndGet(),
                     CREATED_MS + 1L)).committed(), "shutdown fixture acceptance failed");
@@ -246,6 +259,13 @@ public final class ChainResumeCoordinatorSelfTest {
             require("runner_shutdown".equals(
                             terminal.ticket().completion().terminalOutcome().reasonToken()),
                     "runner shutdown reason was not durable");
+            SchematicBuildTruth truth = terminal.ticket().completion().outbox().truth();
+            require(truth != null
+                            && truth.causeCategory() == SchematicBuildTruth.CauseCategory.RUNNER_SHUTDOWN
+                            && truth.ownerCategory() == SchematicBuildTruth.OwnerCategory.RUNNER_SHUTDOWN
+                            && truth.deliveryId().equals(
+                            terminal.ticket().identity().completionReceiptId()),
+                    "runner shutdown did not retain typed schematic truth in the exact outbox");
             require(callbacks.get() == 1 && runtime.runtimes().get(initial.operationId()).isEmpty(),
                     "runner shutdown did not release ownership and callback exactly once");
             require(!await(runtime.cancelAsync(initial.operationId(), "runner_shutdown",
@@ -301,6 +321,110 @@ public final class ChainResumeCoordinatorSelfTest {
         } finally {
             deleteTree(root);
         }
+    }
+
+    private static void terminalTruthRetryBlocksTerminalCasAndCaptureFollowsQuiesce()
+            throws Exception {
+        Path root = Files.createTempDirectory("chain-resume-terminal-truth-retry-");
+        AtomicInteger callbacks = new AtomicInteger();
+        try (ChainTicketStore store = store(root, RecoveryFaultInjector.NONE)) {
+            FakePort port = new FakePort();
+            port.captureSchematicTruth = true;
+            port.retryTerminalTruth = true;
+            ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(
+                    store, port, RecoveryFaultInjector.NONE);
+            ChainTicket initial = fixture();
+            require(await(runtime.acceptAsync(initial, ignored -> callbacks.incrementAndGet(),
+                    CREATED_MS + 1L)).committed(), "terminal-truth retry fixture acceptance failed");
+
+            ChainResumeCoordinator.Result blocked = await(runtime.cancelAsync(
+                    initial.operationId(), "runner_shutdown", CREATED_MS + 2L));
+            ChainTicket durable = store.get(initial.operationId()).orElseThrow();
+            int quiesceIndex = port.events.lastIndexOf("quiesce");
+            int captureIndex = port.events.lastIndexOf("capture_truth");
+            require(!blocked.committed() && durable.state() == ChainTicketState.RUNNING,
+                    "terminal CAS committed before in-flight schematic truth was durable");
+            require(callbacks.get() == 0 && runtime.runtimes().get(initial.operationId()).isPresent(),
+                    "retryable terminal capture released ownership or callback authority");
+            require(quiesceIndex >= 0 && captureIndex > quiesceIndex,
+                    "terminal truth was captured before the live root was closed and quiesced");
+
+            port.retryTerminalTruth = false;
+            ChainResumeCoordinator.Result terminal = await(runtime.cancelAsync(
+                    initial.operationId(), "runner_shutdown", CREATED_MS + 3L));
+            require(terminal.committed() && terminal.ticket().state() == ChainTicketState.CANCELLED
+                            && terminal.ticket().completion().outbox().truth() != null,
+                    "durable terminal truth did not unblock the exact terminal CAS");
+            require(callbacks.get() == 1,
+                    "terminal retry did not preserve exact-once callback ownership");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static void terminalTickTruthIsCapturedBeforeTerminalCas() throws Exception {
+        Path root = Files.createTempDirectory("chain-resume-terminal-tick-truth-");
+        AtomicInteger callbacks = new AtomicInteger();
+        try (ChainTicketStore store = store(root, RecoveryFaultInjector.NONE)) {
+            FakePort port = new FakePort();
+            port.tickModes.addLast(TickMode.SUCCEED);
+            port.captureSchematicTruth = true;
+            ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(
+                    store, port, RecoveryFaultInjector.NONE);
+            ChainTicket initial = fixture();
+            port.terminalTickTruth = terminalTickTruth(initial);
+            require(await(runtime.acceptAsync(initial, ignored -> {
+                        callbacks.incrementAndGet();
+                        require(store.get(initial.operationId()).orElseThrow().state().isTerminal(),
+                                "terminal callback ran before terminal CAS");
+                        port.events.add("callback");
+                    }, CREATED_MS + 1L)).committed(), "terminal-tick truth fixture acceptance failed");
+
+            ChainResumeCoordinator.Result terminal = await(runtime.tickAsync(
+                    initial.operationId(), CREATED_MS + 2L));
+            require(terminal.committed() && terminal.ticket().state() == ChainTicketState.SUCCEEDED,
+                    "terminal tick did not commit success");
+            int quiesceIndex = port.events.indexOf("quiesce");
+            int captureIndex = port.events.lastIndexOf("capture_truth");
+            int callbackIndex = port.events.lastIndexOf("callback");
+            require(quiesceIndex >= 0 && captureIndex > quiesceIndex
+                            && callbackIndex > captureIndex,
+                    "terminal truth fence order was not quiesce, capture, CAS, callback");
+            require(port.events.lastIndexOf("capture_truth_closed") > captureIndex,
+                    "terminal truth capture did not observe the closed mutation gate");
+
+            SchematicBuildTruth durable = terminal.ticket().completion().outbox().truth();
+            require(durable != null && durable.equals(port.capturedTerminalTruth)
+                            && durable.status() == SchematicBuildTruth.Status.SUCCESS
+                            && durable.causeCategory() == SchematicBuildTruth.CauseCategory.COMPLETE,
+                    "terminal CAS did not retain the captured typed success truth");
+            require(!durable.equals(port.terminalTickTruth),
+                    "tick-supplied truth bypassed the capture-bound terminal authority");
+            require(callbacks.get() == 1
+                            && terminal.ticket().completion().outbox().ackState()
+                            == ChainTicket.CompletionOutbox.AckState.PENDING,
+                    "terminal truth fence violated exact-once callback/outbox ownership");
+            require(!await(runtime.tickAsync(initial.operationId(), CREATED_MS + 3L)).committed()
+                            && callbacks.get() == 1,
+                    "duplicate terminal tick repeated completion delivery");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static SchematicBuildTruth terminalTickTruth(ChainTicket ticket) {
+        return new SchematicBuildTruth(ticket.operationId(),
+                ticket.identity().completionReceiptId(), SchematicBuildTruth.Status.SUCCESS,
+                SchematicBuildTruth.CauseCategory.COMPLETE, "tick_snapshot",
+                SchematicBuildTruth.OwnerCategory.RUNNER, SchematicBuildTruth.Mode.NEW_BUILD,
+                "minecraft:overworld", new SchematicBuildTruth.Coordinate(0, 64, 0), "NORTH",
+                new SchematicBuildTruth.ReviewedStructure(
+                        "Tick Fixture", "schematic.playerengine.fixture.name", "revision:test",
+                        "catalog:test", ZERO_HASH, ZERO_HASH, ZERO_HASH),
+                true, 1, 0, 0, 1, 1, List.of(), List.of("tick_only"), true,
+                new SchematicBuildTruth.RepairTarget("waypoint:tick", "minecraft:overworld",
+                        new SchematicBuildTruth.Coordinate(0, 64, 0), "NORTH"),
+                SchematicBuildTruth.waitFor(SchematicBuildTruth.Status.SUCCESS, "tick_snapshot"));
     }
 
     private static void busyReconciliationCannotStrandClosedBudgetJournal() throws Exception {
@@ -834,6 +958,10 @@ public final class ChainResumeCoordinatorSelfTest {
         private boolean schematicGrantBound;
         private boolean closedGateEvidenceRejected;
         private boolean failNextTerminate;
+        private boolean captureSchematicTruth;
+        private boolean retryTerminalTruth;
+        private SchematicBuildTruth terminalTickTruth;
+        private SchematicBuildTruth capturedTerminalTruth;
         private String forcedInstallFailure;
 
         @Override public Preparation prepareInitial(ChainTicket ticket) {
@@ -911,6 +1039,32 @@ public final class ChainResumeCoordinatorSelfTest {
             return detachGatedRoot(root);
         }
 
+        @Override public TerminalTruthCapture captureTerminalTruth(
+                OperationGatedTask root, ChainTicketState target, String reasonToken, UUID deliveryId) {
+            events.add("capture_truth");
+            events.add(root.gate().isClosed() ? "capture_truth_closed" : "capture_truth_open");
+            if (retryTerminalTruth) {
+                return TerminalTruthCapture.retry("terminal_truth_reconciliation_pending");
+            }
+            if (!captureSchematicTruth) return TerminalTruthCapture.notApplicable();
+            SchematicBuildTruth.Status status = target == ChainTicketState.CANCELLED
+                    ? SchematicBuildTruth.Status.CANCELLED
+                    : target == ChainTicketState.SUCCEEDED
+                    ? SchematicBuildTruth.Status.SUCCESS
+                    : SchematicBuildTruth.Status.INTERNAL_FAILURE;
+            capturedTerminalTruth = new SchematicBuildTruth(
+                    root.operationId(), deliveryId, status,
+                    SchematicBuildTruth.causeFor(status, reasonToken), reasonToken,
+                    SchematicBuildTruth.ownerFor(reasonToken), SchematicBuildTruth.Mode.NEW_BUILD,
+                    "minecraft:overworld", new SchematicBuildTruth.Coordinate(0, 64, 0), "NORTH",
+                    new SchematicBuildTruth.ReviewedStructure(
+                            "Reviewed Fixture", "schematic.playerengine.fixture.name", "revision:test",
+                            "catalog:test", ZERO_HASH, ZERO_HASH, ZERO_HASH),
+                    false, 0, 0, 0, 0, 1, List.of(), List.of(), false, null,
+                    SchematicBuildTruth.waitFor(status, reasonToken));
+            return TerminalTruthCapture.ready(capturedTerminalTruth);
+        }
+
         @Override public PortResult quiesce(PreparedTask task) {
             events.add("quiesce");
             return PortResult.ok();
@@ -939,6 +1093,11 @@ public final class ChainResumeCoordinatorSelfTest {
                     task.stepId(), task.checkpoint().cursor(),
                     StepBoundaryRecord.BoundaryKind.VERIFIED_COMPLETE, complete, ZERO_HASH);
             if (mode == TickMode.SUCCEED) {
+                if (terminalTickTruth != null) {
+                    return new TickResult(TickStatus.TERMINAL_SUCCEEDED,
+                            task.operationId(), task.stepId(), task.attemptId(), boundary, null,
+                            1L, List.of(), List.of(), "complete", terminalTickTruth);
+                }
                 return new TickResult(TickStatus.TERMINAL_SUCCEEDED, task.operationId(), task.stepId(),
                         task.attemptId(), boundary, null, 1L, List.of(), List.of(), "complete");
             }

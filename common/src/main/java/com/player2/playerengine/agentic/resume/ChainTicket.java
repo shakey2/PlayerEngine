@@ -89,6 +89,13 @@ public record ChainTicket(
                 throw new IllegalArgumentException("recovery overlay identity/resume target drift");
             }
         }
+        SchematicBuildTruth schematicTruth = completion.terminalOutcome() == null
+                ? null : completion.terminalOutcome().truth();
+        if (schematicTruth != null
+                && (!identity.operationId().equals(schematicTruth.operationId())
+                || !identity.completionReceiptId().equals(schematicTruth.deliveryId()))) {
+            throw new IllegalArgumentException("ticket/schematic truth identity mismatch");
+        }
         if (ownership.state().isTerminal()) {
             if (ownership.leaseOwner() != null) {
                 throw new IllegalArgumentException("terminal ticket cannot retain a lease");
@@ -655,13 +662,29 @@ public record ChainTicket(
         }
     }
 
-    public record TerminalOutcome(ChainTicketState terminalState, String reasonToken, long committedEpochMs) {
+    public record TerminalOutcome(ChainTicketState terminalState, String reasonToken, long committedEpochMs,
+            SchematicBuildTruth truth) {
+        public TerminalOutcome(ChainTicketState terminalState, String reasonToken, long committedEpochMs) {
+            this(terminalState, reasonToken, committedEpochMs, null);
+        }
         public TerminalOutcome {
             if (!Objects.requireNonNull(terminalState, "terminalState").isTerminal()) {
                 throw new IllegalArgumentException("invalid durable terminal outcome state");
             }
             reasonToken = RecoverySchema.requireToken(reasonToken, "terminal reasonToken");
             if (committedEpochMs <= 0L) throw new IllegalArgumentException("invalid terminal commit epoch");
+            if (truth != null) {
+                if (!reasonToken.equals(truth.reasonToken())) {
+                    throw new IllegalArgumentException("terminal reason/truth mismatch");
+                }
+                boolean succeeded = truth.status() == SchematicBuildTruth.Status.SUCCESS
+                        || truth.status() == SchematicBuildTruth.Status.ALREADY_INTACT;
+                if (succeeded != (terminalState == ChainTicketState.SUCCEEDED)
+                        || (truth.status() == SchematicBuildTruth.Status.CANCELLED)
+                        != (terminalState == ChainTicketState.CANCELLED)) {
+                    throw new IllegalArgumentException("terminal state/truth status mismatch");
+                }
+            }
         }
     }
 
@@ -670,10 +693,18 @@ public record ChainTicket(
             String playerReasonToken,
             String modelReasonToken,
             List<String> argumentTokens,
-            AckState ackState
+            AckState ackState,
+            SchematicBuildTruth truth
     ) {
+        public CompletionOutbox(UUID receiptId, String playerReasonToken, String modelReasonToken,
+                List<String> argumentTokens, AckState ackState) {
+            this(receiptId, playerReasonToken, modelReasonToken, argumentTokens, ackState, null);
+        }
         public CompletionOutbox {
             Objects.requireNonNull(receiptId, "receiptId");
+            if (truth != null && !receiptId.equals(truth.deliveryId())) {
+                throw new IllegalArgumentException("truth delivery identity mismatch");
+            }
             playerReasonToken = RecoverySchema.requireToken(playerReasonToken, "playerReasonToken");
             modelReasonToken = RecoverySchema.requireToken(modelReasonToken, "modelReasonToken");
             Objects.requireNonNull(argumentTokens, "argumentTokens");
@@ -693,9 +724,20 @@ public record ChainTicket(
             return new CompletionOutbox(receiptId, reasonToken, reasonToken, List.of(), AckState.PENDING);
         }
 
+        public static CompletionOutbox pending(
+                UUID receiptId,
+                String playerReasonToken,
+                String modelReasonToken,
+                List<String> argumentTokens,
+                SchematicBuildTruth truth
+        ) {
+            return new CompletionOutbox(receiptId, playerReasonToken, modelReasonToken,
+                    argumentTokens, AckState.PENDING, truth);
+        }
+
         public CompletionOutbox acknowledged() {
             return new CompletionOutbox(receiptId, playerReasonToken, modelReasonToken,
-                    argumentTokens, AckState.ACKNOWLEDGED);
+                    argumentTokens, AckState.ACKNOWLEDGED, truth);
         }
 
         public enum AckState { PENDING, ACKNOWLEDGED }
@@ -707,9 +749,18 @@ public record ChainTicket(
             String completionChecksum,
             TicketOutboxDispatcher.DeliveryRecord delivery
     ) {
-        public CompletionGroup {
+    public CompletionGroup {
             if (outbox != null && terminalOutcome == null) {
                 throw new IllegalArgumentException("outbox without terminal outcome");
+            }
+            if (terminalOutcome != null && outbox == null) {
+                throw new IllegalArgumentException("terminal outcome without outbox");
+            }
+            if (terminalOutcome != null
+                    && ((terminalOutcome.truth() == null) != (outbox.truth() == null)
+                    || (terminalOutcome.truth() != null
+                    && !terminalOutcome.truth().equals(outbox.truth())))) {
+                throw new IllegalArgumentException("terminal/outbox truth mismatch");
             }
             if (completionChecksum != null && (terminalOutcome == null || outbox == null)) {
                 throw new IllegalArgumentException("checksum without complete terminal payload");
@@ -720,6 +771,11 @@ public record ChainTicket(
             if (delivery != null && (!delivery.receiptId().equals(outbox.receiptId())
                     || delivery.terminalCommittedEpochMs() != terminalOutcome.committedEpochMs())) {
                 throw new IllegalArgumentException("delivery state drifts from terminal envelope");
+            }
+            if (delivery != null && terminalOutcome.truth() != null
+                    && (!terminalOutcome.truth().operationId().equals(delivery.operationId())
+                    || !terminalOutcome.truth().deliveryId().equals(outbox.receiptId()))) {
+                throw new IllegalArgumentException("schematic truth identity mismatch");
             }
             if (completionChecksum != null) {
                 completionChecksum = RecoverySchema.requireSha256(completionChecksum, "completionChecksum");
@@ -757,7 +813,7 @@ public record ChainTicket(
             return terminalOutcome != null && outbox != null && completionChecksum != null;
         }
 
-        private static String checksum(
+    private static String checksum(
                 TerminalOutcome outcome,
                 CompletionOutbox outbox,
                 TicketOutboxDispatcher.DeliveryRecord delivery
@@ -783,6 +839,7 @@ public record ChainTicket(
                     .append(delivery.deliveryTerminalEpochMs()).append('\n')
                     .append(delivery.undeliverableReason() == null
                             ? "none" : delivery.undeliverableReason().name()).append('\n');
+            appendTruth(canonical, outcome.truth());
             try {
                 byte[] digest = MessageDigest.getInstance("SHA-256")
                         .digest(canonical.toString().getBytes(StandardCharsets.UTF_8));
@@ -792,6 +849,59 @@ public record ChainTicket(
             } catch (NoSuchAlgorithmException impossible) {
                 throw new IllegalStateException("SHA-256 is unavailable");
             }
+        }
+
+        private static void appendTruth(StringBuilder canonical, SchematicBuildTruth truth) {
+            if (truth == null) {
+                return;
+            }
+            canonical.append("schematic-truth:v").append(truth.schemaVersion()).append('\n')
+                    .append(truth.operationId()).append('\n')
+                    .append(truth.deliveryId()).append('\n')
+                    .append(truth.status().name()).append('\n')
+                    .append(truth.causeCategory().name()).append('\n')
+                    .append(truth.reasonToken()).append('\n')
+                    .append(truth.ownerCategory().name()).append('\n')
+                    .append(truth.mode().name()).append('\n')
+                    .append(truth.dimensionId()).append('\n')
+                    .append(truth.origin().x()).append('\n')
+                    .append(truth.origin().y()).append('\n')
+                    .append(truth.origin().z()).append('\n')
+                    .append(truth.rotationToken()).append('\n')
+                    .append(truth.structure().canonicalName()).append('\n')
+                    .append(truth.structure().playerNameKey()).append('\n')
+                    .append(truth.structure().catalogRevision()).append('\n')
+                    .append(truth.structure().catalogGeneration()).append('\n')
+                    .append(truth.structure().payloadHash()).append('\n')
+                    .append(truth.structure().semanticFingerprint()).append('\n')
+                    .append(truth.structure().orientedFingerprint()).append('\n')
+                    .append(truth.mutationOccurred()).append('\n')
+                    .append(truth.clearedCount()).append('\n')
+                    .append(truth.placedCount()).append('\n')
+                    .append(truth.scaffoldCount()).append('\n')
+                    .append(truth.completedLogicalUnits()).append('\n')
+                    .append(truth.totalLogicalUnits()).append('\n')
+                    .append(truth.residueTokens().size()).append('\n');
+            truth.residueTokens().forEach(value -> canonical.append(value).append('\n'));
+            canonical.append(truth.degradationTokens().size()).append('\n');
+            truth.degradationTokens().forEach(value -> canonical.append(value).append('\n'));
+            canonical.append(truth.repairEligible()).append('\n');
+            if (truth.repairTarget() == null) {
+                canonical.append("repair-target:none\n");
+            } else {
+                canonical.append("repair-target:present\n")
+                        .append(truth.repairTarget().selector()).append('\n')
+                        .append(truth.repairTarget().dimensionId()).append('\n')
+                        .append(truth.repairTarget().origin().x()).append('\n')
+                        .append(truth.repairTarget().origin().y()).append('\n')
+                        .append(truth.repairTarget().origin().z()).append('\n')
+                        .append(truth.repairTarget().rotationToken()).append('\n');
+            }
+            canonical.append(truth.waitContext().kind().name()).append('\n')
+                    .append(truth.waitContext().reasonToken()).append('\n')
+                    .append(truth.waitContext().waitedTicks()).append('\n')
+                    .append(truth.waitContext().nextEligibleTick()).append('\n')
+                    .append(truth.waitContext().footprintLoaded()).append('\n');
         }
 
     }

@@ -2,6 +2,7 @@ package com.player2.playerengine.executor;
 
 import com.player2.playerengine.agentic.resume.RecoveryIds;
 import com.player2.playerengine.agentic.resume.RecoverySchema;
+import com.player2.playerengine.agentic.resume.SchematicBuildTruth;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -11,14 +12,26 @@ public record DurableStepOutcome(
         String stepId,
         UUID attemptId,
         StepState state,
-        String controlledReason
+        String controlledReason,
+        SchematicBuildTruth schematicTruth
 ) {
+    public DurableStepOutcome(UUID operationId, String stepId, UUID attemptId,
+            StepState state, String controlledReason) {
+        this(operationId, stepId, attemptId, state, controlledReason, null);
+    }
+
     public DurableStepOutcome {
         operationId = RecoveryIds.require(operationId, "operationId");
         stepId = RecoverySchema.requireStepId(stepId, "stepId");
         attemptId = RecoveryIds.require(attemptId, "attemptId");
         Objects.requireNonNull(state, "state");
         controlledReason = RecoverySchema.requireToken(controlledReason, "controlledReason");
+        if (schematicTruth != null && !operationId.equals(schematicTruth.operationId()))
+            throw new IllegalArgumentException();
+    }
+
+    public DurableStepOutcome withSchematicTruth(SchematicBuildTruth truth) {
+        return new DurableStepOutcome(operationId, stepId, attemptId, state, controlledReason, truth);
     }
 
     public boolean successful() {

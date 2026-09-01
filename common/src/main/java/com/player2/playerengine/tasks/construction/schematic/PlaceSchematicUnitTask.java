@@ -984,7 +984,7 @@ public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOut
     /** Read-only halo is fenced separately; only exact live mutation cells require write authority. */
     private boolean placementProtectionClear() {
         if (controller == null || controller.getWorld() == null) return false;
-        if (VanillaPlacementRecipeResolver.isUnboundedLivePropagation(desired)) return false;
+        if (VanillaPlacementRecipeResolver.isUnboundedPlacementPropagation(desired)) return false;
         List<BlockPos> readHalo = VanillaPlacementRecipeResolver.previewReadHalo(
                 target, desired, placementPlan.clickedPos());
         if (!VanillaPlacementRecipeResolver.livePropagationSafe(
@@ -1367,12 +1367,12 @@ public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOut
         ItemStack inputProbe = baselineInputStack.isEmpty() ? new ItemStack(item) : baselineInputStack;
         int after = countStack(inputProbe);
         boolean worldApplied = effectObserved && effectWorldApplied;
-        boolean itemDebited = effectObserved && effectItemDebited;
+        boolean itemDebited = !policy.freeBuilding() && effectObserved && effectItemDebited;
         int before = effectObserved ? effectItemCountBefore : (baselineCaptured ? itemBaseline : after);
         if (controller != null && controller.getWorld() != null && loadedFootprint()) {
             worldApplied = placementFootprintApplied(controller.getWorld().getBlockState(target));
-            itemDebited = policy.freeBuilding() || (baselineCaptured
-                    && after == itemBaseline - expectedDebitUnits());
+            itemDebited = !policy.freeBuilding() && baselineCaptured
+                    && after == itemBaseline - expectedDebitUnits();
         }
         return Optional.of(new SchematicBuildCheckpoint.PendingReceipt(sequence,
                 unitId, target,

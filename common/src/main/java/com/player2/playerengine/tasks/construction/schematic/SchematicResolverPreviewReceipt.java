@@ -140,6 +140,25 @@ final class SchematicResolverPreviewReceipt {
         return expected;
     }
 
+    /** Re-issues the opaque receipt digest after a strict legacy planner-proof migration. */
+    static String rebindDigest(
+            SchematicBuildSiteSelectionCodec.Identity identity,
+            String orientedFingerprint,
+            SchematicScaffoldFeasibility.Plan plan) {
+        Objects.requireNonNull(identity, "identity");
+        Objects.requireNonNull(plan, "plan");
+        if (!plan.plannerProven()) throw new IllegalArgumentException("resolver preview lacks planner proof");
+        List<VanillaPlacementRecipeResolver.InteractionPlan> interactions = new ArrayList<>();
+        for (SchematicScaffoldFeasibility.ActionPlan action : plan.actionPlans()) {
+            if (action.interactionPlan() == null) {
+                throw new IllegalArgumentException("catalog action lacks resolver preview");
+            }
+            interactions.add(action.interactionPlan());
+        }
+        return digestFor(identity, sha256Token(orientedFingerprint, "oriented fingerprint"),
+                plan.plannerProofToken(), interactions);
+    }
+
     private static List<VanillaPlacementRecipeResolver.InteractionPlan> canonicalInteractions(
             List<VanillaPlacementRecipeResolver.InteractionPlan> source) {
         if (source == null || source.isEmpty()
