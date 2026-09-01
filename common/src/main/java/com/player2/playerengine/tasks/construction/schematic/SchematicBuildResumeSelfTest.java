@@ -190,6 +190,8 @@ public final class SchematicBuildResumeSelfTest {
                 List.of("action:test"),
                 List.of(),
                 false,
+                false,
+                "clear:test",
                 "root",
                 UUID.nameUUIDFromBytes(
                         "schematic-waypoint-attempt".getBytes(java.nio.charset.StandardCharsets.UTF_8)),

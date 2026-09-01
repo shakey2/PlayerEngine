@@ -107,8 +107,8 @@ public final class SchematicRepairCommand extends Command {
         SchematicBuildSiteSelector.Selection fixedSite = SchematicBuildSiteSelector.inspectFixed(
                 level, entry, origin, data.cardinalRotation());
         if (!fixedSite.selected()) {
-            fail(mod, "command.playerengine.repair_structure.not_found",
-                    "the saved structure site could not be re-proved safely; nothing was changed");
+            mod.reportAgenticProgress(SchematicFeedback.siteRejectedRepairPlayer(entry, fixedSite), true);
+            finishWithError(SchematicFeedback.siteRejectedModel(fixedSite, true));
             return;
         }
         Player2ServerRuntimeConfig settings = Player2ServerConfigHolder.get();

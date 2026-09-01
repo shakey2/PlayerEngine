@@ -18,6 +18,9 @@ public final class SchematicBuildSelfTestSuite {
         SchematicEnchantingFixtureSelfTest.runAll();
         SchematicBuildSiteSelectorSelfTest.runAll();
         SchematicPrestateClearPlanSelfTest.runAll();
+        SchematicRemovalClosureSelfTest.runAll();
+        SchematicScaffoldLifetimeSelfTest.runAll();
+        SchematicHardeningAcceptanceMatrixSelfTest.runAll();
         SchematicFeedbackSelfTest.runAll();
         SchematicMaterialPlanSelfTest.run();
         TemporaryStoragePlannerSelfTest.runAll();

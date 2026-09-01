@@ -50,6 +50,12 @@ public final class SchematicScaffoldFeasibility {
     @FunctionalInterface
     public interface ObservationSource {
         SchematicBuildSiteSelector.CellObservation observe(BlockPos position);
+
+        /** Proves that a final state stays exact after this temporary direct support is removed. */
+        default boolean finalStateSurvivesSupportRemoval(
+                BlockPos dependent, BlockState desired, BlockPos support) {
+            return false;
+        }
     }
 
     /** Exact before-state evidence for a NEW_BUILD clear mutation. */
@@ -104,6 +110,60 @@ public final class SchematicScaffoldFeasibility {
         }
     }
 
+    /** The lifetime contract for one frozen support-path step. */
+    public enum SupportLifetime {
+        /** Temporary dirt exists only to make this placement interaction possible. */
+        PLACEMENT_ONLY,
+        /** Existing support is part of the settled world and may not be removed by cleanup. */
+        MUST_REMAIN,
+        /** A lower final action or settled existing structure is the authoritative dependency. */
+        FINAL_DEPENDENCY
+    }
+
+    /**
+     * One exact bottom-up support-path receipt.  The prestate is deliberately retained even for
+     * temporary dirt (normally AIR after the clear closure has settled); no support may be inferred
+     * from a later live read.
+     */
+    public record SupportPathStep(
+            BlockPos position,
+            BlockState expectedPrestate,
+            String expectedBlockEntitySha256,
+            BlockPos dependentAction,
+            SupportLifetime lifetime) {
+        public SupportPathStep {
+            position = Objects.requireNonNull(position, "support path position").immutable();
+            expectedPrestate = Objects.requireNonNull(expectedPrestate, "support path prestate");
+            expectedBlockEntitySha256 = expectedBlockEntitySha256 == null
+                    ? "" : expectedBlockEntitySha256;
+            if ((!expectedBlockEntitySha256.isEmpty()
+                    && expectedBlockEntitySha256.length() != 64)
+                    || expectedBlockEntitySha256.length() > 64
+                    || !expectedBlockEntitySha256.matches("[0-9a-f]*")) {
+                throw new IllegalArgumentException("support path block-entity hash is out of bounds");
+            }
+            dependentAction = Objects.requireNonNull(dependentAction, "support dependent action").immutable();
+            lifetime = Objects.requireNonNull(lifetime, "support path lifetime");
+            if (lifetime == SupportLifetime.PLACEMENT_ONLY
+                    && (!expectedPrestate.isAir() || !expectedBlockEntitySha256.isEmpty())) {
+                throw new IllegalArgumentException("temporary support must start as empty AIR");
+            }
+            if (lifetime != SupportLifetime.PLACEMENT_ONLY && expectedPrestate.isAir()) {
+                throw new IllegalArgumentException("settled support must be non-air");
+            }
+            if (lifetime == SupportLifetime.MUST_REMAIN
+                    && expectedPrestate.hasBlockEntity()
+                    && expectedBlockEntitySha256.isEmpty()) {
+                throw new IllegalArgumentException("must-remain block entity lacks exact hash");
+            }
+        }
+
+        public String dependentActionIdentity() {
+            return dependentAction.getX() + "," + dependentAction.getY() + ","
+                    + dependentAction.getZ();
+        }
+    }
+
     /**
      * One exact resolver footprint and the support candidate frozen for a logical action.
      * A credited exact action has no support candidate because it will not execute an interaction.
@@ -117,7 +177,8 @@ public final class SchematicScaffoldFeasibility {
             VanillaPlacementRecipeResolver.InteractionPlan interactionPlan,
             List<BlockPos> footprint,
             boolean requiresPlacement,
-            String payloadSemanticSha256) {
+            String payloadSemanticSha256,
+            List<SupportPathStep> supportPath) {
         public ActionPlan {
             target = Objects.requireNonNull(target, "action target").immutable();
             desired = Objects.requireNonNull(desired, "action state");
@@ -139,6 +200,27 @@ public final class SchematicScaffoldFeasibility {
             }
             if (!seen.contains(target)) throw new IllegalArgumentException("footprint omits target");
             footprint = List.copyOf(copy);
+            if (supportPath == null || supportPath.size() > MAX_VERTICAL_DEPTH + 1) {
+                throw new IllegalArgumentException("support path is out of bounds");
+            }
+            ArrayList<SupportPathStep> pathCopy = new ArrayList<>(supportPath.size());
+            Set<BlockPos> pathPositions = new HashSet<>();
+            for (SupportPathStep step : supportPath) {
+                SupportPathStep immutable = Objects.requireNonNull(step, "support path step");
+                if (!target.equals(immutable.dependentAction())
+                        || !pathPositions.add(immutable.position())) {
+                    throw new IllegalArgumentException("support path identity drift");
+                }
+                pathCopy.add(immutable);
+            }
+            for (int index = 1; index < pathCopy.size(); index++) {
+                SupportPathStep prior = pathCopy.get(index - 1);
+                SupportPathStep current = pathCopy.get(index);
+                if (!prior.position().above().equals(current.position())) {
+                    throw new IllegalArgumentException("support path is not bottom-up");
+                }
+            }
+            supportPath = List.copyOf(pathCopy);
             if (!requiresPlacement && support != null) {
                 throw new IllegalArgumentException("credited action must not freeze a support candidate");
             }
@@ -163,7 +245,7 @@ public final class SchematicScaffoldFeasibility {
                 VanillaPlacementRecipeResolver.SupportHint support,
                 List<BlockPos> footprint,
                 boolean requiresPlacement) {
-            this(target, desired, support, null, footprint, requiresPlacement, null);
+            this(target, desired, support, null, footprint, requiresPlacement, null, List.of());
         }
 
         public ActionPlan(
@@ -173,7 +255,8 @@ public final class SchematicScaffoldFeasibility {
                 List<BlockPos> footprint,
                 boolean requiresPlacement,
                 String payloadSemanticSha256) {
-            this(target, desired, support, null, footprint, requiresPlacement, payloadSemanticSha256);
+            this(target, desired, support, null, footprint, requiresPlacement, payloadSemanticSha256,
+                    List.of());
         }
 
         public ActionPlan(
@@ -183,14 +266,39 @@ public final class SchematicScaffoldFeasibility {
                 VanillaPlacementRecipeResolver.InteractionPlan interactionPlan,
                 List<BlockPos> footprint,
                 boolean requiresPlacement) {
-            this(target, desired, support, interactionPlan, footprint, requiresPlacement, null);
+            this(target, desired, support, interactionPlan, footprint, requiresPlacement, null, List.of());
+        }
+
+        public ActionPlan(
+                BlockPos target,
+                BlockState desired,
+                VanillaPlacementRecipeResolver.SupportHint support,
+                VanillaPlacementRecipeResolver.InteractionPlan interactionPlan,
+                List<BlockPos> footprint,
+                boolean requiresPlacement,
+                String payloadSemanticSha256) {
+            this(target, desired, support, interactionPlan, footprint, requiresPlacement,
+                    payloadSemanticSha256, List.of());
+        }
+
+        /** Compatibility constructor for a resolver plan with a frozen support path but no aim data. */
+        public ActionPlan(
+                BlockPos target,
+                BlockState desired,
+                VanillaPlacementRecipeResolver.SupportHint support,
+                List<BlockPos> footprint,
+                boolean requiresPlacement,
+                String payloadSemanticSha256,
+                List<SupportPathStep> supportPath) {
+            this(target, desired, support, null, footprint, requiresPlacement,
+                    payloadSemanticSha256, supportPath);
         }
 
         /** Package-private resolver seam; callers must use an opaque preview receipt. */
         ActionPlan withInteractionPlan(
                 VanillaPlacementRecipeResolver.InteractionPlan frozenInteraction) {
             return new ActionPlan(target, desired, support, frozenInteraction, footprint,
-                    requiresPlacement, payloadSemanticSha256);
+                    requiresPlacement, payloadSemanticSha256, supportPath);
         }
 
         public boolean hasSupportCandidate() {
@@ -207,6 +315,10 @@ public final class SchematicScaffoldFeasibility {
 
         public boolean hasInteractionPlan() {
             return interactionPlan != null;
+        }
+
+        public List<SupportPathStep> supportPath() {
+            return supportPath;
         }
     }
 
@@ -234,11 +346,22 @@ public final class SchematicScaffoldFeasibility {
         }
 
         private Plan(Status status, List<BlockPos> positions, List<ActionPlan> actions,
+                      List<BlockPos> finalCells,
+                      List<BlockPos> requiredAirCells,
+                      List<BlockPos> clearanceCells,
+                      String plannerProof,
+                      String resolverPreviewDigest) {
+            this(status, positions, actions, finalCells, requiredAirCells, clearanceCells,
+                    plannerProof, resolverPreviewDigest, false);
+        }
+
+        private Plan(Status status, List<BlockPos> positions, List<ActionPlan> actions,
                      List<BlockPos> finalCells,
                      List<BlockPos> requiredAirCells,
                      List<BlockPos> clearanceCells,
                      String plannerProof,
-                     String resolverPreviewDigest) {
+                     String resolverPreviewDigest,
+                     boolean skipProofValidation) {
             this.status = Objects.requireNonNull(status, "status");
             if (positions == null || positions.size() > MAX_SCAFFOLD_BLOCKS) {
                 throw new IllegalArgumentException("scaffold footprint is out of bounds");
@@ -273,6 +396,7 @@ public final class SchematicScaffoldFeasibility {
             this.finalCells = immutableInputPositions(finalCells, "final cells");
             this.requiredAirCells = immutableInputPositions(requiredAirCells, "required-air cells");
             this.clearanceCells = immutableInputPositions(clearanceCells, "clearance cells");
+            validateSupportPathMembership(this.actions, this.positions, this.finalCells);
             if (status == Status.NOT_NEEDED && !positions.isEmpty()) {
                 throw new IllegalArgumentException("not-needed scaffold must be empty");
             }
@@ -282,7 +406,8 @@ public final class SchematicScaffoldFeasibility {
             if (status == Status.REJECTED && !positions.isEmpty()) {
                 throw new IllegalArgumentException("rejected scaffold must not authorize edits");
             }
-            if (plannerProof != null && !plannerProof.equals(proofFor(status, positions, actions,
+            if (!skipProofValidation && plannerProof != null
+                    && !plannerProof.equals(proofFor(status, positions, actions,
                     this.finalCells, this.requiredAirCells, this.clearanceCells))) {
                 throw new IllegalArgumentException("scaffold planner proof does not match its plan");
             }
@@ -411,6 +536,43 @@ public final class SchematicScaffoldFeasibility {
                     clearanceCells, plannerProof, resolverPreviewDigest);
         }
 
+        /**
+         * Strictly migrates a pre-support-path authority.  The legacy planner proof is checked
+         * against the exact legacy fields before a new proof is issued; callers may then rebind the
+         * opaque resolver receipt to the migrated proof.
+         */
+        static Plan rehydrateLegacy(Status status, List<BlockPos> positions,
+                                    List<ActionPlan> actions,
+                                    List<BlockPos> finalCells,
+                                    List<BlockPos> requiredAirCells,
+                                    List<BlockPos> clearanceCells,
+                                    String legacyPlannerProof) {
+            if (legacyPlannerProof == null
+                    || !legacyPlannerProof.equals(legacyProofFor(status, positions, actions,
+                    finalCells, requiredAirCells, clearanceCells))) {
+                throw new IllegalArgumentException("legacy scaffold planner proof mismatch");
+            }
+            Plan normalized = new Plan(status, positions, actions, finalCells, requiredAirCells,
+                    clearanceCells, null, null);
+            return new Plan(normalized.status, normalized.positions, normalized.actions,
+                    normalized.finalCells, normalized.requiredAirCells, normalized.clearanceCells,
+                    proofFor(normalized.status, normalized.positions, normalized.actions,
+                            normalized.finalCells, normalized.requiredAirCells,
+                    normalized.clearanceCells), null);
+        }
+
+        /** Package-private codec seam used only to reproduce the pre-v6 digest before migration. */
+        static Plan legacyFields(Status status, List<BlockPos> positions,
+                                 List<ActionPlan> actions,
+                                 List<BlockPos> finalCells,
+                                 List<BlockPos> requiredAirCells,
+                                 List<BlockPos> clearanceCells,
+                                 String plannerProof,
+                                 String resolverPreviewDigest) {
+            return new Plan(status, positions, actions, finalCells, requiredAirCells,
+                    clearanceCells, plannerProof, resolverPreviewDigest, true);
+        }
+
         static Plan attachResolverPreview(
                 Plan base, List<ActionPlan> actions, String resolverPreviewDigest) {
             Objects.requireNonNull(base, "base plan");
@@ -503,6 +665,52 @@ public final class SchematicScaffoldFeasibility {
                             .append(action.supportHint().face().name());
                 }
                 canonical.append('|');
+                canonical.append('|').append(action.footprint()).append('|')
+                        .append(action.supportPath().size()).append(':');
+                for (SupportPathStep step : action.supportPath()) {
+                    canonical.append(step.position()).append('|')
+                            .append(step.expectedPrestate()).append('|')
+                            .append(step.expectedBlockEntitySha256()).append('|')
+                            .append(step.dependentAction()).append('|')
+                            .append(step.lifetime()).append(';');
+                }
+                canonical.append(';');
+            }
+            return sha256Hex(canonical.toString());
+        }
+
+        private static String legacyProofFor(
+                Status status,
+                List<BlockPos> positions,
+                List<ActionPlan> actions,
+                List<BlockPos> finalCells,
+                List<BlockPos> requiredAirCells,
+                List<BlockPos> clearanceCells) {
+            StringBuilder canonical = new StringBuilder(256);
+            canonical.append(status.name()).append('|');
+            for (BlockPos position : positions) {
+                canonical.append(position.getX()).append(',').append(position.getY()).append(',')
+                        .append(position.getZ()).append(';');
+            }
+            canonical.append('|');
+            appendCanonicalPositions(canonical, finalCells);
+            canonical.append('|');
+            appendCanonicalPositions(canonical, requiredAirCells);
+            canonical.append('|');
+            appendCanonicalPositions(canonical, clearanceCells);
+            canonical.append('|');
+            for (ActionPlan action : actions) {
+                canonical.append(action.target().getX()).append(',').append(action.target().getY())
+                        .append(',').append(action.target().getZ()).append('|')
+                        .append(action.desired()).append('|').append(action.requiresPlacement())
+                        .append('|').append(action.payloadSemanticSha256()).append('|');
+                if (action.supportHint() != null) {
+                    canonical.append(action.supportHint().clickedPos().getX()).append(',')
+                            .append(action.supportHint().clickedPos().getY()).append(',')
+                            .append(action.supportHint().clickedPos().getZ()).append(',')
+                            .append(action.supportHint().face().name());
+                }
+                canonical.append('|');
                 canonical.append('|').append(action.footprint()).append(';');
             }
             return sha256Hex(canonical.toString());
@@ -529,6 +737,42 @@ public final class SchematicScaffoldFeasibility {
             }
             copy.sort(LEXICOGRAPHIC);
             return List.copyOf(copy);
+        }
+
+        private static void validateSupportPathMembership(
+                List<ActionPlan> actions,
+                List<BlockPos> scaffoldPositions,
+                List<BlockPos> finalCells) {
+            Set<BlockPos> scaffold = new HashSet<>(scaffoldPositions);
+            Set<BlockPos> finalTargets = new HashSet<>(finalCells);
+            for (ActionPlan action : actions) {
+                for (SupportPathStep step : action.supportPath()) {
+                    boolean isScaffold = scaffold.contains(step.position());
+                    boolean isFinal = finalTargets.contains(step.position());
+                    switch (step.lifetime()) {
+                        case PLACEMENT_ONLY -> {
+                            if (!isScaffold || isFinal) {
+                                throw new IllegalArgumentException(
+                                        "temporary support is outside the scaffold footprint");
+                            }
+                        }
+                        case MUST_REMAIN -> {
+                            if (isScaffold || isFinal) {
+                                throw new IllegalArgumentException(
+                                        "must-remain support overlaps mutable authority");
+                            }
+                        }
+                        case FINAL_DEPENDENCY -> {
+                            if (isScaffold) {
+                                throw new IllegalArgumentException(
+                                        "final dependency uses disposable scaffold");
+                            }
+                            // A non-scaffold position is an existing settled support; a final
+                            // position is a lower settled action. Both are immutable dependencies.
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -613,10 +857,11 @@ public final class SchematicScaffoldFeasibility {
         }
 
         ArrayList<ActionPlan> plans = new ArrayList<>(resolved.size());
-        Map<BlockPos, BlockState> stagedFinalSupports = new HashMap<>();
+        Map<BlockPos, StagedFinalSupport> stagedFinalSupports = new HashMap<>();
         try {
             for (ResolvedAction action : resolved) {
                 VanillaPlacementRecipeResolver.SupportHint selected = null;
+                List<SupportPathStep> selectedPath = List.of();
                 if (action.request().requiresPlacement()) {
                     List<VanillaPlacementRecipeResolver.SupportHint> candidates = new ArrayList<>(
                             VanillaPlacementRecipeResolver.supportHints(
@@ -625,10 +870,11 @@ public final class SchematicScaffoldFeasibility {
                     CandidateChoice best = null;
                     for (VanillaPlacementRecipeResolver.SupportHint candidate : candidates) {
                         LinkedHashSet<BlockPos> trial = new LinkedHashSet<>(footprint);
-                        if (buildSupportPath(source, candidate, recipeExcluded, trial,
-                                stagedFinalSupports)) {
+                        SupportPathResult path = buildSupportPath(source, candidate, recipeExcluded, trial,
+                                stagedFinalSupports, action.request().target(), action.request().desired());
+                        if (path != null) {
                             CandidateChoice choice = new CandidateChoice(
-                                    candidate, trial, addedPositions(footprint, trial));
+                                    candidate, trial, addedPositions(footprint, trial), path.steps());
                             if (best == null || CHOICE_LEXICOGRAPHIC.compare(choice, best) < 0) {
                                 best = choice;
                             }
@@ -638,12 +884,17 @@ public final class SchematicScaffoldFeasibility {
                     footprint.clear();
                     footprint.addAll(best.footprint());
                     selected = best.support();
+                    selectedPath = best.path();
                 }
                 plans.add(new ActionPlan(action.request().target(), action.request().desired(), selected,
                         action.footprint(), action.request().requiresPlacement(),
-                        action.request().payloadSemanticSha256()));
+                        action.request().payloadSemanticSha256(),
+                        selectedPath));
                 if (action.request().requiresPlacement()) {
-                    stagedFinalSupports.put(action.request().target(), action.request().desired());
+                    stagedFinalSupports.put(action.request().target(), new StagedFinalSupport(
+                            action.request().desired(),
+                            action.request().payloadSemanticSha256() == null
+                                    ? "" : action.request().payloadSemanticSha256()));
                 }
             }
         } catch (RuntimeException unavailable) {
@@ -659,42 +910,99 @@ public final class SchematicScaffoldFeasibility {
                 finalSet, requiredAirCells, clearanceCells);
     }
 
-    private static boolean buildSupportPath(
+    private static SupportPathResult buildSupportPath(
             ObservationSource source,
             VanillaPlacementRecipeResolver.SupportHint support,
             Set<BlockPos> excluded,
             Set<BlockPos> footprint,
-            Map<BlockPos, BlockState> stagedFinalSupports) {
+            Map<BlockPos, StagedFinalSupport> stagedFinalSupports,
+            BlockPos dependentAction,
+            BlockState desired) {
         BlockPos current = support.clickedPos().immutable();
+        ArrayList<BlockPos> temporary = new ArrayList<>();
         for (int depth = 0; depth <= MAX_VERTICAL_DEPTH; depth++) {
             Direction requiredFace = depth == 0 ? support.face() : Direction.UP;
             // A dirt position is a full block and therefore supports every resolver face.
-            if (footprint.contains(current)) return true;
-            BlockState staged = stagedFinalSupports.get(current);
-            if (staged != null && plannedSupportFace(staged, current, requiredFace)) return true;
+            if (footprint.contains(current)) {
+                if (depth == 0 && !source.finalStateSurvivesSupportRemoval(
+                        dependentAction, desired, current)) return null;
+                return new SupportPathResult(pathWithTerminal(temporary,
+                        new SupportPathStep(current, Blocks.AIR.defaultBlockState(), "",
+                                dependentAction, SupportLifetime.PLACEMENT_ONLY)));
+            }
+            StagedFinalSupport staged = stagedFinalSupports.get(current);
+            if (staged != null && plannedSupportFace(staged.state(), current, requiredFace)) {
+                return new SupportPathResult(pathWithTerminal(temporary,
+                        new SupportPathStep(current, staged.state(), staged.blockEntitySha256(),
+                                dependentAction, SupportLifetime.FINAL_DEPENDENCY)));
+            }
             SchematicBuildSiteSelector.CellObservation observation = source.observe(current);
             if (observation == null || !observation.readable() || observation.protectedCell()) {
-                return false;
+                return null;
             }
             if (observation.faceSturdy(requiredFace)) {
                 // Existing support is borrowed, never replaced or included in the dirt footprint.
-                return true;
+                String blockEntityHash;
+                try {
+                    blockEntityHash = observation.blockEntity() == null
+                            ? "" : SchematicBuildSiteSelector.blockEntityContentSha256(
+                            observation.blockEntity());
+                } catch (RuntimeException invalid) {
+                    return null;
+                }
+                return new SupportPathResult(pathWithTerminal(temporary,
+                        new SupportPathStep(current, observation.state(), blockEntityHash,
+                                dependentAction, SupportLifetime.MUST_REMAIN)));
             }
-            if (excluded.contains(current)) return false;
+            if (excluded.contains(current)) return null;
             BlockState state = observation.state();
-            if (!state.isAir()) return false;
-            if (state.hasBlockEntity() || observation.blockEntity() != null) return false;
-            if (!footprint.add(current.immutable())) return true;
-            if (footprint.size() > MAX_SCAFFOLD_BLOCKS) return false;
+            if (!state.isAir()) return null;
+            if (state.hasBlockEntity() || observation.blockEntity() != null) return null;
+            if (depth == 0 && !source.finalStateSurvivesSupportRemoval(
+                    dependentAction, desired, current)) return null;
+            if (!footprint.add(current.immutable())) {
+                return new SupportPathResult(pathWithTerminal(temporary,
+                        new SupportPathStep(current, Blocks.AIR.defaultBlockState(), "",
+                                dependentAction, SupportLifetime.PLACEMENT_ONLY)));
+            }
+            temporary.add(current);
+            if (footprint.size() > MAX_SCAFFOLD_BLOCKS) return null;
             BlockPos below = current.below().immutable();
-            if (footprint.contains(below)) return true;
+            if (footprint.contains(below)) {
+                return new SupportPathResult(pathWithTerminal(temporary,
+                        new SupportPathStep(below, Blocks.AIR.defaultBlockState(), "",
+                                dependentAction, SupportLifetime.PLACEMENT_ONLY)));
+            }
             SchematicBuildSiteSelector.CellObservation belowObservation = source.observe(below);
             if (belowObservation == null || !belowObservation.readable()
-                    || belowObservation.protectedCell()) return false;
-            if (belowObservation.faceSturdy(Direction.UP)) return true;
+                    || belowObservation.protectedCell()) return null;
+            if (belowObservation.faceSturdy(Direction.UP)) {
+                String blockEntityHash;
+                try {
+                    blockEntityHash = belowObservation.blockEntity() == null
+                            ? "" : SchematicBuildSiteSelector.blockEntityContentSha256(
+                            belowObservation.blockEntity());
+                } catch (RuntimeException invalid) {
+                    return null;
+                }
+                return new SupportPathResult(pathWithTerminal(temporary,
+                        new SupportPathStep(below, belowObservation.state(), blockEntityHash,
+                                dependentAction, SupportLifetime.MUST_REMAIN)));
+            }
             current = below;
         }
-        return false;
+        return null;
+    }
+
+    private static ArrayList<SupportPathStep> pathWithTerminal(
+            List<BlockPos> temporary, SupportPathStep terminal) {
+        ArrayList<SupportPathStep> steps = new ArrayList<>(temporary.size() + 1);
+        steps.add(terminal);
+        for (int index = temporary.size() - 1; index >= 0; index--) {
+            steps.add(new SupportPathStep(temporary.get(index), Blocks.AIR.defaultBlockState(), "",
+                    terminal.dependentAction(), SupportLifetime.PLACEMENT_ONLY));
+        }
+        return steps;
     }
 
     private static boolean plannedSupportFace(BlockState state, BlockPos position, Direction face) {
@@ -746,7 +1054,24 @@ public final class SchematicScaffoldFeasibility {
     private record CandidateChoice(
             VanillaPlacementRecipeResolver.SupportHint support,
             LinkedHashSet<BlockPos> footprint,
-            List<BlockPos> added) {}
+            List<BlockPos> added,
+            List<SupportPathStep> path) {}
+
+    private record StagedFinalSupport(BlockState state, String blockEntitySha256) {
+        private StagedFinalSupport {
+            state = Objects.requireNonNull(state, "staged final support");
+            blockEntitySha256 = blockEntitySha256 == null ? "" : blockEntitySha256;
+            if (!blockEntitySha256.isEmpty()) {
+                sha256Token(blockEntitySha256, "staged final support block-entity hash");
+            }
+        }
+    }
+
+    private record SupportPathResult(List<SupportPathStep> steps) {
+        private SupportPathResult {
+            steps = List.copyOf(Objects.requireNonNull(steps, "support path"));
+        }
+    }
 
     /** Returns action plans in bottom-up runtime order without changing persisted canonical order. */
     static List<ActionPlan> executionOrderedActions(List<ActionPlan> actions) {

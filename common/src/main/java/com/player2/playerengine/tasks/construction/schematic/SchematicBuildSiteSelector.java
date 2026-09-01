@@ -1,22 +1,24 @@
 package com.player2.playerengine.tasks.construction.schematic;
 
 import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
-import com.player2.playerengine.agentic.elliegps.WaypointRecord;
-import com.player2.playerengine.agentic.elliegps.WaypointTypes;
 import com.player2.playerengine.multiversion.schematic.BlockEntityPayloadBridge;
 import com.player2.playerengine.schematics.SchematicCatalogEntry;
 import com.player2.playerengine.structureprotection.PlayerPlacedBlockStore;
 import com.player2.playerengine.tasks.farming.FarmBreakToolRequirement;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Collections;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.StringJoiner;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -24,25 +26,131 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 
 /** Bounded, deterministic preflight selector for a new reviewed build. */
 public final class SchematicBuildSiteSelector {
     public static final int MIN_RADIUS = 2;
     public static final int MAX_RADIUS = 8;
     public static final int MAX_CANDIDATES = 256;
+    static final int MAX_DIAGNOSTIC_DETAIL_CHARS = 128;
+    static final int MAX_DIAGNOSTIC_SUMMARY_CHARS = 2048;
 
     private SchematicBuildSiteSelector() {}
 
     public enum Status {
         SELECTED,
         NO_SAFE_SITE,
-        SAVED_STRUCTURE_AT_SITE,
         CONTEXT_UNAVAILABLE,
         UNSUPPORTED_ROTATION
+    }
+
+    /** Permanent typed selector rejection category; no log text or exception is retained. */
+    public enum RejectionReason {
+        PAYLOAD_UNSAFE,
+        ROTATED_PAYLOAD_UNSAFE,
+        DUPLICATE_TARGET,
+        FINAL_UNREADABLE,
+        FINAL_PROTECTED,
+        FINAL_CLEAR_UNSAFE,
+        AIR_BLOCK_ENTITY,
+        REPLACEMENT_PAYLOAD_MISMATCH,
+        AIR_CONSTRAINT_UNREADABLE,
+        AIR_CONSTRAINT_PROTECTED,
+        AIR_CONSTRAINT_CLEAR_UNSAFE,
+        FOOTPRINT_UNREADABLE,
+        FOOTPRINT_PROTECTED,
+        FOOTPRINT_CLEAR_UNSAFE,
+        SCAFFOLD_UNAVAILABLE,
+        CLEAR_PLAN_CONFLICT,
+        CLEAR_PLAN_INVALID,
+        NEIGHBOR_STATE_MUTATION,
+        REMOVAL_CLOSURE_UNSAFE;
+
+        String token() {
+            return name().toLowerCase(Locale.ROOT);
+        }
+    }
+
+    public enum NextAction {
+        NONE,
+        RETRY_DIFFERENT_SITE,
+        REVIEW_PROTECTION,
+        REVIEW_PAYLOAD,
+        REVIEW_WORLD_PHYSICS
+    }
+
+    /** Bounded, typed selector evidence retained for the caller and model-facing adapter. */
+    public record SelectionDiagnostics(
+            RejectionReason dominantCategory,
+            Map<RejectionReason, Integer> histogram,
+            Map<RejectionReason, String> representatives,
+            NextAction allowedNextAction) {
+        public SelectionDiagnostics {
+            histogram = boundedHistogram(histogram);
+            representatives = boundedRepresentatives(representatives);
+            if (dominantCategory != null
+                    && histogram.getOrDefault(dominantCategory, 0) <= 0) {
+                throw new IllegalArgumentException("dominant rejection is absent from histogram");
+            }
+            if (dominantCategory == null && !histogram.isEmpty()) {
+                throw new IllegalArgumentException("selector histogram lacks a dominant category");
+            }
+            for (RejectionReason reason : representatives.keySet()) {
+                if (!histogram.containsKey(reason)) {
+                    throw new IllegalArgumentException(
+                            "selector representative lacks a histogram category");
+                }
+            }
+            allowedNextAction = Objects.requireNonNull(allowedNextAction, "allowed next action");
+        }
+
+        public static SelectionDiagnostics empty() {
+            return new SelectionDiagnostics(null, Map.of(), Map.of(), NextAction.NONE);
+        }
+
+        public RejectionReason dominantRejectionCategory() {
+            return dominantCategory;
+        }
+
+        public Map<RejectionReason, Integer> rejectionHistogram() {
+            return histogram;
+        }
+
+        private static Map<RejectionReason, Integer> boundedHistogram(
+                Map<RejectionReason, Integer> source) {
+            if (source == null || source.isEmpty()) return Map.of();
+            EnumMap<RejectionReason, Integer> copy = new EnumMap<>(RejectionReason.class);
+            int total = 0;
+            for (Map.Entry<RejectionReason, Integer> item : source.entrySet()) {
+                RejectionReason reason = Objects.requireNonNull(item.getKey(), "histogram category");
+                int count = Objects.requireNonNull(item.getValue(), "histogram count");
+                if (count <= 0 || count > MAX_CANDIDATES || total > MAX_CANDIDATES - count) {
+                    throw new IllegalArgumentException("selector histogram is out of bounds");
+                }
+                total += count;
+                copy.put(reason, count);
+            }
+            return Collections.unmodifiableMap(copy);
+        }
+
+        private static Map<RejectionReason, String> boundedRepresentatives(
+                Map<RejectionReason, String> source) {
+            if (source == null || source.isEmpty()) return Map.of();
+            EnumMap<RejectionReason, String> copy = new EnumMap<>(RejectionReason.class);
+            for (Map.Entry<RejectionReason, String> item : source.entrySet()) {
+                RejectionReason reason = Objects.requireNonNull(item.getKey(), "representative category");
+                String detail = item.getValue();
+                if (detail == null || detail.isBlank()) continue;
+                copy.put(reason, bounded(detail, MAX_DIAGNOSTIC_DETAIL_CHARS));
+            }
+            return Collections.unmodifiableMap(copy);
+        }
     }
 
     public record Selection(
@@ -52,7 +160,8 @@ public final class SchematicBuildSiteSelector {
             BlockPos collisionAnchor,
             int candidatesInspected,
             SchematicScaffoldFeasibility.Plan scaffoldPlan,
-            SchematicPrestateClearPlan prestateClearPlan) {
+            SchematicPrestateClearPlan prestateClearPlan,
+            SelectionDiagnostics diagnostics) {
         public Selection {
             status = Objects.requireNonNull(status, "status");
             origin = origin == null ? null : origin.immutable();
@@ -62,6 +171,7 @@ public final class SchematicBuildSiteSelector {
                     ? SchematicScaffoldFeasibility.Plan.none() : scaffoldPlan;
             prestateClearPlan = prestateClearPlan == null
                     ? SchematicPrestateClearPlan.none() : prestateClearPlan;
+            diagnostics = diagnostics == null ? SelectionDiagnostics.empty() : diagnostics;
             if (candidatesInspected < 0 || candidatesInspected > MAX_CANDIDATES) {
                 throw new IllegalArgumentException("candidate count is out of bounds");
             }
@@ -81,7 +191,8 @@ public final class SchematicBuildSiteSelector {
                 BlockPos collisionAnchor,
                 int candidatesInspected) {
             this(status, origin, rotationToken, collisionAnchor, candidatesInspected,
-                    SchematicScaffoldFeasibility.Plan.none(), SchematicPrestateClearPlan.none());
+                    SchematicScaffoldFeasibility.Plan.none(), SchematicPrestateClearPlan.none(),
+                    SelectionDiagnostics.empty());
         }
 
         /** Compatibility constructor for callers that already carry only a scaffold proof. */
@@ -96,8 +207,32 @@ public final class SchematicBuildSiteSelector {
                     scaffoldPlan, SchematicPrestateClearPlan.none());
         }
 
+        public Selection(
+                Status status,
+                BlockPos origin,
+                String rotationToken,
+                BlockPos collisionAnchor,
+                int candidatesInspected,
+                SchematicScaffoldFeasibility.Plan scaffoldPlan,
+                SchematicPrestateClearPlan prestateClearPlan) {
+            this(status, origin, rotationToken, collisionAnchor, candidatesInspected, scaffoldPlan,
+                    prestateClearPlan, SelectionDiagnostics.empty());
+        }
+
         public boolean selected() {
             return status == Status.SELECTED && origin != null;
+        }
+
+        public RejectionReason dominantRejectionCategory() {
+            return diagnostics.dominantCategory();
+        }
+
+        public Map<RejectionReason, Integer> rejectionHistogram() {
+            return diagnostics.histogram();
+        }
+
+        public NextAction allowedNextAction() {
+            return diagnostics.allowedNextAction();
         }
     }
 
@@ -195,11 +330,26 @@ public final class SchematicBuildSiteSelector {
                     && BlockEntityPayloadBridge.verify(observation.blockEntity(), expected);
         }
 
-        boolean savedStructureAt(BlockPos navigationAnchor);
-
         /** Production removal preflight; executable fixtures may leave ordinary clears accepted. */
         default boolean removalNeighborStatesUnchanged(BlockPos target, BlockState expected) {
             return true;
+        }
+
+        /** Complete finite closure proof; production overrides this with native staged physics. */
+        default boolean removalClosureNeighborStatesUnchanged(
+                SchematicPrestateClearPlan.RemovalClosure closure) {
+            if (closure == null || closure.orderedMembers().isEmpty()) return false;
+            for (SchematicPrestateClearPlan.RemovalMember member : closure.orderedMembers()) {
+                if (!removalNeighborStatesUnchanged(
+                        member.position(), member.expectedState())) return false;
+            }
+            return true;
+        }
+
+        /** Read-only proof that a final state remains exact after one temporary support is removed. */
+        default boolean finalStateSurvivesSupportRemoval(
+                BlockPos dependent, BlockState desired, BlockPos support) {
+            return false;
         }
     }
 
@@ -235,7 +385,8 @@ public final class SchematicBuildSiteSelector {
         }
 
         int inspected = 0;
-        BlockPos firstSavedAnchor = null;
+        EnumMap<RejectionReason, Integer> rejectionCounts = new EnumMap<>(RejectionReason.class);
+        EnumMap<RejectionReason, String> representatives = new EnumMap<>(RejectionReason.class);
         for (Offset offset : candidateOffsets()) {
             if (inspected >= MAX_CANDIDATES) break;
             int x = botPosition.getX() + offset.x();
@@ -246,21 +397,57 @@ public final class SchematicBuildSiteSelector {
             inspected++;
             Candidate candidate;
             try {
-                candidate = inspect(world, entry, origin, rotation, false, false);
+                candidate = inspect(world, entry, origin, rotation, false);
             } catch (RuntimeException unavailable) {
                 return new Selection(Status.CONTEXT_UNAVAILABLE, null, rotation, null, inspected);
             }
-            if (candidate.savedAnchor() != null && firstSavedAnchor == null) {
-                firstSavedAnchor = candidate.savedAnchor();
+            if (!candidate.safe() && candidate.rejectionReason() != null) {
+                rejectionCounts.merge(candidate.rejectionReason(), 1, Integer::sum);
+                String representative = "candidate=" + offset.x() + "/0/" + offset.z();
+                if (!candidate.rejectionDetail().isEmpty()) {
+                    representative += ";" + candidate.rejectionDetail();
+                }
+                representatives.putIfAbsent(candidate.rejectionReason(),
+                        bounded(representative, MAX_DIAGNOSTIC_DETAIL_CHARS));
             }
             if (candidate.safe()) {
                 return new Selection(Status.SELECTED, origin, rotation, null, inspected,
-                        candidate.scaffoldPlan(), candidate.prestateClearPlan());
+                        candidate.scaffoldPlan(), candidate.prestateClearPlan(),
+                        diagnostics(rejectionCounts, representatives));
             }
         }
-        return firstSavedAnchor == null
-                ? new Selection(Status.NO_SAFE_SITE, null, rotation, null, inspected)
-                : new Selection(Status.SAVED_STRUCTURE_AT_SITE, null, rotation, firstSavedAnchor, inspected);
+        return new Selection(Status.NO_SAFE_SITE, null, rotation, null, inspected,
+                SchematicScaffoldFeasibility.Plan.none(),
+                SchematicPrestateClearPlan.none(), diagnostics(rejectionCounts, representatives));
+    }
+
+    private static SelectionDiagnostics diagnostics(
+            Map<RejectionReason, Integer> counts,
+            Map<RejectionReason, String> representatives) {
+        RejectionReason dominant = null;
+        int dominantCount = 0;
+        for (RejectionReason reason : RejectionReason.values()) {
+            int count = counts.getOrDefault(reason, 0);
+            if (count > dominantCount) {
+                dominant = reason;
+                dominantCount = count;
+            }
+        }
+        NextAction next;
+        if (dominant == null) {
+            next = NextAction.NONE;
+        } else {
+            next = switch (dominant) {
+                case PAYLOAD_UNSAFE, ROTATED_PAYLOAD_UNSAFE, REPLACEMENT_PAYLOAD_MISMATCH ->
+                        NextAction.REVIEW_PAYLOAD;
+                case FINAL_PROTECTED, AIR_CONSTRAINT_PROTECTED, FOOTPRINT_PROTECTED ->
+                        NextAction.REVIEW_PROTECTION;
+                case NEIGHBOR_STATE_MUTATION, REMOVAL_CLOSURE_UNSAFE ->
+                        NextAction.REVIEW_WORLD_PHYSICS;
+                default -> NextAction.RETRY_DIFFERENT_SITE;
+            };
+        }
+        return new SelectionDiagnostics(dominant, counts, representatives, next);
     }
 
     /**
@@ -274,6 +461,24 @@ public final class SchematicBuildSiteSelector {
             SchematicCatalogEntry entry,
             BlockPos origin,
             String rotationToken) {
+        return inspectLiveCandidate(level, entry, origin, rotationToken, true);
+    }
+
+    /** Exact live-world new-build candidate proof used by loader GameTests. */
+    public static Selection inspectBuildCandidate(
+            ServerLevel level,
+            SchematicCatalogEntry entry,
+            BlockPos origin,
+            String rotationToken) {
+        return inspectLiveCandidate(level, entry, origin, rotationToken, false);
+    }
+
+    private static Selection inspectLiveCandidate(
+            ServerLevel level,
+            SchematicCatalogEntry entry,
+            BlockPos origin,
+            String rotationToken,
+            boolean allowReplacement) {
         if (level == null || entry == null || origin == null || rotationToken == null) {
             return new Selection(Status.CONTEXT_UNAVAILABLE, null, "NORTH", null, 0);
         }
@@ -294,11 +499,21 @@ public final class SchematicBuildSiteSelector {
             return new Selection(Status.CONTEXT_UNAVAILABLE, null, rotation, null, 0);
         }
         try {
-            Candidate candidate = inspect(world, entry, origin, rotation, true, false);
+            Candidate candidate = inspect(world, entry, origin, rotation, allowReplacement);
+            EnumMap<RejectionReason, Integer> counts = new EnumMap<>(RejectionReason.class);
+            EnumMap<RejectionReason, String> representatives = new EnumMap<>(RejectionReason.class);
+            if (!candidate.safe() && candidate.rejectionReason() != null) {
+                counts.put(candidate.rejectionReason(), 1);
+                representatives.put(candidate.rejectionReason(),
+                        bounded(candidate.rejectionDetail(), MAX_DIAGNOSTIC_DETAIL_CHARS));
+            }
+            SelectionDiagnostics diagnostics = diagnostics(counts, representatives);
             return candidate.safe()
                     ? new Selection(Status.SELECTED, origin, rotation, null, 1,
-                    candidate.scaffoldPlan(), candidate.prestateClearPlan())
-                    : new Selection(Status.NO_SAFE_SITE, null, rotation, null, 1);
+                    candidate.scaffoldPlan(), candidate.prestateClearPlan(), diagnostics)
+                    : new Selection(Status.NO_SAFE_SITE, null, rotation, null, 1,
+                    SchematicScaffoldFeasibility.Plan.none(),
+                    SchematicPrestateClearPlan.none(), diagnostics);
         } catch (RuntimeException unavailable) {
             return new Selection(Status.CONTEXT_UNAVAILABLE, null, rotation, null, 1);
         }
@@ -336,8 +551,7 @@ public final class SchematicBuildSiteSelector {
             SchematicCatalogEntry entry,
             BlockPos origin,
             String rotation,
-            boolean allowReplacement,
-            boolean rejectSavedStructure) {
+            boolean allowReplacement) {
         SchematicBlueprint blueprint = entry.blueprint();
         Map<BlockPos, PlannedCell> planned = new HashMap<>();
         for (SchematicBlueprint.Cell cell : blueprint.cells()) {
@@ -345,19 +559,21 @@ public final class SchematicBuildSiteSelector {
             BlockState expected = rotateState(stateOf(cell), rotation);
             BlockEntityPayloadBridge.Payload payload = cell.blockEntityPayload();
             if (payload != null) {
-                if (!payloadSafe(payload)) return Candidate.rejected();
+                if (!payloadSafe(payload)) {
+                    return Candidate.rejected(RejectionReason.PAYLOAD_UNSAFE,
+                            observationDetail(origin, target, expected, null));
+                }
                 payload = BlockEntityPayloadBridge.rotate(
                         payload, cardinalRotation(rotation));
-                if (!payloadSafe(payload)) return Candidate.rejected();
+                if (!payloadSafe(payload)) {
+                    return Candidate.rejected(RejectionReason.ROTATED_PAYLOAD_UNSAFE,
+                            observationDetail(origin, target, expected, null));
+                }
             }
             if (planned.putIfAbsent(target, new PlannedCell(expected, payload)) != null) {
-                return Candidate.rejected();
+                return Candidate.rejected(RejectionReason.DUPLICATE_TARGET,
+                        observationDetail(origin, target, expected, null));
             }
-        }
-
-        BlockPos navigationAnchor = transformed(origin, blueprint.navigationAnchor(), rotation);
-        if (rejectSavedStructure && world.savedStructureAt(navigationAnchor)) {
-            return Candidate.saved(navigationAnchor);
         }
 
         boolean newBuild = !allowReplacement;
@@ -365,8 +581,13 @@ public final class SchematicBuildSiteSelector {
         List<SchematicScaffoldFeasibility.ActionRequest> actions = new ArrayList<>();
         for (Map.Entry<BlockPos, PlannedCell> cell : planned.entrySet()) {
             CellObservation observed = world.observe(cell.getKey());
-            if (observed == null || !observed.readable() || observed.protectedCell()) {
-                return Candidate.rejected();
+            if (observed == null || !observed.readable()) {
+                return Candidate.rejected(RejectionReason.FINAL_UNREADABLE,
+                        observationDetail(origin, cell.getKey(), null, observed));
+            }
+            if (observed.protectedCell()) {
+                return Candidate.rejected(RejectionReason.FINAL_PROTECTED,
+                        observationDetail(origin, cell.getKey(), null, observed));
             }
             PlannedCell expectedCell = cell.getValue();
             boolean stateExact = observed.state().equals(expectedCell.state());
@@ -374,13 +595,16 @@ public final class SchematicBuildSiteSelector {
             if (newBuild && !exact && !observed.state().isAir()
                     && !addClearEntry(clearEntries, cell.getKey(), observed,
                     SchematicPrestateClearPlan.Reason.FINAL_CONFLICT)) {
-                return Candidate.rejected();
+                return Candidate.rejected(RejectionReason.FINAL_CLEAR_UNSAFE,
+                        clearRejectionDetail(origin, cell.getKey(), observed, clearEntries));
             }
             if (newBuild && observed.state().isAir() && observed.blockEntity() != null) {
-                return Candidate.rejected();
+                return Candidate.rejected(RejectionReason.AIR_BLOCK_ENTITY,
+                        observationDetail(origin, cell.getKey(), null, observed));
             }
             if (!newBuild && stateExact && !exact) {
-                return Candidate.rejected();
+                return Candidate.rejected(RejectionReason.REPLACEMENT_PAYLOAD_MISMATCH,
+                        observationDetail(origin, cell.getKey(), null, observed));
             }
             actions.add(new SchematicScaffoldFeasibility.ActionRequest(
                     cell.getKey(), expectedCell.state(), !exact,
@@ -399,15 +623,21 @@ public final class SchematicBuildSiteSelector {
         allAir.addAll(clearance);
         for (BlockPos position : allAir) {
             CellObservation observed = world.observe(position);
-            if (observed == null || !observed.readable() || observed.protectedCell()) {
-                return Candidate.rejected();
+            if (observed == null || !observed.readable()) {
+                return Candidate.rejected(RejectionReason.AIR_CONSTRAINT_UNREADABLE,
+                        observationDetail(origin, position, null, observed));
+            }
+            if (observed.protectedCell()) {
+                return Candidate.rejected(RejectionReason.AIR_CONSTRAINT_PROTECTED,
+                        observationDetail(origin, position, null, observed));
             }
             if (!observed.state().isAir() || observed.blockEntity() != null) {
                 if (!newBuild || !addClearEntry(clearEntries, position, observed,
                         requiredAir.contains(position)
                                 ? SchematicPrestateClearPlan.Reason.REQUIRED_AIR
                                 : SchematicPrestateClearPlan.Reason.ACTION_CLEARANCE)) {
-                    return Candidate.rejected();
+                    return Candidate.rejected(RejectionReason.AIR_CONSTRAINT_CLEAR_UNSAFE,
+                            clearRejectionDetail(origin, position, observed, clearEntries));
                 }
             }
         }
@@ -418,32 +648,51 @@ public final class SchematicBuildSiteSelector {
                         action.target(), action.desired())) {
                     if (planned.containsKey(position)) continue;
                     CellObservation observed = world.observe(position);
-                    if (observed == null || !observed.readable() || observed.protectedCell()) {
-                        return Candidate.rejected();
+                    if (observed == null || !observed.readable()) {
+                        return Candidate.rejected(RejectionReason.FOOTPRINT_UNREADABLE,
+                                observationDetail(origin, position, null, observed));
+                    }
+                    if (observed.protectedCell()) {
+                        return Candidate.rejected(RejectionReason.FOOTPRINT_PROTECTED,
+                                observationDetail(origin, position, null, observed));
                     }
                     if ((!observed.state().isAir() || observed.blockEntity() != null)
                             && !addClearEntry(clearEntries, position, observed,
                             SchematicPrestateClearPlan.Reason.SCAFFOLD_SECONDARY)) {
-                        return Candidate.rejected();
+                        return Candidate.rejected(RejectionReason.FOOTPRINT_CLEAR_UNSAFE,
+                                clearRejectionDetail(origin, position, observed, clearEntries));
                     }
                 }
             }
         }
         Map<BlockPos, SchematicPrestateClearPlan.Entry> speculativeScaffoldClears = new HashMap<>();
-        SchematicScaffoldFeasibility.ObservationSource scaffoldView = position -> {
-            CellObservation live = world.observe(position);
-            if (clearEntries.containsKey(position)) return projectedAir(live);
-            if (newBuild && live != null && live.readable() && !live.protectedCell()
-                    && !live.state().isAir() && live.sturdyFaces().isEmpty()
-                    && addClearEntry(speculativeScaffoldClears, position, live,
-                    SchematicPrestateClearPlan.Reason.SCAFFOLD_SECONDARY)) {
-                return projectedAir(live);
+        SchematicScaffoldFeasibility.ObservationSource scaffoldView =
+                new SchematicScaffoldFeasibility.ObservationSource() {
+            @Override
+            public CellObservation observe(BlockPos position) {
+                CellObservation live = world.observe(position);
+                if (clearEntries.containsKey(position)) return projectedAir(live);
+                if (newBuild && live != null && live.readable() && !live.protectedCell()
+                        && !live.state().isAir() && live.sturdyFaces().isEmpty()
+                        && addClearEntry(speculativeScaffoldClears, position, live,
+                        SchematicPrestateClearPlan.Reason.SCAFFOLD_SECONDARY)) {
+                    return projectedAir(live);
+                }
+                return live;
             }
-            return live;
+
+            @Override
+            public boolean finalStateSurvivesSupportRemoval(
+                    BlockPos dependent, BlockState desired, BlockPos support) {
+                return world.finalStateSurvivesSupportRemoval(dependent, desired, support);
+            }
         };
         SchematicScaffoldFeasibility.Plan scaffold = SchematicScaffoldFeasibility.plan(
                 scaffoldView, planned.keySet(), requiredAir, clearance, actions);
-        if (!scaffold.feasible()) return Candidate.rejected();
+        if (!scaffold.feasible()) {
+            return Candidate.rejected(RejectionReason.SCAFFOLD_UNAVAILABLE,
+                    "origin=0/0/0;status=" + scaffold.status().name().toLowerCase(Locale.ROOT));
+        }
         for (BlockPos position : scaffold.dirtPositions()) {
             SchematicPrestateClearPlan.Entry speculative = speculativeScaffoldClears.get(position);
             if (speculative == null) continue;
@@ -452,21 +701,287 @@ public final class SchematicBuildSiteSelector {
                     || !previous.blockEntityContentSha256().equals(
                     speculative.blockEntityContentSha256())
                     || !previous.toolRequirement().equals(speculative.toolRequirement()))) {
-                return Candidate.rejected();
+                return Candidate.rejected(RejectionReason.CLEAR_PLAN_CONFLICT,
+                        observationDetail(origin, position, speculative.expectedState(), null));
             }
         }
-        final SchematicPrestateClearPlan clearPlan;
+        RemovalPlanResult removal = buildRemovalPlan(world, origin, clearEntries);
+        if (!removal.admitted()) {
+            return Candidate.rejected(removal.rejectionReason(), removal.detail());
+        }
+        return Candidate.accepted(scaffold, removal.plan());
+    }
+
+    /**
+     * Builds only the reviewed finite closure families. A double plant expands to its exact mate
+     * under the same bounded clear authority; attachment supports become edges only when the
+     * support is independently present in the explicit clear set.
+     */
+    private static RemovalPlanResult buildRemovalPlan(
+            WorldView world,
+            BlockPos origin,
+            Map<BlockPos, SchematicPrestateClearPlan.Entry> clearEntries) {
         try {
-            clearPlan = new SchematicPrestateClearPlan(new ArrayList<>(clearEntries.values()));
+            Map<BlockPos, SchematicPrestateClearPlan.Entry> entries = new HashMap<>(clearEntries);
+            Map<BlockPos, List<VanillaPlacementRecipeResolver.RemovalDependencyHint>> hints = new HashMap<>();
+            ArrayList<BlockPos> pending = new ArrayList<>(entries.keySet());
+            Set<BlockPos> analyzed = new HashSet<>();
+            for (int cursor = 0; cursor < pending.size(); cursor++) {
+                BlockPos position = pending.get(cursor);
+                if (!analyzed.add(position)) continue;
+                CellObservation observation = world.observe(position);
+                if (observation == null || !observation.readable() || observation.protectedCell()) {
+                    return RemovalPlanResult.rejected(RejectionReason.REMOVAL_CLOSURE_UNSAFE,
+                            observationDetail(origin, position, null, observation));
+                }
+                if (!entryMatchesObservation(entries.get(position), observation)) {
+                    return RemovalPlanResult.rejected(RejectionReason.REMOVAL_CLOSURE_UNSAFE,
+                            observationDetail(origin, position, entries.get(position).expectedState(), observation));
+                }
+                List<VanillaPlacementRecipeResolver.RemovalDependencyHint> dependencies =
+                        VanillaPlacementRecipeResolver.removalDependencyHints(position, observation.state());
+                hints.put(position, dependencies);
+                for (VanillaPlacementRecipeResolver.RemovalDependencyHint dependency : dependencies) {
+                    if (dependency.family()
+                            != SchematicPrestateClearPlan.ClosureFamily.DOUBLE_PLANT) continue;
+                    CellObservation dependentObservation = world.observe(dependency.dependent());
+                    CellObservation prerequisiteObservation = world.observe(dependency.prerequisite());
+                    if (!validDoublePlantPair(dependency, dependentObservation,
+                            prerequisiteObservation)) {
+                        return RemovalPlanResult.rejected(RejectionReason.REMOVAL_CLOSURE_UNSAFE,
+                                observationDetail(origin, position, observation.state(), observation)
+                                        + ";cause=double_plant_pair_invalid");
+                    }
+                    SchematicPrestateClearPlan.Reason reason = entries.get(position).reason();
+                    for (Map.Entry<BlockPos, CellObservation> pair : List.of(
+                            Map.entry(dependency.dependent(), dependentObservation),
+                            Map.entry(dependency.prerequisite(), prerequisiteObservation))) {
+                        boolean newlyAdded = !entries.containsKey(pair.getKey());
+                        if (!addClearEntry(entries, pair.getKey(), pair.getValue(), reason)
+                                || !entryMatchesObservation(entries.get(pair.getKey()), pair.getValue())) {
+                            return RemovalPlanResult.rejected(RejectionReason.REMOVAL_CLOSURE_UNSAFE,
+                                    observationDetail(origin, pair.getKey(), null, pair.getValue())
+                                            + ";cause=double_plant_expansion_rejected");
+                        }
+                        if (newlyAdded) pending.add(pair.getKey());
+                    }
+                }
+            }
+
+            Set<BlockPos> visited = new HashSet<>();
+            ArrayList<SchematicPrestateClearPlan.RemovalClosure> closures = new ArrayList<>();
+            for (SchematicPrestateClearPlan.Entry entry : entries.values()) {
+                if (!visited.add(entry.position())) continue;
+                Set<BlockPos> component = new HashSet<>();
+                component.add(entry.position());
+                SchematicPrestateClearPlan.ClosureFamily family =
+                        SchematicPrestateClearPlan.ClosureFamily.SINGLETON;
+                ArrayList<VanillaPlacementRecipeResolver.RemovalDependencyHint> componentEdges =
+                        new ArrayList<>();
+                ArrayList<BlockPos> queue = new ArrayList<>();
+                queue.add(entry.position());
+                for (int cursor = 0; cursor < queue.size(); cursor++) {
+                    BlockPos current = queue.get(cursor);
+                    for (VanillaPlacementRecipeResolver.RemovalDependencyHint dependency
+                            : hints.getOrDefault(current, List.of())) {
+                        if (!entries.containsKey(dependency.dependent())
+                                || !entries.containsKey(dependency.prerequisite())) continue;
+                        if (family != SchematicPrestateClearPlan.ClosureFamily.SINGLETON
+                                && family != dependency.family()) {
+                            return RemovalPlanResult.rejected(RejectionReason.REMOVAL_CLOSURE_UNSAFE,
+                                    "closure_family_conflict");
+                        }
+                        family = dependency.family();
+                        if (component.add(dependency.dependent())) queue.add(dependency.dependent());
+                        if (component.add(dependency.prerequisite())) queue.add(dependency.prerequisite());
+                        if (component.size() > SchematicPrestateClearPlan.MAX_CLOSURE_MEMBERS) {
+                            return RemovalPlanResult.rejected(RejectionReason.REMOVAL_CLOSURE_UNSAFE,
+                                    "closure_member_cap");
+                        }
+                        if (!componentEdges.contains(dependency)) componentEdges.add(dependency);
+                    }
+                    for (Map.Entry<BlockPos, List<VanillaPlacementRecipeResolver.RemovalDependencyHint>>
+                            other : hints.entrySet()) {
+                        for (VanillaPlacementRecipeResolver.RemovalDependencyHint dependency : other.getValue()) {
+                            if ((!component.contains(dependency.dependent())
+                                    && !component.contains(dependency.prerequisite()))
+                                    || !entries.containsKey(dependency.dependent())
+                                    || !entries.containsKey(dependency.prerequisite())) continue;
+                            if (family != SchematicPrestateClearPlan.ClosureFamily.SINGLETON
+                                    && family != dependency.family()) {
+                                return RemovalPlanResult.rejected(RejectionReason.REMOVAL_CLOSURE_UNSAFE,
+                                        "closure_family_conflict");
+                            }
+                            family = dependency.family();
+                            if (component.add(dependency.dependent())) queue.add(dependency.dependent());
+                            if (component.add(dependency.prerequisite())) queue.add(dependency.prerequisite());
+                            if (component.size() > SchematicPrestateClearPlan.MAX_CLOSURE_MEMBERS) {
+                                return RemovalPlanResult.rejected(RejectionReason.REMOVAL_CLOSURE_UNSAFE,
+                                        "closure_member_cap");
+                            }
+                            if (!componentEdges.contains(dependency)) componentEdges.add(dependency);
+                        }
+                    }
+                }
+                visited.addAll(component);
+                ArrayList<SchematicPrestateClearPlan.Entry> memberEntries = new ArrayList<>();
+                for (BlockPos position : component) memberEntries.add(entries.get(position));
+                SchematicPrestateClearPlan.ClosureFamily resolvedFamily = family;
+                List<SchematicPrestateClearPlan.RemovalDependency> edges =
+                        componentEdges.stream().map(dependency -> {
+                            String dependent = SchematicPrestateClearPlan.RemovalClosure.memberId(
+                                    resolvedFamily, dependency.dependent());
+                            String prerequisite = SchematicPrestateClearPlan.RemovalClosure.memberId(
+                                    resolvedFamily, dependency.prerequisite());
+                            return new SchematicPrestateClearPlan.RemovalDependency(
+                                    dependent, prerequisite);
+                        }).toList();
+                closures.add(resolvedFamily == SchematicPrestateClearPlan.ClosureFamily.SINGLETON
+                        ? SchematicPrestateClearPlan.RemovalClosure.singleton(memberEntries.get(0))
+                        : SchematicPrestateClearPlan.RemovalClosure.create(resolvedFamily, memberEntries, edges));
+            }
+            SchematicPrestateClearPlan plan = new SchematicPrestateClearPlan(
+                    new ArrayList<>(entries.values()), closures);
+            for (SchematicPrestateClearPlan.RemovalClosure closure : plan.closures()) {
+                if (!world.removalClosureNeighborStatesUnchanged(closure)) {
+                    SchematicPrestateClearPlan.RemovalMember member =
+                            closure.orderedMembers().get(0);
+                    return RemovalPlanResult.rejected(RejectionReason.NEIGHBOR_STATE_MUTATION,
+                            observationDetail(origin, member.position(), member.expectedState(), null));
+                }
+            }
+            return RemovalPlanResult.accepted(plan);
         } catch (RuntimeException invalid) {
-            return Candidate.rejected();
+            return RemovalPlanResult.rejected(RejectionReason.REMOVAL_CLOSURE_UNSAFE,
+                    "clear_count=" + clearEntries.size());
         }
-        for (SchematicPrestateClearPlan.Entry clear : clearPlan.entries()) {
-            if (!world.removalNeighborStatesUnchanged(clear.position(), clear.expectedState())) {
-                return Candidate.rejected();
+    }
+
+    private static boolean entryMatchesObservation(
+            SchematicPrestateClearPlan.Entry expected,
+            CellObservation observed) {
+        if (expected == null || observed == null || !observed.readable()
+                || !expected.expectedState().equals(observed.state())
+                || observed.state().hasBlockEntity() != (observed.blockEntity() != null)) {
+            return false;
+        }
+        try {
+            return expected.blockEntityContentSha256().equals(
+                    blockEntityContentSha256(observed.blockEntity()));
+        } catch (RuntimeException invalid) {
+            return false;
+        }
+    }
+
+    private static boolean validDoublePlantPair(
+            VanillaPlacementRecipeResolver.RemovalDependencyHint dependency,
+            CellObservation dependent,
+            CellObservation prerequisite) {
+        if (dependent == null || prerequisite == null
+                || !dependent.readable() || !prerequisite.readable()
+                || dependent.protectedCell() || prerequisite.protectedCell()
+                || !dependency.dependent().equals(dependency.prerequisite().above())) {
+            return false;
+        }
+        BlockState upper = dependent.state();
+        BlockState lower = prerequisite.state();
+        return upper.getBlock() instanceof DoublePlantBlock
+                && lower.getBlock() == upper.getBlock()
+                && upper.hasProperty(DoublePlantBlock.HALF)
+                && lower.hasProperty(DoublePlantBlock.HALF)
+                && upper.getValue(DoublePlantBlock.HALF) == DoubleBlockHalf.UPPER
+                && lower.getValue(DoublePlantBlock.HALF) == DoubleBlockHalf.LOWER
+                && !upper.isAir() && !lower.isAir()
+                && upper.hasBlockEntity() == (dependent.blockEntity() != null)
+                && lower.hasBlockEntity() == (prerequisite.blockEntity() != null);
+    }
+
+    private static String clearRejectionDetail(
+            BlockPos origin,
+            BlockPos position,
+            CellObservation observed,
+            Map<BlockPos, SchematicPrestateClearPlan.Entry> entries) {
+        String cause;
+        if (observed == null) {
+            cause = "missing_observation";
+        } else if (observed.state().isAir()) {
+            cause = "air";
+        } else if (observed.protectedCell()) {
+            cause = "protected";
+        } else if (observed.destroySpeed() < 0.0F) {
+            cause = "unbreakable";
+        } else if (!observed.state().getFluidState().isEmpty()) {
+            cause = "fluid";
+        } else if (VanillaPlacementRecipeResolver.isUnboundedLivePropagation(observed.state())) {
+            cause = "live_propagation";
+        } else if (entries != null && !entries.containsKey(position)
+                && entries.size() >= SchematicPrestateClearPlan.MAX_ENTRIES) {
+            cause = "clear_cap";
+        } else if (observed.state().hasBlockEntity() != (observed.blockEntity() != null)) {
+            cause = "block_entity_presence";
+        } else {
+            cause = "receipt_or_duplicate_conflict";
+        }
+        return bounded(observationDetail(origin, position, null, observed)
+                + ";cause=" + cause + ";clear_count=" + (entries == null ? -1 : entries.size()),
+                MAX_DIAGNOSTIC_DETAIL_CHARS);
+    }
+
+    private static String observationDetail(
+            BlockPos origin,
+            BlockPos position,
+            BlockState expected,
+            CellObservation observed) {
+        BlockPos relative = position.subtract(origin);
+        StringBuilder detail = new StringBuilder("rel=")
+                .append(relative.getX()).append('/').append(relative.getY()).append('/')
+                .append(relative.getZ());
+        BlockState state = observed == null ? expected : observed.state();
+        if (state != null) {
+            detail.append(";block=").append(BuiltInRegistries.BLOCK.getKey(state.getBlock()));
+        }
+        if (observed == null && expected == null) {
+            detail.append(";observation=missing");
+        } else if (observed != null && !observed.readable()) {
+            detail.append(";loaded=").append(observed.loaded())
+                    .append(";bounds=").append(observed.inWorldBounds())
+                    .append(";border=").append(observed.withinWorldBorder());
+        }
+        return bounded(detail.toString(), MAX_DIAGNOSTIC_DETAIL_CHARS);
+    }
+
+    static String diagnosticSummary(
+            String schematicId,
+            BlockPos botPosition,
+            String rotation,
+            int inspected,
+            Map<RejectionReason, Integer> counts,
+            Map<RejectionReason, String> representatives) {
+        StringJoiner countJoiner = new StringJoiner(",");
+        StringJoiner representativeJoiner = new StringJoiner(",");
+        for (RejectionReason reason : RejectionReason.values()) {
+            int count = counts == null ? 0 : counts.getOrDefault(reason, 0);
+            if (count <= 0) continue;
+            countJoiner.add(reason.token() + ":" + count);
+            String representative = representatives == null ? null : representatives.get(reason);
+            if (representative != null && !representative.isBlank()) {
+                representativeJoiner.add(reason.token() + "@"
+                        + bounded(representative, MAX_DIAGNOSTIC_DETAIL_CHARS));
             }
         }
-        return Candidate.accepted(scaffold, clearPlan);
+        String summary = "schematic=" + bounded(schematicId, MAX_DIAGNOSTIC_DETAIL_CHARS)
+                + " bot=" + botPosition.getX() + "/" + botPosition.getY() + "/" + botPosition.getZ()
+                + " rotation=" + bounded(rotation, 16)
+                + " inspected=" + inspected
+                + " counts=" + (countJoiner.length() == 0 ? "none" : countJoiner)
+                + " representatives="
+                + (representativeJoiner.length() == 0 ? "none" : representativeJoiner);
+        return bounded(summary, MAX_DIAGNOSTIC_SUMMARY_CHARS);
+    }
+
+    private static String bounded(String value, int maxChars) {
+        String safe = value == null ? "null" : value.replace('\n', ' ').replace('\r', ' ');
+        return safe.length() <= maxChars ? safe : safe.substring(0, maxChars);
     }
 
     private static boolean addClearEntry(
@@ -600,25 +1115,38 @@ public final class SchematicBuildSiteSelector {
             BlockEntityPayloadBridge.Payload payload) {
     }
 
+    private record RemovalPlanResult(
+            boolean admitted,
+            SchematicPrestateClearPlan plan,
+            RejectionReason rejectionReason,
+            String detail) {
+        static RemovalPlanResult accepted(SchematicPrestateClearPlan plan) {
+            return new RemovalPlanResult(true, Objects.requireNonNull(plan, "removal plan"), null, "");
+        }
+
+        static RemovalPlanResult rejected(RejectionReason reason, String detail) {
+            return new RemovalPlanResult(false, SchematicPrestateClearPlan.none(),
+                    Objects.requireNonNull(reason, "removal rejection"),
+                    bounded(detail, MAX_DIAGNOSTIC_DETAIL_CHARS));
+        }
+    }
+
     private record Candidate(
             boolean safe,
-            BlockPos savedAnchor,
             SchematicScaffoldFeasibility.Plan scaffoldPlan,
-            SchematicPrestateClearPlan prestateClearPlan) {
+            SchematicPrestateClearPlan prestateClearPlan,
+            RejectionReason rejectionReason,
+            String rejectionDetail) {
         static Candidate accepted(
                 SchematicScaffoldFeasibility.Plan scaffoldPlan,
                 SchematicPrestateClearPlan prestateClearPlan) {
-            return new Candidate(true, null, scaffoldPlan, prestateClearPlan);
+            return new Candidate(true, scaffoldPlan, prestateClearPlan, null, "");
         }
 
-        static Candidate rejected() {
-            return new Candidate(false, null, SchematicScaffoldFeasibility.Plan.none(),
-                    SchematicPrestateClearPlan.none());
-        }
-
-        static Candidate saved(BlockPos anchor) {
-            return new Candidate(false, anchor.immutable(), SchematicScaffoldFeasibility.Plan.none(),
-                    SchematicPrestateClearPlan.none());
+        static Candidate rejected(RejectionReason reason, String detail) {
+            return new Candidate(false, SchematicScaffoldFeasibility.Plan.none(),
+                    SchematicPrestateClearPlan.none(), Objects.requireNonNull(reason, "reason"),
+                    bounded(detail, MAX_DIAGNOSTIC_DETAIL_CHARS));
         }
     }
 
@@ -704,21 +1232,28 @@ public final class SchematicBuildSiteSelector {
         }
 
         @Override
-        public boolean savedStructureAt(BlockPos navigationAnchor) {
-            assertServerThread();
-            if (waypointAccess == null) return false;
-            WaypointRecord record = waypointAccess.byPosition(dimensionId, navigationAnchor);
-            return record != null && (WaypointTypes.IN_PROGRESS_BUILD.equals(record.type)
-                    || WaypointTypes.MY_STRUCTURE.equals(record.type));
-        }
-
-        @Override
         public boolean removalNeighborStatesUnchanged(BlockPos target, BlockState expected) {
             assertServerThread();
             return target != null && expected != null
                     && level.getBlockState(target).equals(expected)
                     && VanillaPlacementRecipeResolver.removalNeighborStatesUnchanged(
                             level, target, level::isLoaded);
+        }
+
+        @Override
+        public boolean removalClosureNeighborStatesUnchanged(
+                SchematicPrestateClearPlan.RemovalClosure closure) {
+            assertServerThread();
+            return VanillaPlacementRecipeResolver.removalClosureNeighborStatesUnchanged(
+                    level, closure, level::isLoaded);
+        }
+
+        @Override
+        public boolean finalStateSurvivesSupportRemoval(
+                BlockPos dependent, BlockState desired, BlockPos support) {
+            assertServerThread();
+            return VanillaPlacementRecipeResolver.finalStateSurvivesSupportRemoval(
+                    level, dependent, desired, support, level::isLoaded);
         }
     }
 }

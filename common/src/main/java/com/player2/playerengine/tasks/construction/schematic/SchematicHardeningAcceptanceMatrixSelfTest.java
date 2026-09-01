@@ -1,0 +1,249 @@
+package com.player2.playerengine.tasks.construction.schematic;
+
+import com.player2.playerengine.agentic.resume.ChainResumeCoordinatorSelfTest;
+import com.player2.playerengine.agentic.resume.ChainResumeRuntimePort;
+import com.player2.playerengine.agentic.resume.ChainTicketStoreSelfTest;
+import com.player2.playerengine.agentic.resume.SchematicBuildTruth;
+import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildKeyedStepExecutorSelfTest;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LadderBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+
+/** Executable traceability gate for all 23 schematic-hardening acceptance rows. */
+public final class SchematicHardeningAcceptanceMatrixSelfTest {
+    private SchematicHardeningAcceptanceMatrixSelfTest() {}
+
+    @FunctionalInterface
+    private interface CheckedAssertion { void run() throws Exception; }
+
+    private record Row(int id, String contract, CheckedAssertion assertion) {
+        Row {
+            if (id < 1 || id > 23 || contract == null || contract.isBlank() || assertion == null) {
+                throw new IllegalArgumentException("invalid executable acceptance row");
+            }
+        }
+    }
+
+    private static final List<Row> ROWS = List.of(
+            row(1, "flat grass selects", () -> selectionAt(64, Blocks.AIR.defaultBlockState(), true)),
+            row(2, "vegetation becomes frozen clear work", () ->
+                    selectionAt(64, Blocks.GRASS.defaultBlockState(), true)),
+            row(3, "grade snow is ordered before support", SchematicHardeningAcceptanceMatrixSelfTest::snowSupportEdge),
+            row(4, "compound removals run through admitted execution and exact receipts",
+                    SchematicRemovalClosureSelfTest::runProductionCompoundAcceptance),
+            row(5, "attachment is ordered before support", SchematicHardeningAcceptanceMatrixSelfTest::attachmentEdge),
+            row(6, "unbounded live physics rejects", SchematicHardeningAcceptanceMatrixSelfTest::unsafePhysicsFamilies),
+            row(7, "intended elevation is deterministic", SchematicHardeningAcceptanceMatrixSelfTest::intendedElevation),
+            row(8, "soft and hard protection stay distinct", SchematicProtectionSelfTest::runAll),
+            row(9, "admission precedes mutation", SchematicHardeningAcceptanceMatrixSelfTest::admissionOrdering),
+            row(10, "custody failure invents no effect", SchematicHardeningAcceptanceMatrixSelfTest::custodyFailureHasNoTruth),
+            row(11, "post-effect crash resumes from receipt intent", SchematicBuildResumeSelfTest::runAll),
+            row(12, "support paths are bottom-up and typed", SchematicScaffoldLifetimeSelfTest::runAll),
+            row(13, "placement-only cleanup authenticates effect recovery and drift",
+                    SchematicScaffoldLifetimeSelfTest::runCleanupAuthorityAcceptance),
+            row(14, "required final support cannot be removed", SchematicHardeningAcceptanceMatrixSelfTest::temporaryAttachmentRejected),
+            row(15, "staged lower final receipt settles before upper", SchematicHardeningAcceptanceMatrixSelfTest::dependencyOrder),
+            row(16, "repair classifications remain exact", SchematicRepairPlanSelfTest::runAll),
+            row(17, "effect fences settle exactly once", SchematicBuildKeyedStepExecutorSelfTest::runAll),
+            row(18, "transient resume keeps root and deadline", SchematicBuildResumeSelfTest::runAll),
+            row(19, "terminal truth is fenced and published exactly once",
+                    ChainResumeCoordinatorSelfTest::runTerminalTruthFenceAcceptance),
+            row(20, "unloaded deadline remains typed", SchematicHardeningAcceptanceMatrixSelfTest::unloadDeadlineTruth),
+            row(21, "terminal truth and outbox survive persistence", ChainTicketStoreSelfTest::runAll),
+            row(22, "no-safe-site grants no mutation authority", SchematicHardeningAcceptanceMatrixSelfTest::noSafeSite),
+            row(23, "player and model feedback stay bounded and typed", SchematicFeedbackSelfTest::runAll));
+
+    public static void runAll() throws Exception {
+        require(ROWS.size() == 23, "schematic acceptance matrix row count changed");
+        Set<Integer> ids = new HashSet<>();
+        for (int expected = 1; expected <= ROWS.size(); expected++) {
+            Row row = ROWS.get(expected - 1);
+            require(row.id() == expected && ids.add(row.id()),
+                    "schematic acceptance matrix row identity drift: " + expected);
+            try {
+                row.assertion().run();
+            } catch (Exception | AssertionError failure) {
+                throw new AssertionError("acceptance row " + row.id() + " failed: "
+                        + row.contract(), failure);
+            }
+        }
+    }
+
+    private static void selectionAt(int y, BlockState surface, boolean selectedExpected) {
+        SchematicBuildSiteSelector.Selection selection = SchematicBuildSiteSelector.select(
+                layeredWorld(y, surface), SchematicBuildSiteSelectorSelfTest.entry(),
+                new BlockPos(0, y, 0), Direction.SOUTH);
+        require(selection.selected() == selectedExpected, "selector result did not match contract");
+        if (!surface.isAir()) {
+            require(!selection.prestateClearPlan().isEmpty(),
+                    "breakable vegetation did not become frozen clear authority");
+        }
+    }
+
+    private static SchematicBuildSiteSelector.WorldView layeredWorld(int y, BlockState surface) {
+        return new SchematicBuildSiteSelector.WorldView() {
+            @Override public void assertServerThread() {}
+            @Override public boolean contextAvailable() { return true; }
+
+            @Override
+            public SchematicBuildSiteSelector.CellObservation observe(BlockPos position) {
+                BlockState state = position.getY() < y - 1
+                        ? Blocks.STONE.defaultBlockState()
+                        : position.getY() == y - 1
+                        ? Blocks.GRASS_BLOCK.defaultBlockState()
+                        : position.getY() == y ? surface : Blocks.AIR.defaultBlockState();
+                boolean sturdy = position.getY() < y;
+                return new SchematicBuildSiteSelector.CellObservation(
+                        true, true, true, state, null, false, sturdy,
+                        sturdy ? Set.of(Direction.UP) : Set.of(),
+                        state.isAir() ? 0.0F : state.is(Blocks.BEDROCK) ? -1.0F : 1.0F);
+            }
+
+            @Override
+            public boolean finalStateSurvivesSupportRemoval(
+                    BlockPos dependent, BlockState desired, BlockPos support) { return true; }
+        };
+    }
+
+    private static void snowSupportEdge() {
+        BlockPos snow = new BlockPos(2, 5, 2);
+        require(VanillaPlacementRecipeResolver.removalDependencyHints(
+                        snow, Blocks.SNOW.defaultBlockState())
+                        .equals(List.of(new VanillaPlacementRecipeResolver.RemovalDependencyHint(
+                                snow, snow.below(),
+                                SchematicPrestateClearPlan.ClosureFamily.ATTACHED_SUPPORT))),
+                "snow did not name its lower support edge");
+    }
+
+    private static void attachmentEdge() {
+        BlockPos target = new BlockPos(4, 4, 4);
+        BlockState ladder = Blocks.LADDER.defaultBlockState()
+                .setValue(LadderBlock.FACING, Direction.EAST);
+        require(VanillaPlacementRecipeResolver.removalDependencyHints(target, ladder)
+                        .equals(List.of(new VanillaPlacementRecipeResolver.RemovalDependencyHint(
+                                target, target.west(),
+                                SchematicPrestateClearPlan.ClosureFamily.ATTACHED_SUPPORT))),
+                "attachment removal edge lost dependent-before-support order");
+    }
+
+    private static void unsafePhysicsFamilies() {
+        BlockState waterloggedStairs = Blocks.OAK_STAIRS.defaultBlockState().setValue(
+                BlockStateProperties.WATERLOGGED, true);
+        require(VanillaPlacementRecipeResolver.isUnboundedLivePropagation(
+                        Blocks.WATER.defaultBlockState())
+                        && VanillaPlacementRecipeResolver.isUnboundedLivePropagation(
+                        waterloggedStairs)
+                        && VanillaPlacementRecipeResolver.isUnboundedLivePropagation(
+                        Blocks.OAK_LEAVES.defaultBlockState())
+                        && VanillaPlacementRecipeResolver.isUnboundedLivePropagation(
+                        Blocks.REDSTONE_WIRE.defaultBlockState())
+                        && VanillaPlacementRecipeResolver.isUnboundedLivePropagation(
+                        Blocks.SAND.defaultBlockState())
+                        && !VanillaPlacementRecipeResolver.isUnboundedPlacementPropagation(
+                        waterloggedStairs),
+                "one unsafe native-propagation family became admissible");
+    }
+
+    private static void intendedElevation() {
+        int y = -24;
+        SchematicBuildSiteSelector.Selection selection = SchematicBuildSiteSelector.select(
+                layeredWorld(y, Blocks.AIR.defaultBlockState()),
+                SchematicBuildSiteSelectorSelfTest.entry(), new BlockPos(0, y, 0), Direction.SOUTH);
+        require(selection.selected() && selection.origin().getY() == y,
+                "selector replaced intended elevation with a heightmap value");
+    }
+
+    private static void admissionOrdering() {
+        require(SchematicBuildTask.initialMutationPhase() == SchematicBuildTask.Phase.RECONCILE,
+                "fresh task can mutate before reconciliation");
+        require(SchematicBuildTask.postAdmissionPhase(
+                        SchematicBuildTask.OperationMode.NEW_BUILD, true)
+                        == SchematicBuildTask.Phase.PRESTATE_CLEAR
+                        && SchematicBuildTask.postAdmissionPhase(
+                        SchematicBuildTask.OperationMode.MANUAL_REPAIR, true)
+                        == SchematicBuildTask.Phase.BUILD_LAYER,
+                "durable admission routing changed");
+    }
+
+    private static void custodyFailureHasNoTruth() {
+        SchematicBuildFaultMatrixSelfTest.runAll();
+        ChainResumeRuntimePort.TerminalTruthCapture capture =
+                ChainResumeRuntimePort.TerminalTruthCapture.retry(
+                        "terminal_truth_reconciliation_pending");
+        require(capture.status() == ChainResumeRuntimePort.TerminalTruthStatus.RETRY
+                        && capture.truth() == null,
+                "unreconciled effect invented terminal truth");
+    }
+
+    private static void temporaryAttachmentRejected() {
+        BlockPos target = new BlockPos(0, 3, 0);
+        BlockPos support = target.west();
+        BlockState ladder = Blocks.LADDER.defaultBlockState()
+                .setValue(LadderBlock.FACING, Direction.EAST);
+        SchematicScaffoldFeasibility.ObservationSource source =
+                new SchematicScaffoldFeasibility.ObservationSource() {
+            @Override
+            public SchematicBuildSiteSelector.CellObservation observe(BlockPos position) {
+                boolean foundation = position.equals(support.below());
+                BlockState state = foundation ? Blocks.STONE.defaultBlockState()
+                        : Blocks.AIR.defaultBlockState();
+                return new SchematicBuildSiteSelector.CellObservation(
+                        true, true, true, state, null, false, foundation,
+                        foundation ? Set.of(Direction.UP) : Set.of(),
+                        state.isAir() ? 0.0F : 1.0F);
+            }
+        };
+        SchematicScaffoldFeasibility.Plan plan = SchematicScaffoldFeasibility.plan(
+                source, Set.of(target), Set.of(), Set.of(),
+                List.of(new SchematicScaffoldFeasibility.ActionRequest(target, ladder, true)));
+        require(plan.status() == SchematicScaffoldFeasibility.Status.REJECTED,
+                "temporary support was admitted for a persistent attachment");
+    }
+
+    private static void dependencyOrder() {
+        BlockPos lower = new BlockPos(3, 4, 3);
+        BlockPos upper = lower.above();
+        require(SchematicBuildTask.compareFinalPlacementOrder(lower, upper) < 0,
+                "staged lower final was not scheduled before its upper dependent");
+        require(!SchematicBuildTask.finalSupportDependencyAdmitted(true, false, true, true)
+                        && SchematicBuildTask.finalSupportDependencyAdmitted(true, true, true, true),
+                "upper final was not fenced on the lower final's exact settled receipt");
+    }
+
+    private static void unloadDeadlineTruth() {
+        require(SchematicBuildTask.deadlineStatus(true) == SchematicBuildOutcome.Status.UNLOADED
+                        && SchematicBuildTask.deadlineStatus(false) == SchematicBuildOutcome.Status.TIMEOUT,
+                "unload-through-deadline collapsed into generic timeout");
+        SchematicBuildTruth.WaitContext wait = SchematicBuildTruth.waitFor(
+                SchematicBuildTruth.Status.UNLOADED, "chunk_unloaded_deadline", 20L, 0L, false);
+        require(wait.kind() == SchematicBuildTruth.WaitContext.Kind.UNLOADED
+                        && !wait.footprintLoaded(),
+                "typed terminal truth lost unloaded footprint context");
+    }
+
+    private static void noSafeSite() {
+        SchematicBuildSiteSelector.Selection selection = SchematicBuildSiteSelector.select(
+                layeredWorld(64, Blocks.BEDROCK.defaultBlockState()),
+                SchematicBuildSiteSelectorSelfTest.entry(),
+                new BlockPos(0, 64, 0), Direction.SOUTH);
+        require(selection.status() == SchematicBuildSiteSelector.Status.NO_SAFE_SITE
+                        && selection.origin() == null
+                        && selection.prestateClearPlan().isEmpty()
+                        && selection.scaffoldPlan().positions().isEmpty(),
+                "no-safe-site retained mutation authority");
+    }
+
+    private static Row row(int id, String contract, CheckedAssertion assertion) {
+        return new Row(id, contract, assertion);
+    }
+
+    private static void require(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+}

@@ -40,6 +40,7 @@ import com.player2.playerengine.agentic.resume.ResourceKey;
 import com.player2.playerengine.agentic.resume.ResourceReceipt;
 import com.player2.playerengine.agentic.resume.SchematicBuildCheckpointAuthority;
 import com.player2.playerengine.agentic.resume.SchematicBuildRecoveryContract;
+import com.player2.playerengine.agentic.resume.SchematicBuildTruth;
 import com.player2.playerengine.agentic.resume.SchematicMaterialAuthorityView;
 import com.player2.playerengine.agentic.resume.SetupFarmRecoveryAdapter;
 import com.player2.playerengine.agentic.resume.SmeltDeferredRecoveryAdapter;
@@ -55,6 +56,8 @@ import com.player2.playerengine.tasks.base.TaskSuspensionCause;
 import com.player2.playerengine.tasks.base.TrackedTaskOutcomeProvider;
 import com.player2.playerengine.tasks.cooking.FurnaceStateReader;
 import com.player2.playerengine.tasks.cooking.SmeltDeferredTask;
+import com.player2.playerengine.tasks.construction.schematic.SchematicBuildOutcome;
+import com.player2.playerengine.tasks.construction.schematic.SchematicBuildTask;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -811,7 +814,10 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             session.context.runState().setActiveStep(handle.contract.order(), handle.contract.kind());
             session.controller.runUserTaskTrackedKeyed(prepared.operationId(), prepared.stepId(),
                     prepared.attemptId(), handle.contract.kind(), handle.task, RollbackPolicy.NONE,
-                    outcome -> handle.outcome.compareAndSet(null, outcome));
+                    outcome -> handle.outcome.compareAndSet(null, outcome.withSchematicTruth(
+                            handle.task instanceof SchematicBuildTask schematic
+                                    ? schematic.outcome().map(SchematicBuildOutcome::truth).orElse(null)
+                                    : null)));
             if (!session.controller.getUserTaskChain().bindDurableRoot(root, handle.task)) {
                 session.controller.getStepExecutorAdapter().forgetDurableOperation(root.operationId());
                 closeSchematicCapability(handle);
@@ -889,6 +895,57 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
     }
 
     @Override
+    public TerminalTruthCapture captureTerminalTruth(
+            OperationGatedTask root,
+            ChainTicketState target,
+            String reasonToken,
+            UUID deliveryId) {
+        if (root == null || target == null || reasonToken == null || deliveryId == null) {
+            return TerminalTruthCapture.retry("terminal_truth_capture_invalid");
+        }
+        Session session = sessions.get(root.operationId());
+        Handle handle = session == null ? null : session.activeHandle;
+        if (handle == null || !(handle.task instanceof SchematicBuildTask schematic)) {
+            return TerminalTruthCapture.notApplicable();
+        }
+        SchematicBuildOutcome.Status status = switch (target) {
+            case SUCCEEDED -> SchematicBuildOutcome.Status.SUCCESS;
+            case CANCELLED -> SchematicBuildOutcome.Status.CANCELLED;
+            case FAILED -> externalFailureStatus(reasonToken);
+            default -> null;
+        };
+        if (status == null) return TerminalTruthCapture.retry("terminal_truth_status_invalid");
+        SchematicBuildTruth truth = schematic.prepareExternalTerminalTruth(
+                status, reasonToken, deliveryId);
+        return truth == null
+                ? TerminalTruthCapture.retry("terminal_truth_reconciliation_pending")
+                : TerminalTruthCapture.ready(truth);
+    }
+
+    private static SchematicBuildOutcome.Status externalFailureStatus(String reasonToken) {
+        String reason = reasonToken.toLowerCase(java.util.Locale.ROOT);
+        if (reason.contains("chunk") || reason.contains("dimension")) {
+            return SchematicBuildOutcome.Status.UNLOADED;
+        }
+        if (reason.contains("deadline") || reason.contains("timeout")) {
+            return SchematicBuildOutcome.Status.TIMEOUT;
+        }
+        if (reason.contains("material") || reason.contains("inventory") || reason.contains("claim")) {
+            return SchematicBuildOutcome.Status.RESOURCE_DEFICIT;
+        }
+        if (reason.contains("foreign") || reason.contains("protected") || reason.contains("lease")) {
+            return SchematicBuildOutcome.Status.FOREIGN_CONFLICT;
+        }
+        if (reason.contains("unsafe")) return SchematicBuildOutcome.Status.UNSAFE;
+        if (reason.contains("unsupported")) return SchematicBuildOutcome.Status.UNSUPPORTED;
+        if (reason.contains("checkpoint") || reason.contains("persistence")
+                || reason.contains("ticket") || reason.contains("callback")) {
+            return SchematicBuildOutcome.Status.PERSISTENCE_FAILURE;
+        }
+        return SchematicBuildOutcome.Status.INTERNAL_FAILURE;
+    }
+
+    @Override
     public PortResult quiesce(PreparedTask task) {
         Session session = sessions.get(task.operationId());
         if (session == null) return PortResult.failed("quiesce_session_missing");
@@ -962,6 +1019,9 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             return terminalTick(task, TickStatus.TERMINAL_FAILED,
                     "terminal_ticket_missing", null, spent, List.of(), List.of());
         }
+        SchematicBuildTruth terminalTruth = outcome.schematicTruth() == null
+                ? null : outcome.schematicTruth().withDeliveryId(
+                        ticket.identity().completionReceiptId());
         BoundaryEvidence evidence = completedBoundary(handle, ticket);
         if (evidence == null) {
             return terminalTick(task, TickStatus.TERMINAL_FAILED,
@@ -971,7 +1031,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         leaveReservationStep(session, task);
         if (!outcome.successful()) {
             return terminalTick(task, TickStatus.TERMINAL_FAILED, outcome.controlledReason(), boundary,
-                    spent, evidence.receipts(), evidence.fingerprints());
+                    spent, evidence.receipts(), evidence.fingerprints(), terminalTruth);
         }
         if (task.kind() != TaskKind.ORIGINAL) {
             return new TickResult(TickStatus.STEP_COMPLETED, task.operationId(), task.stepId(),
@@ -982,7 +1042,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         if (nextCursor >= session.plan.steps().size()) {
             return new TickResult(TickStatus.TERMINAL_SUCCEEDED, task.operationId(), task.stepId(),
                     task.attemptId(), boundary, null, spent, evidence.receipts(),
-                    evidence.fingerprints(), "succeeded");
+                    evidence.fingerprints(), "succeeded", terminalTruth);
         }
         StepRecoveryContract nextContract = contractAt(ticket, nextCursor);
         UUID nextAttempt = UUID.randomUUID();
@@ -1816,6 +1876,22 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                 ? syntheticBoundary(task) : boundary;
         return new TickResult(status, task.operationId(), task.stepId(), task.attemptId(),
                 checked, null, spent, receipts, fingerprints, boundedReason(reason));
+    }
+
+    private static TickResult terminalTick(
+            PreparedTask task,
+            TickStatus status,
+            String reason,
+            StepBoundaryRecord boundary,
+            long spent,
+            List<ResourceReceipt> receipts,
+            List<String> fingerprints,
+            SchematicBuildTruth terminalTruth
+    ) {
+        StepBoundaryRecord checked = boundary == null
+                ? syntheticBoundary(task) : boundary;
+        return new TickResult(status, task.operationId(), task.stepId(), task.attemptId(),
+                checked, null, spent, receipts, fingerprints, boundedReason(reason), terminalTruth);
     }
 
     private static RecoveryCheckpoint persistedCheckpoint(

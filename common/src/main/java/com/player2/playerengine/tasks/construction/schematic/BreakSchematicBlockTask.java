@@ -71,6 +71,9 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
     /** Full world-effect digests for a frozen prestate clear; legacy owned breaks leave these null. */
     private final String declaredBeforeFingerprint;
     private final String declaredAfterFingerprint;
+    /** Exact compound closure and member index retained for the native pre/post-effect fence. */
+    private final SchematicPrestateClearPlan.RemovalClosure reviewedRemovalClosure;
+    private final int reviewedRemovalMemberIndex;
 
     private UUID attemptId;
     private String dimension;
@@ -156,6 +159,28 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
             String preMutationFailureReason,
             String declaredBeforeFingerprint,
             String declaredAfterFingerprint) {
+        this(target, expected, face, operationId, ownedState, policy, faults, attemptId,
+                toolRequirement, preMutationGuard, preMutationFailureReason,
+                declaredBeforeFingerprint, declaredAfterFingerprint, null, -1);
+    }
+
+    /** Compound-prestate variant whose root owns the exact finite native mutation closure. */
+    public BreakSchematicBlockTask(
+            BlockPos target,
+            BlockState expected,
+            Direction face,
+            UUID operationId,
+            Predicate<BlockState> ownedState,
+            PlaceSchematicUnitTask.InteractionPolicy policy,
+            SchematicFaultPoint.Injector faults,
+            UUID attemptId,
+            FarmBreakToolRequirement toolRequirement,
+            BooleanSupplier preMutationGuard,
+            String preMutationFailureReason,
+            String declaredBeforeFingerprint,
+            String declaredAfterFingerprint,
+            SchematicPrestateClearPlan.RemovalClosure reviewedRemovalClosure,
+            int reviewedRemovalMemberIndex) {
         this.target = Objects.requireNonNull(target, "target").immutable();
         this.expected = Objects.requireNonNull(expected, "expected");
         this.face = Objects.requireNonNull(face, "face");
@@ -178,6 +203,18 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
                 declaredBeforeFingerprint, "declaredBeforeFingerprint");
         this.declaredAfterFingerprint = fullDigestOrNull(
                 declaredAfterFingerprint, "declaredAfterFingerprint");
+        this.reviewedRemovalClosure = reviewedRemovalClosure;
+        this.reviewedRemovalMemberIndex = reviewedRemovalMemberIndex;
+        if (reviewedRemovalClosure != null && (toolRequirement == null
+                || reviewedRemovalMemberIndex < 0
+                || reviewedRemovalMemberIndex >= reviewedRemovalClosure.orderedMembers().size()
+                || !reviewedRemovalClosure.orderedMembers().get(reviewedRemovalMemberIndex)
+                .position().equals(this.target))) {
+            throw new IllegalArgumentException("reviewed removal closure identity is invalid");
+        }
+        if (reviewedRemovalClosure == null && reviewedRemovalMemberIndex != -1) {
+            throw new IllegalArgumentException("removal member index requires a reviewed closure");
+        }
     }
 
     @Override
@@ -314,8 +351,9 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
 
     private boolean preMutationStillAuthorized() {
         if (controller == null || controller.getWorld() == null
-                || !VanillaPlacementRecipeResolver.removalNeighborStatesUnchanged(
-                controller.getWorld(), target, this::loaded)) {
+                || !VanillaPlacementRecipeResolver.removalTaskNeighborStatesUnchanged(
+                controller.getWorld(), target, expected,
+                reviewedRemovalClosure, reviewedRemovalMemberIndex, this::loaded)) {
             return false;
         }
         if (preMutationGuard != null && !preMutationGuard.getAsBoolean()) {
@@ -476,8 +514,15 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
             return false;
         }
         try {
-            if (!VanillaPlacementRecipeResolver.removalNeighborStatesUnchanged(
-                    controller.getWorld(), target, this::loaded)) return false;
+            BlockState live = controller.getWorld().getBlockState(target);
+            boolean neighborFence = live.equals(expected)
+                    ? VanillaPlacementRecipeResolver.removalTaskNeighborStatesUnchanged(
+                    controller.getWorld(), target, expected,
+                    reviewedRemovalClosure, reviewedRemovalMemberIndex, this::loaded)
+                    : VanillaPlacementRecipeResolver.removalTaskAfterEffectNeighborStatesUnchanged(
+                    controller.getWorld(), target, expected,
+                    reviewedRemovalClosure, reviewedRemovalMemberIndex, this::loaded);
+            if (!neighborFence) return false;
             if (!VanillaPlacementRecipeResolver.liveMutationClosureSafe(
                     controller.getWorld(), target, expected, this::loaded)) return false;
             for (BlockPos position : VanillaPlacementRecipeResolver.liveMutationFootprint(

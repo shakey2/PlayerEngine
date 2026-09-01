@@ -41,6 +41,8 @@ public record SchematicBuildCheckpoint(
         List<String> actionPlan,
         List<String> scaffoldPlan,
         boolean scaffoldPlanFrozenEmpty,
+        boolean admissionComplete,
+        String prestateClosureDigest,
         String activeStepId,
         UUID attemptId,
         int cursor,
@@ -54,7 +56,7 @@ public record SchematicBuildCheckpoint(
         List<String> plannedScaffold,
         boolean commitPending
 ) {
-    public static final int CURRENT_VERSION = 2;
+    public static final int CURRENT_VERSION = 3;
     /** A unit may produce a clear receipt, a placement receipt, and scaffold receipts. */
     public static final int MAX_RECEIPTS = 262_144;
     public static final int MAX_SCAFFOLD = 4_096;
@@ -90,9 +92,60 @@ public record SchematicBuildCheckpoint(
                 orientedHash, "0".repeat(64), "waypoint:legacy", "unknown", "identity:legacy",
                 "progress:unknown", "settings:legacy", "policy:legacy", List.of(), List.of(),
                 List.of(), List.of(), "callback:legacy", "terminal:legacy", List.of(), List.of(),
-                false, activeStepId,
+                false, false, "clear:legacy", activeStepId,
                 attemptId, cursor, 0, 0, hardDeadlineEpochMs, remainingActiveTickBudget,
                 settledReceipts, pendingReceipt, ownedScaffold, List.of(), commitPending);
+    }
+
+    public record ClosureMemberIdentity(
+            String closureId,
+            String closureDigest,
+            String memberId,
+            int memberIndex,
+            int memberCount) {
+        public ClosureMemberIdentity {
+            if (boundedToken(closureId) || boundedToken(closureDigest) || boundedToken(memberId)) {
+                throw new IllegalArgumentException("invalid closure member identity");
+            }
+            if (memberIndex < 0 || memberCount <= 0 || memberIndex >= memberCount) {
+                throw new IllegalArgumentException("invalid closure member identity");
+            }
+        }
+
+        private static boolean boundedToken(String value) {
+            return value == null || value.isBlank() || value.length() > 128
+                    || value.indexOf('\n') >= 0 || value.indexOf('\r') >= 0;
+        }
+    }
+
+    /** Stable token-safe receipt key; the full closure identity remains authoritative metadata. */
+    static String prestateUnitId(ClosureMemberIdentity identity, BlockPos target) {
+        Objects.requireNonNull(identity, "prestate closure identity");
+        Objects.requireNonNull(target, "prestate receipt target");
+        return "prestate_clear_" + identity.memberIndex() + '_'
+                + target.getX() + '_' + target.getY() + '_' + target.getZ();
+    }
+
+    /** Typed durable identity for one placement-only member of a frozen support path. */
+    public record ScaffoldSupportIdentity(
+            String pathDigest,
+            String dependentAction,
+            int pathIndex,
+            int pathLength,
+            SchematicScaffoldFeasibility.SupportLifetime lifetime) {
+        public ScaffoldSupportIdentity {
+            pathDigest = token(pathDigest, "scaffold path digest");
+            dependentAction = token(dependentAction, "scaffold dependent action");
+            if (!pathDigest.matches("[0-9a-f]{64}")
+                    || pathIndex < 0 || pathLength <= 0 || pathIndex >= pathLength
+                    || lifetime != SchematicScaffoldFeasibility.SupportLifetime.PLACEMENT_ONLY) {
+                throw new IllegalArgumentException("invalid scaffold support identity");
+            }
+        }
+
+        public String unitId() {
+            return "scaffold:" + pathDigest + ":" + pathIndex;
+        }
     }
 
     public record UnitReceipt(
@@ -103,8 +156,25 @@ public record SchematicBuildCheckpoint(
             String afterFingerprint,
             int itemUnits,
             boolean worldApplied,
-            boolean itemDebited
+            boolean itemDebited,
+            ClosureMemberIdentity closureMember,
+            ScaffoldSupportIdentity scaffoldSupport
     ) {
+        public UnitReceipt(int sequence, String unitId, BlockPos target,
+                           String beforeFingerprint, String afterFingerprint, int itemUnits,
+                           boolean worldApplied, boolean itemDebited) {
+            this(sequence, unitId, target, beforeFingerprint, afterFingerprint, itemUnits,
+                    worldApplied, itemDebited, null, null);
+        }
+
+        public UnitReceipt(int sequence, String unitId, BlockPos target,
+                           String beforeFingerprint, String afterFingerprint, int itemUnits,
+                           boolean worldApplied, boolean itemDebited,
+                           ClosureMemberIdentity closureMember) {
+            this(sequence, unitId, target, beforeFingerprint, afterFingerprint, itemUnits,
+                    worldApplied, itemDebited, closureMember, null);
+        }
+
         public UnitReceipt {
             if (sequence < 0 || sequence >= MAX_RECEIPTS) throw new IllegalArgumentException("receipt sequence out of bounds");
             unitId = token(unitId, "unitId");
@@ -116,6 +186,15 @@ public record SchematicBuildCheckpoint(
             }
             if (!worldApplied && itemDebited) throw new IllegalArgumentException("debit without world receipt");
             if (itemUnits == 0 && itemDebited) throw new IllegalArgumentException("zero-unit debit receipt");
+            if (closureMember != null && !prestateUnitId(closureMember, target).equals(unitId)) {
+                throw new IllegalArgumentException("receipt closure member does not match unit");
+            }
+            if (scaffoldSupport != null && !scaffoldSupport.unitId().equals(unitId)) {
+                throw new IllegalArgumentException("receipt scaffold support does not match unit");
+            }
+            if (closureMember != null && scaffoldSupport != null) {
+                throw new IllegalArgumentException("receipt cannot own two mutation identities");
+            }
         }
     }
 
@@ -127,13 +206,37 @@ public record SchematicBuildCheckpoint(
             int expectedItemUnits,
             int itemCountBefore,
             boolean worldApplied,
-            boolean itemDebited
+            boolean itemDebited,
+            ClosureMemberIdentity closureMember,
+            ScaffoldSupportIdentity scaffoldSupport,
+            String expectedBeforeFingerprint
     ) {
+        public PendingReceipt(int sequence, String unitId, BlockPos target,
+                              String expectedAfterFingerprint, int expectedItemUnits,
+                              int itemCountBefore, boolean worldApplied, boolean itemDebited) {
+            this(sequence, unitId, target, expectedAfterFingerprint, expectedItemUnits,
+                    itemCountBefore, worldApplied, itemDebited, null, null, "");
+        }
+
+        public PendingReceipt(int sequence, String unitId, BlockPos target,
+                              String expectedAfterFingerprint, int expectedItemUnits,
+                              int itemCountBefore, boolean worldApplied, boolean itemDebited,
+                              ClosureMemberIdentity closureMember, String expectedBeforeFingerprint) {
+            this(sequence, unitId, target, expectedAfterFingerprint, expectedItemUnits,
+                    itemCountBefore, worldApplied, itemDebited, closureMember, null,
+                    expectedBeforeFingerprint);
+        }
+
         public PendingReceipt {
             if (sequence < 0 || sequence >= MAX_RECEIPTS) throw new IllegalArgumentException("pending sequence out of bounds");
             unitId = token(unitId, "unitId");
             target = Objects.requireNonNull(target, "target").immutable();
             expectedAfterFingerprint = token(expectedAfterFingerprint, "expectedAfterFingerprint");
+            expectedBeforeFingerprint = Objects.requireNonNull(
+                    expectedBeforeFingerprint, "expectedBeforeFingerprint");
+            if (!expectedBeforeFingerprint.isEmpty()) {
+                expectedBeforeFingerprint = token(expectedBeforeFingerprint, "expectedBeforeFingerprint");
+            }
             if (expectedItemUnits < 0
                     || expectedItemUnits > VanillaPlacementRecipeResolver.MAX_ITEM_UNITS_PER_UNIT
                     || itemCountBefore < 0) {
@@ -145,11 +248,23 @@ public record SchematicBuildCheckpoint(
             if (itemDebited && !worldApplied) {
                 // This is a valid split-effect checkpoint and is reconciled as a material deficit.
             }
+            if (closureMember != null && !prestateUnitId(closureMember, target).equals(unitId)) {
+                throw new IllegalArgumentException("pending closure member does not match unit");
+            }
+            if (scaffoldSupport != null && !scaffoldSupport.unitId().equals(unitId)) {
+                throw new IllegalArgumentException("pending scaffold support does not match unit");
+            }
+            if (closureMember != null && scaffoldSupport != null) {
+                throw new IllegalArgumentException("pending receipt cannot own two mutation identities");
+            }
         }
     }
 
     public SchematicBuildCheckpoint {
-        if (checkpointVersion != CURRENT_VERSION) throw new IllegalArgumentException("unsupported schematic checkpoint version");
+        if (checkpointVersion < 1 || checkpointVersion > CURRENT_VERSION) {
+            throw new IllegalArgumentException("unsupported schematic checkpoint version");
+        }
+        checkpointVersion = CURRENT_VERSION;
         operationId = Objects.requireNonNull(operationId, "operationId");
         mode = Objects.requireNonNull(mode, "mode");
         phase = Objects.requireNonNull(phase, "phase");
@@ -179,6 +294,7 @@ public record SchematicBuildCheckpoint(
                 "terminalSettlementAuthority");
         actionPlan = checkedState(actionPlan, "actionPlan");
         scaffoldPlan = checkedState(scaffoldPlan, "scaffoldPlan");
+        prestateClosureDigest = token(prestateClosureDigest, "prestateClosureDigest");
         if (scaffoldPlanFrozenEmpty && !scaffoldPlan.isEmpty()) {
             throw new IllegalArgumentException("frozen-empty scaffold plan contains positions");
         }
@@ -234,7 +350,14 @@ public record SchematicBuildCheckpoint(
                 && policyAuthorityToken.equals(other.policyAuthorityToken)
                 && actionPlan.equals(other.actionPlan)
                 && scaffoldPlan.equals(other.scaffoldPlan)
+                && (prestateClosureDigest.equals(other.prestateClosureDigest)
+                || legacyClosureDigest(prestateClosureDigest)
+                || legacyClosureDigest(other.prestateClosureDigest))
                 && scaffoldPlanFrozenEmpty == other.scaffoldPlanFrozenEmpty;
+    }
+
+    private static boolean legacyClosureDigest(String value) {
+        return "clear:legacy".equals(value) || "clear:recovered".equals(value);
     }
 
     public SchematicBuildCheckpoint withPhase(SchematicBuildTask.Phase nextPhase, int nextCursor,
@@ -249,7 +372,7 @@ public record SchematicBuildCheckpoint(
                 waypointIdentity, waypointProgress, frozenSettingsToken, policyAuthorityToken,
                 shoppingState, claimState, custodyState, temporaryStorageState,
                 callbackSettlementAuthority, terminalSettlementAuthority, actionPlan, scaffoldPlan,
-                scaffoldPlanFrozenEmpty, activeStepId,
+                scaffoldPlanFrozenEmpty, admissionComplete, prestateClosureDigest, activeStepId,
                 nextAttemptId, nextCursor, repairPass, noProgressRepeats,
                 hardDeadlineEpochMs, nextRemainingBudget,
                 nextReceipts, nextPending, ownedScaffold, plannedScaffold, commitPending);

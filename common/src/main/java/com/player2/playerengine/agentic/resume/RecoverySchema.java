@@ -9,7 +9,7 @@ public final class RecoverySchema {
 
     public static final int STORE_LAYOUT_VERSION = 1;
     public static final int LEGACY_TICKET_SCHEMA_VERSION = 1;
-    public static final int TICKET_SCHEMA_VERSION = 2;
+    public static final int TICKET_SCHEMA_VERSION = 3;
     public static final int SEMANTIC_CONTRACT_VERSION = 1;
     public static final int INITIAL_CODEC_VERSION = 1;
 

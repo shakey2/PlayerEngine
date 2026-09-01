@@ -117,6 +117,8 @@ def verifyExperienceOracleNotPackaged = tasks.register('verifyExperienceOracleNo
         try {
             boolean testContentPresent = zip.entries().any { entry ->
                 entry.name.startsWith('com/player2/playerengine/experience/oracle/')
+                        || entry.name.startsWith(
+                        'com/player2/playerengine/gametest/schematic/SchematicHardeningGameTests')
                         || entry.name.startsWith("data/${experienceOracleModId}/")
             }
             def descriptor = zip.getEntry('META-INF/mods.toml')

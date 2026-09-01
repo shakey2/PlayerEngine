@@ -30,6 +30,7 @@ public final class ChainTicketStoreSelfTest {
         ChainTicketTransitionSelfTest.runAll();
         ChainTicketOwnershipSelfTest.runAll();
         codecIsStrictAndBounded();
+        schematicTruthRoundTripsAndLegacyTicketsMigrate();
         r3ClaimsAndR4RecoveryRoundTripWithoutLoss();
         casRejectsStaleStateRevisionNonceAndDuplicateInterrupt();
         duplicateCashInProducesOneLease();
@@ -66,6 +67,70 @@ public final class ChainTicketStoreSelfTest {
         expectFailure(() -> new ChainTicket.ClaimGroup(List.of(claim, claim), List.of(), null,
                         "duplicate_test"),
                 "duplicate claim identity was accepted");
+    }
+
+    private static void schematicTruthRoundTripsAndLegacyTicketsMigrate() throws Exception {
+        ChainTicketCodec codec = new ChainTicketCodec();
+        UUID operationId = UUID.randomUUID();
+        ChainTicket base = fixture(ChainTicketState.SUCCEEDED, operationId,
+                UUID.randomUUID(), STARTUP_EPOCH_MS, false);
+        UUID deliveryId = base.identity().completionReceiptId();
+        SchematicBuildTruth truth = new SchematicBuildTruth(operationId, deliveryId,
+                SchematicBuildTruth.Status.SUCCESS, SchematicBuildTruth.CauseCategory.COMPLETE,
+                "fixture_terminal", SchematicBuildTruth.OwnerCategory.RUNNER,
+                SchematicBuildTruth.Mode.NEW_BUILD, "minecraft:overworld",
+                new SchematicBuildTruth.Coordinate(4, 64, 8), "none",
+                new SchematicBuildTruth.ReviewedStructure("test_structure",
+                        "schematic.test.name", "catalog_revision", "catalog_generation",
+                        "1".repeat(64), "2".repeat(64), "3".repeat(64)),
+                true, 1, 2, 1, 2, 2, List.of("residue_dirt"),
+                List.of("cleanup_deferred"), true,
+                new SchematicBuildTruth.RepairTarget("saved_target", "minecraft:overworld",
+                        new SchematicBuildTruth.Coordinate(4, 64, 8), "none"),
+                new SchematicBuildTruth.WaitContext(SchematicBuildTruth.WaitContext.Kind.NONE,
+                        "none", 0L, 0L, true));
+        ChainTicket.TerminalOutcome outcome = new ChainTicket.TerminalOutcome(
+                ChainTicketState.SUCCEEDED, truth.reasonToken(), STARTUP_EPOCH_MS, truth);
+        ChainTicket.CompletionOutbox outbox = ChainTicket.CompletionOutbox.pending(
+                deliveryId, "fixture_terminal", "fixture_terminal", List.of(), truth);
+        ChainTicket withTruth = new ChainTicket(base.identity(), base.budget(), base.plan(),
+                base.checkpoint(), base.claims(), base.recovery(), base.ownership(),
+                ChainTicket.CompletionGroup.complete(operationId, outcome, outbox));
+        byte[] encoded = codec.encode(withTruth);
+        ChainTicket decoded = codec.decode(encoded);
+        require(decoded.completion().terminalOutcome().truth().equals(truth),
+                "schematic terminal truth did not round-trip");
+        require(decoded.completion().outbox().truth().equals(truth),
+                "outbox truth drifted from terminal truth");
+        require(decoded.completion().outbox().receiptId().equals(truth.deliveryId())
+                        && !truth.operationId().equals(truth.deliveryId()),
+                "schematic delivery identity was not preserved distinctly");
+        require(java.util.Arrays.equals(encoded, codec.encode(decoded)),
+                "current truth ticket did not re-encode canonically");
+
+        String currentJson = new String(codec.encode(base), StandardCharsets.UTF_8);
+        for (int legacyVersion : List.of(1, 2)) {
+            String legacyJson = currentJson.replaceFirst(
+                    "\\\"schemaVersion\\\":" + RecoverySchema.TICKET_SCHEMA_VERSION,
+                    "\\\"schemaVersion\\\":" + legacyVersion);
+            ChainTicket migrated = codec.decode(legacyJson.getBytes(StandardCharsets.UTF_8));
+            require(migrated.identity().schemaVersion() == RecoverySchema.TICKET_SCHEMA_VERSION,
+                    "legacy ticket did not migrate to current schema");
+            require(migrated.completion().terminalOutcome().truth() == null
+                            && migrated.completion().outbox().truth() == null,
+                    "legacy ticket invented schematic truth");
+        }
+
+        String truthJson = new String(encoded, StandardCharsets.UTF_8);
+        expectCodecFailure(codec, truthJson.replaceFirst(
+                        "\\\"schemaVersion\\\":1,\\\"operationId\\\"",
+                        "\\\"schemaVersion\\\":1,\\\"unknownTruthField\\\":1,\\\"operationId\\\"")
+                        .getBytes(StandardCharsets.UTF_8),
+                ChainTicketCodec.Reason.UNKNOWN_EXECUTABLE_FIELD);
+        expectCodecFailure(codec, truthJson.replaceFirst(
+                        "\\\"clearedCount\\\":1", "\\\"clearedCount\\\":2")
+                        .getBytes(StandardCharsets.UTF_8),
+                ChainTicketCodec.Reason.INVALID_RECORD);
     }
 
     private static void r3ClaimsAndR4RecoveryRoundTripWithoutLoss() throws Exception {

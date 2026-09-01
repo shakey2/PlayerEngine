@@ -41,6 +41,7 @@ import com.player2.playerengine.agentic.resume.RecoverySchema;
 import com.player2.playerengine.agentic.resume.RecoveryOverlay;
 import com.player2.playerengine.agentic.resume.ResourceKey;
 import com.player2.playerengine.agentic.resume.SchematicBuildRecoveryContract;
+import com.player2.playerengine.agentic.resume.SchematicBuildTruth;
 import com.player2.playerengine.agentic.resume.SchematicMaterialAuthorityView;
 import com.player2.playerengine.agentic.resume.protocol.RecoveryProtocolRegistry;
 import com.player2.playerengine.agentic.resume.StepRecoveryContract;
@@ -84,6 +85,7 @@ import com.player2.playerengine.tasks.base.TaskSuspensionCause;
 import com.player2.playerengine.tasks.agentic.GatherLooseItemsTask;
 import com.player2.playerengine.tasks.cooking.FurnaceStateReader;
 import com.player2.playerengine.tasks.farming.FarmPlotRepairPlan;
+import com.player2.playerengine.tasks.construction.schematic.SchematicFeedback;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -1334,12 +1336,18 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
                     System.currentTimeMillis());
             return persistDelivery(ticket, attempting, next).thenApply(ignored -> null);
         }
+        SchematicBuildTruth truth = ticket.completion().outbox().truth();
         if (playerOutboxDelivered.add(attempting.receiptId())) {
             String reason = ticket.completion().outbox().playerReasonToken();
-            target.controller.reportAgenticProgress(playerTerminalComponent(reason), true);
+            target.controller.reportAgenticProgress(
+                    truth == null ? playerTerminalComponent(reason)
+                            : SchematicFeedback.terminalPlayer(truth),
+                    true);
         }
         ConversationHistory.AppendOnceResult result = target.destination.enqueueRecoveryFeedbackOnce(
-                attempting.receiptId(), ticket.completion().outbox().modelReasonToken());
+                attempting.receiptId(), truth == null
+                        ? ticket.completion().outbox().modelReasonToken()
+                        : SchematicFeedback.terminalModel(truth));
         TicketOutboxDispatcher.DestinationResult mapped = switch (result) {
             case APPENDED -> TicketOutboxDispatcher.DestinationResult.APPENDED;
             case ALREADY_PRESENT -> TicketOutboxDispatcher.DestinationResult.ALREADY_PRESENT;

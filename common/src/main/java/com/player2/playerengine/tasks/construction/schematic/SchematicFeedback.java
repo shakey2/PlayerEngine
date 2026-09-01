@@ -1,7 +1,10 @@
 package com.player2.playerengine.tasks.construction.schematic;
 
+import com.player2.playerengine.agentic.resume.SchematicBuildTruth;
 import com.player2.playerengine.schematics.SchematicCatalogEntry;
 import java.util.Locale;
+import java.util.Map;
+import java.util.StringJoiner;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -49,6 +52,65 @@ public final class SchematicFeedback {
                 + " for bounded inspection; no repair or completion has been claimed yet");
     }
 
+    /** Keyed, detail-free rejection feedback for an ordinary new-build site search. */
+    public static Component siteRejectedBuildPlayer(
+            SchematicCatalogEntry entry, SchematicBuildSiteSelector.Selection selection) {
+        if (selection == null || selection.dominantRejectionCategory() == null) {
+            return Component.translatable("command.playerengine.build.site_unavailable", name(entry));
+        }
+        return Component.translatable(
+                "command.playerengine.build.site_unavailable_typed",
+                name(entry),
+                rejectionComponent(selection.dominantRejectionCategory()),
+                actionComponent(selection.allowedNextAction(), false));
+    }
+
+    /** Keyed rejection feedback for a saved repair target whose fixed site failed proof. */
+    public static Component siteRejectedRepairPlayer(
+            SchematicCatalogEntry entry, SchematicBuildSiteSelector.Selection selection) {
+        return Component.translatable(
+                "command.playerengine.repair_structure.site_unavailable",
+                name(entry),
+                rejectionComponent(selection == null ? null : selection.dominantRejectionCategory()),
+                actionComponent(selection == null ? SchematicBuildSiteSelector.NextAction.NONE
+                        : selection.allowedNextAction(), true));
+    }
+
+    /**
+     * Bounded model rejection derived only from typed selector evidence. Representative block and
+     * payload details are deliberately excluded from this egress surface.
+     */
+    public static String siteRejectedModel(
+            SchematicBuildSiteSelector.Selection selection, boolean savedRepairTarget) {
+        if (selection == null) {
+            return savedRepairTarget
+                    ? "the saved repair target could not be safely re-proved; no repair was started; repairEligible=true"
+                    : "no safe bounded site was found; no build was started; repairEligible=false";
+        }
+        SchematicBuildSiteSelector.RejectionReason dominant = selection.dominantRejectionCategory();
+        SchematicBuildSiteSelector.NextAction action = selection.allowedNextAction();
+        String actionToken = savedRepairTarget
+                && action == SchematicBuildSiteSelector.NextAction.RETRY_DIFFERENT_SITE
+                ? "review_fixed_site"
+                : enumToken(action);
+        StringJoiner histogram = new StringJoiner(",");
+        Map<SchematicBuildSiteSelector.RejectionReason, Integer> counts = selection.rejectionHistogram();
+        for (SchematicBuildSiteSelector.RejectionReason reason
+                : SchematicBuildSiteSelector.RejectionReason.values()) {
+            int count = counts.getOrDefault(reason, 0);
+            if (count > 0) histogram.add(enumToken(reason) + ":" + count);
+        }
+        String operation = savedRepairTarget ? "repair" : "build";
+        return bound((savedRepairTarget
+                ? "the saved repair target could not be safely re-proved"
+                : "no safe bounded site was found")
+                + "; no " + operation + " was started; status=" + enumToken(selection.status())
+                + "; dominant rejection=" + (dominant == null ? "unknown" : enumToken(dominant))
+                + "; rejection histogram=" + (histogram.length() == 0 ? "none" : histogram)
+                + "; allowed next action=" + actionToken
+                + "; repairEligible=" + savedRepairTarget);
+    }
+
     public static Component trackingStartedPlayer(SchematicCatalogEntry entry, BlockPos origin) {
         return Component.translatable(
                 "command.playerengine.build.tracking_started", name(entry), formatPosition(origin));
@@ -85,6 +147,7 @@ public final class SchematicFeedback {
             return Component.translatable(
                     "command.playerengine.build.failed", name, reasonComponent(null));
         }
+        if (outcome.truth() != null) return terminalPlayer(outcome.truth());
         MutableComponent result;
         if (outcome.status() == SchematicBuildOutcome.Status.SUCCESS) {
             result = promotionPending(outcome)
@@ -110,6 +173,7 @@ public final class SchematicFeedback {
                     name, formatPosition(outcome.origin())));
         }
         appendPlayerCaveats(result, outcome, false);
+        appendTerminalOwner(result, outcome.truth());
         return result;
     }
 
@@ -120,6 +184,7 @@ public final class SchematicFeedback {
             return Component.translatable(
                     "command.playerengine.repair_structure.failed", name, reasonComponent(null));
         }
+        if (outcome.truth() != null) return terminalPlayer(outcome.truth());
         MutableComponent result;
         if (outcome.status() == SchematicBuildOutcome.Status.ALREADY_INTACT) {
             result = Component.translatable(
@@ -141,6 +206,7 @@ public final class SchematicFeedback {
                     "command.playerengine.repair_structure.failed", name, reasonComponent(outcome.status()));
         }
         appendPlayerCaveats(result, outcome, true);
+        appendTerminalOwner(result, outcome.truth());
         return result;
     }
 
@@ -149,6 +215,7 @@ public final class SchematicFeedback {
         if (outcome == null) {
             return "the reviewed schematic build did not produce a terminal outcome";
         }
+        if (outcome.truth() != null) return terminalModel(outcome.truth());
         String counts = outcome.completedUnits() + " of " + outcome.totalUnits() + " logical units verified";
         String result;
         if (outcome.status() == SchematicBuildOutcome.Status.SUCCESS) {
@@ -167,6 +234,7 @@ public final class SchematicFeedback {
             result += "; verified completed cells were preserved for manual repair";
         }
         result += degradationNote(outcome);
+        result += typedTerminalAttribution(outcome.truth());
         return bound(result);
     }
 
@@ -175,6 +243,7 @@ public final class SchematicFeedback {
         if (outcome == null) {
             return "the reviewed schematic repair did not produce a terminal outcome";
         }
+        if (outcome.truth() != null) return terminalModel(outcome.truth());
         String result;
         if (outcome.status() == SchematicBuildOutcome.Status.ALREADY_INTACT) {
             result = label + " at " + formatPosition(outcome.origin()) + " is already intact";
@@ -192,13 +261,23 @@ public final class SchematicFeedback {
         }
         result += residueNote(outcome);
         result += degradationNote(outcome);
+        result += typedTerminalAttribution(outcome.truth());
         return bound(result);
     }
 
     public static Completion completion(SchematicBuildOutcome outcome) {
-        if (outcome == null || !outcome.successful()) {
+        if (outcome == null) {
             return Completion.ERROR;
         }
+        SchematicBuildTruth truth = outcome.truth();
+        if (truth != null) {
+            if (!terminalSuccessful(truth)) return Completion.ERROR;
+            return truthPromotionPending(truth)
+                    || !truth.residueTokens().isEmpty()
+                    || !truth.degradationTokens().isEmpty()
+                    ? Completion.NOTE : Completion.INFO;
+        }
+        if (!outcome.successful()) return Completion.ERROR;
         return promotionPending(outcome)
                 || !outcome.residueTokens().isEmpty()
                 || !outcome.degradationTokens().isEmpty()
@@ -206,10 +285,177 @@ public final class SchematicFeedback {
                 : Completion.INFO;
     }
 
+    /** Renders a restart-safe player terminal message solely from the durable typed envelope. */
+    public static Component terminalPlayer(SchematicBuildTruth truth) {
+        if (truth == null) return Component.translatable("message.playerengine.recovery.terminal_failure");
+        Component name = Component.translatable(truth.structure().playerNameKey());
+        String position = formatPosition(truth.origin());
+        SchematicBuildOutcome.Status status = SchematicBuildOutcome.Status.valueOf(truth.status().name());
+        MutableComponent result;
+        if (truth.mode() == SchematicBuildTruth.Mode.NEW_BUILD) {
+            if (truth.status() == SchematicBuildTruth.Status.SUCCESS) {
+                result = truthPromotionPending(truth)
+                        ? Component.translatable("command.playerengine.build.promotion_pending", name)
+                        : Component.translatable("command.playerengine.build.completed", name, position,
+                        truth.rotationToken().toLowerCase(Locale.ROOT));
+            } else if (truth.status() == SchematicBuildTruth.Status.RESOURCE_DEFICIT) {
+                result = Component.translatable("command.playerengine.build.materials_unavailable", name);
+            } else if (truth.status() == SchematicBuildTruth.Status.CANCELLED) {
+                result = Component.translatable("command.playerengine.build.cancelled", name);
+            } else {
+                result = Component.translatable(
+                        "command.playerengine.build.failed", name, reasonComponent(status));
+            }
+            if (!terminalSuccessful(truth) && truth.mutationOccurred()) {
+                result.append(" ").append(Component.translatable(
+                        "command.playerengine.build.partial_preserved", name));
+            }
+            if (truth.repairEligible()) {
+                result.append(" ").append(Component.translatable(
+                        "command.playerengine.build.unfinished_saved", name, position));
+            }
+        } else {
+            if (truth.status() == SchematicBuildTruth.Status.ALREADY_INTACT) {
+                result = Component.translatable(
+                        "command.playerengine.repair_structure.already_intact", name, position);
+            } else if (truth.status() == SchematicBuildTruth.Status.SUCCESS) {
+                result = truthPromotionPending(truth)
+                        ? Component.translatable(
+                        "command.playerengine.repair_structure.promotion_pending", name)
+                        : Component.translatable(
+                        "command.playerengine.repair_structure.completed", name, position);
+            } else if (truth.status() == SchematicBuildTruth.Status.FOREIGN_CONFLICT
+                    || truth.status() == SchematicBuildTruth.Status.UNSAFE) {
+                result = Component.translatable(
+                        "command.playerengine.repair_structure.conflict", name, position);
+            } else {
+                result = Component.translatable(
+                        "command.playerengine.repair_structure.failed", name, reasonComponent(status));
+            }
+        }
+        appendTruthPlayerCaveats(result, truth);
+        appendTerminalOwner(result, truth);
+        return result;
+    }
+
+    /** Renders bounded model feedback from typed fields; raw diagnostics are never accepted here. */
+    public static String terminalModel(SchematicBuildTruth truth) {
+        if (truth == null) return "the reviewed schematic operation ended without durable terminal truth";
+        String operation = truth.mode() == SchematicBuildTruth.Mode.NEW_BUILD ? "build" : "repair";
+        String result = terminalSuccessful(truth)
+                ? "the reviewed schematic " + operation + " finished"
+                : "the reviewed schematic " + operation + " stopped safely: "
+                + modelReason(SchematicBuildOutcome.Status.valueOf(truth.status().name()));
+        result += "; " + truth.completedLogicalUnits() + " of " + truth.totalLogicalUnits()
+                + " logical units are verified";
+        if (truth.mutationOccurred()) {
+            result += "; authenticated mutations recorded " + truth.clearedCount() + " clears, "
+                    + truth.placedCount() + " placements, and " + truth.scaffoldCount()
+                    + " temporary-support placements";
+        }
+        if (truthPromotionPending(truth)) {
+            result += "; the physical " + operation
+                    + " is complete but EllieGPS still lists it as in progress";
+        }
+        if (truth.repairEligible()) {
+            result += "; the unfinished reviewed target remains eligible for explicit repair";
+        }
+        result += truthResidueNote(truth);
+        if (truth.degradationTokens().stream().anyMatch(token ->
+                token.equals("waypoint_index_degraded")
+                        || token.equals("index_degraded")
+                        || token.equals("structure_waypoint_index_degraded"))) {
+            result += "; EllieGPS indexing is degraded, so waypoint lookup may lag the durable result";
+        }
+        if (truth.degradationTokens().stream().anyMatch(token ->
+                token.equals("storage_degraded") || token.equals("storage_residue"))) {
+            result += "; temporary storage cleanup remains degraded";
+        }
+        if (!truth.degradationTokens().isEmpty()) {
+            result += "; a bounded degradation was recorded";
+        }
+        result += typedTerminalAttribution(truth);
+        return bound(result);
+    }
+
+    private static void appendTerminalOwner(MutableComponent result, SchematicBuildTruth truth) {
+        if (truth == null) return;
+        Component reason = switch (truth.ownerCategory()) {
+            case OPERATOR -> Component.translatable("message.playerengine.recovery.reason.owner_cancelled");
+            case REPLACEMENT -> Component.translatable("message.playerengine.recovery.reason.replacement");
+            case OWNER_DISCONNECTED -> Component.translatable(
+                    "message.playerengine.recovery.reason.owner_disconnected");
+            case OWNER_DESPAWNED -> Component.translatable(
+                    "message.playerengine.recovery.reason.owner_despawned");
+            case RUNNER_SHUTDOWN -> Component.translatable(
+                    "message.playerengine.recovery.reason.orderly_shutdown");
+            default -> null;
+        };
+        if (reason != null) {
+            result.append(" ").append(Component.translatable(
+                    "command.playerengine.schematic.terminal_owner", reason));
+        }
+    }
+
+    private static String typedTerminalAttribution(SchematicBuildTruth truth) {
+        if (truth == null) return "";
+        return "; cause=" + truth.causeCategory().name().toLowerCase(Locale.ROOT)
+                + ", owner=" + truth.ownerCategory().name().toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean terminalSuccessful(SchematicBuildTruth truth) {
+        return truth.status() == SchematicBuildTruth.Status.SUCCESS
+                || truth.status() == SchematicBuildTruth.Status.ALREADY_INTACT;
+    }
+
+    private static boolean truthPromotionPending(SchematicBuildTruth truth) {
+        return truth.degradationTokens().stream().anyMatch(token ->
+                token.equals("waypoint_promotion_pending")
+                        || token.equals("waypoint_commit_pending"));
+    }
+
+    private static String truthResidueNote(SchematicBuildTruth truth) {
+        if (truth == null || truth.residueTokens().isEmpty()) return "";
+        boolean storage = truth.residueTokens().stream().anyMatch(SchematicFeedback::storageToken);
+        boolean scaffold = truth.residueTokens().stream().anyMatch(token -> !storageToken(token));
+        String note = scaffold ? "; owned scaffold residue remains" : "";
+        if (storage) note += "; temporary storage residue remains";
+        return note;
+    }
+
+    private static void appendTruthPlayerCaveats(
+            MutableComponent result, SchematicBuildTruth truth) {
+        boolean repair = truth.mode() == SchematicBuildTruth.Mode.MANUAL_REPAIR;
+        if (truth.degradationTokens().stream().anyMatch(token -> token.equals("waypoint_index_degraded")
+                || token.equals("index_degraded")
+                || token.equals("structure_waypoint_index_degraded"))) {
+            result.append(" ").append(Component.translatable(
+                    repair
+                            ? "message.playerengine.elliegps.index_degraded_saved"
+                            : "command.playerengine.build.tracking_index_degraded",
+                    repair ? new Object[0] : new Object[] {formatPosition(truth.origin())}));
+        }
+        int shown = 0;
+        for (String token : truth.residueTokens()) {
+            if (shown++ >= MAX_PLAYER_RESIDUE_NOTES) break;
+            result.append(" ").append(Component.translatable(
+                    storageToken(token)
+                            ? "command.playerengine.build.storage_left"
+                            : "command.playerengine.build.scaffold_left",
+                    safeToken(residuePositionToken(token)),
+                    reasonComponent(SchematicBuildOutcome.Status.valueOf(truth.status().name()))));
+        }
+    }
+
     public static String formatPosition(BlockPos position) {
         return position == null
                 ? "? ? ?"
                 : position.getX() + " " + position.getY() + " " + position.getZ();
+    }
+
+    public static String formatPosition(SchematicBuildTruth.Coordinate position) {
+        return position == null ? "? ? ?"
+                : position.x() + " " + position.y() + " " + position.z();
     }
 
     static String reasonKey(SchematicBuildOutcome.Status status) {
@@ -238,6 +484,36 @@ public final class SchematicFeedback {
             case UNSUPPORTED -> "the reviewed catalog content is unsupported by this game version";
             case INTERNAL_FAILURE -> "an internal safety check failed";
         };
+    }
+
+    private static Component rejectionComponent(
+            SchematicBuildSiteSelector.RejectionReason reason) {
+        String suffix = reason == null ? "unknown" : switch (reason) {
+            case PAYLOAD_UNSAFE, ROTATED_PAYLOAD_UNSAFE, AIR_BLOCK_ENTITY,
+                    REPLACEMENT_PAYLOAD_MISMATCH -> "payload";
+            case FINAL_PROTECTED, AIR_CONSTRAINT_PROTECTED, FOOTPRINT_PROTECTED -> "protection";
+            case FINAL_UNREADABLE, AIR_CONSTRAINT_UNREADABLE, FOOTPRINT_UNREADABLE -> "unreadable";
+            case SCAFFOLD_UNAVAILABLE -> "support";
+            case DUPLICATE_TARGET, CLEAR_PLAN_CONFLICT, CLEAR_PLAN_INVALID -> "reviewed_plan";
+            case FINAL_CLEAR_UNSAFE, AIR_CONSTRAINT_CLEAR_UNSAFE, FOOTPRINT_CLEAR_UNSAFE,
+                    NEIGHBOR_STATE_MUTATION, REMOVAL_CLOSURE_UNSAFE -> "world_physics";
+        };
+        return Component.translatable("command.playerengine.schematic.rejection." + suffix);
+    }
+
+    private static Component actionComponent(
+            SchematicBuildSiteSelector.NextAction action, boolean fixedRepairTarget) {
+        SchematicBuildSiteSelector.NextAction safe = action == null
+                ? SchematicBuildSiteSelector.NextAction.NONE : action;
+        String suffix = fixedRepairTarget
+                && safe == SchematicBuildSiteSelector.NextAction.RETRY_DIFFERENT_SITE
+                ? "review_fixed_site"
+                : enumToken(safe);
+        return Component.translatable("command.playerengine.schematic.action." + suffix);
+    }
+
+    private static String enumToken(Enum<?> value) {
+        return value == null ? "none" : value.name().toLowerCase(Locale.ROOT);
     }
 
     private static Component reasonComponent(SchematicBuildOutcome.Status status) {

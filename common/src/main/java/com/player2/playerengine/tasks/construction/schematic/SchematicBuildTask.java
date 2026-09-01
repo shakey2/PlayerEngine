@@ -28,6 +28,7 @@ import com.player2.playerengine.agentic.resume.EffectIntent;
 import com.player2.playerengine.agentic.resume.ClaimBackedReservationService;
 import com.player2.playerengine.agentic.resume.SchematicBuildCheckpointAuthority;
 import com.player2.playerengine.agentic.resume.SchematicBuildRecoveryContract;
+import com.player2.playerengine.agentic.resume.SchematicBuildTruth;
 import com.player2.playerengine.agentic.resume.SchematicMaterialAuthorityView;
 import com.player2.playerengine.agentic.resume.TypedValue;
 import com.player2.playerengine.agentic.resume.protocol.InventoryCustodyRecoveryProtocol;
@@ -401,7 +402,7 @@ public final class SchematicBuildTask extends Task
         }
     }
 
-    /** Admits only exact attempt-local NOT_APPLIED evidence against the frozen before-state. */
+    /** Admits only exact attempt-local NOT_APPLIED evidence against the authenticated physical before-state. */
     static boolean exactPrestateNotAppliedEvidence(
             SchematicBuildRecoveryTask.ChildEvidence evidence,
             String expectedBeforeDigest,
@@ -658,6 +659,9 @@ public final class SchematicBuildTask extends Task
     private ResourceKey activePrestateToolKey;
     private long activePrestateToolTargetUnits;
     private SchematicPrestateClearPlan.Entry activePrestateEntry;
+    private SchematicScaffoldFeasibility.ActionPlan activeScaffoldAction;
+    private int activeScaffoldPathIndex = -1;
+    private SchematicBuildCheckpoint.ScaffoldSupportIdentity activeScaffoldCleanupIdentity;
     private ChildKind activeChildKind = ChildKind.NONE;
     private int repairPass;
     private int noProgressRepeats;
@@ -672,6 +676,7 @@ public final class SchematicBuildTask extends Task
     private boolean materialsReleased;
     private boolean protectionBehaviourPushed;
     private boolean shoppingListFrozen;
+    private boolean admissionComplete;
     private boolean scaffoldPlanFrozen;
     private boolean scaffoldPlanFrozenEmpty;
     private boolean materialReadPending;
@@ -970,9 +975,17 @@ public final class SchematicBuildTask extends Task
         }
     }
 
-    private Phase initialMutationPhase() {
-        return mode == OperationMode.NEW_BUILD && !prestateClearPlan.isEmpty()
-                ? Phase.PRESTATE_CLEAR : Phase.RECONCILE;
+    static Phase initialMutationPhase() {
+        return Phase.RECONCILE;
+    }
+
+    private Phase postAdmissionPhase() {
+        return postAdmissionPhase(mode, !prestateClearPlan.isEmpty());
+    }
+
+    static Phase postAdmissionPhase(OperationMode mode, boolean hasPrestateClearPlan) {
+        return mode == OperationMode.NEW_BUILD && hasPrestateClearPlan
+                ? Phase.PRESTATE_CLEAR : Phase.BUILD_LAYER;
     }
 
     @Override
@@ -1012,7 +1025,9 @@ public final class SchematicBuildTask extends Task
         activeTicks++;
         if (System.currentTimeMillis() >= policy.hardDeadlineEpochMs()
                 || activeTicks >= policy.activeTickBudget()) {
-            finish(SchematicBuildOutcome.Status.TIMEOUT, "deadline_exhausted");
+            boolean unloadedWait = waitingOnUnloadedFootprint();
+            finish(deadlineStatus(unloadedWait),
+                    unloadedWait ? "chunk_unloaded_deadline" : "deadline_exhausted");
             return null;
         }
         if (recoveredKeyedChild != null && activeChild == null) {
@@ -1080,6 +1095,10 @@ public final class SchematicBuildTask extends Task
                 phase = initialMutationPhase();
             }
             case PRESTATE_CLEAR -> {
+                if (!admissionComplete) {
+                    phase = Phase.RECONCILE;
+                    return null;
+                }
                 if (startPrestateClear()) {
                     checkpoint = checkpoint(false);
                     if (!persistCheckpoint()) return null;
@@ -1088,6 +1107,10 @@ public final class SchematicBuildTask extends Task
                 if (terminal || phase == Phase.PRESTATE_CLEAR) return null;
             }
             case RECONCILE -> {
+                if (admissionComplete) {
+                    phase = Phase.BUILD_LAYER;
+                    return null;
+                }
                 if (!scanLivePlan()) return null;
                 if (repairPlan.hasUnloaded()) return null;
                 if (!repairPlan.finalExact()) {
@@ -1099,7 +1122,13 @@ public final class SchematicBuildTask extends Task
             }
             case CLAIM -> {
                 if (!claimMaterials()) return null;
-                phase = policy.freeBuilding() ? Phase.BUILD_LAYER : Phase.STAGE_STORAGE;
+                if (policy.freeBuilding()) {
+                    if (!proveMaterialCapacity()) return null;
+                    admissionComplete = true;
+                    phase = postAdmissionPhase();
+                } else {
+                    phase = Phase.STAGE_STORAGE;
+                }
             }
             case GATHER -> {
                 if (startMaterialGather()) {
@@ -1108,7 +1137,9 @@ public final class SchematicBuildTask extends Task
                     return keyedChildForScheduler();
                 }
                 if (terminal) return null;
-                phase = Phase.BUILD_LAYER;
+                if (!proveMaterialCapacity()) return null;
+                admissionComplete = true;
+                phase = postAdmissionPhase();
             }
             case STAGE_STORAGE -> {
                 if (advanceTemporaryStorageStaging()) {
@@ -1900,8 +1931,10 @@ public final class SchematicBuildTask extends Task
         BlockPos target = recoveredTarget(descriptor);
         if (target == null || !loaded(target)) return false;
         String live = recoveredWorldDigest(kind, target);
-        if (kind == ChildKind.PLACE || kind == ChildKind.BREAK_OWNED
-                || kind == ChildKind.BREAK_PRESTATE) {
+        if (kind == ChildKind.BREAK_PRESTATE) {
+            return prepareRecoveredPrestateWorldChild(recovered, descriptor, target, live);
+        }
+        if (kind == ChildKind.PLACE || kind == ChildKind.BREAK_OWNED) {
             RecoveredWorldDisposition disposition = recoveredWorldDisposition(
                     descriptor.beforeDigest(), descriptor.afterDigest(), live);
             switch (disposition) {
@@ -1974,9 +2007,6 @@ public final class SchematicBuildTask extends Task
             ChildKind kind,
             SchematicBuildRecoveryTask.ChildRecoveryDescriptor descriptor,
             BlockPos target) {
-        if (kind == ChildKind.BREAK_PRESTATE) {
-            return prepareRecoveredPrestateBreak(recovered, descriptor, target);
-        }
         if (frozenSiteAuthority == null || frozenSiteReference == null
                 || !descriptorTargetIsAuthoritative(new ArrayList<>(frozenActionPlans.keySet()), target)) {
             finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
@@ -2070,30 +2100,10 @@ public final class SchematicBuildTask extends Task
 
     private boolean prepareRecoveredPrestateBreak(
             SchematicBuildRecoveryTask.RecoveredChild recovered,
-            SchematicBuildRecoveryTask.ChildRecoveryDescriptor descriptor,
-            BlockPos target) {
-        if (mode != OperationMode.NEW_BUILD || frozenSiteAuthority == null
-                || frozenSiteReference == null
-                || !descriptorTargetIsAuthoritative(
-                new ArrayList<>(prestateClearPlan.positions()), target)) {
-            finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
-                    "schematic_recovery_site_authority_missing");
-            return false;
-        }
-        SchematicPrestateClearPlan.Entry entry = prestateClearPlan.entries().stream()
-                .filter(candidate -> candidate.position().equals(target)).findFirst().orElse(null);
-        if (entry == null || !prestateMutationAuthorized(entry)) {
-            finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT, "prestate_drift");
-            return false;
-        }
-        String before = prestateWorldDigest(entry, false);
-        String after = prestateWorldDigest(entry, true);
-        if (!descriptor.beforeDigest().equals(before)
-                || !descriptor.afterDigest().equals(after)) {
-            finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
-                    "schematic_child_descriptor_drift");
-            return false;
-        }
+            SchematicPrestateClearPlan.Entry entry,
+            SchematicPrestateClearPlan.RemovalClosure closure,
+            int memberIndex,
+            PrestateExecutionAuthority authority) {
         preparingRecoveredKeyedChild = true;
         try {
             activePrestateEntry = entry;
@@ -2101,11 +2111,12 @@ public final class SchematicBuildTask extends Task
             activeMaterialLine = null;
             activeChildKind = ChildKind.BREAK_PRESTATE;
             beginStep(recovered.stepId(), recovered.attemptId());
-            activeChild = new BreakSchematicBlockTask(target, entry.expectedState(), Direction.UP,
-                    operationId, state -> state.equals(entry.expectedState()), interactionPolicy(), faults,
+            activeChild = new BreakSchematicBlockTask(entry.position(), authority.executionState(), Direction.UP,
+                    operationId, state -> state.equals(authority.executionState()), interactionPolicy(), faults,
                     recovered.attemptId(), entry.toolRequirement(),
                     () -> prestateMutationAuthorized(entry),
-                    "prestate_drift", before, after);
+                    "prestate_drift", authority.receiptBeforeFingerprint(),
+                    authority.receiptAfterFingerprint(), closure, memberIndex);
             recoveredDescriptorState = RecoveredDescriptorState.BEFORE;
             return true;
         } finally {
@@ -3523,13 +3534,637 @@ public final class SchematicBuildTask extends Task
         }
     }
 
-    /** Returns the first non-AIR frozen clear entry in the selector's stable order. */
+    /** Returns the first unsettled member in the frozen dependent-before-support closure order. */
     private SchematicPrestateClearPlan.Entry firstPendingPrestateEntry() {
-        for (SchematicPrestateClearPlan.Entry entry : prestateClearPlan.entries()) {
-            if (!loaded(entry.position())) return null;
-            if (!controller.getWorld().getBlockState(entry.position()).isAir()) return entry;
+        if (!prestateReceiptsBelongToFrozenPlan()) {
+            finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT, "prestate_closure_drift");
+            return null;
+        }
+        for (SchematicPrestateClearPlan.RemovalClosure closure : prestateClearPlan.closures()) {
+            if (!prestateClosureLoaded(closure)) return null;
+            int prefix = prestateClosurePrefix(closure);
+            if (prefix < 0) {
+                finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT, "prestate_closure_drift");
+                return null;
+            }
+            List<SchematicPrestateClearPlan.RemovalMember> members = closure.orderedMembers();
+            if (prefix >= members.size()) continue;
+            if (!prestateClosureAuthorized(closure, prefix)) {
+                finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT, "protected_target");
+                return null;
+            }
+            return members.get(prefix).entry();
         }
         return null;
+    }
+
+    private boolean prestateReceiptsBelongToFrozenPlan() {
+        for (SchematicBuildCheckpoint.UnitReceipt receipt : settledReceipts) {
+            if (receipt.closureMember() != null
+                    && !prestateIdentityBelongsToFrozenPlan(receipt.closureMember(), receipt.target())) {
+                return false;
+            }
+        }
+        return recoveredPending == null || recoveredPending.closureMember() == null
+                || prestateIdentityBelongsToFrozenPlan(
+                recoveredPending.closureMember(), recoveredPending.target());
+    }
+
+    private boolean prestateIdentityBelongsToFrozenPlan(
+            SchematicBuildCheckpoint.ClosureMemberIdentity identity, BlockPos target) {
+        return prestateMemberForIdentity(identity, target) != null;
+    }
+
+    private SchematicPrestateClearPlan.RemovalMember prestateMemberForIdentity(
+            SchematicBuildCheckpoint.ClosureMemberIdentity identity, BlockPos target) {
+        if (identity == null || target == null) return null;
+        for (SchematicPrestateClearPlan.RemovalClosure closure : prestateClearPlan.closures()) {
+            if (!closure.closureId().equals(identity.closureId())) continue;
+            if (!closure.digest().equals(identity.closureDigest())) return null;
+            List<SchematicPrestateClearPlan.RemovalMember> members = closure.orderedMembers();
+            if (identity.memberIndex() < 0 || identity.memberIndex() >= members.size()
+                    || identity.memberCount() != members.size()) return null;
+            SchematicPrestateClearPlan.RemovalMember member = members.get(identity.memberIndex());
+            return member.memberId().equals(identity.memberId())
+                    && member.position().equals(target) ? member : null;
+        }
+        return null;
+    }
+
+    private SchematicBuildCheckpoint.ClosureMemberIdentity legacySingletonPrestateIdentity(
+            BlockPos target) {
+        for (SchematicPrestateClearPlan.RemovalClosure closure : prestateClearPlan.closures()) {
+            if (closure.compound() || closure.orderedMembers().size() != 1) continue;
+            if (closure.orderedMembers().get(0).position().equals(target)) {
+                return prestateClosureMemberIdentity(closure, 0);
+            }
+        }
+        return null;
+    }
+
+    private boolean prestateClosureLoaded(SchematicPrestateClearPlan.RemovalClosure closure) {
+        if (controller == null || controller.getWorld() == null) return false;
+        for (SchematicPrestateClearPlan.RemovalMember member : closure.orderedMembers()) {
+            if (!loaded(member.position())) return false;
+        }
+        return true;
+    }
+
+    private boolean prepareRecoveredPrestateWorldChild(
+            SchematicBuildRecoveryTask.RecoveredChild recovered,
+            SchematicBuildRecoveryTask.ChildRecoveryDescriptor descriptor,
+            BlockPos target,
+            String live) {
+        if (mode != OperationMode.NEW_BUILD || frozenSiteAuthority == null
+                || frozenSiteReference == null
+                || !descriptorTargetIsAuthoritative(
+                new ArrayList<>(prestateClearPlan.positions()), target)) {
+            finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
+                    "schematic_recovery_site_authority_missing");
+            return false;
+        }
+        SchematicPrestateClearPlan.Entry entry = prestateClearPlan.entries().stream()
+                .filter(candidate -> candidate.position().equals(target)).findFirst().orElse(null);
+        SchematicPrestateClearPlan.RemovalClosure closure =
+                entry == null ? null : prestateClosureFor(entry);
+        int memberIndex = closure == null ? -1 : prestateClosureMemberIndex(closure, target);
+        if (entry == null || closure == null || memberIndex < 0) {
+            finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
+                    "prestate_closure_identity_missing");
+            return false;
+        }
+        VanillaPlacementRecipeResolver.RemovalClosurePrestateProof proof =
+                VanillaPlacementRecipeResolver.removalClosurePrestateProof(
+                        controller.getWorld(), closure, this::loaded);
+        PrestateExecutionAuthority authority;
+        try {
+            authority = prestateExecutionAuthority(dimensionId, closure, memberIndex, proof);
+        } catch (RuntimeException unavailable) {
+            recoveredDescriptorState = RecoveredDescriptorState.FOREIGN;
+            activePrestateEntry = entry;
+            activeChild = new RecoveredChildProbeTask(recovered.stepId());
+            return true;
+        }
+        if (!authority.target().equals(target)) {
+            finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
+                    "schematic_child_descriptor_drift");
+            return false;
+        }
+        RecoveredWorldDisposition liveDisposition = recoveredWorldDisposition(
+                descriptor.beforeDigest(), descriptor.afterDigest(), live);
+        boolean beforeAuthorized = liveDisposition == RecoveredWorldDisposition.BEFORE
+                && prestateClosurePrefix(closure) == memberIndex
+                && prestateMutationAuthorized(entry)
+                && prestateEntryMatchesState(entry, authority.executionState());
+        boolean afterAuthorized = liveDisposition == RecoveredWorldDisposition.APPLIED
+                && recoveredPrestateAfterStageAuthorized(closure, memberIndex);
+        RecoveredPrestateDecision decision = recoveredPrestateDecision(
+                authority, descriptor.beforeDigest(), descriptor.afterDigest(), live,
+                beforeAuthorized, afterAuthorized);
+        switch (decision.action()) {
+            case SETTLE_APPLIED -> {
+                recoveredDescriptorState = RecoveredDescriptorState.APPLIED;
+                activePrestateEntry = entry;
+                activeCell = null;
+                activeMaterialLine = null;
+                activeChild = new RecoveredChildProbeTask(recovered.stepId());
+                return true;
+            }
+            case FOREIGN -> {
+                recoveredDescriptorState = RecoveredDescriptorState.FOREIGN;
+                activePrestateEntry = entry;
+                activeChild = new RecoveredChildProbeTask(recovered.stepId());
+                return true;
+            }
+            case RECONSTRUCT_BEFORE -> {
+                return prepareRecoveredPrestateBreak(
+                        recovered, entry, closure, memberIndex, decision.authority());
+            }
+            case DESCRIPTOR_DRIFT -> {
+                finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
+                        "schematic_child_descriptor_drift");
+                return false;
+            }
+        }
+        throw new IllegalStateException("unreachable prestate recovery disposition");
+    }
+
+    /** Returns the authenticated after-prefix length, or -1 for any ambiguous/mixed state. */
+    private int prestateClosurePrefix(SchematicPrestateClearPlan.RemovalClosure closure) {
+        List<SchematicPrestateClearPlan.RemovalMember> members = closure.orderedMembers();
+        VanillaPlacementRecipeResolver.RemovalClosurePrestateProof proof =
+                VanillaPlacementRecipeResolver.removalClosurePrestateProof(
+                        controller == null ? null : controller.getWorld(),
+                        closure, this::loaded);
+        if (proof == null) return -1;
+        int prefix = 0;
+        int worldPrefix = 0;
+        boolean boundary = false;
+        for (int index = 0; index < members.size(); index++) {
+            SchematicPrestateClearPlan.RemovalMember member = members.get(index);
+            SchematicPrestateClearPlan.Entry entry = member.entry();
+            SchematicBuildCheckpoint.ClosureMemberIdentity identity =
+                    prestateClosureMemberIdentity(closure, index);
+            int settledCount = 0;
+            SchematicBuildCheckpoint.UnitReceipt settled = null;
+            for (SchematicBuildCheckpoint.UnitReceipt receipt : settledReceipts) {
+                SchematicBuildCheckpoint.ClosureMemberIdentity receiptIdentity = receipt.closureMember();
+                if (receiptIdentity != null
+                        && receiptIdentity.closureId().equals(closure.closureId())) {
+                    if (!receiptIdentity.closureDigest().equals(closure.digest())
+                            || receiptIdentity.memberIndex() < 0
+                            || receiptIdentity.memberIndex() >= members.size()
+                            || !members.get(receiptIdentity.memberIndex()).memberId()
+                            .equals(receiptIdentity.memberId())
+                            || !receipt.target().equals(
+                            members.get(receiptIdentity.memberIndex()).position())) {
+                        return -1;
+                    }
+                }
+                boolean matches = receiptIdentity != null
+                        ? receiptIdentity.equals(identity)
+                        : !closure.compound() && receipt.target().equals(entry.position());
+                if (matches) {
+                    settledCount++;
+                    settled = receipt;
+                }
+            }
+            if (settledCount > 1) return -1;
+            if (settled != null && !prestateReceiptMatchesEntry(settled, entry)) return -1;
+            SchematicBuildCheckpoint.PendingReceipt recovered = recoveredPending;
+            if (recovered != null && recovered.closureMember() != null
+                    && recovered.closureMember().closureId().equals(closure.closureId())) {
+                SchematicBuildCheckpoint.ClosureMemberIdentity pendingIdentity = recovered.closureMember();
+                if (!pendingIdentity.closureDigest().equals(closure.digest())
+                        || pendingIdentity.memberIndex() < 0
+                        || pendingIdentity.memberIndex() >= members.size()
+                        || !members.get(pendingIdentity.memberIndex()).memberId()
+                        .equals(pendingIdentity.memberId())
+                        || !recovered.target().equals(
+                        members.get(pendingIdentity.memberIndex()).position())) {
+                    return -1;
+                }
+            }
+            boolean pending = prestatePendingMatches(identity, entry, member, closure.compound());
+            if (settled != null && pending) return -1;
+            if (pending && boundary) return -1;
+            boolean before = prestateEntryMatchesState(
+                    entry, proof.statesAtPrefix(worldPrefix).get(index));
+            boolean after = prestateEntryMatchesAfter(entry);
+            if (after && settled != null && !boundary) {
+                prefix++;
+                worldPrefix = prefix;
+                continue;
+            }
+            if ((before || after) && pending && !boundary) {
+                boundary = true;
+                if (after) worldPrefix = index + 1;
+                continue;
+            }
+            if (before && settled == null && !boundary) {
+                boundary = true;
+                continue;
+            }
+            if (before && settled == null && boundary) continue;
+            return -1;
+        }
+        return prefix;
+    }
+
+    /** Exact post-effect crash window authorized by the durable keyed child descriptor. */
+    private boolean recoveredPrestateAfterStageAuthorized(
+            SchematicPrestateClearPlan.RemovalClosure closure, int memberIndex) {
+        if (!prestateClosureLoaded(closure) || !prestateReceiptsBelongToFrozenPlan()) return false;
+        VanillaPlacementRecipeResolver.RemovalClosurePrestateProof proof =
+                VanillaPlacementRecipeResolver.removalClosurePrestateProof(
+                        controller.getWorld(), closure, this::loaded);
+        return recoveredPrestateAfterStageAuthorized(
+                dimensionId, closure, memberIndex, proof, this::prestateEntryMatchesState,
+                settledReceipts, recoveredPending);
+    }
+
+    static boolean recoveredPrestateAfterStageAuthorized(
+            String dimensionId,
+            SchematicPrestateClearPlan.RemovalClosure closure,
+            int memberIndex,
+            VanillaPlacementRecipeResolver.RemovalClosurePrestateProof proof,
+            java.util.function.BiPredicate<SchematicPrestateClearPlan.Entry, BlockState> liveMatches,
+            List<SchematicBuildCheckpoint.UnitReceipt> settledReceipts,
+            SchematicBuildCheckpoint.PendingReceipt recoveredPending) {
+        if (dimensionId == null || closure == null || proof == null || liveMatches == null
+                || settledReceipts == null) return false;
+        List<SchematicPrestateClearPlan.RemovalMember> members = closure.orderedMembers();
+        if (memberIndex < 0 || memberIndex >= members.size()) return false;
+        List<BlockState> stage;
+        try {
+            stage = proof.statesAtPrefix(memberIndex + 1);
+        } catch (RuntimeException invalid) {
+            return false;
+        }
+        SchematicBuildCheckpoint.ClosureMemberIdentity activeIdentity =
+                prestateClosureMemberIdentity(closure, memberIndex);
+        SchematicPrestateClearPlan.RemovalMember activeMember = members.get(memberIndex);
+        boolean activePending = false;
+        if (recoveredPending != null) {
+            SchematicBuildCheckpoint.ClosureMemberIdentity pendingIdentity =
+                    recoveredPending.closureMember();
+            boolean pendingIdentityMatches = pendingIdentity != null
+                    ? pendingIdentity.equals(activeIdentity)
+                    : !closure.compound()
+                    && recoveredPending.target().equals(activeMember.position());
+            activePending = pendingIdentityMatches
+                    && recoveredPending.target().equals(activeMember.position())
+                    && (recoveredPending.expectedBeforeFingerprint().isEmpty()
+                    || recoveredPending.expectedBeforeFingerprint().equals(
+                    prestateWorldDigest(dimensionId, activeMember.entry(), false)))
+                    && recoveredPending.expectedAfterFingerprint().equals(
+                    prestateWorldDigest(dimensionId, activeMember.entry(), true));
+        }
+        if (recoveredPending != null && !activePending) return false;
+        for (int index = 0; index < members.size(); index++) {
+            SchematicPrestateClearPlan.RemovalMember member = members.get(index);
+            if (!liveMatches.test(member.entry(), stage.get(index))) return false;
+            SchematicBuildCheckpoint.ClosureMemberIdentity identity =
+                    prestateClosureMemberIdentity(closure, index);
+            int receipts = 0;
+            for (SchematicBuildCheckpoint.UnitReceipt receipt : settledReceipts) {
+                SchematicBuildCheckpoint.ClosureMemberIdentity receiptIdentity = receipt.closureMember();
+                if (receiptIdentity != null
+                        && receiptIdentity.closureId().equals(closure.closureId())
+                        && (!receiptIdentity.closureDigest().equals(closure.digest())
+                        || receiptIdentity.memberIndex() < 0
+                        || receiptIdentity.memberIndex() >= members.size()
+                        || !members.get(receiptIdentity.memberIndex()).memberId()
+                        .equals(receiptIdentity.memberId())
+                        || !receipt.target().equals(
+                        members.get(receiptIdentity.memberIndex()).position()))) return false;
+                boolean matches = receiptIdentity != null
+                        ? receiptIdentity.equals(identity)
+                        : !closure.compound() && receipt.target().equals(member.position());
+                if (!matches) continue;
+                receipts++;
+                if (!receipt.worldApplied() || receipt.itemUnits() != 0 || receipt.itemDebited()
+                        || !receipt.beforeFingerprint().equals(
+                        prestateWorldDigest(dimensionId, member.entry(), false))
+                        || !receipt.afterFingerprint().equals(
+                        prestateWorldDigest(dimensionId, member.entry(), true))) return false;
+            }
+            if (receipts > 1) return false;
+            if (index < memberIndex && receipts != 1) return false;
+            if (index == memberIndex && receipts == 1 && activePending) return false;
+            if (index > memberIndex && receipts != 0) return false;
+        }
+        return true;
+    }
+
+    private boolean prestateReceiptMatchesEntry(
+            SchematicBuildCheckpoint.UnitReceipt receipt,
+            SchematicPrestateClearPlan.Entry entry) {
+        return receipt.target().equals(entry.position())
+                && receipt.worldApplied()
+                && receipt.beforeFingerprint().equals(prestateWorldDigest(entry, false))
+                && receipt.afterFingerprint().equals(prestateWorldDigest(entry, true));
+    }
+
+    private boolean prestatePendingMatches(
+            SchematicBuildCheckpoint.ClosureMemberIdentity identity,
+            SchematicPrestateClearPlan.Entry entry,
+            SchematicPrestateClearPlan.RemovalMember member,
+            boolean compound) {
+        SchematicBuildCheckpoint.PendingReceipt pending = recoveredPending;
+        if (pending == null) return false;
+        SchematicBuildCheckpoint.ClosureMemberIdentity pendingIdentity = pending.closureMember();
+        boolean identityMatches = pendingIdentity != null
+                ? pendingIdentity.equals(identity)
+                : !compound && pending.target().equals(entry.position());
+        return identityMatches
+                && pending.target().equals(entry.position())
+                && (pending.expectedBeforeFingerprint().isEmpty()
+                || pending.expectedBeforeFingerprint().equals(prestateWorldDigest(entry, false)))
+                && pending.expectedAfterFingerprint().equals(prestateWorldDigest(entry, true));
+    }
+
+    static SchematicBuildCheckpoint.ClosureMemberIdentity prestateClosureMemberIdentity(
+            SchematicPrestateClearPlan.RemovalClosure closure, int index) {
+        List<SchematicPrestateClearPlan.RemovalMember> members = closure.orderedMembers();
+        SchematicPrestateClearPlan.RemovalMember member = members.get(index);
+        return new SchematicBuildCheckpoint.ClosureMemberIdentity(
+                closure.closureId(), closure.digest(), member.memberId(), index, members.size());
+    }
+
+    record RemovalReceiptDraft(
+            SchematicBuildCheckpoint.ClosureMemberIdentity identity,
+            BlockPos target,
+            String beforeFingerprint,
+            String afterFingerprint) {}
+
+    record PrestateExecutionAuthority(
+            SchematicBuildCheckpoint.ClosureMemberIdentity identity,
+            BlockPos target,
+            BlockState executionState,
+            String descriptorBeforeFingerprint,
+            String receiptBeforeFingerprint,
+            String receiptAfterFingerprint) {}
+
+    enum RecoveredPrestateAction {
+        RECONSTRUCT_BEFORE,
+        SETTLE_APPLIED,
+        FOREIGN,
+        DESCRIPTOR_DRIFT
+    }
+
+    record RecoveredPrestateDecision(
+            RecoveredPrestateAction action,
+            PrestateExecutionAuthority authority) {}
+
+    /** Separates a closure member's physical prefix-stage authority from its frozen logical receipt. */
+    static PrestateExecutionAuthority prestateExecutionAuthority(
+            String dimensionId,
+            SchematicPrestateClearPlan.RemovalClosure closure,
+            int memberIndex,
+            VanillaPlacementRecipeResolver.RemovalClosurePrestateProof proof) {
+        Objects.requireNonNull(dimensionId, "dimensionId");
+        Objects.requireNonNull(closure, "prestate closure");
+        Objects.requireNonNull(proof, "prestate proof");
+        List<SchematicPrestateClearPlan.RemovalMember> members = closure.orderedMembers();
+        if (memberIndex < 0 || memberIndex >= members.size()) {
+            throw new IllegalArgumentException("prestate member index is out of bounds");
+        }
+        List<BlockState> beforeStage = proof.statesAtPrefix(memberIndex);
+        List<BlockState> afterStage = proof.statesAtPrefix(memberIndex + 1);
+        if (beforeStage.size() != members.size() || afterStage.size() != members.size()) {
+            throw new IllegalArgumentException("prestate proof width does not match closure");
+        }
+        for (int index = 0; index < memberIndex; index++) {
+            if (!beforeStage.get(index).equals(members.get(index).expectedAfterState())) {
+                throw new IllegalArgumentException("prestate proof prefix is not settled");
+            }
+        }
+        SchematicPrestateClearPlan.RemovalMember member = members.get(memberIndex);
+        BlockState executionState = beforeStage.get(memberIndex);
+        if (executionState.equals(member.expectedAfterState())
+                || !afterStage.get(memberIndex).equals(member.expectedAfterState())) {
+            throw new IllegalArgumentException("prestate proof has no exact active transition");
+        }
+        SchematicPrestateClearPlan.Entry entry = member.entry();
+        return new PrestateExecutionAuthority(
+                prestateClosureMemberIdentity(closure, memberIndex), member.position(), executionState,
+                prestateExecutionWorldDigest(dimensionId, entry, executionState),
+                prestateWorldDigest(dimensionId, entry, false),
+                prestateWorldDigest(dimensionId, entry, true));
+    }
+
+    /** Shared keyed-restart decision used by production and executable acceptance fixtures. */
+    static RecoveredPrestateDecision recoveredPrestateDecision(
+            PrestateExecutionAuthority authority,
+            String descriptorBeforeFingerprint,
+            String descriptorAfterFingerprint,
+            String liveFingerprint,
+            boolean beforeStageAuthorized,
+            boolean afterStageAuthorized) {
+        Objects.requireNonNull(authority, "prestate execution authority");
+        if (!authority.descriptorBeforeFingerprint().equals(descriptorBeforeFingerprint)
+                || !authority.receiptAfterFingerprint().equals(descriptorAfterFingerprint)) {
+            return new RecoveredPrestateDecision(
+                    RecoveredPrestateAction.DESCRIPTOR_DRIFT, authority);
+        }
+        RecoveredWorldDisposition disposition = recoveredWorldDisposition(
+                descriptorBeforeFingerprint, descriptorAfterFingerprint, liveFingerprint);
+        RecoveredPrestateAction action = switch (disposition) {
+            case BEFORE -> beforeStageAuthorized
+                    ? RecoveredPrestateAction.RECONSTRUCT_BEFORE
+                    : RecoveredPrestateAction.FOREIGN;
+            case APPLIED -> afterStageAuthorized
+                    ? RecoveredPrestateAction.SETTLE_APPLIED
+                    : RecoveredPrestateAction.FOREIGN;
+            case FOREIGN -> RecoveredPrestateAction.FOREIGN;
+        };
+        return new RecoveredPrestateDecision(action, authority);
+    }
+
+    static SchematicBuildCheckpoint.UnitReceipt composePrestateRemovalReceipt(
+            int sequence,
+            String dimensionId,
+            SchematicPrestateClearPlan.RemovalClosure closure,
+            int memberIndex) {
+        List<SchematicPrestateClearPlan.RemovalMember> members = closure.orderedMembers();
+        SchematicPrestateClearPlan.RemovalMember member = members.get(memberIndex);
+        SchematicBuildCheckpoint.ClosureMemberIdentity identity =
+                prestateClosureMemberIdentity(closure, memberIndex);
+        return new SchematicBuildCheckpoint.UnitReceipt(
+                sequence, SchematicBuildCheckpoint.prestateUnitId(identity, member.position()), member.position(),
+                prestateWorldDigest(dimensionId, member.entry(), false),
+                prestateWorldDigest(dimensionId, member.entry(), true),
+                0, true, false, identity);
+    }
+
+    /** Idempotently appends exactly the missing frozen logical receipts and rejects any drift. */
+    static List<SchematicBuildCheckpoint.UnitReceipt> reconcilePrestateReceipts(
+            List<SchematicBuildCheckpoint.UnitReceipt> existing,
+            List<RemovalReceiptDraft> expectedDrafts) {
+        Objects.requireNonNull(existing, "existing prestate receipts");
+        Objects.requireNonNull(expectedDrafts, "expected prestate receipts");
+        if (expectedDrafts.isEmpty()) {
+            throw new IllegalArgumentException("expected prestate receipts are empty");
+        }
+        ArrayList<SchematicBuildCheckpoint.UnitReceipt> result = new ArrayList<>(existing);
+        HashSet<SchematicBuildCheckpoint.ClosureMemberIdentity> expectedIdentities = new HashSet<>();
+        ArrayList<RemovalReceiptDraft> missing = new ArrayList<>();
+        for (RemovalReceiptDraft draft : expectedDrafts) {
+            Objects.requireNonNull(draft, "expected prestate receipt");
+            if (!expectedIdentities.add(draft.identity())) {
+                throw new IllegalArgumentException("duplicate expected prestate receipt identity");
+            }
+            int matches = 0;
+            for (SchematicBuildCheckpoint.UnitReceipt receipt : existing) {
+                if (!draft.identity().equals(receipt.closureMember())) continue;
+                matches++;
+                if (!receipt.target().equals(draft.target()) || !receipt.worldApplied()
+                        || receipt.itemUnits() != 0 || receipt.itemDebited()
+                        || !receipt.beforeFingerprint().equals(draft.beforeFingerprint())
+                        || !receipt.afterFingerprint().equals(draft.afterFingerprint())) {
+                    throw new IllegalArgumentException("persisted prestate receipt drift");
+                }
+            }
+            if (matches > 1) {
+                throw new IllegalArgumentException("duplicate persisted prestate receipt");
+            }
+            if (matches == 0) missing.add(draft);
+        }
+        if (missing.isEmpty()) return List.copyOf(result);
+        int nextSequence = existing.stream()
+                .mapToInt(SchematicBuildCheckpoint.UnitReceipt::sequence).max().orElse(-1) + 1;
+        if (nextSequence > SchematicBuildCheckpoint.MAX_RECEIPTS - missing.size()) {
+            throw new IllegalStateException("prestate receipt sequence exhausted");
+        }
+        for (RemovalReceiptDraft draft : missing) {
+            result.add(new SchematicBuildCheckpoint.UnitReceipt(
+                    nextSequence++,
+                    SchematicBuildCheckpoint.prestateUnitId(draft.identity(), draft.target()),
+                    draft.target(),
+                    draft.beforeFingerprint(), draft.afterFingerprint(),
+                    0, true, false, draft.identity()));
+        }
+        return List.copyOf(result);
+    }
+
+    /** Pure production composition shared by live execution and native-physics GameTests. */
+    static List<RemovalReceiptDraft> composeNativeDoublePlantReceipts(
+            SchematicPrestateClearPlan.RemovalClosure closure,
+            SchematicBuildCheckpoint.ClosureMemberIdentity activeIdentity,
+            String activeBeforeFingerprint,
+            String activeAfterFingerprint,
+            String dimensionId,
+            Predicate<SchematicPrestateClearPlan.Entry> afterExact) {
+        Objects.requireNonNull(closure, "closure");
+        Objects.requireNonNull(activeIdentity, "activeIdentity");
+        Objects.requireNonNull(dimensionId, "dimensionId");
+        Objects.requireNonNull(afterExact, "afterExact");
+        if (closure.family() != SchematicPrestateClearPlan.ClosureFamily.DOUBLE_PLANT
+                || !closure.closureId().equals(activeIdentity.closureId())
+                || !closure.digest().equals(activeIdentity.closureDigest())
+                || activeIdentity.memberIndex() < 0
+                || activeIdentity.memberIndex() >= closure.orderedMembers().size()) {
+            return List.of();
+        }
+        SchematicPrestateClearPlan.RemovalMember active =
+                closure.orderedMembers().get(activeIdentity.memberIndex());
+        if (!active.memberId().equals(activeIdentity.memberId())
+                || !activeBeforeFingerprint.equals(
+                prestateWorldDigest(dimensionId, active.entry(), false))
+                || !activeAfterFingerprint.equals(
+                prestateWorldDigest(dimensionId, active.entry(), true))) return List.of();
+        ArrayList<RemovalReceiptDraft> drafts = new ArrayList<>(closure.orderedMembers().size());
+        for (int index = 0; index < closure.orderedMembers().size(); index++) {
+            SchematicPrestateClearPlan.RemovalMember member = closure.orderedMembers().get(index);
+            if (!afterExact.test(member.entry())) return List.of();
+            drafts.add(new RemovalReceiptDraft(
+                    prestateClosureMemberIdentity(closure, index), member.position(),
+                    prestateWorldDigest(dimensionId, member.entry(), false),
+                    prestateWorldDigest(dimensionId, member.entry(), true)));
+        }
+        return List.copyOf(drafts);
+    }
+
+    private SchematicBuildCheckpoint.ClosureMemberIdentity prestateClosureMemberIdentity(
+            SchematicPrestateClearPlan.Entry entry) {
+        for (SchematicPrestateClearPlan.RemovalClosure closure : prestateClearPlan.closures()) {
+            List<SchematicPrestateClearPlan.RemovalMember> members = closure.orderedMembers();
+            for (int index = 0; index < members.size(); index++) {
+                if (members.get(index).position().equals(entry.position())) {
+                    return prestateClosureMemberIdentity(closure, index);
+                }
+            }
+        }
+        return null;
+    }
+
+    private boolean prestateEntryMatchesAfter(SchematicPrestateClearPlan.Entry entry) {
+        if (controller == null || controller.getWorld() == null || !loaded(entry.position())) return false;
+        if (!controller.getWorld().getBlockState(entry.position()).equals(entry.expectedAfterState())) return false;
+        return controller.getWorld().getBlockEntity(entry.position()) == null;
+    }
+
+    private boolean prestateEntryMatchesState(
+            SchematicPrestateClearPlan.Entry entry,
+            BlockState expectedLiveState) {
+        if (controller == null || controller.getWorld() == null || expectedLiveState == null
+                || !loaded(entry.position())
+                || !controller.getWorld().getBlockState(entry.position()).equals(expectedLiveState)) {
+            return false;
+        }
+        if (expectedLiveState.equals(entry.expectedAfterState())) {
+            return controller.getWorld().getBlockEntity(entry.position()) == null;
+        }
+        if (!expectedLiveState.equals(entry.expectedState()) && entry.hasBlockEntityContent()) return false;
+        BlockEntity blockEntity = controller.getWorld().getBlockEntity(entry.position());
+        if (!entry.hasBlockEntityContent()) return blockEntity == null;
+        return blockEntity != null && entry.blockEntityContentSha256().equals(
+                SchematicBuildSiteSelector.blockEntityContentSha256(blockEntity));
+    }
+
+    private boolean prestateClosureAuthorized(
+            SchematicPrestateClearPlan.RemovalClosure closure, int prefix) {
+        List<SchematicPrestateClearPlan.RemovalMember> members = closure.orderedMembers();
+        if (prefix < 0 || prefix >= members.size() || !prestateClosureLoaded(closure)) return false;
+        VanillaPlacementRecipeResolver.RemovalClosurePrestateProof proof =
+                VanillaPlacementRecipeResolver.removalClosurePrestateProof(
+                        controller.getWorld(), closure, this::loaded);
+        if (proof == null) return false;
+        List<BlockState> stage = proof.statesAtPrefix(prefix);
+        for (int index = 0; index < members.size(); index++) {
+            SchematicPrestateClearPlan.RemovalMember member = members.get(index);
+            if (protectedByOther(member.position()) || !leaseAllowsMutation(member.position())) return false;
+            if (!prestateEntryMatchesState(member.entry(), stage.get(index))) return false;
+        }
+        SchematicPrestateClearPlan.Entry active = members.get(prefix).entry();
+        BlockState activeState = stage.get(prefix);
+        if (activeState.equals(active.expectedAfterState())) return false;
+        try {
+            if (!closure.compound()) {
+                if (!VanillaPlacementRecipeResolver.removalNeighborStatesUnchanged(
+                        controller.getWorld(), active.position(), this::loaded)) return false;
+                if (!VanillaPlacementRecipeResolver.liveMutationClosureSafe(
+                        controller.getWorld(), active.position(), activeState, this::loaded)) {
+                    return false;
+                }
+                List<BlockPos> mutation = VanillaPlacementRecipeResolver.liveMutationFootprint(
+                        controller.getWorld(), active.position(), activeState, this::loaded);
+                return mutation.size() == 1 && mutation.get(0).equals(active.position());
+            }
+            for (int index = prefix; index < members.size(); index++) {
+                SchematicPrestateClearPlan.RemovalMember member = members.get(index);
+                BlockState executionState = stage.get(index);
+                if (executionState.equals(member.expectedAfterState())) continue;
+                List<BlockPos> mutation = VanillaPlacementRecipeResolver.liveMutationFootprint(
+                        controller.getWorld(), member.position(), executionState, this::loaded);
+                if (mutation.isEmpty() || !mutation.contains(member.position())
+                        || !closure.footprint().containsAll(mutation)) return false;
+            }
+            return true;
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
     }
 
     private boolean startPrestateClear() {
@@ -3538,6 +4173,7 @@ public final class SchematicBuildTask extends Task
             return false;
         }
         SchematicPrestateClearPlan.Entry entry = firstPendingPrestateEntry();
+        if (terminal) return false;
         if (entry == null) {
             for (SchematicPrestateClearPlan.Entry candidate : prestateClearPlan.entries()) {
                 if (!loaded(candidate.position())) return false;
@@ -3545,7 +4181,22 @@ public final class SchematicBuildTask extends Task
             phase = Phase.RECONCILE;
             return false;
         }
-        if (!prestateEntryMatchesLive(entry)) {
+        SchematicPrestateClearPlan.RemovalClosure activeClosure = prestateClosureFor(entry);
+        int activeClosureIndex = activeClosure == null ? -1 : prestateClosurePrefix(activeClosure);
+        VanillaPlacementRecipeResolver.RemovalClosurePrestateProof activeProof =
+                activeClosure == null ? null
+                        : VanillaPlacementRecipeResolver.removalClosurePrestateProof(
+                        controller.getWorld(), activeClosure, this::loaded);
+        if (activeClosure == null || activeClosureIndex < 0
+                || activeClosureIndex >= activeClosure.orderedMembers().size()
+                || activeProof == null) {
+            finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
+                    "prestate_closure_identity_missing");
+            return false;
+        }
+        BlockState executionState = activeProof.statesAtPrefix(activeClosureIndex)
+                .get(activeClosureIndex);
+        if (!prestateEntryMatchesState(entry, executionState)) {
             finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT, "prestate_drift");
             return false;
         }
@@ -3595,12 +4246,14 @@ public final class SchematicBuildTask extends Task
         activeMaterialLine = null;
         activeChildKind = ChildKind.BREAK_PRESTATE;
         beginStep("prestate_clear_" + encodePosition(entry.position()).replace(':', '_'));
-        activeChild = new BreakSchematicBlockTask(entry.position(), entry.expectedState(), Direction.UP,
-                operationId, state -> state.equals(entry.expectedState()), interactionPolicy(), faults,
+        activeChild = new BreakSchematicBlockTask(entry.position(), executionState, Direction.UP,
+                operationId, state -> state.equals(executionState), interactionPolicy(), faults,
                 activeAttemptId, entry.toolRequirement(),
                 () -> prestateMutationAuthorized(entry),
                 "prestate_drift", prestateWorldDigest(entry, false),
-                prestateWorldDigest(entry, true));
+                prestateWorldDigest(entry, true),
+                activeClosure.compound() ? activeClosure : null,
+                activeClosure.compound() ? activeClosureIndex : -1);
         return true;
     }
 
@@ -3617,27 +4270,113 @@ public final class SchematicBuildTask extends Task
     }
 
     private boolean prestateMutationAuthorized(SchematicPrestateClearPlan.Entry entry) {
-        if (!prestateEntryMatchesLive(entry)) return false;
+        SchematicPrestateClearPlan.RemovalClosure closure = prestateClosureFor(entry);
+        if (closure == null) return false;
+        int prefix = prestateClosurePrefix(closure);
+        if (prefix < 0) return false;
+        List<SchematicPrestateClearPlan.RemovalMember> members = closure.orderedMembers();
+        return prefix < members.size()
+                && members.get(prefix).position().equals(entry.position())
+                && prestateClosureAuthorized(closure, prefix);
+    }
+
+    private SchematicPrestateClearPlan.RemovalClosure prestateClosureFor(
+            SchematicPrestateClearPlan.Entry entry) {
+        for (SchematicPrestateClearPlan.RemovalClosure closure : prestateClearPlan.closures()) {
+            for (SchematicPrestateClearPlan.RemovalMember member : closure.orderedMembers()) {
+                if (member.position().equals(entry.position())) return closure;
+            }
+        }
+        return null;
+    }
+
+    private static int prestateClosureMemberIndex(
+            SchematicPrestateClearPlan.RemovalClosure closure, BlockPos target) {
+        if (closure == null || target == null) return -1;
+        List<SchematicPrestateClearPlan.RemovalMember> members = closure.orderedMembers();
+        for (int index = 0; index < members.size(); index++) {
+            if (members.get(index).position().equals(target)) return index;
+        }
+        return -1;
+    }
+
+    private SchematicPrestateClearPlan.RemovalClosure prestateClosureFor(
+            SchematicBuildCheckpoint.ClosureMemberIdentity identity) {
+        if (identity == null) return null;
+        for (SchematicPrestateClearPlan.RemovalClosure closure : prestateClearPlan.closures()) {
+            if (closure.closureId().equals(identity.closureId())
+                    && closure.digest().equals(identity.closureDigest())) return closure;
+        }
+        return null;
+    }
+
+    /** Atomically validates and receipts every member changed by one native double-plant break. */
+    private boolean settleDoublePlantClosure(
+            SchematicPrestateClearPlan.RemovalClosure closure,
+            SchematicBuildCheckpoint.ClosureMemberIdentity activeIdentity,
+            String activeBeforeFingerprint,
+            String activeAfterFingerprint) {
+        if (closure == null || activeIdentity == null) return false;
+        List<RemovalReceiptDraft> drafts = composeNativeDoublePlantReceipts(
+                closure, activeIdentity, activeBeforeFingerprint, activeAfterFingerprint,
+                dimensionId, this::prestateEntryMatchesAfter);
+        if (drafts.size() != closure.orderedMembers().size()) return false;
         try {
-            if (!VanillaPlacementRecipeResolver.removalNeighborStatesUnchanged(
-                    controller.getWorld(), entry.position(), this::loaded)) {
-                return false;
-            }
-            if (!VanillaPlacementRecipeResolver.liveMutationClosureSafe(
-                    controller.getWorld(), entry.position(), entry.expectedState(), this::loaded)) {
-                return false;
-            }
-            List<BlockPos> mutation = VanillaPlacementRecipeResolver.liveMutationFootprint(
-                    controller.getWorld(), entry.position(), entry.expectedState(), this::loaded);
-            if (mutation.size() != 1 || !mutation.get(0).equals(entry.position())) return false;
-            for (BlockPos position : mutation) {
-                if (!loaded(position) || protectedByOther(position)
-                        || !leaseAllowsMutation(position)) return false;
-            }
+            List<SchematicBuildCheckpoint.UnitReceipt> reconciled =
+                    reconcilePrestateReceipts(settledReceipts, drafts);
+            settledReceipts.clear();
+            settledReceipts.addAll(reconciled);
             return true;
-        } catch (RuntimeException unavailable) {
+        } catch (RuntimeException driftOrOverflow) {
             return false;
         }
+    }
+
+    private boolean settleSinglePrestateReceipt(
+            SchematicPrestateClearPlan.RemovalClosure closure,
+            SchematicBuildCheckpoint.ClosureMemberIdentity identity,
+            BlockPos target,
+            String beforeFingerprint,
+            String afterFingerprint,
+            boolean worldApplied) {
+        if (closure == null || identity == null || target == null || !worldApplied
+                || identity.memberIndex() < 0
+                || identity.memberIndex() >= closure.orderedMembers().size()
+                || !prestateClosureMemberIdentity(closure, identity.memberIndex()).equals(identity)) {
+            return false;
+        }
+        SchematicBuildCheckpoint.UnitReceipt expected = composePrestateRemovalReceipt(
+                0, dimensionId, closure, identity.memberIndex());
+        if (!expected.target().equals(target)
+                || !expected.beforeFingerprint().equals(beforeFingerprint)
+                || !expected.afterFingerprint().equals(afterFingerprint)) return false;
+        try {
+            List<SchematicBuildCheckpoint.UnitReceipt> reconciled = reconcilePrestateReceipts(
+                    settledReceipts, List.of(new RemovalReceiptDraft(
+                            identity, expected.target(), expected.beforeFingerprint(),
+                            expected.afterFingerprint())));
+            settledReceipts.clear();
+            settledReceipts.addAll(reconciled);
+            return true;
+        } catch (RuntimeException driftOrOverflow) {
+            return false;
+        }
+    }
+
+    private boolean settleRecoveredAppliedPrestateReceipt() {
+        if (activePrestateEntry == null) return false;
+        SchematicPrestateClearPlan.RemovalClosure closure =
+                prestateClosureFor(activePrestateEntry);
+        int memberIndex = prestateClosureMemberIndex(closure, activePrestateEntry.position());
+        if (closure == null || memberIndex < 0) return false;
+        SchematicBuildCheckpoint.ClosureMemberIdentity identity =
+                prestateClosureMemberIdentity(closure, memberIndex);
+        String before = prestateWorldDigest(activePrestateEntry, false);
+        String after = prestateWorldDigest(activePrestateEntry, true);
+        return closure.family() == SchematicPrestateClearPlan.ClosureFamily.DOUBLE_PLANT
+                ? settleDoublePlantClosure(closure, identity, before, after)
+                : settleSinglePrestateReceipt(
+                closure, identity, activePrestateEntry.position(), before, after, true);
     }
 
     private Item prestateToolForResource(ResourceKey resource) {
@@ -3721,31 +4460,7 @@ public final class SchematicBuildTask extends Task
             int debitUnits = frozen.execution().remainingInputUnits() == 0 ? 0 : nextInput.getCount();
             if (debitUnits > 0 && !ensureMaterialForPlacement(nextInput)) return;
             VanillaPlacementRecipeResolver.InteractionPlan placementPlan = frozen.interaction();
-            if (placementPlan.needsSolidSupport()) {
-                BlockPos support = placementPlan.clickedPos();
-                if (!loaded(support)) {
-                    reason = "chunk_unloaded";
-                    return;
-                }
-                boolean sturdy = controller.getWorld().getBlockState(support)
-                        .isFaceSturdy(controller.getWorld(), support, placementPlan.face());
-                if (!sturdy) {
-                    if (!policy.allowDirtScaffold() || !plannedScaffoldSupports.contains(support)
-                            || !canScaffoldAt(support) || !declareLeaseMutation(support)
-                            || !ensureMaterialForPlacement(new ItemStack(Items.DIRT))) {
-                        finish(SchematicBuildOutcome.Status.UNSAFE, "no_safe_stance_or_support");
-                        return;
-                    }
-                    activeCell = null;
-                    activeMaterialLine = materialLine(new ItemStack(Items.DIRT));
-                    activeChildKind = ChildKind.SCAFFOLD;
-                    beginStep("scaffold_" + encodePosition(support));
-                    activeChild = new PlaceSchematicUnitTask(support, support.below(), Direction.UP,
-                            Blocks.DIRT.defaultBlockState(), Items.DIRT, 1, operationId,
-                            interactionPolicy(), faults, null, policy.payloadRuntime(), activeAttemptId);
-                    return;
-                }
-            }
+            if (startRequiredFrozenSupport(frozenAction, placementPlan)) return;
             Item inputItem = nextInput.isEmpty() ? resolution.recipe().item() : nextInput.getItem();
             int childUnits = Math.max(1, nextInput.isEmpty() ? 1 : nextInput.getCount());
             activeCell = cell;
@@ -3929,6 +4644,295 @@ public final class SchematicBuildTask extends Task
         return !protectedByOther(position);
     }
 
+    /** Verifies or advances one frozen bottom-up support path. */
+    private boolean startRequiredFrozenSupport(
+            SchematicScaffoldFeasibility.ActionPlan action,
+            VanillaPlacementRecipeResolver.InteractionPlan placement) {
+        if (!scaffoldReceiptsBelongToFrozenPlan()) {
+            finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
+                    "scaffold_receipt_identity_drift");
+            return true;
+        }
+        List<SchematicScaffoldFeasibility.SupportPathStep> path = action.supportPath();
+        if (!action.requiresPlacement() || path.isEmpty()) {
+            finish(SchematicBuildOutcome.Status.UNSUPPORTED, "frozen_support_path_missing");
+            return true;
+        }
+        for (int index = 0; index < path.size(); index++) {
+            SchematicScaffoldFeasibility.SupportPathStep step = path.get(index);
+            if (!loaded(step.position())) {
+                reason = "chunk_unloaded";
+                return true;
+            }
+            switch (step.lifetime()) {
+                case MUST_REMAIN -> {
+                    if (!supportStepMatchesLive(step)) {
+                        finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT,
+                                "frozen_support_drift");
+                        return true;
+                    }
+                }
+                case FINAL_DEPENDENCY -> {
+                    if (!finalSupportDependencySettled(step)) {
+                        finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT,
+                                "final_support_dependency_unsettled");
+                        return true;
+                    }
+                }
+                case PLACEMENT_ONLY -> {
+                    if (ownedScaffold.contains(step.position())) {
+                        if (!controller.getWorld().getBlockState(step.position()).is(Blocks.DIRT)
+                                || !hasSettledScaffoldReceipt(step.position())) {
+                            finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT,
+                                    "scaffold_receipt_drift");
+                            return true;
+                        }
+                        continue;
+                    }
+                    if (!supportStepMatchesLive(step)
+                            || !policy.allowDirtScaffold()
+                            || !plannedScaffoldSupports.contains(step.position())
+                            || !canScaffoldAt(step.position())) {
+                        finish(SchematicBuildOutcome.Status.UNSAFE,
+                                "no_safe_stance_or_support");
+                        return true;
+                    }
+                    if (!declareLeaseMutation(step.position())) {
+                        finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT,
+                                leaseFailureReason);
+                        return true;
+                    }
+                    if (!ensureMaterialForPlacement(new ItemStack(Items.DIRT))) return true;
+                    activeScaffoldAction = action;
+                    activeScaffoldPathIndex = index;
+                    SchematicBuildCheckpoint.ScaffoldSupportIdentity identity =
+                            scaffoldSupportIdentity(action, index);
+                    activeCell = null;
+                    activeMaterialLine = materialLine(new ItemStack(Items.DIRT));
+                    activeChildKind = ChildKind.SCAFFOLD;
+                    beginStep(identity.unitId());
+                    activeChild = new PlaceSchematicUnitTask(
+                            step.position(), step.position().below(), Direction.UP,
+                            Blocks.DIRT.defaultBlockState(), Items.DIRT, 1, operationId,
+                            interactionPolicy(), faults, null, policy.payloadRuntime(), activeAttemptId);
+                    return true;
+                }
+            }
+        }
+        SchematicScaffoldFeasibility.SupportPathStep top = path.get(path.size() - 1);
+        if (!top.position().equals(placement.clickedPos())
+                || placement.needsSolidSupport()
+                && !controller.getWorld().getBlockState(placement.clickedPos())
+                .isFaceSturdy(controller.getWorld(), placement.clickedPos(), placement.face())) {
+            finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT,
+                    "frozen_support_face_drift");
+            return true;
+        }
+        return false;
+    }
+
+    private boolean supportStepMatchesLive(
+            SchematicScaffoldFeasibility.SupportPathStep step) {
+        BlockState live = controller.getWorld().getBlockState(step.position());
+        if (!live.equals(step.expectedPrestate())) return false;
+        BlockEntity blockEntity = controller.getWorld().getBlockEntity(step.position());
+        if (step.expectedBlockEntitySha256().isEmpty()) return blockEntity == null;
+        try {
+            return blockEntity != null && step.expectedBlockEntitySha256().equals(
+                    SchematicBuildSiteSelector.blockEntityContentSha256(blockEntity));
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    private boolean finalSupportDependencySettled(
+            SchematicScaffoldFeasibility.SupportPathStep step) {
+        PlannedCell dependency = cells.stream()
+                .filter(cell -> cell.target().equals(step.position())).findFirst().orElse(null);
+        if (dependency == null) return false;
+        String payloadDigest = dependency.source().payload() == null ? ""
+                : BlockEntityPayloadBridge.semanticPayloadSha256(dependency.source().payload());
+        return finalSupportDependencyAdmitted(
+                dependency.desired().equals(step.expectedPrestate()),
+                hasSettledFinalReceipt(dependency), logicalCellExact(dependency),
+                payloadDigest.equals(step.expectedBlockEntitySha256()));
+    }
+
+    static boolean finalSupportDependencyAdmitted(
+            boolean desiredMatches,
+            boolean receiptSettled,
+            boolean liveExact,
+            boolean payloadMatches) {
+        return desiredMatches && receiptSettled && liveExact && payloadMatches;
+    }
+
+    private boolean scaffoldReceiptsBelongToFrozenPlan() {
+        for (SchematicBuildCheckpoint.UnitReceipt receipt : settledReceipts) {
+            if (receipt.scaffoldSupport() != null
+                    && !scaffoldIdentityBelongsToFrozenPlan(
+                    receipt.scaffoldSupport(), receipt.target())) return false;
+        }
+        return recoveredPending == null || recoveredPending.scaffoldSupport() == null
+                || scaffoldIdentityBelongsToFrozenPlan(
+                recoveredPending.scaffoldSupport(), recoveredPending.target());
+    }
+
+    private boolean scaffoldIdentityBelongsToFrozenPlan(
+            SchematicBuildCheckpoint.ScaffoldSupportIdentity identity, BlockPos target) {
+        if (identity == null || target == null) return false;
+        for (SchematicScaffoldFeasibility.ActionPlan action : frozenActionPlans.values()) {
+            if (!encodePosition(action.target()).equals(identity.dependentAction())
+                    || !supportPathDigest(action).equals(identity.pathDigest())) continue;
+            List<SchematicScaffoldFeasibility.SupportPathStep> path = action.supportPath();
+            if (identity.pathLength() != path.size() || identity.pathIndex() >= path.size()) return false;
+            SchematicScaffoldFeasibility.SupportPathStep step = path.get(identity.pathIndex());
+            return step.position().equals(target) && step.lifetime() == identity.lifetime();
+        }
+        return false;
+    }
+
+    private boolean hasSettledScaffoldReceipt(BlockPos target) {
+        String before = stateFingerprint(Blocks.AIR.defaultBlockState());
+        String after = stateFingerprint(Blocks.DIRT.defaultBlockState());
+        return settledReceipts.stream().anyMatch(receipt -> receipt.scaffoldSupport() != null
+                && receipt.target().equals(target)
+                && scaffoldIdentityBelongsToFrozenPlan(receipt.scaffoldSupport(), target)
+                && receipt.worldApplied()
+                && receipt.beforeFingerprint().equals(before)
+                && receipt.afterFingerprint().equals(after));
+    }
+
+    private SchematicBuildCheckpoint.ScaffoldSupportIdentity scaffoldPlacementIdentity(
+            BlockPos target) {
+        String before = stateFingerprint(Blocks.AIR.defaultBlockState());
+        String after = stateFingerprint(Blocks.DIRT.defaultBlockState());
+        SchematicBuildCheckpoint.ScaffoldSupportIdentity found = null;
+        for (SchematicBuildCheckpoint.UnitReceipt receipt : settledReceipts) {
+            if (receipt.scaffoldSupport() == null || !receipt.target().equals(target)
+                    || !receipt.worldApplied()
+                    || !receipt.beforeFingerprint().equals(before)
+                    || !receipt.afterFingerprint().equals(after)
+                    || !scaffoldIdentityBelongsToFrozenPlan(receipt.scaffoldSupport(), target)) continue;
+            if (found != null && !found.equals(receipt.scaffoldSupport())) return null;
+            found = receipt.scaffoldSupport();
+        }
+        return found;
+    }
+
+    enum ScaffoldCleanupReconciliationState {
+        RECOVERED,
+        FOREIGN_DRIFT
+    }
+
+    record ScaffoldCleanupReconciliation(
+            ScaffoldCleanupReconciliationState state,
+            SchematicBuildCheckpoint.UnitReceipt receipt) {
+        ScaffoldCleanupReconciliation {
+            Objects.requireNonNull(state, "state");
+            if ((state == ScaffoldCleanupReconciliationState.RECOVERED) != (receipt != null)) {
+                throw new IllegalArgumentException("scaffold cleanup reconciliation is inconsistent");
+            }
+        }
+    }
+
+    static SchematicBuildCheckpoint.UnitReceipt composeScaffoldCleanupReceipt(
+            int sequence,
+            SchematicBuildCheckpoint.ScaffoldSupportIdentity identity,
+            BlockPos target,
+            String beforeFingerprint,
+            String afterFingerprint) {
+        Objects.requireNonNull(identity, "identity");
+        Objects.requireNonNull(target, "target");
+        if (!stateFingerprint(Blocks.DIRT.defaultBlockState()).equals(beforeFingerprint)
+                || !stateFingerprint(Blocks.AIR.defaultBlockState()).equals(afterFingerprint)) {
+            throw new IllegalArgumentException("scaffold cleanup receipt is not exact dirt-to-air");
+        }
+        return new SchematicBuildCheckpoint.UnitReceipt(
+                sequence, identity.unitId(), target, beforeFingerprint, afterFingerprint,
+                0, true, false, null, identity);
+    }
+
+    /** AIR is root-owned cleanup evidence only behind this exact durable dirt-to-air intent. */
+    static ScaffoldCleanupReconciliation reconcileScaffoldCleanup(
+            SchematicBuildCheckpoint.PendingReceipt pending,
+            boolean durablyAdmitted,
+            SchematicBuildCheckpoint.ScaffoldSupportIdentity ownedIdentity,
+            BlockPos target,
+            String observedAfterFingerprint) {
+        String expectedBefore = stateFingerprint(Blocks.DIRT.defaultBlockState());
+        String expectedAfter = stateFingerprint(Blocks.AIR.defaultBlockState());
+        boolean exact = durablyAdmitted && pending != null && ownedIdentity != null && target != null
+                && target.equals(pending.target())
+                && ownedIdentity.equals(pending.scaffoldSupport())
+                && pending.closureMember() == null
+                && pending.unitId().equals(ownedIdentity.unitId())
+                && pending.expectedBeforeFingerprint().equals(expectedBefore)
+                && pending.expectedAfterFingerprint().equals(expectedAfter)
+                && expectedAfter.equals(observedAfterFingerprint)
+                && pending.expectedItemUnits() == 0
+                && pending.itemCountBefore() == 0
+                && !pending.itemDebited();
+        if (!exact) {
+            return new ScaffoldCleanupReconciliation(
+                    ScaffoldCleanupReconciliationState.FOREIGN_DRIFT, null);
+        }
+        // The durable intent may predate the effect; exact live AIR closes that crash window.
+        return new ScaffoldCleanupReconciliation(
+                ScaffoldCleanupReconciliationState.RECOVERED,
+                composeScaffoldCleanupReceipt(pending.sequence(), ownedIdentity, target,
+                        expectedBefore, expectedAfter));
+    }
+
+    /** Requires every dependent final action to be settled and safe without this support. */
+    private boolean scaffoldCleanupSafe(BlockPos target) {
+        if (controller == null || controller.getWorld() == null) return false;
+        boolean referenced = false;
+        for (SchematicScaffoldFeasibility.ActionPlan action : frozenActionPlans.values()) {
+            boolean pathContains = action.supportPath().stream().anyMatch(step ->
+                    step.lifetime() == SchematicScaffoldFeasibility.SupportLifetime.PLACEMENT_ONLY
+                            && step.position().equals(target));
+            if (!pathContains) continue;
+            referenced = true;
+            PlannedCell dependent = cells.stream()
+                    .filter(cell -> cell.target().equals(action.target())).findFirst().orElse(null);
+            if (dependent == null || !hasSettledFinalReceipt(dependent) || !logicalCellExact(dependent)) {
+                return false;
+            }
+            if (action.support() != null && action.support().clickedPos().equals(target)
+                    && !VanillaPlacementRecipeResolver.finalStateSurvivesSupportRemoval(
+                    controller.getWorld(), dependent.target(), dependent.desired(), target, this::loaded)) {
+                return false;
+            }
+        }
+        return referenced;
+    }
+
+    private SchematicBuildCheckpoint.ScaffoldSupportIdentity scaffoldSupportIdentity(
+            SchematicScaffoldFeasibility.ActionPlan action, int index) {
+        List<SchematicScaffoldFeasibility.SupportPathStep> path = action.supportPath();
+        if (index < 0 || index >= path.size()
+                || path.get(index).lifetime()
+                != SchematicScaffoldFeasibility.SupportLifetime.PLACEMENT_ONLY) {
+            throw new IllegalArgumentException("invalid active scaffold path member");
+        }
+        return new SchematicBuildCheckpoint.ScaffoldSupportIdentity(
+                supportPathDigest(action), encodePosition(action.target()), index, path.size(),
+                path.get(index).lifetime());
+    }
+
+    private String supportPathDigest(SchematicScaffoldFeasibility.ActionPlan action) {
+        StringBuilder canonical = new StringBuilder(encodePosition(action.target()))
+                .append('|').append(stateFingerprint(action.desired()));
+        for (SchematicScaffoldFeasibility.SupportPathStep step : action.supportPath()) {
+            canonical.append('|').append(encodePosition(step.position()))
+                    .append('|').append(stateFingerprint(step.expectedPrestate()))
+                    .append('|').append(step.expectedBlockEntitySha256())
+                    .append('|').append(encodePosition(step.dependentAction()))
+                    .append('|').append(step.lifetime().name());
+        }
+        return sha256(canonical.toString());
+    }
+
     private boolean hasChestNeighbor(PlannedCell cell) {
         if (cell == null || VanillaPlacementRecipeResolver.family(cell.desired())
                 != VanillaPlacementRecipeResolver.Family.CHEST_PAIR) return false;
@@ -3953,6 +4957,87 @@ public final class SchematicBuildTask extends Task
      * stopped or terminal after a post-use exception; its checkpoint evidence remains the only
      * authority for live reconciliation on restart.
      */
+    private SchematicBuildCheckpoint.PendingReceipt withPrestateClosureIdentity(
+            SchematicBuildCheckpoint.PendingReceipt pending) {
+        if (pending == null || activePrestateEntry == null) return pending;
+        SchematicBuildCheckpoint.ClosureMemberIdentity identity =
+                prestateClosureMemberIdentity(activePrestateEntry);
+        if (identity == null) {
+            throw new IllegalStateException("prestate closure member identity missing");
+        }
+        if (pending.closureMember() != null && !identity.equals(pending.closureMember())) {
+            throw new IllegalStateException("prestate pending closure identity drift");
+        }
+        if (!pending.target().equals(activePrestateEntry.position())) {
+            throw new IllegalStateException("prestate pending target drift");
+        }
+        String expectedBefore = pending.expectedBeforeFingerprint().isEmpty()
+                ? prestateWorldDigest(activePrestateEntry, false)
+                : pending.expectedBeforeFingerprint();
+        if (!expectedBefore.equals(prestateWorldDigest(activePrestateEntry, false))
+                || !pending.expectedAfterFingerprint().equals(
+                prestateWorldDigest(activePrestateEntry, true))) {
+            throw new IllegalStateException("prestate pending receipt fingerprint drift");
+        }
+        return new SchematicBuildCheckpoint.PendingReceipt(
+                pending.sequence(),
+                SchematicBuildCheckpoint.prestateUnitId(identity, pending.target()),
+                pending.target(),
+                pending.expectedAfterFingerprint(), pending.expectedItemUnits(),
+                pending.itemCountBefore(), pending.worldApplied(), pending.itemDebited(),
+                identity, expectedBefore);
+    }
+
+    private SchematicBuildCheckpoint.PendingReceipt withScaffoldSupportIdentity(
+            SchematicBuildCheckpoint.PendingReceipt pending) {
+        if (pending == null || activeScaffoldAction == null || activeScaffoldPathIndex < 0) {
+            throw new IllegalStateException("active scaffold path identity missing");
+        }
+        SchematicBuildCheckpoint.ScaffoldSupportIdentity identity =
+                scaffoldSupportIdentity(activeScaffoldAction, activeScaffoldPathIndex);
+        SchematicScaffoldFeasibility.SupportPathStep step =
+                activeScaffoldAction.supportPath().get(activeScaffoldPathIndex);
+        String expectedBefore = stateFingerprint(step.expectedPrestate());
+        String expectedAfter = stateFingerprint(Blocks.DIRT.defaultBlockState());
+        if (!pending.target().equals(step.position())
+                || !pending.expectedAfterFingerprint().equals(expectedAfter)
+                || !pending.expectedBeforeFingerprint().isEmpty()
+                && !pending.expectedBeforeFingerprint().equals(expectedBefore)
+                || pending.closureMember() != null
+                || pending.scaffoldSupport() != null
+                && !pending.scaffoldSupport().equals(identity)) {
+            throw new IllegalStateException("scaffold pending receipt drift");
+        }
+        return new SchematicBuildCheckpoint.PendingReceipt(
+                pending.sequence(), identity.unitId(), pending.target(), expectedAfter,
+                pending.expectedItemUnits(), pending.itemCountBefore(), pending.worldApplied(),
+                pending.itemDebited(), null, identity, expectedBefore);
+    }
+
+    private SchematicBuildCheckpoint.PendingReceipt withScaffoldCleanupIdentity(
+            SchematicBuildCheckpoint.PendingReceipt pending) {
+        SchematicBuildCheckpoint.ScaffoldSupportIdentity identity = activeScaffoldCleanupIdentity;
+        if (pending == null || identity == null
+                || !scaffoldIdentityBelongsToFrozenPlan(identity, pending.target())
+                || pending.closureMember() != null
+                || pending.scaffoldSupport() != null
+                && !pending.scaffoldSupport().equals(identity)) {
+            throw new IllegalStateException("scaffold cleanup identity missing");
+        }
+        String expectedBefore = stateFingerprint(Blocks.DIRT.defaultBlockState());
+        String expectedAfter = stateFingerprint(Blocks.AIR.defaultBlockState());
+        if (!pending.expectedBeforeFingerprint().isEmpty()
+                && !pending.expectedBeforeFingerprint().equals(expectedBefore)
+                || !pending.expectedAfterFingerprint().equals(expectedAfter)
+                || pending.expectedItemUnits() != 0 || pending.itemDebited()) {
+            throw new IllegalStateException("scaffold cleanup pending receipt drift");
+        }
+        return new SchematicBuildCheckpoint.PendingReceipt(
+                pending.sequence(), identity.unitId(), pending.target(), expectedAfter,
+                0, pending.itemCountBefore(), pending.worldApplied(), false,
+                null, identity, expectedBefore);
+    }
+
     private boolean capturePendingChildBeforeTerminal() {
         if (recoveredPending != null) {
             if (pendingTerminalAdmission(true, pendingCheckpointDurablyAdmitted)) return true;
@@ -3963,8 +5048,16 @@ public final class SchematicBuildTask extends Task
         if (activeChild instanceof PlaceSchematicUnitTask place) {
             pending = place.checkpointPending(nextReceiptSequence(),
                     activeCell == null ? activeStepId : activeCell.unitId());
+            if (activeChildKind == ChildKind.SCAFFOLD) {
+                pending = pending.map(this::withScaffoldSupportIdentity);
+            }
         } else if (activeChild instanceof BreakSchematicBlockTask broken) {
             pending = broken.checkpointPending(nextReceiptSequence(), activeStepId);
+            if (activeChildKind == ChildKind.BREAK_PRESTATE) {
+                pending = pending.map(this::withPrestateClosureIdentity);
+            } else if (activeChildKind == ChildKind.CLEAN_SCAFFOLD) {
+                pending = pending.map(this::withScaffoldCleanupIdentity);
+            }
         }
         if (pending.isEmpty()) return true;
         recoveredPending = pending.get();
@@ -4061,6 +5154,11 @@ public final class SchematicBuildTask extends Task
             if (recoveredDescriptorState != RecoveredDescriptorState.APPLIED) {
                 finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
                         "schematic_child_descriptor_drift");
+                return;
+            }
+            if (!settleRecoveredAppliedPrestateReceipt()) {
+                finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT,
+                        "prestate_closure_drift");
                 return;
             }
             noProgressRepeats = 0;
@@ -4162,18 +5260,34 @@ public final class SchematicBuildTask extends Task
                 boolean recorded = false;
                 if (disposition == PlaceSchematicUnitTask.ReceiptDisposition.SETTLED
                         && place.receipt().isPresent()) {
+                    if (activeScaffoldAction == null || activeScaffoldPathIndex < 0) {
+                        finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
+                                "scaffold_receipt_identity_missing");
+                        return;
+                    }
+                    SchematicBuildCheckpoint.ScaffoldSupportIdentity identity =
+                            scaffoldSupportIdentity(activeScaffoldAction, activeScaffoldPathIndex);
+                    SchematicScaffoldFeasibility.SupportPathStep step =
+                            activeScaffoldAction.supportPath().get(activeScaffoldPathIndex);
+                    PlaceSchematicUnitTask.Receipt receipt = place.receipt().orElseThrow();
+                    if (!receipt.target().equals(step.position())
+                            || !receipt.beforeFingerprint().equals(
+                            stateFingerprint(step.expectedPrestate()))
+                            || !receipt.afterFingerprint().equals(
+                            stateFingerprint(Blocks.DIRT.defaultBlockState()))) {
+                        finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT,
+                                "scaffold_receipt_drift");
+                        return;
+                    }
                     ownedScaffold.add(place.target());
                     recorded = true;
-                    place.receipt().ifPresent(receipt -> settledReceipts.add(new SchematicBuildCheckpoint.UnitReceipt(
-                            nextReceiptSequence(), activeStepId, receipt.target(), receipt.beforeFingerprint(),
-                            receipt.afterFingerprint(), receipt.itemUnits(), receipt.worldApplied(),
-                            receipt.itemDebited())));
-                    if (recorded && place.receipt().isPresent()) {
-                        place.receipt().ifPresent(receipt -> {
-                            if (receipt.itemDebited()) {
-                                releaseVerifiedMaterial(materialLine(Items.DIRT), receipt.itemUnits(), null, false);
-                            }
-                        });
+                    settledReceipts.add(new SchematicBuildCheckpoint.UnitReceipt(
+                            nextReceiptSequence(), identity.unitId(), receipt.target(),
+                            receipt.beforeFingerprint(), receipt.afterFingerprint(), receipt.itemUnits(),
+                            receipt.worldApplied(), receipt.itemDebited(), null, identity));
+                    if (receipt.itemDebited()) {
+                        releaseVerifiedMaterial(
+                                materialLine(Items.DIRT), receipt.itemUnits(), null, false);
                     }
                 }
                 noProgressRepeats = recorded ? 0 : noProgressRepeats + 1;
@@ -4211,15 +5325,68 @@ public final class SchematicBuildTask extends Task
                         broken.controlledReason());
                 return;
             }
-            if (activeChildKind == ChildKind.CLEAN_SCAFFOLD) ownedScaffold.remove(broken.target());
-            else if (activeCell != null) ownedPositions.remove(activeCell.target());
-            broken.receipt().ifPresent(receipt -> settledReceipts.add(new SchematicBuildCheckpoint.UnitReceipt(
-                    nextReceiptSequence(), activeChildKind == ChildKind.CLEAN_SCAFFOLD
-                            ? activeStepId : activeCell == null ? activeStepId : activeCell.unitId(),
-                    receipt.target(), receipt.beforeFingerprint(), receipt.afterFingerprint(), 0,
-                    receipt.worldApplied(), false)));
+            Optional<BreakSchematicBlockTask.Receipt> breakReceipt = broken.receipt();
+            if (activeChildKind == ChildKind.BREAK_PRESTATE) {
+                SchematicBuildCheckpoint.ClosureMemberIdentity closureIdentity =
+                        prestateClosureMemberIdentity(activePrestateEntry);
+                SchematicPrestateClearPlan.RemovalClosure closure = prestateClosureFor(closureIdentity);
+                if (closureIdentity == null || closure == null || breakReceipt.isEmpty()) {
+                    finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
+                            "prestate_closure_identity_missing");
+                    return;
+                }
+                BreakSchematicBlockTask.Receipt receipt = breakReceipt.get();
+                if (closure.family() == SchematicPrestateClearPlan.ClosureFamily.DOUBLE_PLANT) {
+                    if (!settleDoublePlantClosure(closure, closureIdentity,
+                            receipt.beforeFingerprint(), receipt.afterFingerprint())) {
+                        finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT,
+                                "prestate_closure_drift");
+                        return;
+                    }
+                } else {
+                    if (!settleSinglePrestateReceipt(
+                            closure, closureIdentity, receipt.target(),
+                            receipt.beforeFingerprint(), receipt.afterFingerprint(),
+                            receipt.worldApplied())) {
+                        finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT,
+                                "prestate_closure_drift");
+                        return;
+                    }
+                }
+            } else if (activeChildKind == ChildKind.CLEAN_SCAFFOLD) {
+                SchematicBuildCheckpoint.ScaffoldSupportIdentity identity =
+                        activeScaffoldCleanupIdentity;
+                if (identity == null || breakReceipt.isEmpty()
+                        || !scaffoldIdentityBelongsToFrozenPlan(identity, broken.target())) {
+                    finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
+                            "scaffold_cleanup_receipt_identity_missing");
+                    return;
+                }
+                BreakSchematicBlockTask.Receipt receipt = breakReceipt.get();
+                String before = stateFingerprint(Blocks.DIRT.defaultBlockState());
+                String after = stateFingerprint(Blocks.AIR.defaultBlockState());
+                if (!receipt.beforeFingerprint().equals(before)
+                        || !receipt.afterFingerprint().equals(after)
+                        || !receipt.worldApplied()) {
+                    finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT,
+                            "scaffold_cleanup_receipt_drift");
+                    return;
+                }
+                ownedScaffold.remove(broken.target());
+                settledReceipts.add(composeScaffoldCleanupReceipt(
+                        nextReceiptSequence(), identity, receipt.target(), before, after));
+            } else {
+                if (activeCell != null) ownedPositions.remove(activeCell.target());
+                if (breakReceipt.isPresent()) {
+                    BreakSchematicBlockTask.Receipt receipt = breakReceipt.get();
+                    String unitId = activeCell == null ? activeStepId : activeCell.unitId();
+                    settledReceipts.add(new SchematicBuildCheckpoint.UnitReceipt(
+                            nextReceiptSequence(), unitId, receipt.target(), receipt.beforeFingerprint(),
+                            receipt.afterFingerprint(), 0, receipt.worldApplied(), false));
+                }
+            }
             if (activeChildKind == ChildKind.BREAK_OWNED) repairPass++;
-            if (broken.receipt().isEmpty()) noProgressRepeats++;
+            if (breakReceipt.isEmpty()) noProgressRepeats++;
             else noProgressRepeats = 0;
         }
         if (noProgressRepeats > policy.maxNoProgressRepeats()) {
@@ -4232,6 +5399,9 @@ public final class SchematicBuildTask extends Task
         }
         phase = activeChildKind == ChildKind.BREAK_PRESTATE
                 ? Phase.PRESTATE_CLEAR : Phase.RECONCILE;
+        activeScaffoldAction = null;
+        activeScaffoldPathIndex = -1;
+        activeScaffoldCleanupIdentity = null;
         activeStepId = "root";
         activeAttemptId = UUID.randomUUID();
         checkpoint = checkpoint(false);
@@ -4373,15 +5543,23 @@ public final class SchematicBuildTask extends Task
         if (activeChild instanceof PlaceSchematicUnitTask place) {
             String unitId = activeCell == null ? activeStepId : activeCell.unitId();
             int before = policy.freeBuilding() ? 0 : countInventory(place.item());
-            return place.checkpointPending(pendingSequence, unitId).orElseGet(() -> new SchematicBuildCheckpoint.PendingReceipt(
+            SchematicBuildCheckpoint.PendingReceipt pending = place.checkpointPending(
+                    pendingSequence, unitId).orElseGet(() -> new SchematicBuildCheckpoint.PendingReceipt(
                     pendingSequence, unitId, place.target(), stateFingerprint(place.desired()),
                     policy.freeBuilding() ? 0 : place.itemUnits(), before,
                     false, false));
+            return activeChildKind == ChildKind.SCAFFOLD
+                    ? withScaffoldSupportIdentity(pending) : pending;
         }
         if (activeChild instanceof BreakSchematicBlockTask broken) {
-            return broken.checkpointPending(pendingSequence, activeStepId).orElseGet(() -> new SchematicBuildCheckpoint.PendingReceipt(
+            SchematicBuildCheckpoint.PendingReceipt pending = broken.checkpointPending(
+                    pendingSequence, activeStepId).orElseGet(() -> new SchematicBuildCheckpoint.PendingReceipt(
                     pendingSequence, activeStepId, broken.target(), stateFingerprint(Blocks.AIR.defaultBlockState()),
                     0, 0, false, false));
+            return activeChildKind == ChildKind.BREAK_PRESTATE
+                    ? withPrestateClosureIdentity(pending)
+                    : activeChildKind == ChildKind.CLEAN_SCAFFOLD
+                    ? withScaffoldCleanupIdentity(pending) : pending;
         }
         return null;
     }
@@ -4392,6 +5570,36 @@ public final class SchematicBuildTask extends Task
         if (!loaded(pending.target())) {
             reason = "chunk_unloaded";
             return false;
+        }
+        if (pending.closureMember() != null) {
+            SchematicPrestateClearPlan.RemovalClosure closure =
+                    prestateClosureFor(pending.closureMember());
+            if (closure != null
+                    && closure.family() == SchematicPrestateClearPlan.ClosureFamily.DOUBLE_PLANT) {
+                if (!prestateClosureLoaded(closure)) {
+                    reason = "chunk_unloaded";
+                    return false;
+                }
+                boolean allAfter = closure.orderedMembers().stream()
+                        .allMatch(member -> prestateEntryMatchesAfter(member.entry()));
+                boolean allBefore = closure.orderedMembers().stream()
+                        .allMatch(member -> prestateEntryMatchesLive(member.entry()));
+                if (allAfter) {
+                    if (!settleDoublePlantClosure(closure, pending.closureMember(),
+                            pending.expectedBeforeFingerprint(),
+                            pending.expectedAfterFingerprint())) {
+                        finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT,
+                                "prestate_closure_drift");
+                        return false;
+                    }
+                    return completeRecoveredPendingSettlement();
+                }
+                if (!allBefore) {
+                    finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT,
+                            "prestate_closure_drift");
+                    return false;
+                }
+            }
         }
         PlannedCell pendingCell = cells.stream()
                 .filter(cell -> cell.unitId().equals(pending.unitId())).findFirst().orElse(null);
@@ -4439,7 +5647,9 @@ public final class SchematicBuildTask extends Task
                 finish(SchematicBuildOutcome.Status.RESOURCE_DEFICIT, "item_debited_without_world");
                 return false;
             }
-            case SETTLED -> settleRecoveredPending(pending, liveFingerprint);
+            case SETTLED -> {
+                if (!settleRecoveredPending(pending, liveFingerprint)) return false;
+            }
             case PENDING, AMBIGUOUS -> {
                 if (pendingCell != null && pendingCell.source().payload() != null
                         && pendingCell.desired().equals(live)) {
@@ -4454,18 +5664,86 @@ public final class SchematicBuildTask extends Task
         return !terminal;
     }
 
-    private void settleRecoveredPending(SchematicBuildCheckpoint.PendingReceipt pending, String afterFingerprint) {
-        boolean breakStep = activeChildKind == ChildKind.BREAK_PRESTATE
-                || isPrestateClearStep(pending.unitId()) || isPrestateClearStep(activeStepId)
-                || isBreakStep(pending.unitId()) || isBreakStep(activeStepId);
-        if (breakStep) {
-            if (activeStepId.contains("clean_scaffold")) ownedScaffold.remove(pending.target());
-            else ownedPositions.remove(pending.target());
+    private boolean settleRecoveredPending(
+            SchematicBuildCheckpoint.PendingReceipt pending, String afterFingerprint) {
+        boolean prestateBreakStep = activeChildKind == ChildKind.BREAK_PRESTATE
+                || isPrestateClearStep(pending.unitId()) || isPrestateClearStep(activeStepId);
+        boolean scaffoldCleanupStep = pending.scaffoldSupport() != null
+                && (activeChildKind == ChildKind.CLEAN_SCAFFOLD
+                || activeStepId.startsWith("clean_scaffold_"));
+        boolean breakStep = prestateBreakStep
+                || scaffoldCleanupStep || isBreakStep(pending.unitId()) || isBreakStep(activeStepId);
+        if (scaffoldCleanupStep) {
+            SchematicBuildCheckpoint.ScaffoldSupportIdentity identity =
+                    ownedScaffold.contains(pending.target())
+                            ? scaffoldPlacementIdentity(pending.target()) : null;
+            if (identity != null && !scaffoldIdentityBelongsToFrozenPlan(identity, pending.target())) {
+                identity = null;
+            }
+            ScaffoldCleanupReconciliation cleanup = reconcileScaffoldCleanup(
+                    pending, pendingCheckpointDurablyAdmitted, identity,
+                    pending.target(), afterFingerprint);
+            if (cleanup.state() == ScaffoldCleanupReconciliationState.FOREIGN_DRIFT) {
+                finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT,
+                        "scaffold_cleanup_receipt_drift");
+                return false;
+            }
+            ownedScaffold.remove(pending.target());
+            settledReceipts.add(cleanup.receipt());
+        } else if (breakStep) {
+            ownedPositions.remove(pending.target());
+            SchematicBuildCheckpoint.ClosureMemberIdentity closureIdentity = prestateBreakStep
+                    ? pending.closureMember() : null;
+            if (prestateBreakStep && closureIdentity == null) {
+                closureIdentity = legacySingletonPrestateIdentity(pending.target());
+            }
+            SchematicPrestateClearPlan.RemovalMember prestateMember = prestateBreakStep
+                    ? prestateMemberForIdentity(closureIdentity, pending.target()) : null;
+            if (prestateBreakStep && prestateMember == null) {
+                finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
+                        "prestate_closure_identity_missing");
+                return false;
+            }
+            String beforeFingerprint = pending.expectedBeforeFingerprint().isEmpty()
+                    ? prestateBreakStep
+                    ? prestateWorldDigest(prestateMember.entry(), false) : "recovered_before"
+                    : pending.expectedBeforeFingerprint();
+            if (prestateBreakStep
+                    && (!beforeFingerprint.equals(prestateWorldDigest(prestateMember.entry(), false))
+                    || !afterFingerprint.equals(prestateWorldDigest(prestateMember.entry(), true)))) {
+                finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT,
+                        "prestate_closure_drift");
+                return false;
+            }
+            String unitId = closureIdentity == null ? activeStepId
+                    : SchematicBuildCheckpoint.prestateUnitId(closureIdentity, pending.target());
             settledReceipts.add(new SchematicBuildCheckpoint.UnitReceipt(
-                    nextReceiptSequence(), activeStepId, pending.target(), "recovered_before",
-                    afterFingerprint, 0, true, false));
-        } else if (activeStepId.contains("scaffold") && activeCell == null) {
+                    nextReceiptSequence(), unitId, pending.target(), beforeFingerprint,
+                    afterFingerprint, 0, true, false, closureIdentity));
+        } else if (pending.scaffoldSupport() != null
+                || activeStepId.contains("scaffold") && activeCell == null) {
+            SchematicBuildCheckpoint.ScaffoldSupportIdentity identity = pending.scaffoldSupport();
+            String expectedBefore = stateFingerprint(Blocks.AIR.defaultBlockState());
+            String expectedAfter = stateFingerprint(Blocks.DIRT.defaultBlockState());
+            if (identity == null || !scaffoldIdentityBelongsToFrozenPlan(identity, pending.target())) {
+                finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
+                        "scaffold_receipt_identity_missing");
+                return false;
+            }
+            if (!pending.expectedBeforeFingerprint().equals(expectedBefore)
+                    || !afterFingerprint.equals(expectedAfter)) {
+                finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT,
+                        "scaffold_receipt_drift");
+                return false;
+            }
             ownedScaffold.add(pending.target());
+            settledReceipts.add(new SchematicBuildCheckpoint.UnitReceipt(
+                    nextReceiptSequence(), identity.unitId(), pending.target(), expectedBefore,
+                    afterFingerprint, pending.expectedItemUnits(), true,
+                    pending.itemDebited(), null, identity));
+            if (pending.itemDebited()) {
+                releaseVerifiedMaterial(materialLine(Items.DIRT), pending.expectedItemUnits(), null, false);
+            }
         } else {
             PlannedCell pendingCell = cells.stream()
                     .filter(cell -> cell.unitId().equals(pending.unitId()))
@@ -4489,13 +5767,20 @@ public final class SchematicBuildTask extends Task
             }
             if (logicalFinal) cursor++;
         }
+        return completeRecoveredPendingSettlement();
+    }
+
+    private boolean completeRecoveredPendingSettlement() {
         recoveredPending = null;
         pendingCheckpointDurablyAdmitted = false;
+        activeScaffoldAction = null;
+        activeScaffoldPathIndex = -1;
+        activeScaffoldCleanupIdentity = null;
         activeStepId = "root";
         activeAttemptId = UUID.randomUUID();
         phase = Phase.RECONCILE;
         checkpoint = checkpoint(false);
-        persistCheckpoint();
+        return persistCheckpoint();
     }
 
     private Item pendingItem(SchematicBuildCheckpoint.PendingReceipt pending) {
@@ -4566,11 +5851,22 @@ public final class SchematicBuildTask extends Task
         }
         BlockState observed = controller.getWorld().getBlockState(target);
         if (observed.isAir()) {
-            ownedScaffold.remove(target);
-            return startScaffoldCleanup();
+            finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT,
+                    "scaffold_cleanup_receipt_drift");
+            return false;
         }
         if (!observed.is(Blocks.DIRT)) {
             finish(SchematicBuildOutcome.Status.PARTIAL, "scaffold_replaced");
+            return false;
+        }
+        SchematicBuildCheckpoint.ScaffoldSupportIdentity identity = scaffoldPlacementIdentity(target);
+        if (identity == null) {
+            finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
+                    "scaffold_cleanup_receipt_identity_missing");
+            return false;
+        }
+        if (!scaffoldCleanupSafe(target)) {
+            finish(SchematicBuildOutcome.Status.PARTIAL, "scaffold_cleanup_unsafe");
             return false;
         }
         if (!declareLeaseMutation(target)) {
@@ -4579,6 +5875,7 @@ public final class SchematicBuildTask extends Task
         }
         activeChildKind = ChildKind.CLEAN_SCAFFOLD;
         activeCell = null;
+        activeScaffoldCleanupIdentity = identity;
         beginStep("clean_scaffold_" + encodePosition(target));
         activeChild = new BreakSchematicBlockTask(target, observed, Direction.UP, operationId,
                 state -> state.is(Blocks.DIRT) && ownedScaffold.contains(target),
@@ -5407,6 +6704,8 @@ public final class SchematicBuildTask extends Task
                 List.copyOf(frozenActionPlanTokens),
                 plannedScaffoldSupports.stream().map(SchematicBuildTask::encodePosition).toList(),
                 scaffoldPlanFrozenEmpty,
+                admissionComplete,
+                prestateClearPlan.closureDigest(),
                 activeStepId,
                 activeAttemptId,
                 Math.min(cursor, SchematicBuildCheckpoint.MAX_RECEIPTS),
@@ -5434,6 +6733,8 @@ public final class SchematicBuildTask extends Task
                  checkpoint.terminalSettlementAuthority(), List.copyOf(frozenActionPlanTokens),
                  plannedScaffoldSupports.stream().map(SchematicBuildTask::encodePosition).toList(),
                  scaffoldPlanFrozenEmpty,
+                 admissionComplete,
+                 prestateClearPlan.closureDigest(),
                  checkpoint.activeStepId(), checkpoint.attemptId(), checkpoint.cursor(),
                  checkpoint.repairPass(), checkpoint.noProgressRepeats(),
                  checkpoint.hardDeadlineEpochMs(), checkpoint.remainingActiveTickBudget(),
@@ -5444,6 +6745,18 @@ public final class SchematicBuildTask extends Task
 
     private void restoreCheckpoint(SchematicBuildCheckpoint restored) {
         phase = restored.commitPending() ? Phase.COMMIT : normalizeRestoredMaterialPhase(restored.phase());
+        boolean legacyClosure = "clear:legacy".equals(restored.prestateClosureDigest())
+                || "clear:recovered".equals(restored.prestateClosureDigest());
+        if (legacyClosure) {
+            admissionComplete = false;
+            if (phase == Phase.PRESTATE_CLEAR) phase = Phase.RECONCILE;
+        } else if (!prestateClearPlan.closureDigest().equals(restored.prestateClosureDigest())) {
+            finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
+                    "prestate_closure_digest_mismatch");
+            return;
+        }
+        if (!legacyClosure) admissionComplete = restored.admissionComplete();
+        if (phase == Phase.PRESTATE_CLEAR && !admissionComplete) phase = Phase.RECONCILE;
         catalogGeneration = restored.catalogGeneration();
         frozenWaypointType = restored.waypointType();
         frozenWaypointIdentity = restored.waypointIdentity();
@@ -5592,6 +6905,124 @@ public final class SchematicBuildTask extends Task
         }
     }
 
+    private SchematicBuildTruth terminalTruth(
+            SchematicBuildOutcome.Status status,
+            String reasonToken,
+            int completed,
+            List<String> residue,
+            List<String> degradation) {
+        int cleared = (int) settledReceipts.stream()
+                .filter(receipt -> receipt.closureMember() != null && receipt.worldApplied())
+                .map(SchematicBuildCheckpoint.UnitReceipt::target).distinct().count();
+        int scaffold = (int) settledReceipts.stream()
+                .filter(receipt -> receipt.scaffoldSupport() != null && receipt.worldApplied()
+                        && receipt.afterFingerprint().equals(
+                        stateFingerprint(Blocks.DIRT.defaultBlockState())))
+                .map(SchematicBuildCheckpoint.UnitReceipt::target).distinct().count();
+        int placed = (int) cells.stream().filter(this::hasSettledFinalReceipt).count();
+        boolean mutationOccurred = cleared > 0 || scaffold > 0 || placed > 0
+                || residue.stream().anyMatch(token -> token.startsWith("storage:"));
+        boolean success = status == SchematicBuildOutcome.Status.SUCCESS
+                || status == SchematicBuildOutcome.Status.ALREADY_INTACT;
+        boolean repairEligible = !success && mutationOccurred && admissionComplete
+                && waypointId != null && frozenSiteReference != null;
+        SchematicBuildTruth.Status typedStatus = SchematicBuildTruth.Status.valueOf(status.name());
+        SchematicBuildTruth.RepairTarget repairTarget = repairEligible
+                ? new SchematicBuildTruth.RepairTarget(
+                waypointId, dimensionId,
+                new SchematicBuildTruth.Coordinate(origin.getX(), origin.getY(), origin.getZ()),
+                rotationToken)
+                : null;
+        boolean footprintLoaded = controller != null && controller.getWorld() != null
+                && cells.stream().allMatch(cell -> loaded(cell.target()))
+                && prestateClearPlan.entries().stream().allMatch(entry -> loaded(entry.position()));
+        return new SchematicBuildTruth(
+                operationId,
+                RecoveryIds.semanticId("playerengine:schematic_terminal_truth", operationId.toString()),
+                typedStatus,
+                SchematicBuildTruth.causeFor(typedStatus, reasonToken),
+                reasonToken,
+                SchematicBuildTruth.ownerFor(reasonToken),
+                SchematicBuildTruth.Mode.valueOf(mode.name()),
+                dimensionId,
+                new SchematicBuildTruth.Coordinate(origin.getX(), origin.getY(), origin.getZ()),
+                rotationToken,
+                new SchematicBuildTruth.ReviewedStructure(
+                        catalogEntry.canonicalName(), catalogEntry.playerNameKey(), catalogRevision,
+                        catalogGeneration, payloadHash, semanticHash, orientedHash),
+                mutationOccurred,
+                cleared,
+                placed,
+                scaffold,
+                completed,
+                cells.size(),
+                residue,
+                degradation,
+                repairEligible,
+                repairTarget,
+                SchematicBuildTruth.waitFor(
+                        typedStatus, reasonToken, Math.max(0L, activeTicks), 0L, footprintLoaded));
+    }
+
+    /** Read-only terminal snapshot used when the durable coordinator owns external cancellation. */
+    public SchematicBuildTruth previewTerminalTruth(
+            SchematicBuildOutcome.Status status,
+            String reasonToken,
+            UUID deliveryId) {
+        Objects.requireNonNull(status, "status");
+        Objects.requireNonNull(deliveryId, "deliveryId");
+        List<String> residue = new ArrayList<>(SchematicBuildOutcome.MAX_TOKENS);
+        ownedScaffold.stream().limit(SchematicBuildOutcome.MAX_TOKENS)
+                .map(position -> "scaffold:" + encodePosition(position))
+                .forEach(residue::add);
+        temporaryStorageCells.stream()
+                .limit(Math.max(0, SchematicBuildOutcome.MAX_TOKENS - residue.size()))
+                .map(position -> "storage:" + encodePosition(position))
+                .forEach(residue::add);
+        return terminalTruth(status, bounded(reasonToken), completedUnitCount(),
+                List.copyOf(residue), terminalDegradationTokens()).withDeliveryId(deliveryId);
+    }
+
+    /**
+     * Closes the physical-effect boundary, admits any in-flight intent, reconciles it from live
+     * state, and only then exposes terminal truth to the durable coordinator.
+     */
+    public SchematicBuildTruth prepareExternalTerminalTruth(
+            SchematicBuildOutcome.Status status,
+            String reasonToken,
+            UUID deliveryId) {
+        Objects.requireNonNull(status, "status");
+        Objects.requireNonNull(deliveryId, "deliveryId");
+        if (controller == null || controller.getWorld() == null) return null;
+        try {
+            controller.getBaritone().getPathingBehavior().forceCancel();
+            controller.getBaritone().getInputOverrideHandler().clearAllKeys();
+            controller.getInputControls().release(
+                    com.player2.playerengine.automaton.api.utils.input.Input.CLICK_LEFT);
+            controller.getInputControls().release(
+                    com.player2.playerengine.automaton.api.utils.input.Input.CLICK_RIGHT);
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+        if (activeChild instanceof PlaceSchematicUnitTask place) {
+            place.settlePendingTransition();
+            if (place.isFinished()) settleChild();
+            else if (!capturePendingChildBeforeTerminal()) return null;
+        } else if (activeChild instanceof BreakSchematicBlockTask broken) {
+            broken.settlePendingTransition();
+            if (broken.isFinished()) settleChild();
+            else if (!capturePendingChildBeforeTerminal()) return null;
+        }
+        if (terminal) {
+            return outcome == null ? null : outcome.truth().withDeliveryId(deliveryId);
+        }
+        if (recoveredPending != null) {
+            if (!capturePendingChildBeforeTerminal() || !reconcileRecoveredPending()
+                    || recoveredPending != null || terminal) return null;
+        }
+        return previewTerminalTruth(status, reasonToken, deliveryId);
+    }
+
     private void finish(SchematicBuildOutcome.Status status, String reasonToken) {
         if (terminal) return;
         if (!keyedTerminalAdmission(status, reasonToken)) return;
@@ -5650,12 +7081,16 @@ public final class SchematicBuildTask extends Task
             finalObservedFingerprint = waypointData.lastObservedFingerprintSha256();
             frozenWaypointProgress = waypointData.activity().name().toLowerCase();
         }
+        List<String> degradation = terminalDegradationTokens();
+        SchematicBuildTruth truth = terminalTruth(
+                status, reason, completed, List.copyOf(residue), degradation);
         outcome = new SchematicBuildOutcome(operationId, mode, status, reason, dimensionId, origin,
                 rotationToken, catalogRevision, catalogGeneration, payloadHash, semanticHash, orientedHash,
                 finalObservedFingerprint, finalWaypointCategory(), completed, cells.size(),
                 List.copyOf(deficits),
                 List.copyOf(residue),
-                terminalDegradationTokens());
+                degradation,
+                truth);
         if (checkpointAuthority == null && callbackFired.compareAndSet(false, true)) {
             try {
                 faults.at(SchematicFaultPoint.BEFORE_CALLBACK, UUID.randomUUID());
@@ -5735,11 +7170,17 @@ public final class SchematicBuildTask extends Task
                 if (terminal) return false;
             } else {
                 recoveredPending = place.checkpointPending(nextReceiptSequence(),
-                        activeCell == null ? activeStepId : activeCell.unitId()).orElse(recoveredPending);
+                                activeCell == null ? activeStepId : activeCell.unitId())
+                        .map(pending -> activeChildKind == ChildKind.SCAFFOLD
+                                ? withScaffoldSupportIdentity(pending) : pending)
+                        .orElse(recoveredPending);
             }
             activeChild = null;
             activeCell = null;
             activeMaterialLine = null;
+            activeScaffoldAction = null;
+            activeScaffoldPathIndex = -1;
+            activeScaffoldCleanupIdentity = null;
             activeChildKind = ChildKind.NONE;
         } else if (activeChild instanceof BreakSchematicBlockTask broken) {
             broken.settlePendingTransition();
@@ -5748,11 +7189,16 @@ public final class SchematicBuildTask extends Task
                 if (terminal) return false;
             } else {
                 recoveredPending = broken.checkpointPending(nextReceiptSequence(), activeStepId)
+                        .map(pending -> activeChildKind == ChildKind.BREAK_PRESTATE
+                                ? withPrestateClosureIdentity(pending)
+                                : activeChildKind == ChildKind.CLEAN_SCAFFOLD
+                                ? withScaffoldCleanupIdentity(pending) : pending)
                         .orElse(recoveredPending);
             }
             activeChild = null;
             activeCell = null;
             activeMaterialLine = null;
+            activeScaffoldCleanupIdentity = null;
             activeChildKind = ChildKind.NONE;
         }
         if (activeChild instanceof ResourceTask gather && !gather.isFinished()) {
@@ -5820,9 +7266,16 @@ public final class SchematicBuildTask extends Task
         }
         if (activeChild instanceof PlaceSchematicUnitTask place) {
             recoveredPending = place.checkpointPending(nextReceiptSequence(),
-                    activeCell == null ? activeStepId : activeCell.unitId()).orElse(recoveredPending);
+                            activeCell == null ? activeStepId : activeCell.unitId())
+                    .map(pending -> activeChildKind == ChildKind.SCAFFOLD
+                            ? withScaffoldSupportIdentity(pending) : pending)
+                    .orElse(recoveredPending);
         } else if (activeChild instanceof BreakSchematicBlockTask broken) {
             recoveredPending = broken.checkpointPending(nextReceiptSequence(), activeStepId)
+                    .map(pending -> activeChildKind == ChildKind.BREAK_PRESTATE
+                            ? withPrestateClosureIdentity(pending)
+                            : activeChildKind == ChildKind.CLEAN_SCAFFOLD
+                            ? withScaffoldCleanupIdentity(pending) : pending)
                     .orElse(recoveredPending);
         }
         try {
@@ -5972,12 +7425,16 @@ public final class SchematicBuildTask extends Task
         frozenActionPlanTokens.clear();
         for (SchematicScaffoldFeasibility.ActionPlan action : plan.actionPlans()) {
             StringBuilder token = new StringBuilder("action:")
-                    .append(encodePosition(action.target())).append(":")
-                    .append(stateFingerprint(action.desired()));
-            if (action.support() != null) {
-                token.append(":support:").append(encodePosition(action.support().clickedPos()));
+                    .append(encodePosition(action.target()));
+            if (!action.supportPath().isEmpty()) {
+                token.append(":path:").append(supportPathDigest(action));
             } else {
-                token.append(":support:none");
+                token.append(":").append(stateFingerprint(action.desired()));
+                if (action.support() != null) {
+                    token.append(":support:").append(encodePosition(action.support().clickedPos()));
+                } else {
+                    token.append(":support:none");
+                }
             }
             frozenActionPlanTokens.add(token.toString());
             for (BlockPos footprint : action.footprint()) addLeaseCell(footprint, false);
@@ -6178,7 +7635,6 @@ public final class SchematicBuildTask extends Task
         }
         boolean mayStillBePreEffect = phase == Phase.PREFLIGHT
                 || phase == Phase.FREEZE
-                || phase == Phase.PRESTATE_CLEAR
                 || phase == Phase.RECONCILE
                 || phase == Phase.REGISTER_BUILD_WAYPOINT
                 || phase == Phase.CLAIM;
@@ -6276,10 +7732,24 @@ public final class SchematicBuildTask extends Task
                     SchematicPrestateClearPlan.Entry entry = prestateClearPlan.entries().stream()
                             .filter(candidate -> candidate.position().equals(broken.target()))
                             .findFirst().orElse(null);
-                    if (entry == null) return null;
+                    SchematicPrestateClearPlan.RemovalClosure closure =
+                            entry == null ? null : prestateClosureFor(entry);
+                    int memberIndex = closure == null
+                            ? -1 : prestateClosureMemberIndex(closure, broken.target());
+                    VanillaPlacementRecipeResolver.RemovalClosurePrestateProof proof =
+                            closure == null ? null
+                                    : VanillaPlacementRecipeResolver.removalClosurePrestateProof(
+                                    controller.getWorld(), closure, this::loaded);
+                    if (entry == null || closure == null || memberIndex < 0
+                            || prestateClosurePrefix(closure) != memberIndex
+                            || !prestateMutationAuthorized(entry)) return null;
+                    PrestateExecutionAuthority authority = prestateExecutionAuthority(
+                            dimensionId, closure, memberIndex, proof);
+                    if (!authority.target().equals(broken.target())
+                            || !authority.executionState().equals(broken.expected())) return null;
                     return SchematicBuildRecoveryTask.ChildRecoveryDescriptor.world(
-                            coordinate(broken.target()), prestateWorldDigest(entry, false),
-                            prestateWorldDigest(entry, true));
+                            coordinate(broken.target()), authority.descriptorBeforeFingerprint(),
+                            authority.receiptAfterFingerprint());
                 }
                 List<BlockPos> footprint = List.of(broken.target());
                 String before = worldEffectDigest(footprint,
@@ -6379,8 +7849,18 @@ public final class SchematicBuildTask extends Task
             return false;
         }
         try {
+            SchematicPrestateClearPlan.RemovalClosure closure =
+                    prestateClosureFor(activePrestateEntry);
+            int memberIndex = prestateClosureMemberIndex(closure, broken.target());
+            VanillaPlacementRecipeResolver.RemovalClosurePrestateProof proof =
+                    VanillaPlacementRecipeResolver.removalClosurePrestateProof(
+                            controller.getWorld(), closure, this::loaded);
+            if (memberIndex < 0 || prestateClosurePrefix(closure) != memberIndex) return false;
+            PrestateExecutionAuthority authority = prestateExecutionAuthority(
+                    dimensionId, closure, memberIndex, proof);
+            if (!authority.executionState().equals(broken.expected())) return false;
             return exactPrestateNotAppliedEvidence(local,
-                    prestateWorldDigest(activePrestateEntry, false),
+                    authority.descriptorBeforeFingerprint(),
                     recoveredWorldDigest(ChildKind.BREAK_PRESTATE, broken.target()));
         } catch (RuntimeException unavailable) {
             return false;
@@ -6748,12 +8228,38 @@ public final class SchematicBuildTask extends Task
     }
 
     private String prestateWorldDigest(SchematicPrestateClearPlan.Entry entry, boolean after) {
+        return prestateWorldDigest(dimensionId, entry, after);
+    }
+
+    static String prestateWorldDigest(
+            String dimensionId, SchematicPrestateClearPlan.Entry entry, boolean after) {
+        Objects.requireNonNull(dimensionId, "dimensionId");
         Objects.requireNonNull(entry, "prestate entry");
-        return worldEffectDigest(
-                List.of(entry.position()),
-                Map.of(entry.position(), after ? Blocks.AIR.defaultBlockState() : entry.expectedState()),
-                null, null, true,
-                Map.of(entry.position(), after ? "" : entry.blockEntityContentSha256()));
+        BlockState state = after ? entry.expectedAfterState() : entry.expectedState();
+        String blockEntityHash = after ? "" : entry.blockEntityContentSha256();
+        return prestateWorldDigest(dimensionId, entry, state, blockEntityHash);
+    }
+
+    static String prestateExecutionWorldDigest(
+            String dimensionId,
+            SchematicPrestateClearPlan.Entry entry,
+            BlockState executionState) {
+        Objects.requireNonNull(dimensionId, "dimensionId");
+        Objects.requireNonNull(entry, "prestate entry");
+        Objects.requireNonNull(executionState, "prestate execution state");
+        return prestateWorldDigest(
+                dimensionId, entry, executionState, entry.blockEntityContentSha256());
+    }
+
+    private static String prestateWorldDigest(
+            String dimensionId,
+            SchematicPrestateClearPlan.Entry entry,
+            BlockState state,
+            String blockEntityHash) {
+        String canonical = dimensionId + '|' + encodePosition(entry.position()) + '|'
+                + stateFingerprint(state) + "|block_entity:"
+                + (blockEntityHash.isEmpty() ? "absent" : blockEntityHash) + "|payload:none";
+        return sha256(canonical);
     }
 
     private String worldEffectDigest(
@@ -7228,8 +8734,10 @@ public final class SchematicBuildTask extends Task
                 frozen.catalogGeneration(), frozen.payloadHash(), frozen.semanticHash(), frozen.orientedHash(),
                 finalObservedFingerprint, actualWaypointId, actualWaypointType, actualWaypointId,
                 actualWaypointProgress, siteReference.token(), policyAuthorityDigest,
-                List.of(), List.of(), List.of(), temporaryStorageState,
-                "callback:" + operationId, "terminal:pending", List.of(), List.of(), true,
+                 List.of(), List.of(), List.of(), temporaryStorageState,
+                 "callback:" + operationId, "terminal:pending", List.of(), List.of(), true,
+                persisted.phase() != RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS,
+                "clear:recovered",
                 persisted.activeStepId(), persisted.attemptId(), 0, 0, 0,
                 persisted.hardDeadlineEpochMs(), persisted.remainingActiveTickBudget(), List.of(), null,
                 List.of(), List.of(), persisted.phase() == RecoveryCheckpoint.Phase.COMPLETE);
@@ -7428,11 +8936,20 @@ public final class SchematicBuildTask extends Task
             result.add(new PlannedCell(new CellSpec(cell.relativePosition(), cell.desiredState(),
                     cell.recipeId(), payload), target, state));
         }
-        result.sort(Comparator.comparingInt((PlannedCell cell) -> cell.target().getY())
-                .thenComparingInt(cell -> cell.target().getX())
-                .thenComparingInt(cell -> cell.target().getZ())
-                .thenComparing(PlannedCell::unitId));
+        result.sort((left, right) -> {
+            int positionOrder = compareFinalPlacementOrder(left.target(), right.target());
+            return positionOrder != 0 ? positionOrder : left.unitId().compareTo(right.unitId());
+        });
         return List.copyOf(result);
+    }
+
+    static int compareFinalPlacementOrder(BlockPos left, BlockPos right) {
+        Objects.requireNonNull(left, "left");
+        Objects.requireNonNull(right, "right");
+        int y = Integer.compare(left.getY(), right.getY());
+        if (y != 0) return y;
+        int x = Integer.compare(left.getX(), right.getX());
+        return x != 0 ? x : Integer.compare(left.getZ(), right.getZ());
     }
 
     private List<BlockPos> transformedPositions(List<BlockPos> source) {
@@ -7821,11 +9338,36 @@ public final class SchematicBuildTask extends Task
         }
     }
 
+    static SchematicBuildOutcome.Status deadlineStatus(boolean unloadedWait) {
+        return unloadedWait ? SchematicBuildOutcome.Status.UNLOADED
+                : SchematicBuildOutcome.Status.TIMEOUT;
+    }
+
+    private boolean waitingOnUnloadedFootprint() {
+        if (!"chunk_unloaded".equals(reason)) return false;
+        for (PlannedCell cell : cells) {
+            if (!loadedFootprint(cell.target(), cell.desired())) return true;
+        }
+        for (SchematicPrestateClearPlan.Entry entry : prestateClearPlan.entries()) {
+            if (!loaded(entry.position())) return true;
+        }
+        for (BlockPos position : requiredAir) if (!loaded(position)) return true;
+        for (BlockPos position : actionClearance) if (!loaded(position)) return true;
+        for (SchematicScaffoldFeasibility.ActionPlan action : frozenActionPlans.values()) {
+            for (SchematicScaffoldFeasibility.SupportPathStep step : action.supportPath()) {
+                if (!loaded(step.position())) return true;
+            }
+        }
+        if (recoveredPending != null && !loaded(recoveredPending.target())) return true;
+        for (BlockPos position : ownedScaffold) if (!loaded(position)) return true;
+        return false;
+    }
+
     private String currentDimension() {
         return controller.getWorld().dimension().location().toString();
     }
 
-    private static String stateFingerprint(BlockState state) {
+    static String stateFingerprint(BlockState state) {
         try {
             return new MinecraftResourceKeyAdapter().stateFingerprint(Objects.requireNonNull(state, "state"));
         } catch (RuntimeException unavailable) {

@@ -30,6 +30,8 @@ loom {
             server()
             source sourceSets.gametest
             property 'fabric-api.gametest'
+            property 'fabric-api.gametest.report-file',
+                    file('build/test-results/gametest-results.xml').absolutePath
             runDir 'build/run/gameTest'
         }
     }
@@ -100,6 +102,10 @@ def verifyEnchantingOracleNotPackaged = tasks.register('verifyEnchantingOracleNo
             boolean experienceOracleClassPresent = zip.entries().any { entry ->
                 entry.name.startsWith('com/player2/playerengine/experience/oracle/')
             }
+            boolean schematicOracleClassPresent = zip.entries().any { entry ->
+                entry.name.startsWith(
+                        'com/player2/playerengine/gametest/schematic/SchematicHardeningGameTests')
+            }
             boolean oracleDataPresent = zip.entries().any { entry ->
                 entry.name.startsWith('data/playerengine_enchanting_oracle/')
             }
@@ -107,7 +113,8 @@ def verifyEnchantingOracleNotPackaged = tasks.register('verifyEnchantingOracleNo
             String descriptorText = modDescriptor == null
                     ? ''
                     : zip.getInputStream(modDescriptor).getText('UTF-8')
-            if (oracleClassPresent || experienceOracleClassPresent || oracleDataPresent
+            if (oracleClassPresent || experienceOracleClassPresent || schematicOracleClassPresent
+                    || oracleDataPresent
                     || descriptorText.contains('playerengine_enchanting_oracle')) {
                 throw new GradleException(
                         'Production Fabric archive contains a PlayerEngine GameTest oracle or its test mod id')

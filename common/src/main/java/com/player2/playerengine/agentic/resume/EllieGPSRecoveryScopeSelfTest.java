@@ -13,13 +13,13 @@ public final class EllieGPSRecoveryScopeSelfTest {
     }
 
     public static void runAll() throws Exception {
-        require(RecoverySchema.TICKET_SCHEMA_VERSION == 2,
-                "ticket schema did not advance to v2");
+        require(RecoverySchema.TICKET_SCHEMA_VERSION == 3,
+                "ticket schema did not advance to v3");
         ChainTicket base = ChainTicketStoreSelfTest.fixture(
                 ChainTicketState.PLAN_ACCEPTING, UUID.randomUUID(), UUID.randomUUID(), 0L, false);
         ChainTicketCodec codec = new ChainTicketCodec();
         require(codec.roundTripValidate(base).equals(base),
-                "v2 null scope ticket did not round-trip");
+                "current-schema null scope ticket did not round-trip");
 
         ChainTicket legacy = new ChainTicket(new ChainTicket.IdentityGroup(
                 RecoverySchema.LEGACY_TICKET_SCHEMA_VERSION,
@@ -53,12 +53,12 @@ public final class EllieGPSRecoveryScopeSelfTest {
                 "scoped token did not resolve its storage scope");
         require(codec.roundTripValidate(base.bindEllieGpsScope(global)).equals(
                         base.bindEllieGpsScope(global)),
-                "v2 global scope ticket did not round-trip");
+                "current-schema global scope ticket did not round-trip");
         ChainTicket.EllieGPSScopeToken scopedForTicket = ChainTicket.EllieGPSScopeToken.scoped(
                 base.identity().ownerUuid(), character);
         ChainTicket boundScoped = base.bindEllieGpsScope(scopedForTicket);
         require(codec.roundTripValidate(boundScoped).equals(boundScoped),
-                "v2 scoped scope ticket did not round-trip");
+                "current-schema scoped scope ticket did not round-trip");
         expectFailure(() -> boundScoped.bindEllieGpsScope(global));
         expectFailure(() -> base.bindEllieGpsScope(
                 ChainTicket.EllieGPSScopeToken.scoped(UUID.randomUUID(), character)));

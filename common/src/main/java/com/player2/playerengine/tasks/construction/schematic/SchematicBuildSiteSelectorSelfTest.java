@@ -3,6 +3,7 @@ package com.player2.playerengine.tasks.construction.schematic;
 import com.player2.playerengine.multiversion.schematic.BlockEntityPayloadBridge;
 import com.player2.playerengine.schematics.SchematicBlueprintCodec;
 import com.player2.playerengine.schematics.SchematicCatalogEntry;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +28,7 @@ public final class SchematicBuildSiteSelectorSelfTest {
     public static void runAll() {
         cardinalFrontIsFrozenFromBotFacing();
         candidateEnumerationIsBoundedAndStable();
+        diagnosticSummaryIsBoundedAndStable();
         companionElevationPinsInteriorOrigin();
         airWithSolidSupportSelects();
         scaffoldNeededSelectsWithStablePlan();
@@ -34,7 +36,6 @@ public final class SchematicBuildSiteSelectorSelfTest {
         resolverSupportCandidatesCoverSideCeilingAndMultipart();
         breakableTerrainProducesExactClearPlan();
         unbreakableTerrainRejectsEveryCandidate();
-        savedStructureAnchorDoesNotVetoNewBuild();
         hardProtectedCellsRejectEveryCandidate();
         scaffoldSafetyMatrixRejectsProtectedUnloadedBoundsAndNoPath();
         breakableScaffoldObstructionsAreCleared();
@@ -69,10 +70,50 @@ public final class SchematicBuildSiteSelectorSelfTest {
                 "candidate offsets must remain inside the frozen annulus");
     }
 
+    private static void diagnosticSummaryIsBoundedAndStable() {
+        EnumMap<SchematicBuildSiteSelector.RejectionReason, Integer> counts =
+                new EnumMap<>(SchematicBuildSiteSelector.RejectionReason.class);
+        counts.put(SchematicBuildSiteSelector.RejectionReason.FINAL_CLEAR_UNSAFE, 2);
+        counts.put(SchematicBuildSiteSelector.RejectionReason.SCAFFOLD_UNAVAILABLE, 1);
+        EnumMap<SchematicBuildSiteSelector.RejectionReason, String> representatives =
+                new EnumMap<>(SchematicBuildSiteSelector.RejectionReason.class);
+        representatives.put(SchematicBuildSiteSelector.RejectionReason.FINAL_CLEAR_UNSAFE,
+                "candidate=1/0/-1;block=minecraft:tall_grass");
+        String summary = SchematicBuildSiteSelector.diagnosticSummary(
+                "selftest/site", new BlockPos(1, 2, 3), "NORTH", 3, counts, representatives);
+        require(summary.equals("schematic=selftest/site bot=1/2/3 rotation=NORTH inspected=3 "
+                        + "counts=final_clear_unsafe:2,scaffold_unavailable:1 "
+                        + "representatives=final_clear_unsafe@candidate=1/0/-1;block=minecraft:tall_grass"),
+                "selector rejection summary must be deterministic and audience-bounded");
+        require(summary.length() <= SchematicBuildSiteSelector.MAX_DIAGNOSTIC_SUMMARY_CHARS,
+                "selector rejection summary must remain bounded");
+
+        EnumMap<SchematicBuildSiteSelector.RejectionReason, Integer> oversizedCounts =
+                new EnumMap<>(SchematicBuildSiteSelector.RejectionReason.class);
+        EnumMap<SchematicBuildSiteSelector.RejectionReason, String> oversizedRepresentatives =
+                new EnumMap<>(SchematicBuildSiteSelector.RejectionReason.class);
+        for (SchematicBuildSiteSelector.RejectionReason reason
+                : SchematicBuildSiteSelector.RejectionReason.values()) {
+            oversizedCounts.put(reason, SchematicBuildSiteSelector.MAX_CANDIDATES);
+            oversizedRepresentatives.put(reason, reason.token() + "\r\n" + "x".repeat(300));
+        }
+        String bounded = SchematicBuildSiteSelector.diagnosticSummary(
+                "s".repeat(300), new BlockPos(1, 2, 3), "NORTH", 256,
+                oversizedCounts, oversizedRepresentatives);
+        require(bounded.length() == SchematicBuildSiteSelector.MAX_DIAGNOSTIC_SUMMARY_CHARS,
+                "oversized selector diagnostics must be truncated at the summary cap");
+        require(!bounded.contains("\r") && !bounded.contains("\n"),
+                "selector diagnostics must stay on one log line");
+        require(bounded.equals(SchematicBuildSiteSelector.diagnosticSummary(
+                        "s".repeat(300), new BlockPos(1, 2, 3), "NORTH", 256,
+                        oversizedCounts, oversizedRepresentatives)),
+                "bounded selector diagnostics must remain deterministic");
+    }
+
     private static void companionElevationPinsInteriorOrigin() {
         int interiorY = -24;
         SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
-                new FakeWorld(false, false, false), entry(),
+                new FakeWorld(false, false), entry(),
                 new BlockPos(0, interiorY, 0), Direction.SOUTH);
         require(selected.selected(),
                 "ordinary interior terrain must be accepted as clear work at companion elevation");
@@ -82,7 +123,7 @@ public final class SchematicBuildSiteSelectorSelfTest {
 
     private static void airWithSolidSupportSelects() {
         SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
-                new FakeWorld(false, false, false), entry(), new BlockPos(0, 64, 0), Direction.SOUTH);
+                new FakeWorld(false, false), entry(), new BlockPos(0, 64, 0), Direction.SOUTH);
         require(selected.selected(), "air final cells with solid support must select a site");
         require(selected.origin() != null && selected.candidatesInspected() == 1,
                 "the nearest valid candidate must be selected without scanning farther sites");
@@ -92,7 +133,7 @@ public final class SchematicBuildSiteSelectorSelfTest {
     }
 
     private static void scaffoldNeededSelectsWithStablePlan() {
-        FakeWorld world = new FakeWorld(false, false, false, ScaffoldMode.NEEDED);
+        FakeWorld world = new FakeWorld(false, false, ScaffoldMode.NEEDED);
         SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
                 world, entry(), new BlockPos(0, 64, 0), Direction.SOUTH);
         require(selected.selected(), "a legal dirt support proof must admit a scaffold-needed site");
@@ -159,12 +200,12 @@ public final class SchematicBuildSiteSelectorSelfTest {
                         && side.selectedAction().support().clickedPos().equals(target.relative(Direction.WEST))
                         && side.selectedAction().support().face() == Direction.EAST,
                 "side-attached actions must freeze the lowest legal side support candidate");
-        require(side.positions().equals(List.of(target.relative(Direction.WEST))),
-                "side-attached support must authorize exactly the selected dirt cell");
+        require(side.positions().isEmpty(),
+                "an existing side support must not authorize temporary dirt");
         SchematicScaffoldFeasibility.Plan deepSideOnly = planAction(
-                new RecipeWorld(RecipeMode.SIDE_ONLY_DEEP_FACE), target, sideState);
+                new RecipeWorld(RecipeMode.SIDE_TEMPORARY), target, sideState);
         require(!deepSideOnly.plannerProven(),
-                "after descending below a dirt support, a side-sturdy but top-nonsturdy block cannot anchor the path");
+                "temporary backing dirt must not be admitted for a support-dependent ladder");
 
         BlockState ceilingState = Blocks.LANTERN.defaultBlockState()
                 .setValue(LanternBlock.HANGING, true);
@@ -198,21 +239,21 @@ public final class SchematicBuildSiteSelectorSelfTest {
 
     private static void breakableTerrainProducesExactClearPlan() {
         SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
-                new FakeWorld(true, false, false), entry(), new BlockPos(0, 64, 0), Direction.SOUTH);
+                new FakeWorld(true, false), entry(), new BlockPos(0, 64, 0), Direction.SOUTH);
         require(selected.selected(), "breakable foreign terrain must no longer veto a new build");
         require(selected.candidatesInspected() == 1,
                 "the nearest breakable site must be selected without farm-style resiting");
         require(selected.prestateClearPlan().entries().size() == 2,
                 "the final conflict and shared required-air/clearance cell must be frozen once each");
         require(selected.prestateClearPlan().entries().stream().allMatch(entry ->
-                        entry.expectedState().is(Blocks.TALL_GRASS)
+                        entry.expectedState().is(Blocks.GRASS)
                                 && entry.toolRequirement().expectedState().equals(entry.expectedState())),
                 "every clear row must retain its exact live state and matching tool requirement");
     }
 
     private static void unbreakableTerrainRejectsEveryCandidate() {
         SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
-                new FakeWorld(true, false, false, ScaffoldMode.NONE, true),
+                new FakeWorld(true, false, ScaffoldMode.NONE, true),
                 entry(), new BlockPos(0, 64, 0), Direction.SOUTH);
         require(selected.status() == SchematicBuildSiteSelector.Status.NO_SAFE_SITE,
                 "negative-destroy-speed terrain must still reject admission");
@@ -220,18 +261,9 @@ public final class SchematicBuildSiteSelectorSelfTest {
                 "unbreakable terrain rejection must remain bounded");
     }
 
-    private static void savedStructureAnchorDoesNotVetoNewBuild() {
-        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
-                new FakeWorld(false, true, false), entry(), new BlockPos(0, 64, 0), Direction.SOUTH);
-        require(selected.selected(),
-                "a saved waypoint at the navigation anchor must not apply farm-style site vetoes");
-        require(selected.collisionAnchor() == null,
-                "accepted new builds must not retain a stale collision anchor");
-    }
-
     private static void hardProtectedCellsRejectEveryCandidate() {
         SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
-                new FakeWorld(false, false, true), entry(), new BlockPos(0, 64, 0), Direction.SOUTH);
+                new FakeWorld(false, true), entry(), new BlockPos(0, 64, 0), Direction.SOUTH);
         require(selected.status() == SchematicBuildSiteSelector.Status.NO_SAFE_SITE,
                 "hard-protected cells must reject a new candidate");
     }
@@ -243,7 +275,7 @@ public final class SchematicBuildSiteSelectorSelfTest {
                 ScaffoldMode.OUT_OF_BOUNDS,
                 ScaffoldMode.NO_SAFE_PATH)) {
             SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
-                    new FakeWorld(false, false, false, mode),
+                    new FakeWorld(false, false, mode),
                     entry(), new BlockPos(0, 64, 0), Direction.SOUTH);
             require(selected.status() == SchematicBuildSiteSelector.Status.NO_SAFE_SITE,
                     "unsafe scaffold mode must reject every candidate: " + mode);
@@ -253,7 +285,7 @@ public final class SchematicBuildSiteSelectorSelfTest {
     private static void breakableScaffoldObstructionsAreCleared() {
         for (ScaffoldMode mode : List.of(ScaffoldMode.VEGETATION, ScaffoldMode.SNOW)) {
             SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
-                    new FakeWorld(false, false, false, mode),
+                    new FakeWorld(false, false, mode),
                     entry(), new BlockPos(0, 64, 0), Direction.SOUTH);
             require(selected.selected(),
                     "breakable scaffold-path terrain must be cleared rather than vetoing the site: " + mode);
@@ -352,7 +384,7 @@ public final class SchematicBuildSiteSelectorSelfTest {
     }
 
     private static void frozenSelectionDoesNotAutoResite() {
-        FakeWorld world = new FakeWorld(false, false, false);
+        FakeWorld world = new FakeWorld(false, false);
         SchematicBuildSiteSelector.Selection frozen = SchematicBuildSiteSelector.select(
                 world, entry(), new BlockPos(0, 64, 0), Direction.SOUTH);
         require(frozen.selected(), "the fixture must first freeze a selected site");
@@ -465,7 +497,6 @@ public final class SchematicBuildSiteSelectorSelfTest {
 
     private static final class FakeWorld implements SchematicBuildSiteSelector.WorldView {
         private final boolean obstructFinalCells;
-        private final boolean savedAtEveryAnchor;
         private final boolean protectFinalCells;
         private final ScaffoldMode scaffoldMode;
         private final boolean unbreakableFinalCells;
@@ -473,27 +504,23 @@ public final class SchematicBuildSiteSelectorSelfTest {
 
         private FakeWorld(
                 boolean obstructFinalCells,
-                boolean savedAtEveryAnchor,
                 boolean protectFinalCells) {
-            this(obstructFinalCells, savedAtEveryAnchor, protectFinalCells, ScaffoldMode.NONE, false);
+            this(obstructFinalCells, protectFinalCells, ScaffoldMode.NONE, false);
         }
 
         private FakeWorld(
                 boolean obstructFinalCells,
-                boolean savedAtEveryAnchor,
                 boolean protectFinalCells,
                 ScaffoldMode scaffoldMode) {
-            this(obstructFinalCells, savedAtEveryAnchor, protectFinalCells, scaffoldMode, false);
+            this(obstructFinalCells, protectFinalCells, scaffoldMode, false);
         }
 
         private FakeWorld(
                 boolean obstructFinalCells,
-                boolean savedAtEveryAnchor,
                 boolean protectFinalCells,
                 ScaffoldMode scaffoldMode,
                 boolean unbreakableFinalCells) {
             this.obstructFinalCells = obstructFinalCells;
-            this.savedAtEveryAnchor = savedAtEveryAnchor;
             this.protectFinalCells = protectFinalCells;
             this.scaffoldMode = scaffoldMode;
             this.unbreakableFinalCells = unbreakableFinalCells;
@@ -502,6 +529,12 @@ public final class SchematicBuildSiteSelectorSelfTest {
         @Override public void assertServerThread() {}
 
         @Override public boolean contextAvailable() { return true; }
+
+        @Override
+        public boolean finalStateSurvivesSupportRemoval(
+                BlockPos dependent, BlockState desired, BlockPos support) {
+            return true;
+        }
 
         @Override
         public SchematicBuildSiteSelector.CellObservation observe(BlockPos position) {
@@ -518,7 +551,7 @@ public final class SchematicBuildSiteSelectorSelfTest {
                 } else if (position.getY() == 63
                         && scaffoldMode != ScaffoldMode.NONE) {
                     state = scaffoldMode == ScaffoldMode.VEGETATION
-                            ? Blocks.TALL_GRASS.defaultBlockState()
+                            ? Blocks.GRASS.defaultBlockState()
                             : scaffoldMode == ScaffoldMode.SNOW
                             ? Blocks.SNOW.defaultBlockState()
                             : Blocks.AIR.defaultBlockState();
@@ -533,7 +566,7 @@ public final class SchematicBuildSiteSelectorSelfTest {
             } else if (rejectAll || obstructFinalCells) {
                 state = rejectAll || unbreakableFinalCells
                         ? Blocks.BEDROCK.defaultBlockState()
-                        : Blocks.TALL_GRASS.defaultBlockState();
+                        : Blocks.GRASS.defaultBlockState();
                 sturdy = false;
             } else {
                 state = Blocks.AIR.defaultBlockState();
@@ -547,16 +580,18 @@ public final class SchematicBuildSiteSelectorSelfTest {
                             : state.isAir() ? 0.0F : 1.0F);
         }
 
-        @Override
-        public boolean savedStructureAt(BlockPos navigationAnchor) {
-            return savedAtEveryAnchor;
-        }
     }
 
     static final class LayeredAirWorld implements SchematicBuildSiteSelector.WorldView {
         @Override public void assertServerThread() {}
 
         @Override public boolean contextAvailable() { return true; }
+
+        @Override
+        public boolean finalStateSurvivesSupportRemoval(
+                BlockPos dependent, BlockState desired, BlockPos support) {
+            return true;
+        }
 
         @Override
         public SchematicBuildSiteSelector.CellObservation observe(BlockPos position) {
@@ -569,12 +604,11 @@ public final class SchematicBuildSiteSelectorSelfTest {
                     state.isAir() ? 0.0F : 1.0F);
         }
 
-        @Override public boolean savedStructureAt(BlockPos navigationAnchor) { return false; }
     }
 
     private enum RecipeMode {
         SIDE,
-        SIDE_ONLY_DEEP_FACE,
+        SIDE_TEMPORARY,
         CEILING,
         MULTIPART
     }
@@ -592,6 +626,12 @@ public final class SchematicBuildSiteSelectorSelfTest {
         @Override public boolean contextAvailable() { return true; }
 
         @Override
+        public boolean finalStateSurvivesSupportRemoval(
+                BlockPos dependent, BlockState desired, BlockPos support) {
+            return !desired.is(Blocks.LADDER);
+        }
+
+        @Override
         public SchematicBuildSiteSelector.CellObservation observe(BlockPos position) {
             BlockState state = Blocks.AIR.defaultBlockState();
             java.util.Set<Direction> sturdy = java.util.Set.of();
@@ -600,13 +640,8 @@ public final class SchematicBuildSiteSelectorSelfTest {
                 sturdy = java.util.Set.of(Direction.UP);
             }
             BlockPos target = new BlockPos(0, 64, 0);
-            if ((mode == RecipeMode.SIDE || mode == RecipeMode.SIDE_ONLY_DEEP_FACE)
-                    && position.equals(target.below())) {
-                state = Blocks.TALL_GRASS.defaultBlockState();
-                sturdy = java.util.Set.of();
-            }
-            if (mode == RecipeMode.SIDE_ONLY_DEEP_FACE
-                    && position.equals(target.relative(Direction.WEST).below())) {
+            if (mode == RecipeMode.SIDE
+                    && position.equals(target.relative(Direction.WEST))) {
                 state = Blocks.STONE.defaultBlockState();
                 sturdy = java.util.Set.of(Direction.EAST);
             }
@@ -616,14 +651,13 @@ public final class SchematicBuildSiteSelectorSelfTest {
             } else if (mode == RecipeMode.CEILING && position.getY() == 64
                     && Math.abs(position.getX() - target.getX())
                     + Math.abs(position.getZ() - target.getZ()) == 1) {
-                state = Blocks.TALL_GRASS.defaultBlockState();
+                state = Blocks.GRASS.defaultBlockState();
             }
             return new SchematicBuildSiteSelector.CellObservation(
                     true, true, true, state, null, false,
                     sturdy.contains(Direction.UP), sturdy);
         }
 
-        @Override public boolean savedStructureAt(BlockPos navigationAnchor) { return false; }
     }
 
     private static final class PayloadWorld implements SchematicBuildSiteSelector.WorldView {
@@ -675,7 +709,6 @@ public final class SchematicBuildSiteSelectorSelfTest {
                     null, false, true);
         }
 
-        @Override public boolean savedStructureAt(BlockPos navigationAnchor) { return false; }
 
         @Override
         public boolean verifyPayload(

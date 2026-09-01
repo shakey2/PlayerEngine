@@ -45,7 +45,8 @@ import net.minecraft.world.phys.Vec3;
  * without selecting another site.  It never reads a level and never mutates a plan or world.</p>
  */
 public final class SchematicBuildSiteSelectionCodec {
-    public static final int FORMAT_VERSION = 5;
+    public static final int FORMAT_VERSION = 6;
+    public static final int LEGACY_FORMAT_VERSION = 5;
     public static final int MAX_AXIS = 128;
     public static final long MAX_VOLUME = 262_144L;
     /** Must match the bounded scaffold planner; checkpoint storage is the tighter byte cap. */
@@ -279,7 +280,8 @@ public final class SchematicBuildSiteSelectionCodec {
         SchematicScaffoldFeasibility.Plan plan = receipt.attachTo(selection.scaffoldPlan());
         return new SchematicBuildSiteSelector.Selection(
                 selection.status(), selection.origin(), selection.rotationToken(), selection.collisionAnchor(),
-                selection.candidatesInspected(), plan, selection.prestateClearPlan());
+                selection.candidatesInspected(), plan, selection.prestateClearPlan(),
+                selection.diagnostics());
     }
 
     /** One-call variant for the central checkpoint owner when resolver recipes are supplied. */
@@ -312,6 +314,24 @@ public final class SchematicBuildSiteSelectionCodec {
         }
     }
 
+    /** Package-private fixture seam for proving strict migration from the pre-v6 wire shape. */
+    static byte[] encodeLegacyForSelfTest(Authority authority) {
+        Objects.requireNonNull(authority, "authority");
+        try {
+            byte[] core = coreBytes(authority.selection(), authority.identity(), authority.dimensions(),
+                    authority.orientedFingerprint(), authority.frozenScaffoldEmpty(), authority.scaffold(),
+                    LEGACY_FORMAT_VERSION);
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream(core.length + 80);
+            bytes.write(core);
+            DataOutputStream output = new DataOutputStream(bytes);
+            writeString(output, digestHex(core));
+            output.flush();
+            return bytes.toByteArray();
+        } catch (IOException impossible) {
+            throw new IllegalStateException("could not encode legacy site authority fixture", impossible);
+        }
+    }
+
     /**
      * Decodes and validates a frozen authority.  Every malformed, unknown, duplicate, out-of-bounds,
      * or digest-inconsistent input fails closed before a Selection is returned.
@@ -325,7 +345,7 @@ public final class SchematicBuildSiteSelectionCodec {
             DataInputStream input = new DataInputStream(bytes);
             int magic = input.readInt();
             int version = input.readInt();
-            if (magic != MAGIC || version != FORMAT_VERSION) {
+            if (magic != MAGIC || version != FORMAT_VERSION && version != LEGACY_FORMAT_VERSION) {
                 throw new IllegalArgumentException("unknown site authority format");
             }
             boolean frozenEmpty = readBoolean(input, "frozen-empty flag");
@@ -336,6 +356,9 @@ public final class SchematicBuildSiteSelectionCodec {
             BlockPos collisionAnchor = readOptionalPosition(input, "collision anchor");
             int candidatesInspected = readBoundedInt(input, SchematicBuildSiteSelector.MAX_CANDIDATES,
                     "candidate count");
+            SchematicBuildSiteSelector.SelectionDiagnostics diagnostics =
+                    version >= FORMAT_VERSION ? readDiagnostics(input)
+                            : SchematicBuildSiteSelector.SelectionDiagnostics.empty();
             Identity identity = new Identity(
                     readString(input, "catalog stable id"),
                     readPositiveInt(input, "catalog semantic revision"),
@@ -368,12 +391,12 @@ public final class SchematicBuildSiteSelectionCodec {
             List<BlockPos> clearanceCells = readCanonicalPositions(input,
                     readBoundedInt(input, SchematicScaffoldFeasibility.MAX_EXCLUDED_CELLS,
                             "clearance count"), "clearance cells");
-            SchematicPrestateClearPlan prestateClearPlan = readClearPlan(input);
+            SchematicPrestateClearPlan prestateClearPlan = readClearPlan(input, version);
             int actionCount = readBoundedInt(input, MAX_ACTIONS, "action count");
             List<SchematicScaffoldFeasibility.ActionPlan> actions = new ArrayList<>(actionCount);
             BlockPos priorActionTarget = null;
             for (int index = 0; index < actionCount; index++) {
-                SchematicScaffoldFeasibility.ActionPlan action = readAction(input);
+                SchematicScaffoldFeasibility.ActionPlan action = readAction(input, version);
                 if (priorActionTarget != null
                         && POSITION_ORDER.compare(priorActionTarget, action.target()) >= 0) {
                     throw new IllegalArgumentException("action plans are not canonical");
@@ -394,12 +417,44 @@ public final class SchematicBuildSiteSelectionCodec {
             if (bytes.available() != 0) throw new IllegalArgumentException("trailing site authority bytes");
             SchematicScaffoldFeasibility.Plan plan = new SchematicScaffoldFeasibility.Plan(
                     scaffoldStatus, scaffoldPositions, actions);
-            plan = SchematicScaffoldFeasibility.Plan.rehydrate(
-                    plan.status(), plan.dirtPositions(), plan.actionPlans(), finalCells,
-                    requiredAirCells, clearanceCells, plannerProof, resolverPreviewDigest);
+            if (version == LEGACY_FORMAT_VERSION) {
+                plan = SchematicScaffoldFeasibility.Plan.legacyFields(
+                        plan.status(), plan.dirtPositions(), plan.actionPlans(), finalCells,
+                        requiredAirCells, clearanceCells, plannerProof, resolverPreviewDigest);
+                byte[] legacyCore = coreBytes(
+                        new SchematicBuildSiteSelector.Selection(
+                                status, origin, rotation, collisionAnchor, candidatesInspected,
+                                plan, prestateClearPlan, diagnostics),
+                        identity, dimensions, orientedFingerprint, frozenEmpty, scaffold,
+                        LEGACY_FORMAT_VERSION);
+                if (!digestHex(legacyCore).equals(digest)) {
+                    throw new IllegalArgumentException("legacy site authority digest mismatch");
+                }
+                plan = SchematicScaffoldFeasibility.Plan.rehydrateLegacy(
+                        plan.status(), plan.dirtPositions(), plan.actionPlans(), finalCells,
+                        requiredAirCells, clearanceCells, plannerProof);
+                if (resolverPreviewDigest != null) {
+                    String rebound = SchematicResolverPreviewReceipt.rebindDigest(
+                            identity, orientedFingerprint, plan);
+                    plan = SchematicScaffoldFeasibility.Plan.rehydrate(
+                            plan.status(), plan.dirtPositions(), plan.actionPlans(), finalCells,
+                            requiredAirCells, clearanceCells, plan.plannerProofToken(), rebound);
+                }
+            } else {
+                plan = SchematicScaffoldFeasibility.Plan.rehydrate(
+                        plan.status(), plan.dirtPositions(), plan.actionPlans(), finalCells,
+                        requiredAirCells, clearanceCells, plannerProof, resolverPreviewDigest);
+            }
             SchematicBuildSiteSelector.Selection selection = new SchematicBuildSiteSelector.Selection(
                     status, origin, rotation, collisionAnchor, candidatesInspected, plan,
-                    prestateClearPlan);
+                    prestateClearPlan, diagnostics);
+            if (version == LEGACY_FORMAT_VERSION) {
+                // The old digest authenticated the pre-support-path wire shape.  It was checked
+                // above before migration; durable callers receive the canonical v6 digest for the
+                // rehydrated selection, never the obsolete v5 value.
+                digest = digestFor(selection, identity, dimensions, orientedFingerprint,
+                        frozenEmpty, scaffold);
+            }
             return new Authority(selection, identity, dimensions, orientedFingerprint,
                     frozenEmpty, scaffold, digest);
         } catch (EOFException malformed) {
@@ -415,7 +470,8 @@ public final class SchematicBuildSiteSelectionCodec {
         return Objects.requireNonNull(authority, "authority").digest();
     }
 
-    private static SchematicScaffoldFeasibility.ActionPlan readAction(DataInputStream input)
+    private static SchematicScaffoldFeasibility.ActionPlan readAction(
+            DataInputStream input, int formatVersion)
             throws IOException {
         BlockPos target = readPosition(input, "action target");
         BlockState desired = readState(input);
@@ -447,12 +503,32 @@ public final class SchematicBuildSiteSelectionCodec {
         }
         int footprintCount = readBoundedInt(input, 4, "action footprint count");
         List<BlockPos> footprint = readPositions(input, footprintCount, "action footprint");
+        List<SchematicScaffoldFeasibility.SupportPathStep> supportPath = List.of();
+        if (formatVersion >= FORMAT_VERSION) {
+            int supportPathCount = readBoundedInt(input,
+                    SchematicScaffoldFeasibility.MAX_VERTICAL_DEPTH + 1,
+                    "support path count");
+            ArrayList<SchematicScaffoldFeasibility.SupportPathStep> path =
+                    new ArrayList<>(supportPathCount);
+            for (int index = 0; index < supportPathCount; index++) {
+                path.add(new SchematicScaffoldFeasibility.SupportPathStep(
+                        readPosition(input, "support path position"),
+                        readState(input),
+                        optionalSha256Token(readString(input, "support path block-entity hash"),
+                                "support path block-entity hash"),
+                        readPosition(input, "support path dependent action"),
+                        readEnum(input, SchematicScaffoldFeasibility.SupportLifetime.values(),
+                                "support path lifetime")));
+            }
+            supportPath = List.copyOf(path);
+        }
         return new SchematicScaffoldFeasibility.ActionPlan(
                 target, desired, support, interaction, footprint, requiresPlacement,
-                payloadSemanticSha256);
+                payloadSemanticSha256, supportPath);
     }
 
-    private static SchematicPrestateClearPlan readClearPlan(DataInputStream input)
+    private static SchematicPrestateClearPlan readClearPlan(
+            DataInputStream input, int formatVersion)
             throws IOException {
         int count = readBoundedInt(input, SchematicPrestateClearPlan.MAX_ENTRIES,
                 "prestate clear count");
@@ -476,11 +552,88 @@ public final class SchematicBuildSiteSelectionCodec {
             }
             SchematicPrestateClearPlan.Reason reason = readEnum(
                     input, SchematicPrestateClearPlan.Reason.values(), "prestate clear reason");
+            BlockState expectedAfterState = formatVersion >= FORMAT_VERSION
+                    ? readState(input) : net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
             entries.add(new SchematicPrestateClearPlan.Entry(
-                    position, expectedState, blockEntityContentSha256, toolRequirement, reason));
+                    position, expectedState, blockEntityContentSha256, toolRequirement, reason,
+                    expectedAfterState));
             prior = position;
         }
-        return new SchematicPrestateClearPlan(entries);
+        if (formatVersion < FORMAT_VERSION) return new SchematicPrestateClearPlan(entries);
+        int closureCount = readBoundedInt(input, SchematicPrestateClearPlan.MAX_CLOSURES,
+                "removal closure count");
+        ArrayList<SchematicPrestateClearPlan.RemovalClosure> closures =
+                new ArrayList<>(closureCount);
+        String priorClosureId = null;
+        for (int index = 0; index < closureCount; index++) {
+            SchematicPrestateClearPlan.ClosureFamily family = readEnum(
+                    input, SchematicPrestateClearPlan.ClosureFamily.values(), "removal closure family");
+            String closureId = readString(input, "removal closure ID");
+            String closureDigest = readString(input, "removal closure digest");
+            if (!closureId.startsWith("closure:") || closureId.length() != "closure:".length() + 64) {
+                throw new IllegalArgumentException("removal closure ID is malformed");
+            }
+            sha256Token(closureId.substring("closure:".length()),
+                    "removal closure ID digest");
+            sha256Token(closureDigest, "removal closure digest");
+            if (priorClosureId != null && priorClosureId.compareTo(closureId) >= 0) {
+                throw new IllegalArgumentException("removal closures are not canonical");
+            }
+            int memberCount = readBoundedInt(input, SchematicPrestateClearPlan.MAX_CLOSURE_MEMBERS,
+                    "closure member count");
+            ArrayList<SchematicPrestateClearPlan.RemovalMember> members =
+                    new ArrayList<>(memberCount);
+            for (int memberIndex = 0; memberIndex < memberCount; memberIndex++) {
+                String memberId = readString(input, "removal member ID");
+                BlockPos position = readPosition(input, "removal member position");
+                List<String> prerequisiteIds = readStringList(input,
+                        SchematicPrestateClearPlan.MAX_CLOSURE_EDGES, "member prerequisite IDs");
+                SchematicPrestateClearPlan.Entry entry = entries.stream()
+                        .filter(candidate -> candidate.position().equals(position))
+                        .findFirst().orElseThrow(() -> new IllegalArgumentException(
+                        "removal member omits clear entry"));
+                if (!memberId.equals(SchematicPrestateClearPlan.RemovalClosure.memberId(
+                        family, position))) {
+                    throw new IllegalArgumentException("removal member ID is not canonical");
+                }
+                members.add(new SchematicPrestateClearPlan.RemovalMember(
+                        memberId, entry, prerequisiteIds));
+            }
+            int edgeCount = readBoundedInt(input, SchematicPrestateClearPlan.MAX_CLOSURE_EDGES,
+                    "closure edge count");
+            ArrayList<SchematicPrestateClearPlan.RemovalDependency> dependencies =
+                    new ArrayList<>(edgeCount);
+            for (int edgeIndex = 0; edgeIndex < edgeCount; edgeIndex++) {
+                dependencies.add(new SchematicPrestateClearPlan.RemovalDependency(
+                        readString(input, "dependent member ID"),
+                        readString(input, "prerequisite member ID")));
+            }
+            int footprintCount = readBoundedInt(input,
+                    SchematicPrestateClearPlan.MAX_CLOSURE_FOOTPRINT, "closure footprint count");
+            List<BlockPos> footprint = readCanonicalPositions(input, footprintCount,
+                    "removal closure footprint");
+            SchematicPrestateClearPlan.RemovalClosure closure =
+                    SchematicPrestateClearPlan.RemovalClosure.fromMembers(
+                        family, members, dependencies);
+            if (!members.equals(closure.orderedMembers())
+                    || !dependencies.equals(closure.dependencies())) {
+                throw new IllegalArgumentException("removal closure order is not canonical");
+            }
+            if (!closure.closureId().equals(closureId)
+                    || !closure.digest().equals(closureDigest)
+                    || !closure.footprint().equals(footprint)) {
+                throw new IllegalArgumentException("removal closure digest or footprint mismatch");
+            }
+            closures.add(closure);
+            priorClosureId = closureId;
+        }
+        String closureDigest = sha256Token(readString(input, "removal closure plan digest"),
+                "removal closure plan digest");
+        SchematicPrestateClearPlan plan = new SchematicPrestateClearPlan(entries, closures);
+        if (!plan.closureDigest().equals(closureDigest)) {
+            throw new IllegalArgumentException("removal closure plan digest mismatch");
+        }
+        return plan;
     }
 
     private static FarmBreakToolRequirement readToolRequirement(DataInputStream input)
@@ -753,6 +906,99 @@ public final class SchematicBuildSiteSelectionCodec {
         return positions;
     }
 
+    private static List<String> readStringList(
+            DataInputStream input, int maximum, String field) throws IOException {
+        int count = readBoundedInt(input, maximum, field + " count");
+        ArrayList<String> values = new ArrayList<>(count);
+        String prior = null;
+        for (int index = 0; index < count; index++) {
+            String value = token(readString(input, field + " value"), field + " value");
+            if (prior != null && prior.compareTo(value) >= 0) {
+                throw new IllegalArgumentException(field + " are not canonical");
+            }
+            values.add(value);
+            prior = value;
+        }
+        return List.copyOf(values);
+    }
+
+    private static void writeDiagnostics(
+            DataOutputStream output,
+            SchematicBuildSiteSelector.SelectionDiagnostics diagnostics) throws IOException {
+        Objects.requireNonNull(diagnostics, "selector diagnostics");
+        output.writeBoolean(diagnostics.dominantCategory() != null);
+        if (diagnostics.dominantCategory() != null) {
+            writeString(output, diagnostics.dominantCategory().name());
+        }
+        writeIntBounded(output, diagnostics.histogram().size(),
+                SchematicBuildSiteSelector.RejectionReason.values().length,
+                "selector histogram size");
+        for (SchematicBuildSiteSelector.RejectionReason reason
+                : SchematicBuildSiteSelector.RejectionReason.values()) {
+            Integer count = diagnostics.histogram().get(reason);
+            if (count == null) continue;
+            writeString(output, reason.name());
+            writeIntBounded(output, count, SchematicBuildSiteSelector.MAX_CANDIDATES,
+                    "selector histogram count");
+            String representative = diagnostics.representatives().get(reason);
+            output.writeBoolean(representative != null && !representative.isBlank());
+            if (representative != null && !representative.isBlank()) {
+                writeString(output, boundedToken(representative,
+                        SchematicBuildSiteSelector.MAX_DIAGNOSTIC_DETAIL_CHARS));
+            }
+        }
+        writeString(output, diagnostics.allowedNextAction().name());
+    }
+
+    private static SchematicBuildSiteSelector.SelectionDiagnostics readDiagnostics(
+            DataInputStream input) throws IOException {
+        SchematicBuildSiteSelector.RejectionReason dominant = readBoolean(
+                input, "dominant selector category present")
+                ? readEnum(input, SchematicBuildSiteSelector.RejectionReason.values(),
+                        "dominant selector category") : null;
+        int count = readBoundedInt(input,
+                SchematicBuildSiteSelector.RejectionReason.values().length,
+                "selector histogram size");
+        Map<SchematicBuildSiteSelector.RejectionReason, Integer> histogram =
+                new java.util.EnumMap<>(SchematicBuildSiteSelector.RejectionReason.class);
+        Map<SchematicBuildSiteSelector.RejectionReason, String> representatives =
+                new java.util.EnumMap<>(SchematicBuildSiteSelector.RejectionReason.class);
+        int priorOrdinal = -1;
+        for (int index = 0; index < count; index++) {
+            SchematicBuildSiteSelector.RejectionReason reason = readEnum(
+                    input, SchematicBuildSiteSelector.RejectionReason.values(),
+                    "selector histogram category");
+            if (reason.ordinal() <= priorOrdinal) {
+                throw new IllegalArgumentException("selector histogram is not canonical");
+            }
+            priorOrdinal = reason.ordinal();
+            if (histogram.put(reason, readBoundedInt(input,
+                    SchematicBuildSiteSelector.MAX_CANDIDATES,
+                    "selector histogram count")) != null) {
+                throw new IllegalArgumentException("duplicate selector histogram category");
+            }
+            if (readBoolean(input, "selector representative present")) {
+                String representative = readString(input, "selector representative");
+                if (representative.isBlank()
+                        || !representative.equals(boundedToken(representative,
+                        SchematicBuildSiteSelector.MAX_DIAGNOSTIC_DETAIL_CHARS))) {
+                    throw new IllegalArgumentException("selector representative is not canonical");
+                }
+                representatives.put(reason, representative);
+            }
+        }
+        SchematicBuildSiteSelector.NextAction next = readEnum(
+                input, SchematicBuildSiteSelector.NextAction.values(),
+                "selector allowed next action");
+        return new SchematicBuildSiteSelector.SelectionDiagnostics(
+                dominant, histogram, representatives, next);
+    }
+
+    private static String boundedToken(String value, int maximum) {
+        String safe = value == null ? "" : value.replace('\n', ' ').replace('\r', ' ');
+        return safe.length() <= maximum ? safe : safe.substring(0, maximum);
+    }
+
     private static byte[] coreBytes(
             SchematicBuildSiteSelector.Selection selection,
             Identity identity,
@@ -760,17 +1006,32 @@ public final class SchematicBuildSiteSelectionCodec {
             String authorityOrientedFingerprint,
             boolean frozenEmpty,
             List<ScaffoldEntry> scaffold) {
+        return coreBytes(selection, identity, dimensions, authorityOrientedFingerprint,
+                frozenEmpty, scaffold, FORMAT_VERSION);
+    }
+
+    private static byte[] coreBytes(
+            SchematicBuildSiteSelector.Selection selection,
+            Identity identity,
+            SchematicBlueprint.Dimensions dimensions,
+            String authorityOrientedFingerprint,
+            boolean frozenEmpty,
+            List<ScaffoldEntry> scaffold,
+            int formatVersion) {
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             DataOutputStream output = new DataOutputStream(bytes);
             output.writeInt(MAGIC);
-            output.writeInt(FORMAT_VERSION);
+            output.writeInt(formatVersion);
             output.writeBoolean(frozenEmpty);
             writeString(output, selection.status().name());
             writeOptionalPosition(output, selection.origin());
             writeString(output, selection.rotationToken());
             writeOptionalPosition(output, selection.collisionAnchor());
             output.writeInt(selection.candidatesInspected());
+            if (formatVersion >= FORMAT_VERSION) {
+                writeDiagnostics(output, selection.diagnostics());
+            }
             writeString(output, identity.catalogStableId());
             output.writeInt(identity.catalogSemanticRevision());
             writeString(output, identity.catalogSemanticFingerprintSha256());
@@ -791,10 +1052,12 @@ public final class SchematicBuildSiteSelectionCodec {
             writePositions(output, selection.scaffoldPlan().finalCells());
             writePositions(output, selection.scaffoldPlan().requiredAirCells());
             writePositions(output, selection.scaffoldPlan().clearanceCells());
-            writeClearPlan(output, selection.prestateClearPlan());
+            writeClearPlan(output, selection.prestateClearPlan(), formatVersion);
             List<SchematicScaffoldFeasibility.ActionPlan> actions = selection.scaffoldPlan().actionPlans();
             output.writeInt(actions.size());
-            for (SchematicScaffoldFeasibility.ActionPlan action : actions) writeAction(output, action);
+            for (SchematicScaffoldFeasibility.ActionPlan action : actions) {
+                writeAction(output, action, formatVersion);
+            }
             output.writeInt(scaffold.size());
             for (ScaffoldEntry entry : scaffold) {
                 writePosition(output, entry.position());
@@ -808,7 +1071,9 @@ public final class SchematicBuildSiteSelectionCodec {
     }
 
     private static void writeAction(
-            DataOutputStream output, SchematicScaffoldFeasibility.ActionPlan action) throws IOException {
+            DataOutputStream output,
+            SchematicScaffoldFeasibility.ActionPlan action,
+            int formatVersion) throws IOException {
         writePosition(output, action.target());
         writeState(output, action.desired());
         output.writeBoolean(action.payloadSemanticSha256() != null);
@@ -842,6 +1107,17 @@ public final class SchematicBuildSiteSelectionCodec {
         }
         output.writeInt(action.placementFootprint().size());
         for (BlockPos position : action.placementFootprint()) writePosition(output, position);
+        if (formatVersion >= FORMAT_VERSION) {
+            output.writeInt(action.supportPath().size());
+            for (SchematicScaffoldFeasibility.SupportPathStep step : action.supportPath()) {
+                writePosition(output, step.position());
+                writeState(output, step.expectedPrestate());
+                writeString(output, optionalSha256Token(
+                        step.expectedBlockEntitySha256(), "support path block-entity hash"));
+                writePosition(output, step.dependentAction());
+                writeString(output, step.lifetime().name());
+            }
+        }
     }
 
     private static void writePositions(DataOutputStream output, List<BlockPos> positions)
@@ -853,8 +1129,32 @@ public final class SchematicBuildSiteSelectionCodec {
         for (BlockPos position : positions) writePosition(output, position);
     }
 
+    private static void writeIntBounded(
+            DataOutputStream output, int value, int maximum, String field) throws IOException {
+        if (value < 0 || value > maximum) throw new IllegalArgumentException(field + " is out of bounds");
+        output.writeInt(value);
+    }
+
+    private static void writeStringList(
+            DataOutputStream output, List<String> values, int maximum, String field)
+            throws IOException {
+        if (values == null || values.size() > maximum) {
+            throw new IllegalArgumentException(field + " are out of bounds");
+        }
+        output.writeInt(values.size());
+        String prior = null;
+        for (String value : values) {
+            String token = token(value, field);
+            if (prior != null && prior.compareTo(token) >= 0) {
+                throw new IllegalArgumentException(field + " are not canonical");
+            }
+            writeString(output, token);
+            prior = token;
+        }
+    }
+
     private static void writeClearPlan(
-            DataOutputStream output, SchematicPrestateClearPlan plan) throws IOException {
+            DataOutputStream output, SchematicPrestateClearPlan plan, int formatVersion) throws IOException {
         Objects.requireNonNull(plan, "prestate clear plan");
         List<SchematicPrestateClearPlan.Entry> entries = plan.entries();
         if (entries.size() > SchematicPrestateClearPlan.MAX_ENTRIES) {
@@ -877,7 +1177,37 @@ public final class SchematicBuildSiteSelectionCodec {
                     entry.blockEntityContentSha256(), "block-entity content hash"));
             writeToolRequirement(output, entry.toolRequirement());
             writeString(output, entry.reason().name());
+            if (formatVersion >= FORMAT_VERSION) {
+                writeState(output, entry.expectedAfterState());
+            }
             prior = entry.position();
+        }
+        if (formatVersion >= FORMAT_VERSION) {
+            writeIntBounded(output, plan.closures().size(),
+                    SchematicPrestateClearPlan.MAX_CLOSURES, "removal closure count");
+            for (SchematicPrestateClearPlan.RemovalClosure closure : plan.closures()) {
+                writeString(output, closure.family().name());
+                writeString(output, closure.closureId());
+                writeString(output, closure.digest());
+                writeIntBounded(output, closure.members().size(),
+                        SchematicPrestateClearPlan.MAX_CLOSURE_MEMBERS, "closure member count");
+                for (SchematicPrestateClearPlan.RemovalMember member : closure.orderedMembers()) {
+                    writeString(output, member.memberId());
+                    writePosition(output, member.position());
+                    writeStringList(output, member.prerequisiteIds(),
+                            SchematicPrestateClearPlan.MAX_CLOSURE_EDGES, "member prerequisite IDs");
+                }
+                writeIntBounded(output, closure.dependencies().size(),
+                        SchematicPrestateClearPlan.MAX_CLOSURE_EDGES, "closure edge count");
+                for (SchematicPrestateClearPlan.RemovalDependency dependency : closure.dependencies()) {
+                    writeString(output, dependency.dependentId());
+                    writeString(output, dependency.prerequisiteId());
+                }
+                writeIntBounded(output, closure.footprint().size(),
+                        SchematicPrestateClearPlan.MAX_CLOSURE_FOOTPRINT, "closure footprint count");
+                for (BlockPos position : closure.footprint()) writePosition(output, position);
+            }
+            writeString(output, plan.closureDigest());
         }
     }
 
@@ -984,9 +1314,8 @@ public final class SchematicBuildSiteSelectionCodec {
                 && selection.origin() != null) {
             throw new IllegalArgumentException("rejected authority carries an origin");
         }
-        if ((selection.status() == SchematicBuildSiteSelector.Status.SAVED_STRUCTURE_AT_SITE)
-                != (selection.collisionAnchor() != null)) {
-            throw new IllegalArgumentException("collision anchor does not match selection status");
+        if (selection.collisionAnchor() != null) {
+            throw new IllegalArgumentException("site authority carries a retired collision anchor");
         }
         try {
             SchematicBlueprint.CardinalRotation.valueOf(selection.rotationToken());
@@ -1284,12 +1613,20 @@ public final class SchematicBuildSiteSelectionCodec {
                 addTypedPositions(positions, action.interactionPlan());
             }
             positions.addAll(action.placementFootprint());
+            for (SchematicScaffoldFeasibility.SupportPathStep step : action.supportPath()) {
+                addPosition(positions, step.position());
+                addPosition(positions, step.dependentAction());
+            }
         }
         positions.addAll(selection.scaffoldPlan().finalCells());
         positions.addAll(selection.scaffoldPlan().requiredAirCells());
         positions.addAll(selection.scaffoldPlan().clearanceCells());
         for (SchematicPrestateClearPlan.Entry entry : selection.prestateClearPlan().entries()) {
             addPosition(positions, entry.position());
+        }
+        for (SchematicPrestateClearPlan.RemovalClosure closure
+                : selection.prestateClearPlan().closures()) {
+            positions.addAll(closure.footprint());
         }
         for (ScaffoldEntry entry : scaffold) addPosition(positions, entry.position());
         if (positions.isEmpty()) return;
