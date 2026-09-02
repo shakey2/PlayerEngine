@@ -169,6 +169,54 @@ public final class SchematicHardeningAcceptanceMatrixSelfTest {
                         SchematicBuildTask.OperationMode.MANUAL_REPAIR, true)
                         == SchematicBuildTask.Phase.BUILD_LAYER,
                 "durable admission routing changed");
+
+        BlockPos target = new BlockPos(0, 64, 0);
+        BlockState grass = Blocks.GRASS.defaultBlockState();
+        SchematicPrestateClearPlan.Entry frozenClear = new SchematicPrestateClearPlan.Entry(
+                target, grass, "",
+                com.player2.playerengine.tasks.farming.FarmBreakToolRequirement.resolve(grass),
+                SchematicPrestateClearPlan.Reason.FINAL_CONFLICT);
+        SchematicRepairPlan.DesiredUnit desired = new SchematicRepairPlan.DesiredUnit(
+                "bookshelf", target, Blocks.BOOKSHELF.defaultBlockState(),
+                "minecraft:bookshelf", false, false);
+        SchematicRepairPlan.Observation live = new SchematicRepairPlan.Observation(
+                grass, true, false, false, true, true);
+        require(SchematicRepairPlan.classify(desired,
+                        SchematicBuildTask.projectPrestateForInitialReconcile(
+                                SchematicBuildTask.OperationMode.NEW_BUILD, false,
+                                frozenClear, live, true))
+                        == SchematicRepairPlan.Classification.REPAIRABLE_MISSING,
+                "authenticated frozen vegetation blocked pre-admission material planning");
+        require(SchematicRepairPlan.classify(desired,
+                        SchematicBuildTask.projectPrestateForInitialReconcile(
+                                SchematicBuildTask.OperationMode.NEW_BUILD, false,
+                                frozenClear, live, false))
+                        == SchematicRepairPlan.Classification.FOREIGN_CONFLICT
+                        && SchematicRepairPlan.classify(desired,
+                        SchematicBuildTask.projectPrestateForInitialReconcile(
+                                SchematicBuildTask.OperationMode.MANUAL_REPAIR, false,
+                                frozenClear, live, true))
+                        == SchematicRepairPlan.Classification.FOREIGN_CONFLICT,
+                "drift or manual repair borrowed fresh-build clear authority");
+        require(SchematicRepairPlan.classify(desired,
+                        SchematicBuildTask.projectPrestateForInitialReconcile(
+                                SchematicBuildTask.OperationMode.NEW_BUILD, true,
+                                frozenClear, live, true))
+                        == SchematicRepairPlan.Classification.FOREIGN_CONFLICT,
+                "post-admission foreign drift borrowed initial clear authority");
+        SchematicRepairPlan.Observation protectedLive = new SchematicRepairPlan.Observation(
+                grass, true, false, true, false, true);
+        require(SchematicRepairPlan.classify(desired,
+                        SchematicBuildTask.projectPrestateForInitialReconcile(
+                                SchematicBuildTask.OperationMode.NEW_BUILD, false,
+                                frozenClear, protectedLive, true))
+                        == SchematicRepairPlan.Classification.FOREIGN_CONFLICT,
+                "a foreign hard protection was hidden by initial clear projection");
+        String digest = "0".repeat(64);
+        require(SchematicBuildTask.prestateBlockEntityContentMatches(digest, () -> digest)
+                        && !SchematicBuildTask.prestateBlockEntityContentMatches(digest,
+                        () -> { throw new IllegalStateException("fixture digest failure"); }),
+                "block-entity digest failure escaped frozen-prestate drift classification");
     }
 
     private static void custodyFailureHasNoTruth() {
