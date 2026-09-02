@@ -74,6 +74,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -2328,7 +2329,15 @@ public final class SchematicBuildTask extends Task
             desired.add(new SchematicRepairPlan.DesiredUnit(repairUnitId("action_clearance", position), position,
                     Blocks.AIR.defaultBlockState(), "minecraft:air", false, true));
         }
-        repairPlan = SchematicRepairPlan.scan(desired, this::observe, repairPass, noProgressRepeats);
+        Map<BlockPos, SchematicPrestateClearPlan.Entry> preAdmissionClears = new HashMap<>();
+        if (mode == OperationMode.NEW_BUILD && !admissionComplete) {
+            for (SchematicPrestateClearPlan.Entry entry : prestateClearPlan.entries()) {
+                preAdmissionClears.put(entry.position(), entry);
+            }
+        }
+        repairPlan = SchematicRepairPlan.scan(desired,
+                position -> observe(position, preAdmissionClears.get(position)),
+                repairPass, noProgressRepeats);
         if (repairPlan.hasForeignConflict()) {
             String terminalReason = firstReasonForClassification(
                     repairPlan, SchematicRepairPlan.Classification.FOREIGN_CONFLICT);
@@ -3427,6 +3436,11 @@ public final class SchematicBuildTask extends Task
     }
 
     private SchematicRepairPlan.Observation observe(BlockPos position) {
+        return observe(position, null);
+    }
+
+    private SchematicRepairPlan.Observation observe(
+            BlockPos position, SchematicPrestateClearPlan.Entry preAdmissionClear) {
         if (!loaded(position)) return SchematicRepairPlan.Observation.unloaded();
         BlockState observed = controller.getWorld().getBlockState(position);
         // A hard lease authorizes this root to mutate declared cells, but it is not provenance:
@@ -3440,8 +3454,29 @@ public final class SchematicBuildTask extends Task
                 && VanillaPlacementRecipeResolver.footprintExact(
                         controller.getWorld(), position, planned.desired())
                 && payloadMatches(planned.source().payload(), position));
-        return new SchematicRepairPlan.Observation(observed, true, owned, protectedOther, !protectedOther,
-                payloadExact);
+        SchematicRepairPlan.Observation live = new SchematicRepairPlan.Observation(
+                observed, true, owned, protectedOther, !protectedOther, payloadExact);
+        return projectPrestateForInitialReconcile(
+                mode, admissionComplete, preAdmissionClear, live,
+                preAdmissionClear != null && prestateEntryMatchesLive(preAdmissionClear));
+    }
+
+    /** Material planning sees only an authenticated frozen clear as its post-clear state. */
+    static SchematicRepairPlan.Observation projectPrestateForInitialReconcile(
+            OperationMode mode,
+            boolean admissionComplete,
+            SchematicPrestateClearPlan.Entry prestate,
+            SchematicRepairPlan.Observation live,
+            boolean exactFrozenPrestate) {
+        Objects.requireNonNull(mode, "operation mode");
+        Objects.requireNonNull(live, "live observation");
+        if (mode != OperationMode.NEW_BUILD || admissionComplete
+                || prestate == null || !exactFrozenPrestate) {
+            return live;
+        }
+        return new SchematicRepairPlan.Observation(
+                prestate.expectedAfterState(), live.loaded(), live.ownedByOperation(),
+                live.protectedByOther(), live.safeToMutate(), live.payloadExact());
     }
 
     private boolean payloadMatches(BlockEntityPayloadBridge.Payload expected, BlockPos position) {
@@ -4272,9 +4307,22 @@ public final class SchematicBuildTask extends Task
         BlockState live = controller.getWorld().getBlockState(entry.position());
         if (live.isAir() || !live.equals(entry.expectedState())) return false;
         BlockEntity blockEntity = controller.getWorld().getBlockEntity(entry.position());
-        if (!entry.hasBlockEntityContent()) return blockEntity == null;
-        return blockEntity != null && entry.blockEntityContentSha256().equals(
-                SchematicBuildSiteSelector.blockEntityContentSha256(blockEntity));
+        return prestateBlockEntityContentMatches(entry.blockEntityContentSha256(),
+                blockEntity == null ? null
+                        : () -> SchematicBuildSiteSelector.blockEntityContentSha256(blockEntity));
+    }
+
+    /** Serialization failure is frozen-prestate drift, never an exception out of the task tick. */
+    static boolean prestateBlockEntityContentMatches(
+            String expectedSha256, Supplier<String> liveSha256) {
+        Objects.requireNonNull(expectedSha256, "expected block-entity content hash");
+        if (liveSha256 == null) return expectedSha256.isEmpty();
+        if (expectedSha256.isEmpty()) return false;
+        try {
+            return expectedSha256.equals(liveSha256.get());
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
     }
 
     private boolean prestateMutationAuthorized(SchematicPrestateClearPlan.Entry entry) {
