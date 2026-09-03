@@ -1,6 +1,8 @@
 package com.player2.playerengine.tasks.construction.schematic;
 
 import com.player2.playerengine.tasks.farming.FarmBreakToolRequirement;
+import com.player2.playerengine.agentic.resume.DebitResult;
+import com.player2.playerengine.agentic.resume.EffectIntent;
 import com.player2.playerengine.agentic.resume.SchematicBuildRecoveryAdapter;
 import com.player2.playerengine.agentic.resume.RecoveryCheckpoint;
 import com.player2.playerengine.agentic.resume.RecoveryIds;
@@ -31,6 +33,7 @@ public final class SchematicBuildResumeSelfTest {
         preClaimTransientProjectionDoesNotInventMutation();
         maximumChildRecoveryProjectionStaysBounded();
         prestateNotAppliedBreakResumesFrozenClear();
+        partialMaterialDebitCountsAsSettledChild();
         terminalDrainFreezesOneDecision();
         callbackOwnershipIsExactOnce();
     }
@@ -423,6 +426,31 @@ public final class SchematicBuildResumeSelfTest {
         require(SchematicBuildTask.phaseAfterNotAppliedChild("break_owned")
                         == SchematicBuildTask.Phase.RECONCILE,
                 "ordinary BREAK_OWNED recovery phase changed");
+    }
+
+    private static void partialMaterialDebitCountsAsSettledChild() {
+        require(SchematicBuildTask.materialDebitSettlementAccepted(
+                        DebitResult.Status.PARTIAL_SUCCESS, true, EffectIntent.State.RECONCILED, 1L, 1L),
+                "a fully applied child debit was rejected while its larger claim remained due");
+        require(!SchematicBuildTask.materialDebitSettlementAccepted(
+                        DebitResult.Status.PARTIAL_SUCCESS, true, EffectIntent.State.APPLIED, 1L, 1L),
+                "a non-reconciled partial debit was accepted as settled");
+        require(!SchematicBuildTask.materialDebitSettlementAccepted(
+                        DebitResult.Status.PARTIAL_SUCCESS, true, EffectIntent.State.RECONCILED, 0L, 1L),
+                "an under-applied partial debit was accepted as settled");
+        require(!SchematicBuildTask.materialDebitSettlementAccepted(
+                        DebitResult.Status.PARTIAL_SUCCESS, true, EffectIntent.State.RECONCILED, 2L, 1L),
+                "an over-applied partial debit was accepted as settled");
+        require(!SchematicBuildTask.materialDebitSettlementAccepted(
+                        DebitResult.Status.PARTIAL_SUCCESS, false, null, 1L, 1L),
+                "a partial debit without an intent was accepted as settled");
+        require(!SchematicBuildTask.materialDebitSettlementAccepted(
+                        DebitResult.Status.APPLIED_PENDING_RECONCILIATION, true,
+                        EffectIntent.State.RECONCILED, 1L, 1L),
+                "an unreconciled debit was incorrectly accepted as settled");
+        require(!SchematicBuildTask.materialDebitSettlementAccepted(
+                        DebitResult.Status.AMBIGUOUS, true, EffectIntent.State.RECONCILED, 1L, 1L),
+                "an ambiguous debit was incorrectly accepted as settled");
     }
 
     private static void terminalDrainFreezesOneDecision() {
