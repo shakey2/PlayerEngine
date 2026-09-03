@@ -5585,6 +5585,14 @@ public final class SchematicBuildTask extends Task
         }
     }
 
+    static SchematicBuildCheckpoint.PendingReceipt checkpointReceiptForBreak(
+            BreakSchematicBlockTask broken, int sequence, String unitId) {
+        return broken.checkpointPending(sequence, unitId).orElseGet(() ->
+                new SchematicBuildCheckpoint.PendingReceipt(
+                        sequence, unitId, broken.target(), broken.checkpointAfterFingerprint(),
+                        0, 0, false, false));
+    }
+
     private SchematicBuildCheckpoint.PendingReceipt pendingReceiptForCheckpoint() {
         if (activeChild == null || activeChild.isFinished()) return null;
         int pendingSequence = nextReceiptSequence();
@@ -5600,10 +5608,8 @@ public final class SchematicBuildTask extends Task
                     ? withScaffoldSupportIdentity(pending) : pending;
         }
         if (activeChild instanceof BreakSchematicBlockTask broken) {
-            SchematicBuildCheckpoint.PendingReceipt pending = broken.checkpointPending(
-                    pendingSequence, activeStepId).orElseGet(() -> new SchematicBuildCheckpoint.PendingReceipt(
-                    pendingSequence, activeStepId, broken.target(), stateFingerprint(Blocks.AIR.defaultBlockState()),
-                    0, 0, false, false));
+            SchematicBuildCheckpoint.PendingReceipt pending = checkpointReceiptForBreak(
+                    broken, pendingSequence, activeStepId);
             return activeChildKind == ChildKind.BREAK_PRESTATE
                     ? withPrestateClosureIdentity(pending)
                     : activeChildKind == ChildKind.CLEAN_SCAFFOLD

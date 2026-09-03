@@ -561,6 +561,12 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
         return declaredAfterFingerprint == null ? observedStateFingerprint : declaredAfterFingerprint;
     }
 
+    String checkpointAfterFingerprint() {
+        return declaredAfterFingerprint == null
+                ? fingerprint(net.minecraft.world.level.block.Blocks.AIR.defaultBlockState())
+                : declaredAfterFingerprint;
+    }
+
     private boolean resetMiningState() {
         if (controller == null || controller.getInteractionManager() == null) return false;
         try {
@@ -640,9 +646,7 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
         return Optional.of(new SchematicBuildCheckpoint.PendingReceipt(sequence,
                 unitId, target,
                 effectAfterFingerprint == null
-                        ? declaredAfterFingerprint == null
-                        ? fingerprint(net.minecraft.world.level.block.Blocks.AIR.defaultBlockState())
-                        : declaredAfterFingerprint
+                        ? checkpointAfterFingerprint()
                         : effectAfterFingerprint,
                 0, 0,
                 worldApplied, false));

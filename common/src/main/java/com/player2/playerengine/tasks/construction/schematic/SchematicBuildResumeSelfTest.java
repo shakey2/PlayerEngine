@@ -352,6 +352,28 @@ public final class SchematicBuildResumeSelfTest {
 
         String fullAfterDigest = "e".repeat(64);
         String stateOnlyAirFingerprint = "f".repeat(64);
+        BlockPos target = new BlockPos(3, 4, 5);
+        var expected = Blocks.STONE.defaultBlockState();
+        BreakSchematicBlockTask prestateChild = new BreakSchematicBlockTask(
+                target, expected, net.minecraft.core.Direction.UP, attempt,
+                state -> true, PlaceSchematicUnitTask.InteractionPolicy.survival(),
+                SchematicFaultPoint.Injector.NONE, attempt,
+                FarmBreakToolRequirement.none(expected), () -> true, "foreign_target",
+                "a".repeat(64), fullAfterDigest);
+        require(prestateChild.checkpointPending(0, "prestate_clear_3_4_5").isEmpty(),
+                "pre-interaction prestate child acquired a pending receipt");
+        SchematicBuildCheckpoint.PendingReceipt prestateFallback =
+                SchematicBuildTask.checkpointReceiptForBreak(
+                        prestateChild, 0, "prestate_clear_3_4_5");
+        String airFingerprint = SchematicBuildTask.stateFingerprint(Blocks.AIR.defaultBlockState());
+        require(prestateFallback.expectedAfterFingerprint().equals(fullAfterDigest)
+                        && !prestateFallback.expectedAfterFingerprint().equals(airFingerprint),
+                "root synthetic fallback authority downgraded the frozen prestate digest");
+        BreakSchematicBlockTask ordinaryBreak = new BreakSchematicBlockTask(target, expected);
+        SchematicBuildCheckpoint.PendingReceipt ordinaryFallback =
+                SchematicBuildTask.checkpointReceiptForBreak(ordinaryBreak, 0, "break_owned");
+        require(ordinaryFallback.expectedAfterFingerprint().equals(airFingerprint),
+                "legacy ordinary break changed its AIR checkpoint fallback");
         String pendingDigest = BreakSchematicBlockTask.receiptAfterFingerprint(
                 fullAfterDigest, stateOnlyAirFingerprint);
         require(pendingDigest.equals(fullAfterDigest),
