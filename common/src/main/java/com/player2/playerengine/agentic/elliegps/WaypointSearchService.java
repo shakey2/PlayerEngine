@@ -125,6 +125,54 @@ public final class WaypointSearchService {
         }
     }
 
+    /**
+     * Full-corpus relevance search with proximity among exact saved-structure duplicates.
+     *
+     * <p>The complete relevance result is built before spatial ordering and the caller's final
+     * cap.  Records with the relevance winner's exact structure retrieval identity and lifecycle
+     * type are ordered by proximity; every distinct match keeps relevance order.  This keeps a
+     * nearby instance of the requested structure from being hidden by arbitrary fusion rank.</p>
+     */
+    public static WaypointRankedSearchResult findRankedNearest(
+            EllieGPSAccess access,
+            String query,
+            String dimension,
+            Set<String> allowedTypes,
+            boolean includeStale,
+            BlockPos origin,
+            int limit) {
+        if (access == null) {
+            return new WaypointRankedSearchResult(
+                    List.of(), WaypointSearchStatus.FAILED_STORE_UNAVAILABLE);
+        }
+        access.ensureUsable();
+        if (origin == null) {
+            throw new IllegalArgumentException("origin is required for nearest ranked waypoint search");
+        }
+        String normalizedQuery = query == null ? "" : query.trim();
+        if (normalizedQuery.isEmpty()) {
+            return new WaypointRankedSearchResult(List.of(), WaypointSearchStatus.FAILED_SEARCH_ERROR);
+        }
+        try {
+            List<WaypointRecord> authoritative = access.publishedRecords();
+            if (authoritative.size() > MAX_AUTHORITATIVE_RECORDS) {
+                return new WaypointRankedSearchResult(List.of(), WaypointSearchStatus.FAILED_SCAN_LIMIT);
+            }
+            RankedRows rows = rankRows(
+                    access, authoritative, normalizedQuery,
+                    dimension == null ? "" : dimension.trim(), normalizeTypes(allowedTypes),
+                    includeStale, MAX_AUTHORITATIVE_RECORDS);
+            return new WaypointRankedSearchResult(
+                    rankedHitsWithNearestStructureDuplicates(rows.hits(), origin,
+                            Math.min(MAX_AUTHORITATIVE_RECORDS, Math.max(0, limit))),
+                    rows.status());
+        } catch (EllieGPSAccess.RuntimeClosedException closed) {
+            throw closed;
+        } catch (RuntimeException failure) {
+            return new WaypointRankedSearchResult(List.of(), WaypointSearchStatus.FAILED_SEARCH_ERROR);
+        }
+    }
+
     /** Compatibility overload retained for existing record-only callers. */
     @Deprecated
     public static WaypointSearchResult find(
@@ -222,6 +270,43 @@ public final class WaypointSearchService {
                     dimension == null ? "" : dimension.trim(), normalizeTypes(allowedTypes),
                     includeStale, Math.min(2, Math.max(0, limit)));
             return new WaypointRankedSearchResult(rows.hits(), rows.status());
+        } catch (RuntimeException failure) {
+            return new WaypointRankedSearchResult(List.of(), WaypointSearchStatus.FAILED_SEARCH_ERROR);
+        }
+    }
+
+    /** Package-visible nearest-ranked seam for deterministic store/index fixtures. */
+    static WaypointRankedSearchResult findRankedNearest(
+            EllieGPSStore store,
+            String query,
+            String dimension,
+            Set<String> allowedTypes,
+            boolean includeStale,
+            BlockPos origin,
+            int limit) {
+        if (store == null) {
+            return new WaypointRankedSearchResult(List.of(), WaypointSearchStatus.FAILED_STORE_UNAVAILABLE);
+        }
+        if (origin == null) {
+            throw new IllegalArgumentException("origin is required for nearest ranked waypoint search");
+        }
+        String normalizedQuery = query == null ? "" : query.trim();
+        if (normalizedQuery.isEmpty()) {
+            return new WaypointRankedSearchResult(List.of(), WaypointSearchStatus.FAILED_SEARCH_ERROR);
+        }
+        try {
+            List<WaypointRecord> authoritative = store.publishedRecords();
+            if (authoritative.size() > MAX_AUTHORITATIVE_RECORDS) {
+                return new WaypointRankedSearchResult(List.of(), WaypointSearchStatus.FAILED_SCAN_LIMIT);
+            }
+            RankedRows rows = rankRows(
+                    store, authoritative, normalizedQuery,
+                    dimension == null ? "" : dimension.trim(), normalizeTypes(allowedTypes),
+                    includeStale, MAX_AUTHORITATIVE_RECORDS);
+            return new WaypointRankedSearchResult(
+                    rankedHitsWithNearestStructureDuplicates(rows.hits(), origin,
+                            Math.min(MAX_AUTHORITATIVE_RECORDS, Math.max(0, limit))),
+                    rows.status());
         } catch (RuntimeException failure) {
             return new WaypointRankedSearchResult(List.of(), WaypointSearchStatus.FAILED_SEARCH_ERROR);
         }
@@ -363,6 +448,88 @@ public final class WaypointSearchService {
             if (result.size() >= limit) break;
         }
         return List.copyOf(result);
+    }
+
+    private static List<WaypointRankedHit> rankedHitsWithNearestStructureDuplicates(
+            List<WaypointRankedHit> hits, BlockPos origin, int limit) {
+        if (limit <= 0 || hits.isEmpty()) return List.of();
+        List<WaypointRankedHit> ordered = new ArrayList<>(hits);
+        ordered.sort(Comparator
+                .comparingDouble(WaypointRankedHit::score).reversed()
+                .thenComparing(hit -> stableId(hit.record())));
+        WaypointRecord relevanceWinner = ordered.get(0).record();
+        List<WaypointRankedHit> duplicates = new ArrayList<>();
+        for (WaypointRankedHit hit : ordered) {
+            if (sameStructureRetrievalIdentity(relevanceWinner, hit.record())) {
+                duplicates.add(hit);
+            }
+        }
+        WaypointRankedHit ambiguousDistinct = null;
+        for (WaypointRankedHit hit : ordered) {
+            if (!sameStructureRetrievalIdentity(relevanceWinner, hit.record())) {
+                if (frozenTextAmbiguous(ordered.get(0).score(), hit.score())) {
+                    ambiguousDistinct = hit;
+                }
+                break;
+            }
+        }
+        if (ambiguousDistinct != null) {
+            List<WaypointRankedHit> unresolved = new ArrayList<>(ordered.size());
+            unresolved.add(ordered.get(0));
+            unresolved.add(ambiguousDistinct);
+            for (WaypointRankedHit hit : ordered) {
+                if (hit != ordered.get(0) && hit != ambiguousDistinct) unresolved.add(hit);
+            }
+            ordered = unresolved;
+        } else if (duplicates.size() > 1) {
+            duplicates.sort(Comparator
+                    .comparingLong((WaypointRankedHit hit) ->
+                            squaredDistanceSaturated(hit.record(), origin))
+                    .thenComparing(Comparator.comparingDouble(
+                            WaypointRankedHit::score).reversed())
+                    .thenComparing(hit -> stableId(hit.record())));
+            List<WaypointRankedHit> resolved = new ArrayList<>(ordered.size());
+            resolved.addAll(duplicates);
+            for (WaypointRankedHit hit : ordered) {
+                if (!sameStructureRetrievalIdentity(relevanceWinner, hit.record())) {
+                    resolved.add(hit);
+                }
+            }
+            ordered = resolved;
+        }
+        return List.copyOf(ordered.subList(0, Math.min(limit, ordered.size())));
+    }
+
+    private static boolean frozenTextAmbiguous(double topScore, double secondScore) {
+        if (!Double.isFinite(topScore) || !Double.isFinite(secondScore)
+                || topScore < StructureWaypointSelector.MIN_TOP_SCORE
+                || secondScore < 0.0) {
+            return true;
+        }
+        double margin = (topScore - secondScore)
+                / Math.max(topScore, StructureWaypointSelector.MARGIN_EPSILON);
+        return !Double.isFinite(margin)
+                || margin < StructureWaypointSelector.MIN_RELATIVE_MARGIN;
+    }
+
+    /** Exact retrieval identity used to recognize multiple saved instances of one structure. */
+    static boolean sameStructureRetrievalIdentity(WaypointRecord left, WaypointRecord right) {
+        if (left == null || right == null || !Objects.equals(left.type, right.type)) return false;
+        StructureWaypointData leftData = left.structureData();
+        StructureWaypointData rightData = right.structureData();
+        return leftData != null
+                && rightData != null
+                && leftData.isSupportedVersion()
+                && rightData.isSupportedVersion()
+                && Objects.equals(leftData.catalogId(), rightData.catalogId())
+                && leftData.semanticRevision() == rightData.semanticRevision()
+                && Objects.equals(
+                        leftData.semanticFingerprintSha256(),
+                        rightData.semanticFingerprintSha256())
+                && Objects.equals(
+                        leftData.canonicalNameSnapshot(), rightData.canonicalNameSnapshot())
+                && Objects.equals(
+                        leftData.shortDescriptionSnapshot(), rightData.shortDescriptionSnapshot());
     }
 
     private record RankedRows(List<WaypointRankedHit> hits, WaypointSearchStatus status) {
@@ -528,7 +695,7 @@ public final class WaypointSearchService {
         return new ArrayList<>(records.subList(0, Math.min(limit, records.size())));
     }
 
-    private static long squaredDistanceSaturated(WaypointRecord record, BlockPos origin) {
+    static long squaredDistanceSaturated(WaypointRecord record, BlockPos origin) {
         BlockPos pos = record.canonicalBlockPos();
         if (pos == null) {
             return Long.MAX_VALUE;

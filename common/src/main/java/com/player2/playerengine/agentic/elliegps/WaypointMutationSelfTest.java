@@ -1,5 +1,6 @@
 package com.player2.playerengine.agentic.elliegps;
 
+import com.google.gson.JsonObject;
 import com.player2.playerengine.retrieval.RetrievalHit;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -32,6 +33,7 @@ public final class WaypointMutationSelfTest {
         emptyQueryUsesStructuredStableOrder();
         degradedSearchUsesFullStoreFallback();
         nearestUsesThreeDimensionsAndStableIdTieBreak();
+        rankedNearestSearchUsesFullCorpusBeforeLimit();
         searchFailsClosedAboveAuthoritativeCap();
         searchOrderContractsRejectInvalidOrigins();
         searchUnavailableAndCountErrorsAreExplicit();
@@ -562,6 +564,101 @@ public final class WaypointMutationSelfTest {
                 result.records(),
                 "nearest search ignored y distance or stable id tie-break");
         assertEquals(0, fixture.index.queryCalls, "nearest search depended on the derived index");
+    }
+
+    private static void rankedNearestSearchUsesFullCorpusBeforeLimit() {
+        Fixture fixture = fixture("search-ranked-nearest");
+        StructureWaypointData data = StructureWaypointDataSelfTest.sample();
+        WaypointRecord near = StructureWaypointService.newInProgressRecord(
+                OVERWORLD, new BlockPos(1, 64, 0), data, 0L, WaypointRecord.ORIGIN_BOT_PLACED);
+        WaypointRecord middle = StructureWaypointService.newInProgressRecord(
+                OVERWORLD, new BlockPos(80, 64, 0), data, 0L, WaypointRecord.ORIGIN_BOT_PLACED);
+        WaypointRecord far = StructureWaypointService.newInProgressRecord(
+                OVERWORLD, new BlockPos(160, 64, 0), data, 0L, WaypointRecord.ORIGIN_BOT_PLACED);
+        WaypointRecord farthest = StructureWaypointService.newInProgressRecord(
+                OVERWORLD, new BlockPos(240, 64, 0), data, 0L, WaypointRecord.ORIGIN_BOT_PLACED);
+        fixture.store.upsert(farthest);
+        fixture.store.upsert(far);
+        fixture.store.upsert(middle);
+        fixture.store.upsert(near);
+        fixture.index.queryHits = List.of(
+                hit(far.id, 2.0 / 61.0),
+                hit(middle.id, 2.0 / 62.0),
+                hit(farthest.id, 2.0 / 63.0),
+                hit(near.id, 2.0 / 64.0));
+
+        WaypointRankedSearchResult result = WaypointSearchService.findRankedNearest(
+                fixture.store,
+                "enchanting station",
+                OVERWORLD,
+                Set.of(WaypointTypes.IN_PROGRESS_BUILD),
+                true,
+                new BlockPos(0, 64, 0),
+                3);
+        assertEquals(WaypointSearchStatus.INDEXED, result.status(),
+                "ranked nearest search status");
+        assertIds(List.of(near.id, middle.id, far.id), result.records(),
+                "ranked nearest search applied the three-row limit before proximity ordering");
+        assertEquals(4, fixture.index.lastQueryLimit,
+                "ranked nearest search did not request the complete authoritative corpus");
+
+        fixture.index.queryHits = List.of(
+                hit(far.id, 1.0), hit(middle.id, 0.8),
+                hit(farthest.id, 0.7), hit(near.id, 0.6));
+        WaypointRankedSearchResult rankArtifactScores = WaypointSearchService.findRankedNearest(
+                fixture.store,
+                "enchanting station",
+                OVERWORLD,
+                Set.of(WaypointTypes.IN_PROGRESS_BUILD),
+                true,
+                new BlockPos(0, 64, 0),
+                3);
+        assertIds(List.of(near.id, middle.id, far.id), rankArtifactScores.records(),
+                "fusion-rank differences hid the nearest duplicate structure");
+
+        JsonObject distinctJson = data.toJson();
+        distinctJson.addProperty(
+                "catalogId", "maximum_level_enchanting_station/distinct_fixture");
+        StructureWaypointData distinctData = StructureWaypointData.fromJson(distinctJson);
+        WaypointRecord distinct = StructureWaypointService.newInProgressRecord(
+                OVERWORLD, new BlockPos(2, 64, 0), distinctData, 0L,
+                WaypointRecord.ORIGIN_BOT_PLACED);
+        fixture.store.upsert(distinct);
+        fixture.index.queryHits = List.of(
+                hit(far.id, 1.0), hit(distinct.id, 0.995), hit(near.id, 0.99));
+        WaypointRankedSearchResult ambiguousDistinct = WaypointSearchService.findRankedNearest(
+                fixture.store,
+                "enchanting station",
+                OVERWORLD,
+                Set.of(WaypointTypes.IN_PROGRESS_BUILD),
+                true,
+                new BlockPos(0, 64, 0),
+                2);
+        assertIds(List.of(far.id, distinct.id), ambiguousDistinct.records(),
+                "nearby duplicate displaced an ambiguous distinct relevance runner-up");
+        assertEquals(StructureWaypointSelector.Status.AMBIGUOUS,
+                StructureWaypointSelector.evaluate(
+                        ambiguousDistinct, new BlockPos(0, 64, 0)).status(),
+                "interleaved distinct identity did not fail closed");
+
+        fixture.index.queryHits = List.of(
+                hit(far.id, 1.0), hit(middle.id, 0.999),
+                hit(distinct.id, 0.995), hit(near.id, 0.99));
+        WaypointRankedSearchResult ambiguityBehindDuplicate =
+                WaypointSearchService.findRankedNearest(
+                        fixture.store,
+                        "enchanting station",
+                        OVERWORLD,
+                        Set.of(WaypointTypes.IN_PROGRESS_BUILD),
+                        true,
+                        new BlockPos(0, 64, 0),
+                        2);
+        assertIds(List.of(far.id, distinct.id), ambiguityBehindDuplicate.records(),
+                "top-cohort duplicates hid a distinct identity inside the frozen margin");
+        assertEquals(StructureWaypointSelector.Status.AMBIGUOUS,
+                StructureWaypointSelector.evaluate(
+                        ambiguityBehindDuplicate, new BlockPos(0, 64, 0)).status(),
+                "distinct ambiguity behind a duplicate rank did not fail closed");
     }
 
     private static void searchFailsClosedAboveAuthoritativeCap() throws Exception {

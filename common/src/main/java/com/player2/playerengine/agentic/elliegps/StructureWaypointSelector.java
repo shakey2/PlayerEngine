@@ -4,19 +4,26 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import net.minecraft.core.BlockPos;
 
 /**
  * Pure, mutation-free selector for an explicitly requested saved structure waypoint.
  *
- * <p>The schema and thresholds are frozen retrieval-contract values.  A search degradation may
- * use the complete authoritative-store fallback, but no path relaxes the score or margin gates.</p>
+ * <p>The text schema and thresholds are frozen retrieval-contract values.  A search degradation
+ * may use the complete authoritative-store fallback, but no path relaxes the score floor or serves
+ * a partial corpus.  The location-aware overload uses its own schema and can only distinguish
+ * duplicate records of the same saved structure near the companion.</p>
  */
 public final class StructureWaypointSelector {
     public static final String SCHEMA = "structure-waypoint-match-v1";
+    public static final String LOCATION_SCHEMA = "structure-waypoint-location-v1";
     public static final double RRF_K = 60.0;
     public static final double MIN_TOP_SCORE = 2.0 / 63.0;
     public static final double MIN_RELATIVE_MARGIN = 0.01;
-    private static final double MARGIN_EPSILON = 1e-9;
+    public static final int MAX_CURRENT_LOCATION_DISTANCE_BLOCKS = 32;
+    private static final long MAX_CURRENT_LOCATION_DISTANCE_SQUARED =
+            (long) MAX_CURRENT_LOCATION_DISTANCE_BLOCKS * MAX_CURRENT_LOCATION_DISTANCE_BLOCKS;
+    static final double MARGIN_EPSILON = 1e-9;
     private static final Set<String> ALLOWED_TYPES = Set.of(
             WaypointTypes.IN_PROGRESS_BUILD, WaypointTypes.MY_STRUCTURE);
 
@@ -37,26 +44,116 @@ public final class StructureWaypointSelector {
         }
     }
 
+    /**
+     * Selects using the companion's current position as an additional deterministic evidence
+     * source.  Relevance still supplies the score threshold.  Proximity can only distinguish exact
+     * semantic duplicates of one saved structure, never different structures or lifecycle types.
+     */
+    public static Selection select(
+            EllieGPSAccess access, String query, String currentDimension, BlockPos origin) {
+        if (origin == null) {
+            return select(access, query, currentDimension);
+        }
+        if (access == null || currentDimension == null || currentDimension.isBlank()) {
+            return Selection.unavailable();
+        }
+        try {
+            WaypointRankedSearchResult result = WaypointSearchService.findRankedNearest(
+                    access, query, currentDimension, ALLOWED_TYPES, true, origin, 2);
+            return evaluate(result, origin);
+        } catch (EllieGPSAccess.RuntimeClosedException closed) {
+            return Selection.unavailable();
+        } catch (RuntimeException failure) {
+            return Selection.unavailable();
+        }
+    }
+
     /** Injectable pure seam used by boundary fixtures without mutating a store or acquiring a lease. */
     public static Selection evaluate(WaypointRankedSearchResult result) {
         Objects.requireNonNull(result, "result");
-        if (result.status() != WaypointSearchStatus.INDEXED
-                && result.status() != WaypointSearchStatus.FULL_STORE_FALLBACK) {
+        if (!usable(result.status())) return Selection.unavailable();
+        List<WaypointRankedHit> hits = result.hits();
+        if (hits.size() > 2) return Selection.unavailable();
+        return evaluateFrozenText(hits, result.status());
+    }
+
+    /**
+     * Evaluates ranked rows with bounded current-location evidence.  Search may spatially reorder
+     * duplicate records whose retrieval text is identical, so this path computes their relevance
+     * maximum independently.  All non-duplicate rows retain the frozen text-only behavior.
+     */
+    public static Selection evaluate(WaypointRankedSearchResult result, BlockPos origin) {
+        Objects.requireNonNull(result, "result");
+        if (origin == null) return evaluate(result);
+        if (!usable(result.status())) return Selection.unavailable();
+        List<WaypointRankedHit> hits = result.hits();
+        if (hits.size() > 2) return Selection.unavailable();
+        if (hits.size() != 2) {
+            return evaluateFrozenText(hits, result.status());
+        }
+        WaypointRankedHit first = hits.get(0);
+        WaypointRankedHit second = hits.get(1);
+        double firstScore = first.score();
+        double secondScore = second.score();
+        if (!Double.isFinite(firstScore) || firstScore < 0.0
+                || !Double.isFinite(secondScore) || secondScore < 0.0) {
             return Selection.unavailable();
         }
-        List<WaypointRankedHit> hits = result.hits();
-        if (hits.isEmpty()) return Selection.noMatch(result.status());
+        if (!WaypointSearchService.sameStructureRetrievalIdentity(
+                first.record(), second.record())) {
+            return evaluateFrozenText(
+                    firstScore >= secondScore ? hits : List.of(second, first), result.status());
+        }
+        WaypointRankedHit relevanceTop = secondScore > firstScore ? second : first;
+        double topScore = Math.max(firstScore, secondScore);
+        if (topScore < MIN_TOP_SCORE) {
+            return Selection.noMatch(result.status());
+        }
+        double runnerUpScore = Math.min(firstScore, secondScore);
+        double textMargin = (topScore - runnerUpScore) / Math.max(topScore, MARGIN_EPSILON);
+        if (!Double.isFinite(textMargin)) return Selection.unavailable();
+
+        long firstDistance = WaypointSearchService.squaredDistanceSaturated(first.record(), origin);
+        long secondDistance = WaypointSearchService.squaredDistanceSaturated(second.record(), origin);
+        long nearDistance = Math.min(firstDistance, secondDistance);
+        if (firstDistance == Long.MAX_VALUE
+                || secondDistance == Long.MAX_VALUE
+                || firstDistance == secondDistance
+                || nearDistance > MAX_CURRENT_LOCATION_DISTANCE_SQUARED) {
+            return Selection.ambiguous(relevanceTop, textMargin, result.status());
+        }
+        long farDistance = Math.max(firstDistance, secondDistance);
+        double proximityMargin = ((double) farDistance - nearDistance)
+                / Math.max((double) farDistance, 1.0D);
+        if (!Double.isFinite(proximityMargin) || proximityMargin < MIN_RELATIVE_MARGIN) {
+            return Selection.ambiguous(relevanceTop, textMargin, result.status());
+        }
+        WaypointRankedHit nearer = firstDistance < secondDistance ? first : second;
+        return new Selection(
+                Status.MATCH, nearer.record(), topScore, proximityMargin, result.status());
+    }
+
+    private static Selection evaluateFrozenText(
+            List<WaypointRankedHit> hits, WaypointSearchStatus status) {
+        if (hits.isEmpty()) return Selection.noMatch(status);
         WaypointRankedHit top = hits.get(0);
         double topScore = top.score();
         if (!Double.isFinite(topScore) || topScore < MIN_TOP_SCORE) {
-            return Selection.noMatch(result.status());
+            return Selection.noMatch(status);
         }
         double secondScore = hits.size() < 2 ? 0.0 : hits.get(1).score();
-        if (!Double.isFinite(secondScore) || secondScore < 0.0) return Selection.unavailable();
+        if (!Double.isFinite(secondScore) || secondScore < 0.0) {
+            return Selection.unavailable();
+        }
         double margin = (topScore - secondScore) / Math.max(topScore, MARGIN_EPSILON);
         if (!Double.isFinite(margin)) return Selection.unavailable();
-        if (margin < MIN_RELATIVE_MARGIN) return Selection.ambiguous(top, margin, result.status());
-        return Selection.match(top, margin, result.status());
+        if (margin < MIN_RELATIVE_MARGIN) return Selection.ambiguous(top, margin, status);
+        return Selection.match(top, margin, status);
+    }
+
+    private static boolean usable(WaypointSearchStatus status) {
+        return status == WaypointSearchStatus.INDEXED
+                || status == WaypointSearchStatus.FULL_STORE_FALLBACK;
     }
 
     public static Set<String> allowedTypes() { return new LinkedHashSet<>(ALLOWED_TYPES); }

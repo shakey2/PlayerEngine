@@ -18,6 +18,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
@@ -28,7 +29,7 @@ public final class TicketClaimMutationSink implements ClaimMutationSink {
     private final ChainTicketStore store;
     private final UUID operationId;
     private final Supplier<OperationMutationGate> gateSupplier;
-    private final Consumer<ChainTicket> durableAcknowledgement;
+    private final BiConsumer<ChainTicket, Long> durableAcknowledgement;
     private final Consumer<ChainTicket> durableReconciliationAcknowledgement;
 
     public TicketClaimMutationSink(
@@ -45,6 +46,24 @@ public final class TicketClaimMutationSink implements ClaimMutationSink {
             UUID operationId,
             Supplier<OperationMutationGate> gateSupplier,
             Consumer<ChainTicket> durableAcknowledgement,
+            Consumer<ChainTicket> durableReconciliationAcknowledgement
+    ) {
+        this.store = Objects.requireNonNull(store, "store");
+        this.operationId = Objects.requireNonNull(operationId, "operationId");
+        this.gateSupplier = Objects.requireNonNull(gateSupplier, "gateSupplier");
+        Consumer<ChainTicket> checkedAcknowledgement = Objects.requireNonNull(
+                durableAcknowledgement, "durableAcknowledgement");
+        this.durableAcknowledgement = (ticket, ignoredGeneration) ->
+                checkedAcknowledgement.accept(ticket);
+        this.durableReconciliationAcknowledgement = Objects.requireNonNull(
+                durableReconciliationAcknowledgement, "durableReconciliationAcknowledgement");
+    }
+
+    public TicketClaimMutationSink(
+            ChainTicketStore store,
+            UUID operationId,
+            Supplier<OperationMutationGate> gateSupplier,
+            BiConsumer<ChainTicket, Long> durableAcknowledgement,
             Consumer<ChainTicket> durableReconciliationAcknowledgement
     ) {
         this.store = Objects.requireNonNull(store, "store");
@@ -265,10 +284,11 @@ public final class TicketClaimMutationSink implements ClaimMutationSink {
                 return CompletableFuture.completedFuture(
                         new WriteResult(WriteStatus.REJECTED, "terminal_claim_write_rejected"));
             }
+            long gateCloseGeneration = gate.nextCloseGeneration();
             return store.compareAndSetTerminalClaimsAsync(
                             operationId, ChainTicketStore.ExpectedVersion.of(current),
                             current.claims(), next, gate)
-                    .thenApply(this::mapResult);
+                    .thenApply(result -> mapResult(result, gateCloseGeneration));
         }
         return mutateTicket((stored, nonce) -> stored.journalRevision(
                 stored.checkpoint(),
@@ -286,6 +306,7 @@ public final class TicketClaimMutationSink implements ClaimMutationSink {
                     new WriteResult(WriteStatus.REJECTED, "ticket_claim_authority_unavailable"));
         }
         ChainTicketStore.ExpectedVersion expected = ChainTicketStore.ExpectedVersion.of(current);
+        long gateCloseGeneration = gate.nextCloseGeneration();
         return store.compareAndSetAsync(operationId, expected, (stored, nonce) -> {
                     try {
                         return Objects.requireNonNull(mutation.apply(stored, nonce), "next ticket");
@@ -293,12 +314,12 @@ public final class TicketClaimMutationSink implements ClaimMutationSink {
                         throw stale;
                     }
                 }, gate)
-                .thenApply(this::mapResult);
+                .thenApply(result -> mapResult(result, gateCloseGeneration));
     }
 
-    private WriteResult mapResult(TicketMutationResult result) {
+    private WriteResult mapResult(TicketMutationResult result, long gateCloseGeneration) {
         if (result.status() == TicketMutationResult.Status.COMMITTED) {
-            durableAcknowledgement.accept(result.publishedTicket());
+            durableAcknowledgement.accept(result.publishedTicket(), gateCloseGeneration);
             return WriteResult.stored();
         }
         return mapRejectedResult(result);

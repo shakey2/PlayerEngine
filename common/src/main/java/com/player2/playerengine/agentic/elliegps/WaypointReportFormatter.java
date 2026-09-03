@@ -140,6 +140,13 @@ public final class WaypointReportFormatter {
         return "no waypoints match the query in this dimension.";
     }
 
+    /** Bounded model-only context for spatial ordering within exact structure-identity cohorts. */
+    public static String nearestResultsModel() {
+        return "instances of a clear top-matching saved structure are grouped nearest-first from"
+                + " the companion's current position; other matches keep their relative relevance"
+                + " order, and distinct relevance ambiguity stays unresolved.";
+    }
+
     public static Component noWaypointsMatchComponent() {
         return Component.translatable("message.playerengine.elliegps.no_waypoints_match");
     }

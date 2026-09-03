@@ -203,19 +203,39 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                 });
     }
 
-    public void durableClaimWriteAcknowledged(ChainTicket ticket) {
+    public void durableClaimWriteAcknowledged(
+            ChainTicket ticket, long claimGateCloseGeneration) {
         ChainResumeWorldRuntime runtime = worldRuntime;
         if (runtime == null || ticket == null) return;
-        runtime.runtimes().get(ticket.operationId()).ifPresent(entry -> {
-            OperationGatedTask root = entry.root();
-            var owner = entry.liveOwner();
-            if (root != null && owner != null) {
-                ChainTicket acknowledged = refreshDurableClaimTicket(ticket);
-                if (acknowledged == null) return;
-                root.open(acknowledged, owner, System.currentTimeMillis(),
-                        com.player2.playerengine.agentic.resume.RecoveryFaultInjector.NONE);
-            }
-        });
+        ChainTicket acknowledged = refreshDurableClaimTicket(ticket);
+        if (acknowledged == null) return;
+        Session session = sessions.get(ticket.operationId());
+        ChainResumeRuntimeRegistry.Entry entry = runtime.runtimes()
+                .get(ticket.operationId()).orElse(null);
+        Handle handle = session == null ? null : session.activeHandle;
+        OperationGatedTask root = entry == null ? null : entry.root();
+        OperationExecutionRegistry.LiveOwner owner = entry == null ? null : entry.liveOwner();
+        ChainTicket durableCurrent = runtime.store().get(ticket.operationId()).orElse(null);
+        boolean exactHandleInstalled = handle != null
+                && session.activeHandle == handle
+                && handle.installed
+                && !handle.detachedFromChain
+                && !handle.executorSuspended;
+        boolean interruptionActive = session == null
+                || session.interruptingChain != null
+                || session.reactionHandle != null
+                || (entry != null && entry.reaction() != null);
+        boolean activeTickJournalPending = entry != null
+                && entry.pendingActiveTickJournal() != null;
+        boolean claimGateGenerationCurrent = entry != null
+                && entry.gate().isCurrentGeneration(claimGateCloseGeneration);
+        if (!claimWriteMayRearm(root, root, handle == null ? null : handle.prepared,
+                owner, owner, acknowledged, durableCurrent, exactHandleInstalled,
+                interruptionActive, activeTickJournalPending, claimGateGenerationCurrent)) {
+            return;
+        }
+        root.openIfGateGeneration(acknowledged, owner, System.currentTimeMillis(),
+                RecoveryFaultInjector.NONE, claimGateCloseGeneration);
     }
 
     /** Refreshes claim/reconciliation authority without granting physical-task execution. */
@@ -319,6 +339,27 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                 && expectedOwner.operationId().equals(acknowledged.operationId())
                 && expectedOwner.executionId().equals(acknowledged.identity().executionId())
                 && expectedOwner.attemptId().equals(prepared.attemptId());
+    }
+
+    /** Package-private regression seam for claim acknowledgements racing scheduler handoff. */
+    static boolean claimWriteMayRearm(
+            OperationGatedTask expectedRoot,
+            OperationGatedTask registeredRoot,
+            PreparedTask prepared,
+            OperationExecutionRegistry.LiveOwner expectedOwner,
+            OperationExecutionRegistry.LiveOwner currentOwner,
+            ChainTicket acknowledged,
+            ChainTicket durableCurrent,
+            boolean exactHandleInstalled,
+            boolean interruptionActive,
+            boolean activeTickJournalPending,
+            boolean claimGateGenerationCurrent
+    ) {
+        return claimGateGenerationCurrent
+                && !activeTickJournalPending
+                && schematicChildWriteMayRearm(
+                expectedRoot, registeredRoot, prepared, expectedOwner, currentOwner,
+                acknowledged, durableCurrent, exactHandleInstalled, interruptionActive);
     }
 
     private boolean closeSchedulerGate(
@@ -2102,8 +2143,8 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             grant.set(next);
         }
 
-        /** Keeps checkpoint and claim authorities on the same exact acknowledged ticket revision. */
-        private Optional<ChainTicket> refreshDurableTicket(ChainTicket acknowledged) {
+        /** Converges checkpoint and claim authorities on the latest durable installed checkpoint. */
+        Optional<ChainTicket> refreshDurableTicket(ChainTicket acknowledged) {
             SchematicBuildCheckpointAuthority currentAuthority = authority.get();
             if (closed || currentAuthority == null || acknowledged == null) return Optional.empty();
             Optional<ChainTicket> refreshed = currentAuthority.refreshDurableTicket(acknowledged);
@@ -2114,7 +2155,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                 if (current == null || !current.operationId().equals(candidate.operationId())
                         || !current.identity().executionId().equals(
                         candidate.identity().executionId())
-                        || !current.checkpoint().equals(candidate.checkpoint())) {
+                        || !sameInstalledCheckpoint(current, candidate)) {
                     return Optional.empty();
                 }
                 if (candidate.recordRevision() < current.recordRevision()) {
@@ -2349,13 +2390,38 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
 
         private ChainTicket currentFor(SchematicBuildKeyedStepExecutor.ChildIntent intent) {
             ChainTicket current = expected.get();
-            if (current == null) current = store.get(operationId()).orElse(null);
+            if (current == null) return null;
+            ChainTicket durable = store.get(current.operationId()).orElse(null);
+            if (durable == null) return null;
+            if (!current.equals(durable)) {
+                Optional<ChainTicket> refreshed = refreshDurableTicket(durable);
+                if (refreshed.isEmpty()) return null;
+                current = refreshed.get();
+            }
             RecoveryCheckpoint checkpoint = current == null ? null : current.checkpoint().current();
             if (current == null || checkpoint == null || !operationId().equals(current.operationId())
                     || !executionId().equals(current.identity().executionId())
                     || !intent.checkpointId().equals(checkpoint.checkpointId())
                     || current.recordRevision() < intent.checkpointRevision()) return null;
             return current;
+        }
+
+        private static boolean sameInstalledCheckpoint(ChainTicket left, ChainTicket right) {
+            RecoveryCheckpoint leftCheckpoint = left.checkpoint().current();
+            RecoveryCheckpoint rightCheckpoint = right.checkpoint().current();
+            return leftCheckpoint != null
+                    && rightCheckpoint != null
+                    && leftCheckpoint.checkpointId().equals(rightCheckpoint.checkpointId())
+                    && leftCheckpoint.cursor() == rightCheckpoint.cursor()
+                    && leftCheckpoint.activeStepId().equals(rightCheckpoint.activeStepId())
+                    && leftCheckpoint.phase() == rightCheckpoint.phase()
+                    && leftCheckpoint.attemptId().equals(rightCheckpoint.attemptId())
+                    && leftCheckpoint.hardDeadlineEpochMs()
+                    == rightCheckpoint.hardDeadlineEpochMs()
+                    && leftCheckpoint.checkpointCodecId()
+                    .equals(rightCheckpoint.checkpointCodecId())
+                    && leftCheckpoint.checkpointCodecVersion()
+                    == rightCheckpoint.checkpointCodecVersion();
         }
 
         private boolean authorized(SchematicBuildKeyedStepExecutor.ChildIntent intent) {

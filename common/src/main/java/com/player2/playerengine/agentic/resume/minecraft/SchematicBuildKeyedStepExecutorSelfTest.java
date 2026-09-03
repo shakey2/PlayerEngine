@@ -200,6 +200,43 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                         "migrated child marker was not restart-authenticated");
                 require(callbacks.get() == 1 && root.isTaskTickAllowed(),
                         "published child CAS did not automatically rearm the exact root");
+
+                ChainTicket beforeActiveTick = store.get(expected.operationId()).orElseThrow();
+                RecoveryCheckpoint beforeActiveCheckpoint = beforeActiveTick.checkpoint().current();
+                RecoveryCheckpoint afterActiveCheckpoint = new RecoveryCheckpoint(
+                        beforeActiveCheckpoint.checkpointId(), beforeActiveCheckpoint.cursor(),
+                        beforeActiveCheckpoint.activeStepId(), beforeActiveCheckpoint.phase(),
+                        beforeActiveCheckpoint.attemptId(),
+                        beforeActiveCheckpoint.hardDeadlineEpochMs(),
+                        beforeActiveCheckpoint.remainingActiveTickBudget() - 1L,
+                        beforeActiveCheckpoint.checkpointCodecId(),
+                        beforeActiveCheckpoint.checkpointCodecVersion(),
+                        beforeActiveCheckpoint.state(), beforeActiveCheckpoint.settledReceipts());
+                ChainTicket.CheckpointGroup beforeGroup = beforeActiveTick.checkpoint();
+                ChainTicket.CheckpointGroup afterActiveGroup = new ChainTicket.CheckpointGroup(
+                        beforeGroup.originalResumeCursor(), beforeGroup.originalResumeStepId(),
+                        beforeGroup.lastStableBoundary(), afterActiveCheckpoint,
+                        beforeGroup.suspendedExecutorState(), beforeGroup.boundaryRecords(),
+                        beforeGroup.receiptLedger(), beforeGroup.frozenIdentityFingerprints());
+                RecoveryRetryBudget.Update spent = beforeActiveTick.recovery().retryBudget()
+                        .spendActiveTicks(1L, 1L);
+                ChainTicket.RecoveryGroup afterActiveRecovery = new ChainTicket.RecoveryGroup(
+                        beforeActiveTick.recovery().overlay(), spent.budget(),
+                        beforeActiveTick.recovery().nextEligibleTick(), "active_tick_journal");
+                TicketMutationResult activeTickWrite = store.compareAndSetAsync(
+                                beforeActiveTick.operationId(),
+                                ChainTicketStore.ExpectedVersion.of(beforeActiveTick),
+                                (stored, nonce) -> stored.journalRevision(afterActiveGroup,
+                                        stored.claims(), afterActiveRecovery, nonce), gate)
+                        .toCompletableFuture().join();
+                require(activeTickWrite.committed(),
+                        "fixture could not advance the active-tick checkpoint revision");
+                ChainTicket afterActiveTick = activeTickWrite.publishedTicket();
+                require(afterActiveTick.equals(
+                                childRuntime.refreshDurableTicket(afterActiveTick).orElse(null)),
+                        "same-checkpoint active-tick revision did not refresh child authority");
+                require(root.open(afterActiveTick, owner, 1L, RecoveryFaultInjector.NONE),
+                        "active-tick checkpoint refresh did not reopen its exact root");
                 require(child.markEffectStarted(),
                         "maximum-shape child could not enter its effect window");
                 require(child.settle().toCompletableFuture().join().resolution()
@@ -213,6 +250,33 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                                 && reconciled.state().containsKey("schematic_storage_snapshot")
                                 && callbacks.get() == 2 && root.isTaskTickAllowed(),
                         "subsequent child CAS re-added the redundant phase or lost recovery evidence");
+
+                ChainTicket beforeReplacement = store.get(expected.operationId()).orElseThrow();
+                RecoveryCheckpoint replacedCheckpoint = beforeReplacement.checkpoint().current();
+                RecoveryCheckpoint nextCheckpointIdentity = new RecoveryCheckpoint(
+                        UUID.randomUUID(), replacedCheckpoint.cursor(),
+                        replacedCheckpoint.activeStepId(), replacedCheckpoint.phase(),
+                        replacedCheckpoint.attemptId(), replacedCheckpoint.hardDeadlineEpochMs(),
+                        replacedCheckpoint.remainingActiveTickBudget(),
+                        replacedCheckpoint.checkpointCodecId(),
+                        replacedCheckpoint.checkpointCodecVersion(), replacedCheckpoint.state(),
+                        replacedCheckpoint.settledReceipts());
+                ChainTicket.CheckpointGroup replacedGroup = beforeReplacement.checkpoint();
+                ChainTicket.CheckpointGroup nextIdentityGroup = new ChainTicket.CheckpointGroup(
+                        replacedGroup.originalResumeCursor(), replacedGroup.originalResumeStepId(),
+                        replacedGroup.lastStableBoundary(), nextCheckpointIdentity,
+                        replacedGroup.suspendedExecutorState(), replacedGroup.boundaryRecords(),
+                        replacedGroup.receiptLedger(), replacedGroup.frozenIdentityFingerprints());
+                TicketMutationResult replacementWrite = store.compareAndSetAsync(
+                                beforeReplacement.operationId(),
+                                ChainTicketStore.ExpectedVersion.of(beforeReplacement),
+                                (stored, nonce) -> stored.journalRevision(nextIdentityGroup,
+                                        stored.claims(), stored.recovery(), nonce), gate)
+                        .toCompletableFuture().join();
+                require(replacementWrite.committed()
+                                && childRuntime.refreshDurableTicket(
+                                replacementWrite.publishedTicket()).isEmpty(),
+                        "child authority crossed into a replacement checkpoint identity");
             }
         } catch (Exception failure) {
             throw new AssertionError("real child-write rearm fixture failed", failure);
@@ -273,13 +337,19 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
         require(root.open(acknowledged, owner, 0L, RecoveryFaultInjector.NONE),
                 "child-write fixture could not open its root");
 
-        gate.close();
+        OperationMutationGate.GateToken claimWriteClose = gate.close();
         require(!root.isTaskTickAllowed(), "child-write submission did not close the gate");
         require(MinecraftChainResumeRuntimePort.schematicChildWriteMayRearm(
                         root, root, prepared, owner, owner,
                         acknowledged, acknowledged, true, false),
                 "the exact published child write was not eligible to rearm its root");
-        require(root.open(acknowledged, owner, 0L, RecoveryFaultInjector.NONE)
+        require(MinecraftChainResumeRuntimePort.claimWriteMayRearm(
+                        root, root, prepared, owner, owner,
+                        acknowledged, acknowledged, true, false, false,
+                        gate.isCurrentGeneration(claimWriteClose.generation())),
+                "the exact published claim write was not eligible to rearm its root");
+        require(root.openIfGateGeneration(acknowledged, owner, 0L,
+                        RecoveryFaultInjector.NONE, claimWriteClose.generation())
                         && root.isTaskTickAllowed(),
                 "the exact published child write did not rearm its root");
 
@@ -295,6 +365,35 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                         root, root, prepared, owner, owner,
                         acknowledged, acknowledged, true, true),
                 "an active interruption could rearm the child gate");
+        require(!MinecraftChainResumeRuntimePort.claimWriteMayRearm(
+                        root, root, prepared, owner, owner,
+                        acknowledged, acknowledged, true, true, false, true)
+                        && gate.isClosed() && !root.isTaskTickAllowed(),
+                "a queued claim acknowledgement reopened across a handoff closure");
+        require(!MinecraftChainResumeRuntimePort.claimWriteMayRearm(
+                        root, root, prepared, owner, owner,
+                        acknowledged, acknowledged, true, false, true, true),
+                "a claim acknowledgement bypassed an unsettled active-tick journal");
+        OperationMutationGate.GateToken pendingCancelClaim = gate.close();
+        gate.close();
+        require(!MinecraftChainResumeRuntimePort.claimWriteMayRearm(
+                        root, root, prepared, owner, owner,
+                        acknowledged, acknowledged, true, false, false,
+                        gate.isCurrentGeneration(pendingCancelClaim.generation()))
+                        && !root.openIfGateGeneration(acknowledged, owner, 0L,
+                        RecoveryFaultInjector.NONE, pendingCancelClaim.generation())
+                        && gate.isClosed() && !root.isTaskTickAllowed(),
+                "a pending claim acknowledgement reopened after operator cancellation");
+        OperationMutationGate.GateToken pendingShutdownClaim = gate.close();
+        gate.close();
+        require(!MinecraftChainResumeRuntimePort.claimWriteMayRearm(
+                        root, root, prepared, owner, owner,
+                        acknowledged, acknowledged, true, false, false,
+                        gate.isCurrentGeneration(pendingShutdownClaim.generation()))
+                        && !root.openIfGateGeneration(acknowledged, owner, 0L,
+                        RecoveryFaultInjector.NONE, pendingShutdownClaim.generation())
+                        && gate.isClosed() && !root.isTaskTickAllowed(),
+                "a pending claim acknowledgement reopened after runner shutdown");
         require(!MinecraftChainResumeRuntimePort.schematicChildWriteMayRearm(
                         root, root, prepared, owner, owner,
                         acknowledged, acknowledged, false, false),
