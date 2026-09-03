@@ -302,6 +302,11 @@ public final class ChainResumeCoordinator {
                 return terminalAsync(entry, ticket, ChainTicketState.FAILED,
                         "hard_deadline_exhausted", nowEpochMs);
             }
+            if (ticket.recovery().retryBudget().remainingActiveTickBudget() == 0L) {
+                root.closeAndQuiesce();
+                return terminalAsync(entry, ticket, ChainTicketState.FAILED,
+                        "active_tick_budget_exhausted", nowEpochMs);
+            }
             ChainResumeRuntimePort.TickResult tick = root.tick();
             if (tick.status() == ChainResumeRuntimePort.TickStatus.PAUSED) {
                 return completed(Result.noChange(ticket, tick.reasonToken()));
@@ -723,6 +728,10 @@ public final class ChainResumeCoordinator {
         if (nowEpochMs >= latest.budget().absoluteHardDeadlineEpochMs()) {
             return terminalAsync(entry, latest, ChainTicketState.FAILED,
                     "hard_deadline_exhausted", nowEpochMs);
+        }
+        if (latest.recovery().retryBudget().remainingActiveTickBudget() == 0L) {
+            return terminalAsync(entry, latest, ChainTicketState.FAILED,
+                    "active_tick_budget_exhausted", nowEpochMs);
         }
         OperationGatedTask root = entry.root();
         if (root != journaled.root() || entry.liveOwner() != owner

@@ -45,6 +45,13 @@ public final class LocateWaypointsStructureTypesSelfTest {
         require(model.contains(data.canonicalNameSnapshot()), "model row uses reviewed name snapshot");
         require(model.contains(data.shortDescriptionSnapshot()), "model row uses reviewed lifecycle snapshot");
         require(!model.contains("secret request"), "model row has no query input seam");
+        require(WaypointReportFormatter.nearestResultsModel().contains("clear top-matching")
+                        && WaypointReportFormatter.nearestResultsModel().contains("nearest-first")
+                        && WaypointReportFormatter.nearestResultsModel().contains(
+                        "other matches keep their relative relevance order")
+                        && WaypointReportFormatter.nearestResultsModel().contains(
+                        "distinct relevance ambiguity stays unresolved"),
+                "structure-identity proximity ordering is not exposed to the model");
     }
 
     public static void main(String[] args) {

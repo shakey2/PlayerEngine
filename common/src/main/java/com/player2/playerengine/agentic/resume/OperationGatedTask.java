@@ -44,7 +44,32 @@ public final class OperationGatedTask {
             long nowEpochMs,
             RecoveryFaultInjector faults
     ) {
+        return open(durableTicket, liveOwner, nowEpochMs, faults, null);
+    }
+
+    /** Rearms only if no later scheduler/lifecycle close superseded the captured write close. */
+    public synchronized boolean openIfGateGeneration(
+            ChainTicket durableTicket,
+            OperationExecutionRegistry.LiveOwner liveOwner,
+            long nowEpochMs,
+            RecoveryFaultInjector faults,
+            long expectedClosedGeneration
+    ) {
+        return open(durableTicket, liveOwner, nowEpochMs, faults, expectedClosedGeneration);
+    }
+
+    private boolean open(
+            ChainTicket durableTicket,
+            OperationExecutionRegistry.LiveOwner liveOwner,
+            long nowEpochMs,
+            RecoveryFaultInjector faults,
+            Long expectedClosedGeneration
+    ) {
         if (detached || current == null || !current.attemptId().equals(liveOwner.attemptId())) return false;
+        OperationMutationGate.GateToken token = expectedClosedGeneration == null
+                ? gate.close() : gate.closeIfGeneration(expectedClosedGeneration);
+        permit = null;
+        if (token == null) return false;
         OperationMutationGate.OpenPermit candidate;
         try {
             candidate = OperationMutationGate.OpenPermit.from(
@@ -52,7 +77,6 @@ public final class OperationGatedTask {
         } catch (RuntimeException mismatch) {
             return false;
         }
-        OperationMutationGate.GateToken token = gate.close();
         if (!gate.tryOpen(token, candidate, faults)) return false;
         permit = candidate;
         return true;

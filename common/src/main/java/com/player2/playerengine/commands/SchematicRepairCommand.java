@@ -58,7 +58,7 @@ public final class SchematicRepairCommand extends Command {
         if (access == null) return;
         String dimension = level.dimension().location().toString();
         StructureWaypointSelector.Selection selected = StructureWaypointSelector.select(
-                access, request, dimension);
+                access, request, dimension, mod.getEntity().blockPosition());
         switch (selected.status()) {
             case NO_MATCH -> {
                 fail(mod, "command.playerengine.repair_structure.not_found",

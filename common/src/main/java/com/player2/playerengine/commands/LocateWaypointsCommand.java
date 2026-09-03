@@ -6,9 +6,8 @@ import com.player2.playerengine.agentic.elliegps.EllieGPSRouter;
 import com.player2.playerengine.agentic.elliegps.InventoryWaypointData;
 import com.player2.playerengine.agentic.elliegps.StructureWaypointData;
 import com.player2.playerengine.agentic.elliegps.WaypointRecord;
+import com.player2.playerengine.agentic.elliegps.WaypointRankedSearchResult;
 import com.player2.playerengine.agentic.elliegps.WaypointReportFormatter;
-import com.player2.playerengine.agentic.elliegps.WaypointSearchOrder;
-import com.player2.playerengine.agentic.elliegps.WaypointSearchResult;
 import com.player2.playerengine.agentic.elliegps.WaypointSearchService;
 import com.player2.playerengine.agentic.elliegps.WaypointSearchStatus;
 import com.player2.playerengine.agentic.elliegps.WaypointTypes;
@@ -73,14 +72,13 @@ public class LocateWaypointsCommand extends Command {
         }
         String dimensionId = level.dimension().location().toString();
 
-        WaypointSearchResult search = WaypointSearchService.find(
+        WaypointRankedSearchResult search = WaypointSearchService.findRankedNearest(
                 access,
                 query,
                 dimensionId,
                 SUPPORTED_TYPES,
                 true,
-                WaypointSearchOrder.RELEVANCE,
-                null,
+                mod.getEntity().blockPosition(),
                 MAX_HITS);
         if (search.status() == WaypointSearchStatus.FAILED_SCAN_LIMIT) {
             mod.reportAgenticProgress(WaypointReportFormatter.searchScanLimitComponent(), true);
@@ -137,7 +135,8 @@ public class LocateWaypointsCommand extends Command {
                     pos, kind, record.description, record.stale));
         }
 
-        String payload = WaypointReportFormatter.boundModel(String.join("\n", lines)
+        String payload = WaypointReportFormatter.boundModel(
+                WaypointReportFormatter.nearestResultsModel() + " " + String.join("\n", lines)
                 + (fallback ? " " + WaypointReportFormatter.searchFallbackModel() : ""));
         AiConversationFeedback.enqueueInfo(mod, payload);
         mod.reportAgenticProgress(

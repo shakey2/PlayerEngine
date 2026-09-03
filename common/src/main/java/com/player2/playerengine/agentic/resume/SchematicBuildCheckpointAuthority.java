@@ -113,13 +113,15 @@ public final class SchematicBuildCheckpointAuthority {
     public Bound bound() { return new Bound(this); }
 
     /**
-     * Adopts a ticket revision already committed by the sibling durable-claim authority.
+     * Adopts a newer durable revision for the same installed checkpoint.
      *
-     * <p>Claim writes share the same ticket CAS root but do not pass through this checkpoint
-     * authority.  The runtime calls this only from the claim sink's durable acknowledgement.  The
-     * immutable plan/checkpoint/recovery envelope must therefore be identical; only the claim and
-     * ownership-version groups may have advanced.  Late acknowledgements converge on the newer
-     * locally owned revision and can never regress it.
+     * <p>Claim writes and coordinator-owned active-tick journals share this ticket CAS root but do
+     * not pass through the checkpoint authority.  The acknowledged revision must therefore still
+     * be the exact durable ticket (or an older revision of that same durable lineage), and it may
+     * advance only the already-installed operation/execution/checkpoint/attempt.  This lets claim
+     * acknowledgements converge after active-tick accounting without admitting a replacement,
+     * next-step, terminal, or synthetic ticket.  Late acknowledgements can never regress the
+     * locally owned revision.
      */
     public Optional<ChainTicket> refreshDurableTicket(ChainTicket acknowledged) {
         if (acknowledged == null) return Optional.empty();
@@ -128,31 +130,52 @@ public final class SchematicBuildCheckpointAuthority {
         } catch (RuntimeException identityDrift) {
             return Optional.empty();
         }
+        ChainTicket durable = store.get(operationId).orElse(null);
+        if (durable == null || acknowledged.recordRevision() > durable.recordRevision()
+                || (acknowledged.recordRevision() == durable.recordRevision()
+                && !acknowledged.equals(durable))) {
+            return Optional.empty();
+        }
         while (true) {
             ChainTicket current = ownedTicket.get();
-            if (current == null || !sameNonClaimEnvelope(current, acknowledged)) {
+            if (current == null || !sameInstalledCheckpoint(current, acknowledged)
+                    || !sameInstalledCheckpoint(current, durable)) {
                 return Optional.empty();
             }
-            if (acknowledged.recordRevision() < current.recordRevision()) {
+            if (durable.recordRevision() < current.recordRevision()) {
                 return Optional.of(current);
             }
-            if (acknowledged.recordRevision() == current.recordRevision()) {
-                return current.equals(acknowledged) ? Optional.of(current) : Optional.empty();
+            if (durable.recordRevision() == current.recordRevision()) {
+                return current.equals(durable) ? Optional.of(current) : Optional.empty();
             }
-            if (ownedTicket.compareAndSet(current, acknowledged)) {
-                return Optional.of(acknowledged);
+            if (ownedTicket.compareAndSet(current, durable)) {
+                return Optional.of(durable);
             }
         }
     }
 
-    private static boolean sameNonClaimEnvelope(ChainTicket left, ChainTicket right) {
+    private static boolean sameInstalledCheckpoint(ChainTicket left, ChainTicket right) {
+        RecoveryCheckpoint leftCheckpoint = left.checkpoint().current();
+        RecoveryCheckpoint rightCheckpoint = right.checkpoint().current();
         return left.identity().equals(right.identity())
                 && left.budget().equals(right.budget())
                 && left.plan().equals(right.plan())
-                && left.checkpoint().equals(right.checkpoint())
-                && left.recovery().equals(right.recovery())
                 && left.completion().equals(right.completion())
-                && left.state() == right.state();
+                && left.state() == right.state()
+                && left.state().isMutating()
+                && leftCheckpoint != null
+                && rightCheckpoint != null
+                && leftCheckpoint.checkpointId().equals(rightCheckpoint.checkpointId())
+                && leftCheckpoint.cursor() == rightCheckpoint.cursor()
+                && leftCheckpoint.activeStepId().equals(rightCheckpoint.activeStepId())
+                && leftCheckpoint.phase() == rightCheckpoint.phase()
+                && leftCheckpoint.attemptId().equals(rightCheckpoint.attemptId())
+                && leftCheckpoint.hardDeadlineEpochMs()
+                == rightCheckpoint.hardDeadlineEpochMs()
+                && leftCheckpoint.checkpointCodecId()
+                .equals(rightCheckpoint.checkpointCodecId())
+                && leftCheckpoint.checkpointCodecVersion()
+                == rightCheckpoint.checkpointCodecVersion();
     }
 
     /**

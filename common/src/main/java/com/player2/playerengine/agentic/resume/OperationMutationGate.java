@@ -21,6 +21,22 @@ public final class OperationMutationGate {
         return new GateToken(operationId, generation, UUID.randomUUID());
     }
 
+    /** Prospective generation of the next synchronous close, captured before write submission. */
+    public synchronized long nextCloseGeneration() {
+        return Math.addExact(generation, 1L);
+    }
+
+    /** True only while no open/close transition has happened after the captured generation. */
+    public synchronized boolean isCurrentGeneration(long expectedGeneration) {
+        return generation == expectedGeneration;
+    }
+
+    /** Atomically closes only the exact generation a pending acknowledgement is allowed to rearm. */
+    synchronized GateToken closeIfGeneration(long expectedGeneration) {
+        if (generation != expectedGeneration) return null;
+        return close();
+    }
+
     public synchronized boolean tryOpen(GateToken token, OpenPermit permit, RecoveryFaultInjector faults) {
         Objects.requireNonNull(token, "token");
         Objects.requireNonNull(permit, "permit");
@@ -94,10 +110,16 @@ public final class OperationMutationGate {
             Objects.requireNonNull(liveOwner, "liveOwner");
             if (!ticket.operationId().equals(liveOwner.operationId())
                     || !ticket.identity().executionId().equals(liveOwner.executionId())
+                    || !ticket.state().isMutating()
                     || ticket.checkpoint().current() == null
                     || !ticket.checkpoint().current().attemptId().equals(liveOwner.attemptId())
                     || ticket.ownership().leaseOwner() == null
-                    || ticket.ownership().leaseExpiryEpochMs() <= nowEpochMs) {
+                    || ticket.ownership().leaseExpiryEpochMs() <= nowEpochMs
+                    || nowEpochMs >= ticket.budget().absoluteHardDeadlineEpochMs()
+                    || nowEpochMs >= ticket.checkpoint().current().hardDeadlineEpochMs()
+                    || nowEpochMs >= ticket.recovery().retryBudget().originalHardDeadlineEpochMs()
+                    || ticket.checkpoint().current().remainingActiveTickBudget() == 0L
+                    || ticket.recovery().retryBudget().remainingActiveTickBudget() == 0L) {
                 throw new IllegalArgumentException("ticket/live owner permit mismatch");
             }
             return new OpenPermit(ticket.operationId(), ticket.state(), ticket.recordRevision(),

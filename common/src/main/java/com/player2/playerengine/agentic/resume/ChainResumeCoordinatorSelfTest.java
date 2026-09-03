@@ -41,6 +41,7 @@ public final class ChainResumeCoordinatorSelfTest {
         continuationIsReplacedClosedBeforeJournalAndTerminalOutboxStaysPending();
         busyReconciliationCannotStrandClosedBudgetJournal();
         deadlineCrossingStillJournalsAlreadyConsumedTicks();
+        exhaustedActiveTickBudgetNeverAllowsAnotherPhysicalTick();
         reopenFailureTerminalizesAfterOneDurableDebit();
         completingJournalCleanupRetriesExactlyOnce();
         duplicateCashInIsSerializedAndResumesSameFrozenOperation();
@@ -351,6 +352,43 @@ public final class ChainResumeCoordinatorSelfTest {
             require(!await(runtime.tickAsync(initial.operationId(), CREATED_MS + 3L)).committed()
                             && callbacks.get() == 1,
                     "duplicate physical-failure tick changed the terminal ticket or callback");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static void exhaustedActiveTickBudgetNeverAllowsAnotherPhysicalTick() throws Exception {
+        Path root = Files.createTempDirectory("chain-resume-active-tick-exhaustion-");
+        FakePort port = new FakePort();
+        port.tickModes.addLast(TickMode.CONTINUE);
+        port.tickModes.addLast(TickMode.SUCCEED);
+        AtomicInteger callbacks = new AtomicInteger();
+        try (ChainTicketStore store = store(root, RecoveryFaultInjector.NONE)) {
+            ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(
+                    store, port, RecoveryFaultInjector.NONE);
+            ChainTicket initial = fixture(1L);
+            require(await(runtime.acceptAsync(
+                            initial, ignored -> callbacks.incrementAndGet(), CREATED_MS + 1L))
+                            .committed(),
+                    "active-tick exhaustion fixture acceptance failed");
+
+            ChainResumeCoordinator.Result exhausted = await(runtime.tickAsync(
+                    initial.operationId(), CREATED_MS + 2L));
+            require(exhausted.committed()
+                            && exhausted.ticket().state() == ChainTicketState.FAILED
+                            && exhausted.ticket().recovery().retryBudget()
+                            .remainingActiveTickBudget() == 0L
+                            && port.tickCount == 1
+                            && callbacks.get() == 1
+                            && runtime.runtimes().get(initial.operationId()).isEmpty(),
+                    "last permitted active tick reopened instead of terminalizing durably");
+
+            ChainResumeCoordinator.Result duplicate = await(runtime.tickAsync(
+                    initial.operationId(), CREATED_MS + 3L));
+            require(!duplicate.committed()
+                            && port.tickCount == 1
+                            && callbacks.get() == 1,
+                    "zero active-tick budget allowed an extra physical mutation tick");
         } finally {
             deleteTree(root);
         }
@@ -866,6 +904,10 @@ public final class ChainResumeCoordinatorSelfTest {
     }
 
     private static ChainTicket fixture() {
+        return fixture(400L);
+    }
+
+    private static ChainTicket fixture(long activeTickBudget) {
         UUID operationId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         UUID receiptId = UUID.randomUUID();
@@ -874,14 +916,14 @@ public final class ChainResumeCoordinatorSelfTest {
                 ReplayClass.IDEMPOTENT, RetryContract.none(), "playerengine:test_checkpoint",
                 "playerengine:test_reconciler");
         DurableChainSnapshot snapshot = DurableChainSnapshot.create(operationId, executionId, receiptId,
-                List.of(step), List.of(), DEADLINE_MS, 400L);
-        RecoveryCheckpoint checkpoint = checkpoint(UUID.randomUUID(), snapshot, 400L);
+                List.of(step), List.of(), DEADLINE_MS, activeTickBudget);
+        RecoveryCheckpoint checkpoint = checkpoint(UUID.randomUUID(), snapshot, activeTickBudget);
         ChainTicket.IdentityGroup identity = new ChainTicket.IdentityGroup(
                 RecoverySchema.TICKET_SCHEMA_VERSION, operationId, executionId, receiptId,
                 snapshot.semanticPlanHash(), UUID.randomUUID(), UUID.randomUUID(),
                 "minecraft:test_world", "minecraft:overworld", "test_origin", "test_authority");
         return new ChainTicket(identity,
-                new ChainTicket.BudgetGroup(CREATED_MS, 1L, DEADLINE_MS, 400L),
+                new ChainTicket.BudgetGroup(CREATED_MS, 1L, DEADLINE_MS, activeTickBudget),
                 new ChainTicket.PlanGroup(snapshot, 1L),
                 new ChainTicket.CheckpointGroup(0, "step_0", null, checkpoint, null,
                         List.of(), List.of(), List.of()),

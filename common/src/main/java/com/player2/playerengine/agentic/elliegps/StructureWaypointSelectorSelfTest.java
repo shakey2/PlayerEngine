@@ -1,8 +1,9 @@
 package com.player2.playerengine.agentic.elliegps;
 
 import java.util.List;
+import net.minecraft.core.BlockPos;
 
-/** Boundary fixtures for the frozen scored selector contract. */
+/** Boundary fixtures for the frozen scored and proximity-aware selector contract. */
 public final class StructureWaypointSelectorSelfTest {
     private StructureWaypointSelectorSelfTest() {}
 
@@ -10,6 +11,12 @@ public final class StructureWaypointSelectorSelfTest {
         exactMinimumScoreMatches();
         thresholdAndMarginBoundariesAbstainOrMatch();
         tiesAreAmbiguousAndUnavailableIsNeverAHit();
+        nearbyEvidenceBreaksEqualRelevanceTies();
+        nearbyEvidenceBreaksSmallRelevanceDifferences();
+        nearbyEqualDistanceRemainsAmbiguous();
+        distantDuplicatesRemainAmbiguous();
+        nearbyEvidenceNeverBypassesScoreThreshold();
+        nearbyEvidenceNeverOverridesDistinctClearRelevance();
     }
 
     private static void exactMinimumScoreMatches() {
@@ -48,10 +55,100 @@ public final class StructureWaypointSelectorSelfTest {
                 "failed search was treated as a match");
     }
 
+    private static void nearbyEvidenceBreaksEqualRelevanceTies() {
+        BlockPos origin = new BlockPos(0, 64, 0);
+        WaypointRankedHit near = hit(1.0, new BlockPos(1, 64, 0));
+        WaypointRankedHit far = hit(1.0, new BlockPos(16, 64, 0));
+        StructureWaypointSelector.Selection selection = StructureWaypointSelector.evaluate(
+                new WaypointRankedSearchResult(List.of(near, far), WaypointSearchStatus.INDEXED), origin);
+        require(selection.status() == StructureWaypointSelector.Status.MATCH,
+                "clear nearest position did not disambiguate equal relevance scores");
+        require(selection.record().id.equals(near.record().id),
+                "nearest-position evidence selected the wrong structure");
+        require(selection.relativeMargin() >= StructureWaypointSelector.MIN_RELATIVE_MARGIN,
+                "nearest-position evidence did not report its deterministic margin");
+    }
+
+    private static void nearbyEqualDistanceRemainsAmbiguous() {
+        BlockPos origin = new BlockPos(0, 64, 0);
+        StructureWaypointSelector.Selection selection = StructureWaypointSelector.evaluate(
+                new WaypointRankedSearchResult(
+                        List.of(hit(1.0, new BlockPos(1, 64, 0)), hit(1.0, new BlockPos(-1, 64, 0))),
+                        WaypointSearchStatus.INDEXED),
+                origin);
+        require(selection.status() == StructureWaypointSelector.Status.AMBIGUOUS,
+                "equal-distance equal-text structures were silently selected");
+    }
+
+    private static void nearbyEvidenceBreaksSmallRelevanceDifferences() {
+        BlockPos origin = new BlockPos(0, 64, 0);
+        WaypointRankedHit near = hit(2.0 / 64.0, new BlockPos(1, 64, 0));
+        WaypointRankedHit far = hit(2.0 / 61.0, new BlockPos(16, 64, 0));
+        StructureWaypointSelector.Selection selection = StructureWaypointSelector.evaluate(
+                new WaypointRankedSearchResult(List.of(near, far), WaypointSearchStatus.INDEXED),
+                origin);
+        require(selection.status() == StructureWaypointSelector.Status.MATCH
+                        && selection.record().id.equals(near.record().id),
+                "semantic-equivalence cohort did not rescue the nearby fourth RRF rank");
+        require(selection.topScore() >= StructureWaypointSelector.MIN_TOP_SCORE,
+                "semantic-equivalence cohort lost its relevance score floor");
+    }
+
+    private static void distantDuplicatesRemainAmbiguous() {
+        BlockPos origin = new BlockPos(0, 64, 0);
+        StructureWaypointSelector.Selection selection = StructureWaypointSelector.evaluate(
+                new WaypointRankedSearchResult(
+                        List.of(
+                                hit(1.0, new BlockPos(64, 64, 0)),
+                                hit(0.5, new BlockPos(96, 64, 0))),
+                        WaypointSearchStatus.INDEXED),
+                origin);
+        require(selection.status() == StructureWaypointSelector.Status.AMBIGUOUS,
+                "location evidence selected between duplicate structures far from the companion");
+    }
+
+    private static void nearbyEvidenceNeverBypassesScoreThreshold() {
+        BlockPos origin = new BlockPos(0, 64, 0);
+        StructureWaypointSelector.Selection selection = StructureWaypointSelector.evaluate(
+                new WaypointRankedSearchResult(
+                        List.of(
+                                hit(StructureWaypointSelector.MIN_TOP_SCORE - 1e-12,
+                                        new BlockPos(1, 64, 0)),
+                                hit(StructureWaypointSelector.MIN_TOP_SCORE - 2e-12,
+                                        new BlockPos(16, 64, 0))),
+                        WaypointSearchStatus.INDEXED),
+                origin);
+        require(selection.status() == StructureWaypointSelector.Status.NO_MATCH,
+                "nearby evidence bypassed the minimum relevance score");
+    }
+
+    private static void nearbyEvidenceNeverOverridesDistinctClearRelevance() {
+        BlockPos origin = new BlockPos(0, 64, 0);
+        WaypointRankedHit relevantFar = hit(1.0, new BlockPos(16, 64, 0));
+        WaypointRankedHit weakerNear = hit(
+                0.5, new BlockPos(1, 64, 0), WaypointTypes.MY_STRUCTURE);
+        StructureWaypointSelector.Selection selection = StructureWaypointSelector.evaluate(
+                new WaypointRankedSearchResult(
+                        List.of(weakerNear, relevantFar), WaypointSearchStatus.INDEXED),
+                origin);
+        require(selection.status() == StructureWaypointSelector.Status.MATCH
+                        && selection.record().id.equals(relevantFar.record().id),
+                "nearby evidence overrode a distinct clear relevance winner");
+    }
+
     private static WaypointRankedHit hit(double score) {
+        return hit(score, new BlockPos(1, 64, 2));
+    }
+
+    private static WaypointRankedHit hit(double score, BlockPos position) {
+        return hit(score, position, WaypointTypes.IN_PROGRESS_BUILD);
+    }
+
+    private static WaypointRankedHit hit(double score, BlockPos position, String type) {
         WaypointRecord record = StructureWaypointService.newInProgressRecord(
-                "minecraft:overworld", new net.minecraft.core.BlockPos(1, 64, 2),
+                "minecraft:overworld", position,
                 StructureWaypointDataSelfTest.sample(), 0L, WaypointRecord.ORIGIN_BOT_PLACED);
+        record.type = type;
         return new WaypointRankedHit(record, score, 1, 1);
     }
 
