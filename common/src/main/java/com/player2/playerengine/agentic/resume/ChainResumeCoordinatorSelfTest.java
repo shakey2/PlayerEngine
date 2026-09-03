@@ -37,6 +37,7 @@ public final class ChainResumeCoordinatorSelfTest {
         freshSchematicAdmissionPublishesRunningBeforeCapabilityGrant();
         freshSchematicGrantFailureRemainsTyped();
         caseVariantSchematicGrantFailureRemainsGeneric();
+        physicalFailureBecomesDurableAndRejectsDuplicateTick();
         continuationIsReplacedClosedBeforeJournalAndTerminalOutboxStaysPending();
         busyReconciliationCannotStrandClosedBudgetJournal();
         deadlineCrossingStillJournalsAlreadyConsumedTicks();
@@ -318,6 +319,38 @@ public final class ChainResumeCoordinatorSelfTest {
             require(!await(runtime.tickAsync(initial.operationId(), CREATED_MS + 4L)).committed(),
                     "terminal operation accepted a duplicate tick");
             require(callbacks.get() == 1, "duplicate terminal path fired the callback twice");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static void physicalFailureBecomesDurableAndRejectsDuplicateTick() throws Exception {
+        Path root = Files.createTempDirectory("chain-resume-physical-failure-");
+        FakePort port = new FakePort();
+        port.tickModes.addLast(TickMode.FAIL);
+        AtomicInteger callbacks = new AtomicInteger();
+        try (ChainTicketStore store = store(root, RecoveryFaultInjector.NONE)) {
+            ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(
+                    store, port, RecoveryFaultInjector.NONE);
+            ChainTicket initial = fixture();
+            ChainResumeCoordinator.Result accepted = await(runtime.acceptAsync(
+                    initial, ignored -> callbacks.incrementAndGet(), CREATED_MS + 1L));
+            require(accepted.committed() && accepted.ticket().state() == ChainTicketState.RUNNING,
+                    "physical-failure fixture acceptance failed");
+
+            ChainResumeCoordinator.Result failed = await(runtime.tickAsync(
+                    initial.operationId(), CREATED_MS + 2L));
+            ChainTicket durable = store.get(initial.operationId()).orElseThrow();
+            require(failed.committed() && durable.state() == ChainTicketState.FAILED
+                            && durable.completion().isDurablyComplete()
+                            && "terminal_failure".equals(
+                            durable.completion().terminalOutcome().reasonToken())
+                            && callbacks.get() == 1
+                            && runtime.runtimes().get(initial.operationId()).isEmpty(),
+                    "physical failure did not settle the durable ticket exactly once");
+            require(!await(runtime.tickAsync(initial.operationId(), CREATED_MS + 3L)).committed()
+                            && callbacks.get() == 1,
+                    "duplicate physical-failure tick changed the terminal ticket or callback");
         } finally {
             deleteTree(root);
         }
@@ -937,7 +970,7 @@ public final class ChainResumeCoordinatorSelfTest {
         }
     }
 
-    private enum TickMode { PAUSE, CONTINUE, SUCCEED, SPEND_TWENTY }
+    private enum TickMode { PAUSE, CONTINUE, SUCCEED, FAIL, SPEND_TWENTY }
 
     static final class FakePort implements ChainResumeRuntimePort {
         private final Deque<TickMode> tickModes = new ArrayDeque<>();
@@ -1100,6 +1133,11 @@ public final class ChainResumeCoordinatorSelfTest {
                 }
                 return new TickResult(TickStatus.TERMINAL_SUCCEEDED, task.operationId(), task.stepId(),
                         task.attemptId(), boundary, null, 1L, List.of(), List.of(), "complete");
+            }
+            if (mode == TickMode.FAIL) {
+                return new TickResult(TickStatus.TERMINAL_FAILED, task.operationId(), task.stepId(),
+                        task.attemptId(), boundary, null, 1L, List.of(), List.of(),
+                        "physical_failure");
             }
             PreparedTask next = prepared(task.operationId(), task.executionId(),
                     task.stepId(), UUID.randomUUID(), task.kind(), complete.hardDeadlineEpochMs(),
