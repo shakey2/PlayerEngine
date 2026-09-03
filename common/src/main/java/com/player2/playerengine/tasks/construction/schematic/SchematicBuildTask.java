@@ -502,6 +502,21 @@ public final class SchematicBuildTask extends Task
         return List.copyOf(tokens);
     }
 
+    static boolean materialDebitSettlementAccepted(
+            DebitResult.Status status,
+            boolean intentPresent,
+            EffectIntent.State intentState,
+            long appliedUnits,
+            long movedUnits) {
+        return (status == DebitResult.Status.SUCCESS
+                || status == DebitResult.Status.PARTIAL_SUCCESS
+                || status == DebitResult.Status.ALREADY_RECONCILED
+                || status == DebitResult.Status.NO_EFFECT_RECONCILED)
+                && intentPresent
+                && intentState == EffectIntent.State.RECONCILED
+                && appliedUnits == movedUnits;
+    }
+
     private static final class MaterialLine {
         private final Item item;
         private final ItemStack exactTemplate;
@@ -1524,15 +1539,15 @@ public final class SchematicBuildTask extends Task
         ClaimBackedReservationService.DebitPoll poll = activeMaterialDebitReconciliation.poll();
         if (poll.status() == ClaimBackedReservationService.DebitPollStatus.PENDING) return false;
         DebitResult result = poll.result();
-        boolean settled = result.status() == DebitResult.Status.SUCCESS
-                || result.status() == DebitResult.Status.ALREADY_RECONCILED
-                || result.status() == DebitResult.Status.NO_EFFECT_RECONCILED;
-        if (!settled || result.intent() == null || result.intent().state() != EffectIntent.State.RECONCILED
-                || result.appliedUnits() != moved) {
+        EffectIntent intent = result.intent();
+        boolean settled = materialDebitSettlementAccepted(
+                result.status(), intent != null, intent == null ? null : intent.state(),
+                result.appliedUnits(), moved);
+        if (!settled) {
             finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE, result.reasonToken());
             return false;
         }
-        activeMaterialDebitIntent = result.intent();
+        activeMaterialDebitIntent = intent;
         activeMaterialDebitReconciliation = null;
         activeMaterialDebitReconciled = true;
         return restoreMaterialDebitRootContext();
