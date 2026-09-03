@@ -814,10 +814,17 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             session.context.runState().setActiveStep(handle.contract.order(), handle.contract.kind());
             session.controller.runUserTaskTrackedKeyed(prepared.operationId(), prepared.stepId(),
                     prepared.attemptId(), handle.contract.kind(), handle.task, RollbackPolicy.NONE,
-                    outcome -> handle.outcome.compareAndSet(null, outcome.withSchematicTruth(
-                            handle.task instanceof SchematicBuildTask schematic
-                                    ? schematic.outcome().map(SchematicBuildOutcome::truth).orElse(null)
-                                    : null)));
+                    outcome -> publishAttemptOutcome(handle.outcome,
+                            outcome.withSchematicTruth(
+                                    handle.task instanceof SchematicBuildTask schematic
+                                            ? schematic.outcome().map(SchematicBuildOutcome::truth).orElse(null)
+                                            : null),
+                            () -> {
+                                LifecycleDispatcher dispatcher = lifecycleDispatcher;
+                                if (dispatcher != null) {
+                                    dispatcher.attemptCompleted(prepared.operationId());
+                                }
+                            }));
             if (!session.controller.getUserTaskChain().bindDurableRoot(root, handle.task)) {
                 session.controller.getStepExecutorAdapter().forgetDurableOperation(root.operationId());
                 closeSchematicCapability(handle);
@@ -842,6 +849,19 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         } catch (RuntimeException failure) {
             return Optional.empty();
         }
+    }
+
+    /** Publishes one physical attempt outcome and queues its durable continuation exactly once. */
+    static boolean publishAttemptOutcome(
+            AtomicReference<DurableStepOutcome> target,
+            DurableStepOutcome outcome,
+            Runnable durableContinuation) {
+        Objects.requireNonNull(target, "attempt outcome target");
+        Objects.requireNonNull(outcome, "attempt outcome");
+        Objects.requireNonNull(durableContinuation, "durable continuation");
+        if (!target.compareAndSet(null, outcome)) return false;
+        durableContinuation.run();
+        return true;
     }
 
     private static void closeSchematicCapability(Handle handle) {
@@ -2809,6 +2829,8 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
     }
 
     interface LifecycleDispatcher {
+        void attemptCompleted(UUID operationId);
+
         java.util.concurrent.CompletionStage<
                 com.player2.playerengine.agentic.resume.ChainResumeCoordinator.Result> beginHandoffAsync(
                 UUID operationId,

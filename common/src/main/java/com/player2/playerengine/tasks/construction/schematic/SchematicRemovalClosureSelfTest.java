@@ -24,7 +24,44 @@ public final class SchematicRemovalClosureSelfTest {
         attachedBlockOrdersDependentBeforeSupport();
         omittedClosureMembersFailClosed();
         checkpointReceiptUnitIdsBindCanonicalClosureIdentity();
+        singletonVegetationUsesFrozenStagesAndLivePhysicsFence();
         runProductionCompoundAcceptance();
+    }
+
+    private static void singletonVegetationUsesFrozenStagesAndLivePhysicsFence() {
+        BlockPos target = new BlockPos(-3, 64, 5);
+        BlockState grass = Blocks.GRASS.defaultBlockState();
+        SchematicPrestateClearPlan.RemovalClosure closure =
+                SchematicPrestateClearPlan.RemovalClosure.singleton(entry(target, grass));
+        LevelAccessor world = readOnlyWorld(Map.of(
+                target, grass,
+                target.below(), Blocks.GRASS_BLOCK.defaultBlockState()));
+        LevelAccessor compoundPreviewForbidden = (LevelAccessor) Proxy.newProxyInstance(
+                LevelAccessor.class.getClassLoader(), new Class<?>[] {LevelAccessor.class},
+                (proxy, method, args) -> {
+                    throw new AssertionError("singleton proof touched compound preview state");
+                });
+
+        VanillaPlacementRecipeResolver.RemovalClosurePrestateProof proof =
+                VanillaPlacementRecipeResolver.removalClosurePrestateProof(
+                        compoundPreviewForbidden, closure, ignored -> true);
+        SchematicBuildTask.PrestateExecutionAuthority authority =
+                SchematicBuildTask.prestateExecutionAuthority(
+                        "minecraft:overworld", closure, 0, proof);
+        SchematicBuildTask.RecoveredPrestateDecision decision =
+                SchematicBuildTask.recoveredPrestateDecision(
+                        authority, authority.descriptorBeforeFingerprint(),
+                        authority.receiptAfterFingerprint(),
+                        authority.descriptorBeforeFingerprint(), true, false);
+        require(proof != null
+                        && proof.statesAtPrefix(0).equals(List.of(grass))
+                        && proof.statesAtPrefix(1).equals(List.of(Blocks.AIR.defaultBlockState()))
+                        && authority.executionState().equals(grass)
+                        && decision.action()
+                        == SchematicBuildTask.RecoveredPrestateAction.RECONSTRUCT_BEFORE
+                        && VanillaPlacementRecipeResolver.removalTaskNeighborStatesUnchanged(
+                        world, target, grass, null, -1, ignored -> true),
+                "singleton vegetation drifted before authorized execution or lost its live fence");
     }
 
     private static void checkpointReceiptUnitIdsBindCanonicalClosureIdentity() {

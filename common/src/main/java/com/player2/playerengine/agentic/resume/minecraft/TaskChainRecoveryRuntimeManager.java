@@ -71,13 +71,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Objects;
+import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.function.Function;
 import com.player2.playerengine.tasks.base.Task;
@@ -112,6 +115,7 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
     private final Map<UUID, Session> sessions = new java.util.concurrent.ConcurrentHashMap<>();
     private final OperationLifecycleQueue<ChainResumeCoordinator.Result> lifecycle =
             new OperationLifecycleQueue<>();
+    private final Queue<UUID> completedAttempts = new ConcurrentLinkedQueue<>();
     private final ShutdownDrainRegistry shutdownDrain = new ShutdownDrainRegistry();
     private final Map<UUID, ControlRequest> pendingPilotControls =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -164,6 +168,12 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
         runtime.coordinator().setPreparedTaskHook(this::bindEllieGpsScopeBeforeTaskInstall);
         port.bindWorldRuntime(runtime);
         port.bindLifecycleDispatcher(new MinecraftChainResumeRuntimePort.LifecycleDispatcher() {
+            @Override public void attemptCompleted(UUID operationId) {
+                // The callback runs inside UserTaskChain's terminal frame. Only the manager tick
+                // may drain this queue, after that frame has cleared its durable physical root.
+                completedAttempts.add(operationId);
+            }
+
             @Override public CompletionStage<ChainResumeCoordinator.Result> beginHandoffAsync(
                     UUID operationId,
                     String causeToken,
@@ -599,6 +609,7 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
     private void tick() {
         if (closed || startup.status() != RecoveryManagerStartup.Status.READY) return;
         long now = System.currentTimeMillis();
+        drainCompletedAttempts();
         pollPersistedIntentReconciliations();
         runPendingPilotControls();
         reattachRetainedSchematics(now);
@@ -1655,6 +1666,31 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
             session.terminalAdvancing.set(false);
             if (retry) scheduleTerminalLifecycleRetry(
                     operationId, session, TERMINAL_LIFECYCLE_POLL_MS);
+        }
+    }
+
+    private void drainCompletedAttempts() {
+        drainCompletedAttemptQueue(completedAttempts, operationId -> submit(operationId, () -> {
+            ChainTicket ticket = store.get(operationId).orElse(null);
+            if (closed || !sessions.containsKey(operationId) || ticket == null
+                    || !ticket.state().isMutating()) {
+                return CompletableFuture.completedFuture(
+                        ChainResumeCoordinator.Result.rejected(
+                                operationId, "completed_attempt_not_eligible"));
+            }
+            return runtime.tickAsync(operationId, System.currentTimeMillis());
+        }));
+    }
+
+    /** Drains only an explicit manager-tick snapshot; physical callbacks merely enqueue. */
+    static void drainCompletedAttemptQueue(Queue<UUID> pending, Consumer<UUID> submitter) {
+        Objects.requireNonNull(pending, "completed attempt queue");
+        Objects.requireNonNull(submitter, "completed attempt submitter");
+        int availableAtTickStart = pending.size();
+        for (int index = 0; index < availableAtTickStart; index++) {
+            UUID operationId = pending.poll();
+            if (operationId == null) return;
+            submitter.accept(operationId);
         }
     }
 

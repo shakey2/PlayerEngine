@@ -4600,6 +4600,7 @@ public final class VanillaPlacementRecipeResolver {
             }
 
             Map<BlockPos, SchematicPrestateClearPlan.RemovalMember> byPosition = new HashMap<>();
+            boolean compound = closure.compound();
             LevelAccessor staged = level;
             for (SchematicPrestateClearPlan.RemovalMember member : members) {
                 BlockPos position = member.position();
@@ -4609,7 +4610,21 @@ public final class VanillaPlacementRecipeResolver {
                         || !after.equals(member.expectedState().getFluidState().createLegacyBlock())) {
                     return null;
                 }
-                staged = removalPreviewLevel(staged, position, member.expectedState());
+                if (compound) {
+                    staged = removalPreviewLevel(staged, position, member.expectedState());
+                }
+            }
+
+            if (!compound) {
+                // A singleton has no closure-local shape cascade to replay. Its physical child is
+                // still fenced by removalNeighborStatesUnchanged/liveMutationClosureSafe before
+                // mutation and by the matching post-effect fence afterward. Keeping the frozen
+                // two-stage proof independent of a synthetic LevelAccessor prevents harmless
+                // vegetation clears from being rejected by compound-only preview behavior.
+                SchematicPrestateClearPlan.RemovalMember member = members.get(0);
+                return new RemovalClosurePrestateProof(List.of(
+                        List.of(member.expectedState()),
+                        List.of(member.expectedAfterState())));
             }
 
             ArrayList<List<BlockState>> stages = new ArrayList<>(members.size() + 1);

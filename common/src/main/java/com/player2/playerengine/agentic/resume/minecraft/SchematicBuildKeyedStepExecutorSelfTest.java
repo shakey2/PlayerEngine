@@ -320,6 +320,9 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
         MinecraftChainResumeRuntimePort.LifecycleDispatcher dispatcher =
                 new MinecraftChainResumeRuntimePort.LifecycleDispatcher() {
                     @Override
+                    public void attemptCompleted(UUID operationId) { }
+
+                    @Override
                     public CompletionStage<ChainResumeCoordinator.Result> beginHandoffAsync(
                             UUID operationId, String causeToken, String reactionKindToken,
                             long nowEpochMs) {
