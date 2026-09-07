@@ -128,7 +128,11 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                 AtomicInteger callbacks = new AtomicInteger();
                 AtomicReference<MinecraftChainResumeRuntimePort.SchematicChildRuntime> runtimeRef =
                         new AtomicReference<>();
-                SchematicBuildRecoveryTask recoveryTask = schematicRecoveryTask();
+                AtomicReference<SchematicBuildKeyedStepExecutor.ChildKey> appliedKey =
+                        new AtomicReference<>();
+                AtomicReference<ResourceReceipt> appliedEvidence = new AtomicReference<>();
+                SchematicBuildRecoveryTask recoveryTask = schematicRecoveryTask(
+                        appliedKey, appliedEvidence);
                 childRuntime = new MinecraftChainResumeRuntimePort.SchematicChildRuntime(
                         store, gate, expected, recoveryTask, (source, published) -> {
                     require(source == runtimeRef.get(),
@@ -237,18 +241,90 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                         "same-checkpoint active-tick revision did not refresh child authority");
                 require(root.open(afterActiveTick, owner, 1L, RecoveryFaultInjector.NONE),
                         "active-tick checkpoint refresh did not reopen its exact root");
+                ResourceReceipt childEvidence = new ResourceReceipt(
+                        child.intent().receiptId(), child.key().attemptId(), child.key().stepId(), 7L,
+                        new ResourceReceipt.WorldMutation(UUID.randomUUID(),
+                                new TypedValue.CoordinateValue("minecraft:overworld", 1, 64, 2),
+                                "0".repeat(64), "1".repeat(64)));
+                appliedKey.set(child.key());
+                appliedEvidence.set(childEvidence);
                 require(child.markEffectStarted(),
                         "maximum-shape child could not enter its effect window");
                 require(child.settle().toCompletableFuture().join().resolution()
+                                == SchematicBuildKeyedStepExecutor.Resolution.SETTLED
+                                && child.state() == SchematicBuildKeyedStepExecutor.State.SETTLED,
+                        "applied child receipt did not settle through the real checkpoint fence");
+                ChainTicket appliedTicket = store.get(expected.operationId()).orElseThrow();
+                RecoveryCheckpoint appliedCheckpoint = appliedTicket.checkpoint().current();
+                require(!appliedCheckpoint.activeStepId().equals(child.key().stepId())
+                                && !appliedCheckpoint.attemptId().equals(child.key().attemptId()),
+                        "applied child receipt reused the parent step or attempt identity");
+                require(appliedCheckpoint.settledReceipts().size() == 1,
+                        "applied child receipt was not projected exactly once");
+                ResourceReceipt rootEvidence = appliedCheckpoint.settledReceipts().get(0);
+                require(rootEvidence.receiptId().equals(childEvidence.receiptId())
+                                && rootEvidence.sequence() == childEvidence.sequence()
+                                && rootEvidence.payload().equals(childEvidence.payload())
+                                && rootEvidence.stepId().equals(appliedCheckpoint.activeStepId())
+                                && rootEvidence.attemptId().equals(appliedCheckpoint.attemptId()),
+                        "applied child receipt did not preserve evidence under the parent identity");
+                require(appliedTicket.checkpoint().receiptLedger().size() == 1
+                                && appliedTicket.checkpoint().receiptLedger().get(0).equals(rootEvidence),
+                        "applied child receipt did not enter the root receipt ledger");
+                require(childRuntime.settle(
+                                SchematicBuildKeyedStepExecutor.ChildReceipt.fromTrustedProvider(
+                                        child.intent(),
+                                        SchematicBuildKeyedStepExecutor.ReceiptKind.EFFECT_APPLIED,
+                                        childEvidence))
+                        .toCompletableFuture().join().resolution()
+                                == SchematicBuildKeyedStepExecutor.Resolution.SETTLED,
+                        "replayed applied child receipt did not settle idempotently");
+                RecoveryCheckpoint replayed = store.get(expected.operationId()).orElseThrow()
+                        .checkpoint().current();
+                require(replayed.settledReceipts().size() == 1
+                                && replayed.settledReceipts().get(0).equals(rootEvidence),
+                        "replayed applied receipt duplicated or changed the root ledger entry");
+                ChainTicket replayedTicket = store.get(expected.operationId()).orElseThrow();
+                require(replayedTicket.checkpoint().receiptLedger().size() == 1
+                                && replayedTicket.checkpoint().receiptLedger().get(0).equals(rootEvidence),
+                        "replayed applied receipt duplicated or changed the durable receipt ledger");
+                require(childRuntime.reconcile(
+                                SchematicBuildKeyedStepExecutor.ChildObservation.fromLive(
+                                        child.intent(),
+                                        SchematicBuildKeyedStepExecutor.ObservationKind.EFFECT_APPLIED,
+                                        childEvidence))
+                        .toCompletableFuture().join().resolution()
+                                == SchematicBuildKeyedStepExecutor.Resolution.SETTLED,
+                        "replayed applied live evidence did not reconcile idempotently");
+                ChainTicket reconciledAppliedTicket = store.get(expected.operationId()).orElseThrow();
+                require(reconciledAppliedTicket.checkpoint().receiptLedger().size() == 1
+                                && reconciledAppliedTicket.checkpoint().receiptLedger().get(0)
+                                .equals(rootEvidence),
+                        "replayed applied live evidence duplicated the durable receipt ledger");
+                SchematicBuildKeyedStepExecutor.ChildKey nextKey = bound.childKey(
+                        "place-after-rebind", UUID.randomUUID(), "place_unit");
+                require(!nextKey.equals(child.key())
+                                && !nextKey.stepId().equals(child.key().stepId())
+                                && !nextKey.attemptId().equals(child.key().attemptId()),
+                        "next child did not receive a distinct step and attempt identity");
+                SchematicBuildKeyedStepExecutor.RootOwnedChild nextChild = bound.openChild(
+                        nextKey, task());
+                require(nextChild.begin().toCompletableFuture().join().resolution()
+                                == SchematicBuildKeyedStepExecutor.Resolution.INTENT_ACKNOWLEDGED
+                                && nextChild.state() == SchematicBuildKeyedStepExecutor.State.AUTHORIZED,
+                        "next child was not admitted after the applied child settled");
+                require(nextChild.markEffectStarted(),
+                        "next child could not enter its effect window");
+                require(nextChild.settle().toCompletableFuture().join().resolution()
                                 == SchematicBuildKeyedStepExecutor.Resolution.RECONCILE_REQUIRED,
-                        "maximum-shape child did not persist its UNKNOWN reconciliation state");
+                        "next child did not enter UNKNOWN reconciliation state");
                 RecoveryCheckpoint reconciled = store.get(expected.operationId()).orElseThrow()
                         .checkpoint().current();
                 require(reconciled.state().size() == RecoverySchema.MAX_TYPED_ARGS_PER_STEP
                                 && !reconciled.state().containsKey("schematic_task_phase")
                                 && reconciled.state().containsKey("schematic_child_effect_payload")
                                 && reconciled.state().containsKey("schematic_storage_snapshot")
-                                && callbacks.get() == 2 && root.isTaskTickAllowed(),
+                                && callbacks.get() == 6 && root.isTaskTickAllowed(),
                         "subsequent child CAS re-added the redundant phase or lost recovery evidence");
 
                 ChainTicket beforeReplacement = store.get(expected.operationId()).orElseThrow();
@@ -1262,7 +1338,12 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
         };
     }
 
-    private static SchematicBuildRecoveryTask schematicRecoveryTask() {
+    private static SchematicBuildRecoveryTask schematicRecoveryTask(
+            AtomicReference<SchematicBuildKeyedStepExecutor.ChildKey> appliedKey,
+            AtomicReference<ResourceReceipt> appliedEvidence
+    ) {
+        Objects.requireNonNull(appliedKey, "applied child key");
+        Objects.requireNonNull(appliedEvidence, "applied child evidence");
         return new SchematicBuildRecoveryTask() {
             @Override
             public void bindSchematicCheckpointAuthority(
@@ -1285,6 +1366,14 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                         new TypedValue.CoordinateValue("minecraft:overworld", 1, 64, 2),
                         HASH, HASH, HASH,
                         ResourceKey.simple("minecraft:item", "minecraft:stone"), 1L);
+            }
+
+            @Override
+            public ChildEvidence childReceiptEvidence(
+                    SchematicBuildKeyedStepExecutor.ChildKey key) {
+                ResourceReceipt receipt = appliedEvidence.get();
+                return Objects.equals(key, appliedKey.get()) && receipt != null
+                        ? ChildEvidence.applied(receipt) : ChildEvidence.unknown();
             }
 
             @Override

@@ -2282,9 +2282,10 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                         yield completed(SchematicBuildKeyedStepExecutor.JournalResult.rejected(
                                 intent, SchematicBuildKeyedStepExecutor.Reason.EFFECT_EVIDENCE_MISSING));
                     }
+                    ResourceReceipt rootEvidence = rebindChildReceipt(current, intent, evidence);
                     yield cas(intent, current,
-                            mark(current, intent, "applied", evidence),
-                            List.of(evidence), SchematicBuildKeyedStepExecutor.Resolution.SETTLED,
+                            mark(current, intent, "applied", rootEvidence),
+                            List.of(rootEvidence), SchematicBuildKeyedStepExecutor.Resolution.SETTLED,
                             SchematicBuildKeyedStepExecutor.Reason.RECEIPT_PERSIST_FAILED);
                 }
             };
@@ -2317,9 +2318,10 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                         yield completed(SchematicBuildKeyedStepExecutor.JournalResult.retry(
                                 intent, SchematicBuildKeyedStepExecutor.Reason.RECONCILE_FAILED));
                     }
+                    ResourceReceipt rootEvidence = rebindChildReceipt(current, intent, evidence);
                     yield cas(intent, current,
-                            mark(current, intent, "applied", evidence),
-                            List.of(evidence), SchematicBuildKeyedStepExecutor.Resolution.SETTLED,
+                            mark(current, intent, "applied", rootEvidence),
+                            List.of(rootEvidence), SchematicBuildKeyedStepExecutor.Resolution.SETTLED,
                             SchematicBuildKeyedStepExecutor.Reason.RECONCILE_FAILED);
                 }
             };
@@ -2403,6 +2405,21 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             }
         }
 
+        private static ResourceReceipt rebindChildReceipt(
+                ChainTicket current,
+                SchematicBuildKeyedStepExecutor.ChildIntent intent,
+                ResourceReceipt evidence
+        ) {
+            RecoveryCheckpoint root = Objects.requireNonNull(current.checkpoint().current(),
+                    "schematic child root checkpoint");
+            if (evidence == null
+                    || !evidence.stepId().equals(intent.key().stepId())
+                    || !evidence.attemptId().equals(intent.key().attemptId())) {
+                throw new IllegalArgumentException("schematic child receipt evidence identity drift");
+            }
+            return new ResourceReceipt(evidence.receiptId(), root.attemptId(),
+                    root.activeStepId(), evidence.sequence(), evidence.payload());
+        }
         private RecoveryCheckpoint mergeTaskOverlay(
                 RecoveryCheckpoint base,
                 SchematicBuildKeyedStepExecutor.ChildIntent intent) {
