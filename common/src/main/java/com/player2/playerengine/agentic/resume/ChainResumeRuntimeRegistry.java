@@ -39,6 +39,32 @@ public final class ChainResumeRuntimeRegistry {
         }
     }
 
+    /** First terminal intent and its optional physical boundary, retained until durable cleanup. */
+    public record TerminalSettlement(
+            ChainTicketState target,
+            String reasonToken,
+            long completedEpochMs,
+            ChainResumeRuntimePort.TickResult tick,
+            boolean boundaryJournaled
+    ) {
+        public TerminalSettlement {
+            Objects.requireNonNull(target, "target");
+            if (!target.isTerminal() || target == ChainTicketState.QUARANTINED
+                    || target == ChainTicketState.ORPHANED) {
+                throw new IllegalArgumentException("invalid terminal target");
+            }
+            reasonToken = RecoverySchema.requireToken(reasonToken, "reasonToken");
+            if (completedEpochMs < 0L) throw new IllegalArgumentException("negative terminal time");
+            if (tick != null && !tick.status().isTerminal()) {
+                throw new IllegalArgumentException("terminal settlement requires a terminal tick");
+            }
+        }
+
+        TerminalSettlement journaled() {
+            return new TerminalSettlement(target, reasonToken, completedEpochMs, tick, true);
+        }
+    }
+
     public boolean register(Entry entry) {
         Objects.requireNonNull(entry, "entry");
         return entries.putIfAbsent(entry.operationId(), entry) == null;
@@ -67,6 +93,7 @@ public final class ChainResumeRuntimeRegistry {
         private OperationExecutionRegistry.LiveOwner liveOwner;
         private ChainResumeRuntimePort.ReactionHandle reaction;
         private ActiveTickJournal pendingActiveTickJournal;
+        private TerminalSettlement pendingTerminalSettlement;
 
         public Entry(UUID operationId, UUID executionId, OperationMutationGate gate) {
             this.operationId = Objects.requireNonNull(operationId, "operationId");
@@ -104,8 +131,8 @@ public final class ChainResumeRuntimeRegistry {
 
         public synchronized void clearLiveRoot(OperationGatedTask expectedRoot) {
             if (root != expectedRoot) throw new IllegalStateException("stale runtime root clear");
-            if (pendingActiveTickJournal != null) {
-                throw new IllegalStateException("live root still owns an active tick journal");
+            if (pendingActiveTickJournal != null || pendingTerminalSettlement != null) {
+                throw new IllegalStateException("live root still owns pending settlement");
             }
             root = null;
             liveOwner = null;
@@ -154,6 +181,32 @@ public final class ChainResumeRuntimeRegistry {
                 throw new IllegalStateException("stale active tick journal clear");
             }
             pendingActiveTickJournal = null;
+        }
+
+        public synchronized TerminalSettlement retainTerminalSettlement(
+                ChainTicketState target, String reasonToken, long completedEpochMs,
+                ChainResumeRuntimePort.TickResult tick
+        ) {
+            if (pendingTerminalSettlement == null) {
+                if (tick != null && !operationId.equals(tick.operationId())) {
+                    throw new IllegalArgumentException("terminal settlement operation mismatch");
+                }
+                pendingTerminalSettlement = new TerminalSettlement(
+                        target, reasonToken, completedEpochMs, tick, tick == null);
+            }
+            return pendingTerminalSettlement;
+        }
+
+        public synchronized TerminalSettlement pendingTerminalSettlement() {
+            return pendingTerminalSettlement;
+        }
+
+        public synchronized TerminalSettlement markTerminalBoundaryDurable(TerminalSettlement expected) {
+            if (pendingTerminalSettlement != expected || expected.boundaryJournaled()) {
+                throw new IllegalStateException("stale terminal boundary commit");
+            }
+            pendingTerminalSettlement = expected.journaled();
+            return pendingTerminalSettlement;
         }
 
         public synchronized void setReaction(ChainResumeRuntimePort.ReactionHandle nextReaction) {

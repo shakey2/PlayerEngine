@@ -1,5 +1,6 @@
 package com.player2.playerengine.agentic.resume;
 
+import com.player2.playerengine.agentic.resume.minecraft.MinecraftChainResumeRuntimePortActiveTickSelfTest;
 import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildKeyedStepExecutor;
 
 import java.io.IOException;
@@ -38,6 +39,10 @@ public final class ChainResumeCoordinatorSelfTest {
         freshSchematicGrantFailureRemainsTyped();
         caseVariantSchematicGrantFailureRemainsGeneric();
         physicalFailureBecomesDurableAndRejectsDuplicateTick();
+        physicalTerminalSettlementRetriesFromOrdinaryTicks();
+        finalStepWithoutSuccessorSettlesExactlyOnce();
+        productionPreflightConflictSettlesThroughCoordinator();
+        preflightFailureIsAtomicAcrossRetryAndRestart();
         continuationIsReplacedClosedBeforeJournalAndTerminalOutboxStaysPending();
         busyReconciliationCannotStrandClosedBudgetJournal();
         deadlineCrossingStillJournalsAlreadyConsumedTicks();
@@ -357,6 +362,366 @@ public final class ChainResumeCoordinatorSelfTest {
         }
     }
 
+    private static void productionPreflightConflictSettlesThroughCoordinator() throws Exception {
+        Path root = Files.createTempDirectory("chain-resume-production-preflight-conflict-");
+        FakePort port = new FakePort();
+        AtomicInteger callbacks = new AtomicInteger();
+        AtomicReference<ChainTicket.TerminalOutcome> callbackOutcome = new AtomicReference<>();
+        try (ChainTicketStore store = store(root, RecoveryFaultInjector.NONE)) {
+            ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(
+                    store, port, RecoveryFaultInjector.NONE);
+            ChainTicket initial = schematicWithOutstandingClaims();
+            require(await(runtime.acceptAsync(initial, outcome -> {
+                callbacks.incrementAndGet();
+                callbackOutcome.set(outcome);
+            }, 2L)).committed(), "production preflight fixture acceptance failed");
+            ChainResumeRuntimeRegistry.Entry entry = runtime.runtimes()
+                    .get(initial.operationId()).orElseThrow();
+            OperationGatedTask physicalRoot = entry.root();
+            ChainTicket running = store.get(initial.operationId()).orElseThrow();
+            port.terminalTickOverride = MinecraftChainResumeRuntimePortActiveTickSelfTest
+                    .preflightConflictTick(running, physicalRoot.current());
+            ChainResumeCoordinator.Result settled = await(runtime.tickAsync(initial.operationId(), 3L));
+            ChainTicket durable = store.get(initial.operationId()).orElseThrow();
+            require(settled.committed() && durable.state() == ChainTicketState.FAILED
+                            && durable.completion().isDurablyComplete()
+                            && durable.completion().outbox().truth().equals(port.terminalTickOverride.terminalTruth())
+                            && durable.completion().outbox().truth().status()
+                            == SchematicBuildTruth.Status.FOREIGN_CONFLICT
+                            && "structure_waypoint_conflict".equals(
+                            durable.completion().outbox().truth().reasonToken())
+                            && durable.checkpoint().current().phase()
+                            == RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS
+                            && durable.checkpoint().lastStableBoundary().kind()
+                            == StepBoundaryRecord.BoundaryKind.BEFORE_STEP,
+                    "production preflight conflict did not reach durable failure with its original typed truth"
+                            + "; result=" + settled.reasonToken() + "; state=" + durable.state()
+                            + "; phase=" + durable.checkpoint().current().phase());
+            require(durable.claims().desiredClaims().equals(initial.claims().desiredClaims())
+                            && durable.claims().desiredClaims().size() == 3
+                            && durable.claims().effectIntents().isEmpty()
+                            && durable.claims().creditIntents().isEmpty()
+                            && durable.checkpoint().receiptLedger().isEmpty()
+                            && durable.recovery().retryBudget().remainingActiveTickBudget() == 99L,
+                    "preflight settlement changed outstanding demand or invented physical-effect evidence");
+            require(callbacks.get() == 1 && callbackOutcome.get().equals(durable.completion().terminalOutcome())
+                            && port.tickCount == 1 && physicalRoot.isDetached()
+                            && runtime.runtimes().get(initial.operationId()).isEmpty()
+                            && runtime.liveOwners().owner(initial.operationId()).isEmpty(),
+                    "production preflight conflict retained runtime ownership or duplicated completion");
+            require(!await(runtime.tickAsync(initial.operationId(), 4L)).committed()
+                            && callbacks.get() == 1 && port.tickCount == 1,
+                    "production preflight conflict repeated physical polling or completion");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static void preflightFailureIsAtomicAcrossRetryAndRestart() throws Exception {
+        Path root = Files.createTempDirectory("chain-resume-preflight-atomic-restart-");
+        BlockingWriteFault busyWrite = new BlockingWriteFault();
+        BlockingWriteFault finalWrite = new BlockingWriteFault();
+        AtomicReference<Path> ticketFile = new AtomicReference<>();
+        List<ChainTicket> persisted = new java.util.concurrent.CopyOnWriteArrayList<>();
+        RecoveryFaultInjector faults = (hook, attemptId) -> {
+            busyWrite.at(hook, attemptId);
+            finalWrite.at(hook, attemptId);
+            if (hook == RecoveryFaultInjector.Hook.AFTER_TICKET_REPLACE && ticketFile.get() != null) {
+                try {
+                    persisted.add(new ChainTicketCodec().decode(Files.readAllBytes(ticketFile.get())));
+                } catch (Exception failure) {
+                    throw new AssertionError("could not inspect actual terminal persistence boundary", failure);
+                }
+            }
+        };
+        FakePort port = new FakePort();
+        AtomicInteger callbacks = new AtomicInteger();
+        try (ChainTicketStore store = store(root, faults)) {
+            try {
+                ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(store, port, faults);
+                ChainTicket initial = schematicWithOutstandingClaims();
+                require(await(runtime.acceptAsync(initial, ignored -> callbacks.incrementAndGet(), 2L))
+                                .committed(), "atomic preflight fixture acceptance failed");
+                ChainResumeRuntimeRegistry.Entry entry = runtime.runtimes()
+                        .get(initial.operationId()).orElseThrow();
+                OperationGatedTask physicalRoot = entry.root();
+                ChainTicket running = store.get(initial.operationId()).orElseThrow();
+                ticketFile.set(store.ticketFile(initial.operationId()));
+                port.terminalTickOverride = MinecraftChainResumeRuntimePortActiveTickSelfTest
+                        .preflightConflictTick(running, physicalRoot.current());
+                busyWrite.arm();
+                CompletableFuture<TicketMutationResult> reconciliation = CompletableFuture.supplyAsync(() ->
+                        store.compareAndSetReconciliationAsync(initial.operationId(),
+                                        ChainTicketStore.ExpectedVersion.of(running), freshReconciliation(1L),
+                                        entry.gate()).toCompletableFuture().join());
+                require(busyWrite.awaitEntered(), "atomic preflight did not hold the conflicting write");
+                ChainResumeCoordinator.Result rejected = await(runtime.tickAsync(initial.operationId(), 3L));
+                require(!rejected.committed() && "write_barrier_busy".equals(rejected.reasonToken())
+                                && !entry.pendingTerminalSettlement().boundaryJournaled()
+                                && port.tickCount == 1 && callbacks.get() == 0,
+                        "rejected atomic preflight CAS lost or prematurely acknowledged terminal settlement");
+                busyWrite.release();
+                require(reconciliation.get(10L, TimeUnit.SECONDS).committed(),
+                        "atomic preflight reconciliation did not commit");
+
+                port.retryTerminalTruth = true;
+                ChainResumeCoordinator.Result deferred = await(runtime.tickAsync(initial.operationId(), 4L));
+                ChainTicket unchanged = store.get(initial.operationId()).orElseThrow();
+                require(!deferred.committed() && deferred.ticket().equals(unchanged)
+                                && unchanged.state() == ChainTicketState.RUNNING
+                                && unchanged.checkpoint().equals(running.checkpoint())
+                                && unchanged.recovery().retryBudget().remainingActiveTickBudget() == 100L
+                                && !entry.pendingTerminalSettlement().boundaryJournaled()
+                                && physicalRoot.gate().isClosed() && !physicalRoot.isTaskTickAllowed(),
+                        "truth RETRY published or exposed a RUNNING terminal projection or tick debit");
+                ReconciliationReport latestReport = freshReconciliation(2L);
+                require(store.compareAndSetReconciliationAsync(initial.operationId(),
+                                ChainTicketStore.ExpectedVersion.of(unchanged), latestReport, entry.gate())
+                                .toCompletableFuture().get(10L, TimeUnit.SECONDS).committed(),
+                        "atomic preflight fixture did not advance the durable claim revision");
+
+                port.retryTerminalTruth = false;
+                finalWrite.armAfterWrites(1);
+                CompletableFuture<ChainResumeCoordinator.Result> settling = CompletableFuture.supplyAsync(() ->
+                        runtime.tickAsync(initial.operationId(), 6L).toCompletableFuture().join());
+                require(finalWrite.awaitEntered(), "atomic envelope did not reach its final-write fault boundary");
+                ChainTicket envelope = new ChainTicketCodec().decode(Files.readAllBytes(ticketFile.get()));
+                require(envelope.state() == ChainTicketState.COMPLETING
+                                && envelope.completion().isDurablyComplete()
+                                && envelope.checkpoint().lastStableBoundary().equals(
+                                port.terminalTickOverride.boundary())
+                                && envelope.recovery().retryBudget().remainingActiveTickBudget() == 99L
+                                && envelope.claims().lastReconciliation().equals(latestReport)
+                                && envelope.completion().terminalOutcome().committedEpochMs() == 3L
+                                && entry.pendingTerminalSettlement().boundaryJournaled()
+                                && callbacks.get() == 0 && port.tickCount == 1,
+                        "preflight boundary/debit was not atomically persisted with the first terminal envelope");
+                require(persisted.stream().noneMatch(ticket -> ticket.state() == ChainTicketState.RUNNING
+                                && new TypedValue.TokenValue("terminal").equals(
+                                ticket.checkpoint().current().state().get("schematic_task_phase"))),
+                        "persistence published a restart-reattachable RUNNING preflight failure");
+
+                // Replay the exact bytes present at the crash point into an independent process store.
+                try (ChainTicketStore restarted = new ChainTicketStore(root.resolve("restart"), Runnable::run,
+                        RecoveryFaultInjector.NONE, () -> 7L, "restart-selftest", ticket -> null)) {
+                    Path restartFile = restarted.ticketFile(initial.operationId());
+                    Files.createDirectories(restartFile.getParent());
+                    Files.copy(ticketFile.get(), restartFile);
+                    require(restarted.loadAtStartupAsync().toCompletableFuture().get(10L, TimeUnit.SECONDS)
+                                    .success(), "atomic preflight restart could not load its persisted envelope");
+                    ChainTicket recovered = restarted.get(initial.operationId()).orElseThrow();
+                    require(recovered.state() == ChainTicketState.FAILED
+                                    && recovered.completion().equals(envelope.completion())
+                                    && recovered.checkpoint().equals(envelope.checkpoint())
+                                    && recovered.recovery().retryBudget().remainingActiveTickBudget() == 99L
+                                    && recovered.completion().outbox().truth().status()
+                                    == SchematicBuildTruth.Status.FOREIGN_CONFLICT
+                                    && "structure_waypoint_conflict".equals(
+                                    recovered.completion().outbox().truth().reasonToken())
+                                    && !SchematicBuildRecoveryContract.isRestartReattachEligible(recovered),
+                            "restart lost the original preflight failure or made its root reattachable");
+                    FakePort restartedPort = new FakePort();
+                    ChainResumeWorldRuntime restartedRuntime = new ChainResumeWorldRuntime(
+                            restarted, restartedPort, RecoveryFaultInjector.NONE);
+                    require(!await(restartedRuntime.reattachOriginalAsync(recovered,
+                                    ignored -> callbacks.incrementAndGet(), 8L)).committed()
+                                    && restartedPort.tickCount == 0 && restartedRuntime.runtimes().size() == 0,
+                            "restart installed physical work from a durably failed preflight");
+                }
+                finalWrite.release();
+                require(settling.get(10L, TimeUnit.SECONDS).committed()
+                                && callbacks.get() == 1 && port.tickCount == 1 && physicalRoot.isDetached()
+                                && runtime.runtimes().get(initial.operationId()).isEmpty()
+                                && runtime.liveOwners().owner(initial.operationId()).isEmpty(),
+                        "atomic terminal completion did not clean up the original runtime exactly once");
+                require(!await(runtime.tickAsync(initial.operationId(), 9L)).committed()
+                                && callbacks.get() == 1 && port.tickCount == 1,
+                        "atomic terminal retry repeated physical work or callback delivery");
+            } finally {
+                busyWrite.release();
+                finalWrite.release();
+            }
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static ChainTicket schematicWithOutstandingClaims() {
+        ChainTicket base = SchematicBuildRecoveryRuntimeSelfTest.freshAcceptingTicket();
+        StepRecoveryContract original = base.plan().snapshot().steps().get(0);
+        CustodyContract custody = new CustodyContract("playerengine:owner_inventory",
+                CustodyContract.Scope.OWNER_INVENTORY, CustodyContract.Ownership.CONSUMED, false);
+        List<ResourceClaim> claims = List.of("minecraft:cobblestone", "minecraft:oak_planks", "minecraft:glass")
+                .stream().map(resource -> new ResourceClaim(UUID.randomUUID(),
+                        new ResourceSelector.Exact(ResourceKey.simple("minecraft:item", resource)),
+                        1L, ResourceClaim.ClaimKind.CONSUMPTIVE, custody)).toList();
+        List<DesiredClaim> desired = new ArrayList<>();
+        for (int index = 0; index < claims.size(); index++) {
+            ResourceClaim claim = claims.get(index);
+            desired.add(new DesiredClaim(claim, original.stepId(), 0, false, DesiredClaim.Mode.CONSUME,
+                    index == 0 ? DesiredClaim.DurableLifecycle.DUE : DesiredClaim.DurableLifecycle.PLANNED,
+                    DesiredClaim.ProductionState.EXPECTED_LIVE, CustodyIdentity.of(custody, "test_owner"),
+                    new DesiredClaim.Lifetime(0, 0), claim.selector().species(), List.of(), 0L));
+        }
+        StepRecoveryContract contract = SchematicBuildRecoveryContract.step(original.stepId(),
+                SchematicBuildRecoveryContract.FrozenSpec.fromContract(original), claims,
+                List.of(), List.of(), RetryContract.none());
+        ChainTicket.IdentityGroup source = base.identity();
+        DurableChainSnapshot snapshot = DurableChainSnapshot.create(base.operationId(), source.executionId(),
+                source.completionReceiptId(), List.of(contract), List.of(),
+                base.budget().absoluteHardDeadlineEpochMs(), base.budget().originalActiveTickBudget());
+        ChainTicket.IdentityGroup identity = new ChainTicket.IdentityGroup(source.schemaVersion(),
+                source.operationId(), source.executionId(), source.completionReceiptId(),
+                snapshot.semanticPlanHash(), source.botUuid(), source.ownerUuid(), source.worldId(),
+                source.dimensionId(), source.interruptionOriginToken(), source.interruptionAuthorityToken(),
+                source.ellieGpsScopeToken());
+        return new ChainTicket(identity, base.budget(),
+                new ChainTicket.PlanGroup(snapshot, base.plan().capabilityBitmap()), base.checkpoint(),
+                new ChainTicket.ClaimGroup(desired, List.of(), null, "not_reconciled"),
+                base.recovery(), base.ownership(), base.completion());
+    }
+
+    private static void finalStepWithoutSuccessorSettlesExactlyOnce() throws Exception {
+        Path root = Files.createTempDirectory("chain-resume-final-step-");
+        FakePort port = new FakePort();
+        port.tickModes.addLast(TickMode.FINAL_STEP);
+        AtomicInteger callbacks = new AtomicInteger();
+        try (ChainTicketStore store = store(root, RecoveryFaultInjector.NONE)) {
+            ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(
+                    store, port, RecoveryFaultInjector.NONE);
+            ChainTicket initial = fixture();
+            require(await(runtime.acceptAsync(initial, ignored -> callbacks.incrementAndGet(),
+                    CREATED_MS + 1L)).committed(), "final-step fixture acceptance failed");
+            ChainResumeCoordinator.Result result = await(runtime.tickAsync(
+                    initial.operationId(), CREATED_MS + 2L));
+            ChainTicket settled = store.get(initial.operationId()).orElseThrow();
+            require(result.committed() && settled.state() == ChainTicketState.SUCCEEDED
+                            && settled.recovery().retryBudget().remainingActiveTickBudget() == 399L
+                            && callbacks.get() == 1 && port.tickCount == 1,
+                    "last step without a successor did not settle success with one debit/callback");
+            await(runtime.tickAsync(initial.operationId(), CREATED_MS + 3L));
+            require(callbacks.get() == 1 && port.tickCount == 1,
+                    "settled last step repeated physical work or its callback");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static void physicalTerminalSettlementRetriesFromOrdinaryTicks() throws Exception {
+        Path root = Files.createTempDirectory("chain-resume-terminal-settlement-retry-");
+        BlockingWriteFault faults = new BlockingWriteFault();
+        FakePort port = new FakePort();
+        port.tickModes.addLast(TickMode.FAIL);
+        port.captureSchematicTruth = true;
+        port.retryTerminalTruth = true;
+        AtomicInteger callbacks = new AtomicInteger();
+        try (ChainTicketStore store = store(root, faults)) {
+            try {
+                ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(store, port, faults);
+                ChainTicket initial = fixture();
+                require(await(runtime.acceptAsync(initial, ignored -> callbacks.incrementAndGet(),
+                        CREATED_MS + 1L)).committed(), "terminal-settlement fixture acceptance failed");
+                ChainResumeRuntimeRegistry.Entry entry = runtime.runtimes()
+                        .get(initial.operationId()).orElseThrow();
+                OperationGatedTask physicalRoot = entry.root();
+                port.terminalReceipts = List.of(new ResourceReceipt(UUID.randomUUID(),
+                        physicalRoot.current().attemptId(), physicalRoot.current().stepId(), 1L,
+                        new ResourceReceipt.Transfer(UUID.randomUUID(),
+                                ResourceKey.simple("minecraft:item", "minecraft:cobblestone"),
+                                1L, "playerengine:inventory", "playerengine:inventory")));
+                ChainTicket before = store.get(initial.operationId()).orElseThrow();
+                ReconciliationReport firstReport = freshReconciliation(1L);
+                faults.arm();
+                CompletableFuture<TicketMutationResult> reconciliation = CompletableFuture.supplyAsync(() ->
+                        store.compareAndSetReconciliationAsync(initial.operationId(),
+                                        ChainTicketStore.ExpectedVersion.of(before), firstReport, entry.gate())
+                                .toCompletableFuture().join());
+                require(faults.awaitEntered(), "terminal boundary race did not hold a journal write");
+
+                ChainResumeCoordinator.Result rejected = await(runtime.tickAsync(
+                        initial.operationId(), CREATED_MS + 2L));
+                require(!rejected.committed() && "write_barrier_busy".equals(rejected.reasonToken())
+                                && entry.pendingTerminalSettlement() != null
+                                && !entry.pendingTerminalSettlement().boundaryJournaled()
+                                && port.tickCount == 1 && callbacks.get() == 0
+                                && physicalRoot.gate().isClosed() && !physicalRoot.isTaskTickAllowed(),
+                        "rejected terminal boundary lost the first result or reopened physical work");
+                StepBoundaryRecord terminalBoundary = entry.pendingTerminalSettlement().tick().boundary();
+                await(runtime.beginHandoffAsync(initial.operationId(), "body_language", "gesture",
+                        CREATED_MS + 3L));
+                await(runtime.cancelAsync(initial.operationId(), "runner_shutdown", CREATED_MS + 4L));
+                require(entry.root() == physicalRoot && !port.events.contains("detach")
+                                && entry.pendingTerminalSettlement().target() == ChainTicketState.FAILED
+                                && "terminal_failure".equals(entry.pendingTerminalSettlement().reasonToken()),
+                        "handoff or shutdown replaced an unsettled physical terminal result");
+
+                faults.release();
+                require(reconciliation.get(10L, TimeUnit.SECONDS).committed(),
+                        "terminal-settlement reconciliation did not commit");
+                ChainResumeCoordinator.Result truthPending = await(runtime.tickAsync(
+                        initial.operationId(), CREATED_MS + 5L));
+                ChainTicket journaled = store.get(initial.operationId()).orElseThrow();
+                require(!truthPending.committed() && journaled.state() == ChainTicketState.RUNNING
+                                && entry.pendingTerminalSettlement().boundaryJournaled()
+                                && journaled.checkpoint().boundaryRecords().contains(terminalBoundary)
+                                && journaled.checkpoint().receiptLedger().equals(port.terminalReceipts)
+                                && journaled.checkpoint().frozenIdentityFingerprints().contains(ZERO_HASH)
+                                && journaled.recovery().retryBudget().remainingActiveTickBudget() == 399L
+                                && journaled.checkpoint().current().remainingActiveTickBudget() == 399L
+                                && port.tickCount == 1 && callbacks.get() == 0,
+                        "ordinary tick did not journal retained boundary, receipts and tick debit once");
+                require(physicalRoot.gate().isClosed() && !physicalRoot.isTaskTickAllowed(),
+                        "deferred terminal truth capture reopened the physical root");
+
+                ReconciliationReport latestReport = freshReconciliation(2L);
+                require(store.compareAndSetReconciliationAsync(initial.operationId(),
+                                ChainTicketStore.ExpectedVersion.of(journaled), latestReport, entry.gate())
+                                .toCompletableFuture().get(10L, TimeUnit.SECONDS).committed(),
+                        "terminal truth retry fixture did not advance the current ticket revision");
+                port.retryTerminalTruth = false;
+                port.failNextTerminate = true;
+                ChainResumeCoordinator.Result cleanupPending = await(runtime.tickAsync(
+                        initial.operationId(), DEADLINE_MS + 1L));
+                require(!cleanupPending.committed()
+                                && "terminal_cleanup_pending".equals(cleanupPending.reasonToken())
+                                && callbacks.get() == 0,
+                        "failed terminal cleanup released callback ownership");
+                ChainResumeCoordinator.Result settled = await(runtime.tickAsync(
+                        initial.operationId(), DEADLINE_MS + 2L));
+                ChainTicket durable = store.get(initial.operationId()).orElseThrow();
+                require(settled.committed() && durable.state() == ChainTicketState.FAILED
+                                && "terminal_failure".equals(durable.completion().terminalOutcome().reasonToken())
+                                && durable.completion().terminalOutcome().committedEpochMs() == CREATED_MS + 2L
+                                && durable.completion().outbox().truth() != null
+                                && durable.claims().lastReconciliation().equals(latestReport)
+                                && durable.checkpoint().boundaryRecords().size()
+                                == before.checkpoint().boundaryRecords().size() + 1
+                                && durable.checkpoint().receiptLedger().equals(port.terminalReceipts)
+                                && durable.recovery().retryBudget().remainingActiveTickBudget() == 399L
+                                && durable.checkpoint().current().remainingActiveTickBudget() == 399L,
+                        "terminal retry lost the first outcome, latest claims, evidence or exact tick debit");
+                require(callbacks.get() == 1 && port.tickCount == 1 && physicalRoot.isDetached()
+                                && runtime.runtimes().get(initial.operationId()).isEmpty()
+                                && runtime.liveOwners().owner(initial.operationId()).isEmpty(),
+                        "ordinary tick settlement did not release runtime ownership exactly once");
+                require(!await(runtime.tickAsync(initial.operationId(), DEADLINE_MS + 3L)).committed()
+                                && callbacks.get() == 1 && port.tickCount == 1,
+                        "duplicate terminal retry repeated a physical tick or callback");
+            } finally {
+                faults.release();
+            }
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static ReconciliationReport freshReconciliation(long sequence) {
+        InventoryDigest digest = new InventoryDigest(sequence, InventoryDigest.Freshness.FRESH,
+                ZERO_HASH, 0, 0L, 0L);
+        return new ReconciliationReport(sequence, List.of(), List.of(), List.of(), List.of(),
+                digest, ReconciliationReport.Freshness.FRESH);
+    }
+
     private static void exhaustedActiveTickBudgetNeverAllowsAnotherPhysicalTick() throws Exception {
         Path root = Files.createTempDirectory("chain-resume-active-tick-exhaustion-");
         FakePort port = new FakePort();
@@ -421,13 +786,15 @@ public final class ChainResumeCoordinatorSelfTest {
                     "terminal truth was captured before the live root was closed and quiesced");
 
             port.retryTerminalTruth = false;
-            ChainResumeCoordinator.Result terminal = await(runtime.cancelAsync(
-                    initial.operationId(), "runner_shutdown", CREATED_MS + 3L));
+            ChainResumeCoordinator.Result terminal = await(runtime.tickAsync(
+                    initial.operationId(), CREATED_MS + 3L));
             require(terminal.committed() && terminal.ticket().state() == ChainTicketState.CANCELLED
                             && terminal.ticket().completion().outbox().truth() != null,
                     "durable terminal truth did not unblock the exact terminal CAS");
-            require(callbacks.get() == 1,
-                    "terminal retry did not preserve exact-once callback ownership");
+            require(callbacks.get() == 1 && port.tickCount == 0
+                            && "runner_shutdown".equals(terminal.ticket().completion().terminalOutcome().reasonToken())
+                            && runtime.runtimes().get(initial.operationId()).isEmpty(),
+                    "ordinary terminal retry did not preserve cancellation and exact-once ownership");
         } finally {
             deleteTree(root);
         }
@@ -1012,7 +1379,7 @@ public final class ChainResumeCoordinatorSelfTest {
         }
     }
 
-    private enum TickMode { PAUSE, CONTINUE, SUCCEED, FAIL, SPEND_TWENTY }
+    private enum TickMode { PAUSE, CONTINUE, SUCCEED, FAIL, FINAL_STEP, SPEND_TWENTY }
 
     static final class FakePort implements ChainResumeRuntimePort {
         private final Deque<TickMode> tickModes = new ArrayDeque<>();
@@ -1036,6 +1403,8 @@ public final class ChainResumeCoordinatorSelfTest {
         private boolean captureSchematicTruth;
         private boolean retryTerminalTruth;
         private SchematicBuildTruth terminalTickTruth;
+        private TickResult terminalTickOverride;
+        private List<ResourceReceipt> terminalReceipts = List.of();
         private SchematicBuildTruth capturedTerminalTruth;
         private String forcedInstallFailure;
 
@@ -1121,6 +1490,7 @@ public final class ChainResumeCoordinatorSelfTest {
             if (retryTerminalTruth) {
                 return TerminalTruthCapture.retry("terminal_truth_reconciliation_pending");
             }
+            if (terminalTickOverride != null) return TerminalTruthCapture.ready(terminalTickOverride.terminalTruth());
             if (!captureSchematicTruth) return TerminalTruthCapture.notApplicable();
             SchematicBuildTruth.Status status = target == ChainTicketState.CANCELLED
                     ? SchematicBuildTruth.Status.CANCELLED
@@ -1148,6 +1518,7 @@ public final class ChainResumeCoordinatorSelfTest {
         @Override public TickResult tick(PreparedTask task) {
             tickCount++;
             events.add("tick_" + tickCount);
+            if (terminalTickOverride != null) return terminalTickOverride;
             TickMode mode = tickModes.isEmpty() ? null : tickModes.removeFirst();
             if (mode == null) {
                 return new TickResult(TickStatus.RUNNING, task.operationId(), task.stepId(),
@@ -1178,10 +1549,10 @@ public final class ChainResumeCoordinatorSelfTest {
             }
             if (mode == TickMode.FAIL) {
                 return new TickResult(TickStatus.TERMINAL_FAILED, task.operationId(), task.stepId(),
-                        task.attemptId(), boundary, null, 1L, List.of(), List.of(),
+                        task.attemptId(), boundary, null, 1L, terminalReceipts, List.of(ZERO_HASH),
                         "physical_failure");
             }
-            PreparedTask next = prepared(task.operationId(), task.executionId(),
+            PreparedTask next = mode == TickMode.FINAL_STEP ? null : prepared(task.operationId(), task.executionId(),
                     task.stepId(), UUID.randomUUID(), task.kind(), complete.hardDeadlineEpochMs(),
                     complete.remainingActiveTickBudget());
             return new TickResult(TickStatus.STEP_COMPLETED, task.operationId(), task.stepId(),
@@ -1278,8 +1649,14 @@ public final class ChainResumeCoordinatorSelfTest {
         private final CountDownLatch entered = new CountDownLatch(1);
         private final CountDownLatch release = new CountDownLatch(1);
         private volatile boolean armed;
+        private int writesToSkip;
 
         private void arm() {
+            armAfterWrites(0);
+        }
+
+        private void armAfterWrites(int count) {
+            writesToSkip = count;
             armed = true;
         }
 
@@ -1294,6 +1671,10 @@ public final class ChainResumeCoordinatorSelfTest {
         @Override
         public void at(Hook hook, UUID attemptId) throws InjectedFault {
             if (!armed || hook != Hook.BEFORE_TICKET_WRITE) return;
+            if (writesToSkip > 0) {
+                writesToSkip--;
+                return;
+            }
             armed = false;
             entered.countDown();
             try {

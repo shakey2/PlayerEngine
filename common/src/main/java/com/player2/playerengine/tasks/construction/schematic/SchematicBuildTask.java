@@ -7684,7 +7684,7 @@ public final class SchematicBuildTask extends Task
         bindRecoverySpec(request.frozenSpec());
         RecoveryCheckpoint persisted = request.persistedCheckpoint();
         RecoveryCheckpoint.Phase genericPhase = recoveryProjectionPhase(
-                terminal, phase, hasPostClaimOrEffectEvidence());
+                terminal, successful, phase, hasPostClaimOrEffectEvidence());
         Map<String, TypedValue> state = recoveryState(
                 request.operationId(), request.executionId(), genericPhase, persisted);
         List<ResourceReceipt> receipts = recoveryReceipts(request);
@@ -7705,11 +7705,18 @@ public final class SchematicBuildTask extends Task
     /** A local checkpoint alone is not proof that a world/item effect crossed its fence. */
     static RecoveryCheckpoint.Phase recoveryProjectionPhase(
             boolean terminal,
+            boolean successful,
             Phase phase,
             boolean hasPostClaimOrEffectEvidence
     ) {
         Objects.requireNonNull(phase, "phase");
-        if (terminal) return RecoveryCheckpoint.Phase.COMPLETE;
+        if (terminal) {
+            // A failed preflight is a terminal decision, not proof of material custody or a
+            // verified construction. Keep its pre-effect boundary for durable failure settlement.
+            return !successful && !hasPostClaimOrEffectEvidence
+                    ? RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS
+                    : RecoveryCheckpoint.Phase.COMPLETE;
+        }
         if (phase == Phase.COMMIT || phase == Phase.VERIFY) {
             return RecoveryCheckpoint.Phase.VERIFYING;
         }

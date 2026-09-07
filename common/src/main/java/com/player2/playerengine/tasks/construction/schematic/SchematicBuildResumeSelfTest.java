@@ -9,6 +9,7 @@ import com.player2.playerengine.agentic.resume.RecoveryIds;
 import com.player2.playerengine.agentic.resume.RecoverySchema;
 import com.player2.playerengine.agentic.resume.ResourceKey;
 import com.player2.playerengine.agentic.resume.SchematicBuildRecoveryContract;
+import com.player2.playerengine.agentic.resume.SchematicMaterialAuthorityView;
 import com.player2.playerengine.agentic.resume.TypedValue;
 import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildKeyedStepExecutor;
 import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildRecoveryTask;
@@ -31,6 +32,7 @@ public final class SchematicBuildResumeSelfTest {
         beforeReceiptPersistRetainsPrestateDigest();
         prestatePhaseSurvivesProcessRecovery();
         preClaimTransientProjectionDoesNotInventMutation();
+        preflightFailureProjectionDoesNotInventClaims();
         maximumChildRecoveryProjectionStaysBounded();
         prestateNotAppliedBreakResumesFrozenClear();
         partialMaterialDebitCountsAsSettledChild();
@@ -268,7 +270,7 @@ public final class SchematicBuildResumeSelfTest {
         require(!pausedAuthorizedChild,
                 "an explicitly pre-effect paused keyed child became mutation evidence");
         require(SchematicBuildTask.recoveryProjectionPhase(
-                        false, SchematicBuildTask.Phase.RECONCILE, pausedAuthorizedChild)
+                        false, false, SchematicBuildTask.Phase.RECONCILE, pausedAuthorizedChild)
                         == RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS,
                 "a paused authorized keyed child projected mutation during reconcile");
 
@@ -277,7 +279,7 @@ public final class SchematicBuildResumeSelfTest {
         require(authorizedChildWithoutFence,
                 "an authorized keyed child without the pre-effect fence lost mutation evidence");
         require(SchematicBuildTask.recoveryProjectionPhase(
-                        false, SchematicBuildTask.Phase.RECONCILE, authorizedChildWithoutFence)
+                        false, false, SchematicBuildTask.Phase.RECONCILE, authorizedChildWithoutFence)
                         == RecoveryCheckpoint.Phase.MUTATING,
                 "an authorized keyed child without the pre-effect fence projected before effects");
         require(SchematicBuildTask.liveKeyedChildHasPostClaimOrEffectEvidence(
@@ -291,21 +293,64 @@ public final class SchematicBuildResumeSelfTest {
                 "an unkeyed live child lost mutation evidence");
 
         require(SchematicBuildTask.recoveryProjectionPhase(
-                        false, SchematicBuildTask.Phase.RECONCILE, false)
+                        false, false, SchematicBuildTask.Phase.RECONCILE, false)
                         == RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS,
                 "a pre-claim reconcile checkpoint invented post-claim mutation authority");
         require(SchematicBuildTask.recoveryProjectionPhase(
-                        false, SchematicBuildTask.Phase.CLAIM, false)
+                        false, false, SchematicBuildTask.Phase.CLAIM, false)
                         == RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS,
                 "a pending material claim became a mutating recovery checkpoint");
         require(SchematicBuildTask.recoveryProjectionPhase(
-                        false, SchematicBuildTask.Phase.RECONCILE, true)
+                        false, false, SchematicBuildTask.Phase.RECONCILE, true)
                         == RecoveryCheckpoint.Phase.MUTATING,
                 "a reconcile checkpoint with effect evidence lost its mutating fence");
         require(SchematicBuildTask.recoveryProjectionPhase(
-                        false, SchematicBuildTask.Phase.VERIFY, false)
+                        false, false, SchematicBuildTask.Phase.VERIFY, false)
                         == RecoveryCheckpoint.Phase.VERIFYING,
                 "verification recovery lost its verification fence");
+    }
+
+    private static void preflightFailureProjectionDoesNotInventClaims() {
+        RecoveryCheckpoint before = new RecoveryCheckpoint(UUID.randomUUID(), 0, "schematic",
+                RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS, UUID.randomUUID(),
+                1_900_000_000_000L, 100L, SchematicBuildRecoveryContract.CHECKPOINT_CODEC_ID,
+                SchematicBuildRecoveryContract.CODEC_VERSION, Map.of(), List.of());
+        RecoveryCheckpoint failed = preflightFailureCheckpoint(
+                UUID.randomUUID(), UUID.randomUUID(), before);
+        SchematicMaterialAuthorityView beforeClaims = SchematicMaterialAuthorityView.beforeClaims(
+                UUID.randomUUID(), List.of(), 0L);
+        require(failed.phase() == RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS
+                        && SchematicMaterialAuthorityView.permitsPostClaimEffect(
+                        failed, List.of(), beforeClaims),
+                "preflight failure required material custody merely to complete");
+        require(SchematicBuildTask.recoveryProjectionPhase(
+                        true, true, SchematicBuildTask.Phase.TERMINAL, false)
+                        == RecoveryCheckpoint.Phase.COMPLETE,
+                "successful terminal capture lost complete verification");
+        require(SchematicBuildTask.recoveryProjectionPhase(
+                        true, false, SchematicBuildTask.Phase.TERMINAL, true)
+                        == RecoveryCheckpoint.Phase.COMPLETE,
+                "post-effect failure lost material authority verification");
+        RecoveryCheckpoint complete = new RecoveryCheckpoint(before.checkpointId(), before.cursor(),
+                before.activeStepId(), RecoveryCheckpoint.Phase.COMPLETE, before.attemptId(),
+                before.hardDeadlineEpochMs(), before.remainingActiveTickBudget(),
+                before.checkpointCodecId(), before.checkpointCodecVersion(), Map.of(), List.of());
+        require(!SchematicMaterialAuthorityView.permitsPostClaimEffect(
+                        complete, List.of(), beforeClaims),
+                "complete capture accepted an unobserved material authority");
+    }
+
+    /** Shared production phase/state fixture for the runtime's terminal journal regression. */
+    public static RecoveryCheckpoint preflightFailureCheckpoint(
+            UUID operationId, UUID executionId, RecoveryCheckpoint before) {
+        Map<String, TypedValue> state = SchematicBuildTask.boundedRecoveryState(
+                operationId, executionId, before, "0".repeat(64),
+                Map.of("schematic_task_phase", new TypedValue.TokenValue("terminal")), false);
+        return new RecoveryCheckpoint(before.checkpointId(), before.cursor(), before.activeStepId(),
+                SchematicBuildTask.recoveryProjectionPhase(
+                        true, false, SchematicBuildTask.Phase.TERMINAL, false),
+                before.attemptId(), before.hardDeadlineEpochMs(), before.remainingActiveTickBudget(),
+                before.checkpointCodecId(), before.checkpointCodecVersion(), state, List.of());
     }
 
     private static void prestateRecoveryBindsExactBlockEntityEvidence() {
