@@ -1083,7 +1083,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         SchematicBuildTruth terminalTruth = outcome.schematicTruth() == null
                 ? null : outcome.schematicTruth().withDeliveryId(
                         ticket.identity().completionReceiptId());
-        BoundaryEvidence evidence = completedBoundary(handle, ticket);
+        BoundaryEvidence evidence = completedBoundary(handle, ticket, outcome);
         if (evidence == null) {
             return terminalTick(task, TickStatus.TERMINAL_FAILED,
                     "terminal_checkpoint_capture_failed", null, spent, List.of(), List.of());
@@ -1894,7 +1894,8 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                 contract.checkpointCodecId(), contract.codecVersion(), state, List.of());
     }
 
-    private BoundaryEvidence completedBoundary(Handle handle, ChainTicket ticket) {
+    private BoundaryEvidence completedBoundary(
+            Handle handle, ChainTicket ticket, DurableStepOutcome outcome) {
         LiveTaskRecoveryBridge bridge = bridgeFor(ticket, handle.contract.kind());
         if (bridge == null) return null;
         RecoveryCheckpoint before = handle.prepared.checkpoint();
@@ -1904,9 +1905,42 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                         ticket.budget().absoluteHardDeadlineEpochMs(),
                         ticket.recovery().retryBudget().remainingActiveTickBudget(),
                         "terminal_completion"));
+        BoundaryEvidence evidence = terminalBoundary(handle.prepared, handle.contract,
+                ticket, outcome, captured, handle.boundarySequence);
+        if (evidence != null) handle.boundarySequence++;
+        return evidence;
+    }
+
+    static BoundaryEvidence terminalBoundary(
+            PreparedTask prepared,
+            StepRecoveryContract contract,
+            ChainTicket ticket,
+            DurableStepOutcome outcome,
+            LiveTaskRecoveryBridge.CaptureResult captured,
+            long boundarySequence
+    ) {
         if (captured.status() != LiveTaskRecoveryBridge.Status.OK) return null;
+        RecoveryCheckpoint before = prepared.checkpoint();
         RecoveryCheckpoint raw = captured.checkpoint();
-        if (raw.phase() != RecoveryCheckpoint.Phase.COMPLETE
+        boolean preEffectFailure = !outcome.successful()
+                && SchematicBuildRecoveryContract.STEP_KIND.equals(contract.kind())
+                && !SchematicMaterialAuthorityView.requiresPostClaimAuthority(raw)
+                && !SchematicMaterialAuthorityView.requiresPostClaimAuthority(before)
+                && ticket.checkpoint().current() != null
+                && !SchematicMaterialAuthorityView.requiresPostClaimAuthority(
+                        ticket.checkpoint().current())
+                && raw.settledReceipts().isEmpty() && captured.receipts().isEmpty()
+                && ticket.checkpoint().receiptLedger().isEmpty()
+                && ticket.claims().effectIntents().isEmpty()
+                && ticket.claims().creditIntents().isEmpty()
+                && ticket.claims().desiredClaims().stream().allMatch(claim ->
+                        claim.reconciledUnits() == 0L
+                                && (claim.lifecycle() == DesiredClaim.DurableLifecycle.PLANNED
+                                || claim.lifecycle() == DesiredClaim.DurableLifecycle.DUE));
+        if ((!preEffectFailure && raw.phase() != RecoveryCheckpoint.Phase.COMPLETE)
+                || !outcome.operationId().equals(prepared.operationId())
+                || !outcome.stepId().equals(prepared.stepId())
+                || !outcome.attemptId().equals(prepared.attemptId())
                 || raw.cursor() != before.cursor()
                 || !raw.activeStepId().equals(before.activeStepId())
                 || !raw.attemptId().equals(before.attemptId())) return null;
@@ -1916,10 +1950,13 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                 raw.activeStepId(), raw.phase(), raw.attemptId(), raw.hardDeadlineEpochMs(),
                 raw.remainingActiveTickBudget(), raw.checkpointCodecId(),
                 raw.checkpointCodecVersion(), raw.state(), List.copyOf(settled));
-        StepBoundaryRecord boundary = new StepBoundaryRecord(UUID.randomUUID(), handle.boundarySequence++,
-                before.activeStepId(), before.cursor(), StepBoundaryRecord.BoundaryKind.VERIFIED_COMPLETE,
-                complete, sha256(handle.prepared.operationId() + ":" + before.activeStepId()
-                        + ":" + before.attemptId() + ":verified"));
+        StepBoundaryRecord boundary = new StepBoundaryRecord(UUID.randomUUID(), boundarySequence,
+                before.activeStepId(), before.cursor(), preEffectFailure
+                        ? StepBoundaryRecord.BoundaryKind.BEFORE_STEP
+                        : StepBoundaryRecord.BoundaryKind.VERIFIED_COMPLETE,
+                complete, sha256(prepared.operationId() + ":" + before.activeStepId()
+                        + ":" + before.attemptId()
+                        + (preEffectFailure ? ":pre_effect_failure" : ":verified")));
         return new BoundaryEvidence(boundary, captured.receipts(),
                 captured.frozenIdentityFingerprints());
     }
@@ -1939,7 +1976,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                 checked, null, spent, receipts, fingerprints, boundedReason(reason));
     }
 
-    private static TickResult terminalTick(
+    static TickResult terminalTick(
             PreparedTask task,
             TickStatus status,
             String reason,
@@ -1970,7 +2007,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                 && current.activeStepId().equals(contract.stepId()) ? current : null;
     }
 
-    private record BoundaryEvidence(
+    record BoundaryEvidence(
             StepBoundaryRecord boundary,
             List<ResourceReceipt> receipts,
             List<String> fingerprints

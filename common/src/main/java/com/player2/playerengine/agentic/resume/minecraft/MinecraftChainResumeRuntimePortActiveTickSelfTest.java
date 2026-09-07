@@ -1,18 +1,88 @@
 package com.player2.playerengine.agentic.resume.minecraft;
 
 import com.player2.playerengine.agentic.resume.ChainResumeRuntimePort;
+import com.player2.playerengine.agentic.resume.ChainTicket;
 import com.player2.playerengine.agentic.resume.RecoveryCheckpoint;
+import com.player2.playerengine.agentic.resume.ResourceReceipt;
+import com.player2.playerengine.agentic.resume.SchematicBuildRecoveryContract;
+import com.player2.playerengine.agentic.resume.SchematicBuildTruth;
+import com.player2.playerengine.agentic.resume.SchematicMaterialAuthorityView;
+import com.player2.playerengine.agentic.resume.StepBoundaryRecord;
+import com.player2.playerengine.agentic.resume.StepRecoveryContract;
+import com.player2.playerengine.agentic.resume.TypedValue;
+import com.player2.playerengine.executor.DurableStepOutcome;
+import com.player2.playerengine.executor.StepState;
 import com.player2.playerengine.tasks.base.Task;
+import com.player2.playerengine.tasks.construction.schematic.SchematicBuildResumeSelfTest;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Regression for gesture overlays racing durable active-tick accounting. */
+/** Regressions for physical tick accounting and preflight terminal checkpoint mapping. */
 public final class MinecraftChainResumeRuntimePortActiveTickSelfTest {
     private MinecraftChainResumeRuntimePortActiveTickSelfTest() {}
 
     public static void runAll() {
         gestureOverlayDoesNotSpendOrJournalTheSuspendedRoot();
+    }
+
+    /** Composes production task projection, authority fence, and terminal mapping for coordinator tests. */
+    public static ChainResumeRuntimePort.TickResult preflightConflictTick(
+            ChainTicket ticket, ChainResumeRuntimePort.PreparedTask prepared) {
+        StepRecoveryContract contract = ticket.plan().snapshot().steps().get(
+                prepared.checkpoint().cursor());
+        SchematicBuildRecoveryContract.FrozenSpec frozen =
+                SchematicBuildRecoveryContract.FrozenSpec.fromContract(contract);
+        RecoveryCheckpoint projected = SchematicBuildResumeSelfTest.preflightFailureCheckpoint(
+                ticket.operationId(), ticket.identity().executionId(), prepared.checkpoint());
+        SchematicMaterialAuthorityView beforeClaims = SchematicMaterialAuthorityView.beforeClaims(
+                ticket.operationId(), ticket.claims().desiredClaims(), 0L);
+        require(SchematicMaterialAuthorityView.permitsPostClaimEffect(
+                        projected, ticket.claims().desiredClaims(), beforeClaims),
+                "production preflight projection required post-claim custody");
+        String reason = "structure_waypoint_conflict";
+        SchematicBuildTruth truth = SchematicBuildTruth.fromLegacy(ticket.operationId(),
+                SchematicBuildTruth.Mode.NEW_BUILD, SchematicBuildTruth.Status.FOREIGN_CONFLICT,
+                reason, frozen.dimensionId(), new SchematicBuildTruth.Coordinate(
+                        frozen.origin().x(), frozen.origin().y(), frozen.origin().z()),
+                frozen.rotation(), new SchematicBuildTruth.ReviewedStructure(
+                        "Schematic fixture", "test.schematic.name", "fixture_revision",
+                        frozen.catalogGeneration(), frozen.payloadHash(), frozen.semanticHash(),
+                        frozen.orientedHash()), 0, 1, List.of(), List.of())
+                .withDeliveryId(ticket.identity().completionReceiptId());
+        DurableStepOutcome outcome = new DurableStepOutcome(ticket.operationId(), prepared.stepId(),
+                prepared.attemptId(), StepState.FAILED, reason, truth);
+        LiveTaskRecoveryBridge.CaptureResult captured =
+                LiveTaskRecoveryBridge.CaptureResult.ok(projected, List.of(), List.of());
+        MinecraftChainResumeRuntimePort.BoundaryEvidence evidence =
+                MinecraftChainResumeRuntimePort.terminalBoundary(
+                        prepared, contract, ticket, outcome, captured, 1L);
+        require(evidence != null && evidence.boundary().kind()
+                        == StepBoundaryRecord.BoundaryKind.BEFORE_STEP,
+                "failed preflight was rejected or promoted to verified construction");
+        require(MinecraftChainResumeRuntimePort.terminalBoundary(prepared, contract, ticket,
+                        new DurableStepOutcome(ticket.operationId(), prepared.stepId(),
+                                prepared.attemptId(), StepState.SUCCEEDED, "succeeded"), captured, 1L) == null,
+                "successful construction accepted a pre-effect terminal boundary");
+        require(MinecraftChainResumeRuntimePort.terminalBoundary(prepared, contract, ticket,
+                        new DurableStepOutcome(ticket.operationId(), prepared.stepId(),
+                                UUID.randomUUID(), StepState.FAILED, reason), captured, 1L) == null,
+                "foreign terminal attempt borrowed the preflight boundary");
+        ResourceReceipt receipt = new ResourceReceipt(UUID.randomUUID(), prepared.attemptId(),
+                prepared.stepId(), 0L, new ResourceReceipt.WorldMutation(UUID.randomUUID(),
+                        new TypedValue.CoordinateValue(frozen.dimensionId(), 1, 64, 2),
+                        "0".repeat(64), "1".repeat(64)));
+        require(MinecraftChainResumeRuntimePort.terminalBoundary(prepared, contract, ticket, outcome,
+                        LiveTaskRecoveryBridge.CaptureResult.ok(projected, List.of(receipt), List.of()),
+                        1L) == null,
+                "receipt-bearing failure bypassed post-effect verification");
+        ChainResumeRuntimePort.TickResult result = MinecraftChainResumeRuntimePort.terminalTick(
+                prepared, ChainResumeRuntimePort.TickStatus.TERMINAL_FAILED, reason, evidence.boundary(),
+                1L, evidence.receipts(), evidence.fingerprints(), truth);
+        require(result.terminalTruth().status() == SchematicBuildTruth.Status.FOREIGN_CONFLICT
+                        && result.reasonToken().equals(reason),
+                "preflight terminal mapping replaced the original conflict truth");
+        return result;
     }
 
     private static void gestureOverlayDoesNotSpendOrJournalTheSuspendedRoot() {

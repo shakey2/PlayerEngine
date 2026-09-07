@@ -327,10 +327,15 @@ public final class ChainResumeCoordinator {
                     case TERMINAL_FAILED -> ChainTicketState.FAILED;
                     default -> throw new IllegalStateException("non-terminal tick status");
                 };
-                return journalBoundaryThenTerminalAsync(entry, ticket, tick.boundary(),
-                        tick.boundary().checkpoint(), tick.activeTicksConsumed(), tick.receipts(),
-                        tick.frozenIdentityFingerprints(), terminal,
-                        tick.reasonToken(), nowEpochMs, tick.terminalTruth());
+                RecoveryRetryBudget.Update spent = ticket.recovery().retryBudget()
+                        .spendActiveTicks(nowEpochMs, tick.activeTicksConsumed());
+                if (!spent.allowed()) {
+                    return terminalAsync(entry, ticket, ChainTicketState.FAILED,
+                            spent.status().name().toLowerCase(), nowEpochMs);
+                }
+                return settleTerminalAsync(entry, ticket, entry.retainTerminalSettlement(
+                        terminal, normalizeTerminalReason(ticket, terminal, tick.reasonToken()),
+                        nowEpochMs, tick));
             }
             return commitStepBoundaryAsync(entry, ticket, owner, tick, nowEpochMs);
         });
@@ -802,11 +807,15 @@ public final class ChainResumeCoordinator {
         }
         ChainResumeRuntimePort.PreparedTask next = tick.nextTask();
         if (next == null) {
-            return journalBoundaryThenTerminalAsync(entry, ticket, tick.boundary(),
-                    tick.boundary().checkpoint(), tick.activeTicksConsumed(), tick.receipts(),
-                    tick.frozenIdentityFingerprints(),
-                    ChainTicketState.SUCCEEDED, tick.reasonToken(), nowEpochMs,
+            ChainResumeRuntimePort.TickResult terminalTick = new ChainResumeRuntimePort.TickResult(
+                    ChainResumeRuntimePort.TickStatus.TERMINAL_SUCCEEDED, tick.operationId(),
+                    tick.stepId(), tick.attemptId(), tick.boundary(), null, tick.activeTicksConsumed(),
+                    tick.receipts(), tick.frozenIdentityFingerprints(), tick.reasonToken(),
                     tick.terminalTruth());
+            return settleTerminalAsync(entry, ticket, entry.retainTerminalSettlement(
+                    ChainTicketState.SUCCEEDED,
+                    normalizeTerminalReason(ticket, ChainTicketState.SUCCEEDED, tick.reasonToken()),
+                    nowEpochMs, terminalTick));
         }
         if (!ticket.operationId().equals(next.operationId())
                 || !ticket.identity().executionId().equals(next.executionId())) {
@@ -923,35 +932,89 @@ public final class ChainResumeCoordinator {
         return source.journalRevision(checkpoint, activatedClaims, recovery, nextNonce);
     }
 
-    private CompletionStage<Result> journalBoundaryThenTerminalAsync(
+    /** Retries bookkeeping only; a retained terminal result never polls or reopens its physical root. */
+    private CompletionStage<Result> settleTerminalAsync(
             ChainResumeRuntimeRegistry.Entry entry,
             ChainTicket ticket,
-            StepBoundaryRecord boundary,
-            RecoveryCheckpoint checkpoint,
-            long activeTicksConsumed,
-            List<ResourceReceipt> receipts,
-            List<String> frozenIdentityFingerprints,
-            ChainTicketState terminal,
-            String reasonToken,
-            long nowEpochMs,
-            SchematicBuildTruth terminalTruth
+            ChainResumeRuntimeRegistry.TerminalSettlement pending
     ) {
+        if (ticket.state() == ChainTicketState.COMPLETING && ticket.completion().isDurablyComplete()) {
+            return finalizeCompletingEntryAsync(entry, ticket);
+        }
+        if (ticket.state().isTerminal()) {
+            return finishCallbackAndOutbox(entry, Result.committed(ticket));
+        }
+        if (pending.boundaryJournaled()) return commitTerminalAsync(entry, ticket, pending);
+        ChainResumeRuntimePort.TickResult tick = pending.tick();
         RecoveryRetryBudget.Update spent = ticket.recovery().retryBudget()
-                .spendActiveTicks(nowEpochMs, activeTicksConsumed);
+                .spendActiveTicks(pending.completedEpochMs(), tick.activeTicksConsumed());
         if (!spent.allowed()) {
-            return terminalAsync(entry, ticket, ChainTicketState.FAILED,
-                    spent.status().name().toLowerCase(), nowEpochMs);
+            return completed(Result.rejected(ticket.operationId(),
+                    spent.status().name().toLowerCase()));
         }
         ChainTicket.CheckpointGroup nextCheckpoint = appendBoundary(
-                ticket.checkpoint(), boundary, checkpoint, receipts, frozenIdentityFingerprints);
+                ticket.checkpoint(), tick.boundary(), tick.boundary().checkpoint(),
+                tick.receipts(), tick.frozenIdentityFingerprints());
         ChainTicket.RecoveryGroup recovery = new ChainTicket.RecoveryGroup(ticket.recovery().overlay(),
                 spent.budget(), ticket.recovery().nextEligibleTick(),
                 ticket.recovery().statusReasonToken());
+        if (isPreEffectSchematicTerminal(tick)) {
+            if (!canCommitPreEffectFailure(ticket, tick)) {
+                return completed(Result.noChange(ticket, "terminal_truth_reconciliation_pending"));
+            }
+            // Stage boundary/debit in memory; the first persisted terminal projection must already
+            // own its immutable completion envelope. Retry results still report the durable source.
+            return commitTerminalAsync(entry, ticket, pending, nextCheckpoint, recovery);
+        }
         return journalAsync(ticket, nextCheckpoint, ticket.claims(), recovery, entry.gate())
-                .thenCompose(journaled -> journaled.committed()
-                        ? terminalAsync(entry, journaled.ticket(), terminal, reasonToken, nowEpochMs,
-                                terminalTruth)
-                        : completed(journaled));
+                .thenCompose(journaled -> {
+                    if (!journaled.committed()) return completed(journaled);
+                    return commitTerminalAsync(entry, journaled.ticket(),
+                            entry.markTerminalBoundaryDurable(pending));
+                });
+    }
+
+    private static boolean isPreEffectSchematicTerminal(ChainResumeRuntimePort.TickResult tick) {
+        RecoveryCheckpoint checkpoint = tick.boundary().checkpoint();
+        return tick.status() == ChainResumeRuntimePort.TickStatus.TERMINAL_FAILED
+                && tick.boundary().kind() == StepBoundaryRecord.BoundaryKind.BEFORE_STEP
+                && checkpoint.phase() == RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS
+                && SchematicBuildRecoveryContract.CHECKPOINT_CODEC_ID.equals(checkpoint.checkpointCodecId())
+                && new TypedValue.TokenValue("terminal").equals(
+                        checkpoint.state().get("schematic_task_phase"));
+    }
+
+    private static boolean canCommitPreEffectFailure(
+            ChainTicket ticket, ChainResumeRuntimePort.TickResult tick) {
+        RecoveryCheckpoint current = ticket.checkpoint().current();
+        RecoveryCheckpoint terminal = tick.boundary().checkpoint();
+        SchematicBuildTruth truth = tick.terminalTruth();
+        return SchematicBuildRecoveryContract.isAuthenticated(ticket)
+                && current != null
+                && ticket.operationId().equals(tick.operationId())
+                && current.activeStepId().equals(tick.stepId())
+                && current.attemptId().equals(tick.attemptId())
+                && current.cursor() == terminal.cursor()
+                && current.activeStepId().equals(terminal.activeStepId())
+                && current.attemptId().equals(terminal.attemptId())
+                && !SchematicMaterialAuthorityView.requiresPostClaimAuthority(current)
+                && !SchematicMaterialAuthorityView.requiresPostClaimAuthority(terminal)
+                && current.settledReceipts().isEmpty() && terminal.settledReceipts().isEmpty()
+                && tick.receipts().isEmpty() && ticket.checkpoint().receiptLedger().isEmpty()
+                && ticket.claims().effectIntents().isEmpty() && ticket.claims().creditIntents().isEmpty()
+                && ticket.claims().desiredClaims().stream().allMatch(claim ->
+                        claim.reconciledUnits() == 0L
+                                && (claim.lifecycle() == DesiredClaim.DurableLifecycle.PLANNED
+                                || claim.lifecycle() == DesiredClaim.DurableLifecycle.DUE))
+                && isNoEffectFailureTruth(truth)
+                && ticket.operationId().equals(truth.operationId())
+                && ticket.identity().completionReceiptId().equals(truth.deliveryId());
+    }
+
+    private static boolean isNoEffectFailureTruth(SchematicBuildTruth truth) {
+        return truth != null && truthMatchesTerminal(ChainTicketState.FAILED, truth)
+                && !truth.mutationOccurred() && truth.completedLogicalUnits() == 0
+                && truth.clearedCount() == 0 && truth.placedCount() == 0 && truth.scaffoldCount() == 0;
     }
 
     private CompletionStage<Result> cashInGuardedAsync(
@@ -1151,24 +1214,34 @@ public final class ChainResumeCoordinator {
             String reasonToken,
             long nowEpochMs
     ) {
-        return terminalAsync(entry, ticket, target, reasonToken, nowEpochMs, null);
-    }
-
-    private CompletionStage<Result> terminalAsync(
-            ChainResumeRuntimeRegistry.Entry entry,
-            ChainTicket ticket,
-            ChainTicketState target,
-            String reasonToken,
-            long nowEpochMs,
-            SchematicBuildTruth terminalTruth
-    ) {
         if (ticket.state().isTerminal()) return completed(Result.noChange(ticket, "already_terminal"));
         if (!target.isTerminal() || target == ChainTicketState.QUARANTINED
                 || target == ChainTicketState.ORPHANED) {
             return completed(Result.rejected(ticket.operationId(), "invalid_terminal_target"));
         }
-        String terminalReason = normalizeTerminalReason(ticket, target, reasonToken);
-        SchematicBuildTruth expectedTruth = terminalTruth;
+        return settleTerminalAsync(entry, ticket, entry.retainTerminalSettlement(
+                target, normalizeTerminalReason(ticket, target, reasonToken), nowEpochMs, null));
+    }
+
+    private CompletionStage<Result> commitTerminalAsync(
+            ChainResumeRuntimeRegistry.Entry entry,
+            ChainTicket ticket,
+            ChainResumeRuntimeRegistry.TerminalSettlement pending
+    ) {
+        return commitTerminalAsync(entry, ticket, pending, ticket.checkpoint(), ticket.recovery());
+    }
+
+    private CompletionStage<Result> commitTerminalAsync(
+            ChainResumeRuntimeRegistry.Entry entry,
+            ChainTicket ticket,
+            ChainResumeRuntimeRegistry.TerminalSettlement pending,
+            ChainTicket.CheckpointGroup terminalCheckpoint,
+            ChainTicket.RecoveryGroup terminalRecovery
+    ) {
+        ChainTicketState target = pending.target();
+        String terminalReason = pending.reasonToken();
+        long nowEpochMs = pending.completedEpochMs();
+        SchematicBuildTruth expectedTruth = pending.tick() == null ? null : pending.tick().terminalTruth();
         SchematicBuildTruth capturedTruth = null;
         if (entry.root() != null) {
             entry.root().closeAndQuiesce();
@@ -1197,22 +1270,27 @@ public final class ChainResumeCoordinator {
                 || !truthMatchesTerminal(target, capturedTruth))) {
             return completed(Result.noChange(ticket, "terminal_truth_identity_mismatch"));
         }
+        if (!pending.boundaryJournaled() && !isNoEffectFailureTruth(capturedTruth)) {
+            return completed(Result.noChange(ticket, "terminal_truth_reconciliation_pending"));
+        }
         final SchematicBuildTruth durableTruth = capturedTruth;
+        final String durableReason = durableTruth == null ? terminalReason : durableTruth.reasonToken();
         if (ticket.state() == ChainTicketState.RUNNING) {
             ChainTicket.TerminalOutcome outcome = new ChainTicket.TerminalOutcome(
-                    target, terminalReason, nowEpochMs, durableTruth);
+                    target, durableReason, nowEpochMs, durableTruth);
             ChainTicket.CompletionOutbox outbox = durableTruth == null
                     ? ChainTicket.CompletionOutbox.pending(
-                            ticket.identity().completionReceiptId(), terminalReason)
+                            ticket.identity().completionReceiptId(), durableReason)
                     : ChainTicket.CompletionOutbox.pending(
-                            ticket.identity().completionReceiptId(), terminalReason,
-                            terminalReason, List.of(), durableTruth);
+                            ticket.identity().completionReceiptId(), durableReason,
+                            durableReason, List.of(), durableTruth);
             ChainTicket.CompletionGroup completion = ChainTicket.CompletionGroup.complete(
                     ticket.operationId(), outcome, outbox);
-            return transitionAsync(ticket, ChainTicketState.COMPLETING, ticket.checkpoint(), ticket.claims(),
-                    ticket.recovery(), ticket.ownership().leaseOwner(),
+            return transitionAsync(ticket, ChainTicketState.COMPLETING, terminalCheckpoint, ticket.claims(),
+                    terminalRecovery, ticket.ownership().leaseOwner(),
                     ticket.ownership().leaseExpiryEpochMs(), completion, entry.gate()).thenCompose(completing -> {
                 if (!completing.committed()) return completed(completing);
+                if (!pending.boundaryJournaled()) entry.markTerminalBoundaryDurable(pending);
                 return transitionAsync(completing.ticket(), target, completing.ticket().checkpoint(),
                         completing.ticket().claims(), completing.ticket().recovery(), null, 0L,
                         completing.ticket().completion(), entry.gate()).thenCompose(terminal ->
@@ -1225,17 +1303,17 @@ public final class ChainResumeCoordinator {
         return store.compareAndSetAsync(ticket.operationId(), ChainTicketStore.ExpectedVersion.of(ticket),
                 (current, nonce) -> {
                     ChainTicket.TerminalOutcome outcome = new ChainTicket.TerminalOutcome(
-                            target, terminalReason, nowEpochMs, durableTruth);
+                            target, durableReason, nowEpochMs, durableTruth);
                     ChainTicket.CompletionOutbox outbox = durableTruth == null
                             ? ChainTicket.CompletionOutbox.pending(
-                                    current.identity().completionReceiptId(), terminalReason)
+                                    current.identity().completionReceiptId(), durableReason)
                             : ChainTicket.CompletionOutbox.pending(
-                                    current.identity().completionReceiptId(), terminalReason,
-                                    terminalReason, List.of(), durableTruth);
+                                    current.identity().completionReceiptId(), durableReason,
+                                    durableReason, List.of(), durableTruth);
                     ChainTicket.CompletionGroup completion = ChainTicket.CompletionGroup.complete(
                             current.operationId(), outcome, outbox);
                     return new ChainTicket(current.identity(), current.budget(), current.plan(),
-                            ticket.checkpoint(), ticket.claims(), ticket.recovery(),
+                            terminalCheckpoint, ticket.claims(), terminalRecovery,
                             current.ownership().advance(target, null, 0L, nonce), completion);
                 }, entry.gate())
                 .thenApply(Result::fromMutation)
@@ -1395,8 +1473,14 @@ public final class ChainResumeCoordinator {
         if (!entry.tryBeginTransition()) return completed(Result.busy(operationId));
         CompletionStage<Result> stage;
         try {
+            ChainResumeRuntimeRegistry.TerminalSettlement terminal = entry.pendingTerminalSettlement();
             ChainResumeRuntimeRegistry.ActiveTickJournal pending = entry.pendingActiveTickJournal();
-            if (!settleActiveTickJournal && pending != null) {
+            if (terminal != null) {
+                ChainTicket ticket = store.get(operationId).orElse(null);
+                stage = ticket == null
+                        ? completed(Result.rejected(operationId, "ticket_not_found"))
+                        : settleTerminalAsync(entry, ticket, terminal);
+            } else if (!settleActiveTickJournal && pending != null) {
                 ChainTicket ticket = store.get(operationId).orElse(null);
                 stage = ticket == null
                         ? completed(Result.rejected(operationId, "ticket_not_found"))
