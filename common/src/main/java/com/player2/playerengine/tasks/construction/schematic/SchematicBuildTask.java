@@ -1001,11 +1001,14 @@ public final class SchematicBuildTask extends Task
     }
 
     private Phase postAdmissionPhase() {
-        return postAdmissionPhase(mode, !prestateClearPlan.isEmpty());
+        return postAdmissionPhase(mode, !prestateClearPlan.isEmpty(), admissionComplete);
     }
 
-    static Phase postAdmissionPhase(OperationMode mode, boolean hasPrestateClearPlan) {
-        return mode == OperationMode.NEW_BUILD && hasPrestateClearPlan
+    static Phase postAdmissionPhase(
+            OperationMode mode, boolean hasPrestateClearPlan, boolean alreadyAdmitted) {
+        // Later placement deficits may replenish materials, but cannot restart the frozen clear.
+        // Clear-tool acquisition has its own PRESTATE_TOOL route back to PRESTATE_CLEAR.
+        return !alreadyAdmitted && mode == OperationMode.NEW_BUILD && hasPrestateClearPlan
                 ? Phase.PRESTATE_CLEAR : Phase.BUILD_LAYER;
     }
 
@@ -1155,8 +1158,8 @@ public final class SchematicBuildTask extends Task
                 if (!claimMaterials()) return null;
                 if (policy.freeBuilding()) {
                     if (!proveMaterialCapacity()) return null;
-                    admissionComplete = true;
                     phase = postAdmissionPhase();
+                    admissionComplete = true;
                 } else {
                     phase = Phase.STAGE_STORAGE;
                 }
@@ -1167,10 +1170,10 @@ public final class SchematicBuildTask extends Task
                     if (!persistCheckpoint()) return null;
                     return keyedChildForScheduler();
                 }
-                if (terminal) return null;
+                if (terminal || materialReadPending) return null;
                 if (!proveMaterialCapacity()) return null;
-                admissionComplete = true;
                 phase = postAdmissionPhase();
+                admissionComplete = true;
             }
             case STAGE_STORAGE -> {
                 if (advanceTemporaryStorageStaging()) {
@@ -2853,15 +2856,23 @@ public final class SchematicBuildTask extends Task
 
     /** Starts one catalogue resource task only for the current live deficit. */
     private boolean startMaterialGather() {
+        materialReadPending = false;
         if (policy.freeBuilding()) return false;
-        MaterialLine line = shoppingList.stream()
-                .filter(candidate -> liveDeficit(candidate) > 0)
-                .findFirst().orElse(null);
+        MaterialLine line = null;
+        int deficit = 0;
+        for (MaterialLine candidate : shoppingList) {
+            int observedDeficit = liveDeficit(candidate);
+            if (materialReadPending) return false;
+            if (observedDeficit > 0) {
+                line = candidate;
+                deficit = observedDeficit;
+                break;
+            }
+        }
         if (line == null) return false;
         // ResourceTask targets are item-only absolute carried totals.  Offset the current item
         // count by the exact-key deficit so a wrong-key same-item stack cannot complete the child
         // before the frozen resource identity is present.
-        int deficit = liveDeficit(line);
         int targetCount;
         try {
             targetCount = exactAcquisitionTarget(countInventory(line.item), deficit);
@@ -3386,24 +3397,29 @@ public final class SchematicBuildTask extends Task
     }
 
     private boolean reconcileMaterialDeficit() {
+        materialReadPending = false;
         if (policy.freeBuilding()) {
             phase = Phase.BUILD_LAYER;
             return true;
         }
-        if (materialReadPending) {
-            phase = Phase.CLAIM;
-            return false;
+        MaterialLine firstDeficit = null;
+        int deficit = 0;
+        for (MaterialLine line : shoppingList) {
+            int observedDeficit = liveDeficit(line);
+            if (materialReadPending) return false;
+            if (observedDeficit > 0) {
+                firstDeficit = line;
+                deficit = observedDeficit;
+                break;
+            }
         }
-        MaterialLine firstDeficit = shoppingList.stream()
-                .filter(line -> liveDeficit(line) > 0)
-                .findFirst().orElse(null);
         if (firstDeficit == null) {
             noProgressRepeats = 0;
             phase = storageStage == StorageStage.READY || storageStage == StorageStage.NOT_NEEDED
                     ? Phase.BUILD_LAYER : Phase.STAGE_STORAGE;
             return true;
         }
-        recordDeficit(firstDeficit.item, liveDeficit(firstDeficit), "material_deficit");
+        recordDeficit(firstDeficit.item, deficit, "material_deficit");
         if (policy.materialReservations() != null
                 && policy.materialReservations().mode() == MaterialReservationService.Mode.DURABLE_CLAIMS) {
             finish(SchematicBuildOutcome.Status.RESOURCE_DEFICIT, "material_claim_deficit");
@@ -3423,6 +3439,7 @@ public final class SchematicBuildTask extends Task
     }
 
     private int availableMaterialUnits(MaterialLine line) {
+        materialReadPending = false;
         int remaining = line.remainingUnits();
         if (remaining == 0) return 0;
         long exactUnits = countExactInventory(line.exactKey);
@@ -4689,17 +4706,26 @@ public final class SchematicBuildTask extends Task
         Item item = exactInput.getItem();
         int units = exactInput.getCount();
         MaterialLine line = materialLine(exactInput);
+        return ensureMaterialForPlacement(line, item, units);
+    }
+
+    private boolean ensureMaterialForPlacement(MaterialLine line, Item item, int units) {
+        materialReadPending = false;
         int available = line == null ? 0 : availableMaterialUnits(line);
-        if (line == null || available < units) {
-            recordDeficit(item, Math.max(1, units - available), "carried_stock_disappeared");
-            noProgressRepeats++;
-            phase = Phase.DEFICIT;
-            return false;
-        }
+        if (!materialReadyForPlacement(item, units, available, materialReadPending,
+                "carried_stock_disappeared")) return false;
         reserveLiveMaterials(line);
         available = availableMaterialUnits(line);
+        return materialReadyForPlacement(item, units, available, materialReadPending,
+                "material_reservation_unavailable");
+    }
+
+    /** A pending authority read owns no deficit and leaves the caller's phase/budget untouched. */
+    boolean materialReadyForPlacement(
+            Item item, int units, int available, boolean readPending, String deficitReason) {
+        if (readPending) return false;
         if (available < units) {
-            recordDeficit(item, Math.max(1, units - available), "material_reservation_unavailable");
+            recordDeficit(item, Math.max(1, units - available), deficitReason);
             noProgressRepeats++;
             phase = Phase.DEFICIT;
             return false;
@@ -5299,7 +5325,9 @@ public final class SchematicBuildTask extends Task
             boolean exactSatisfied = exactAcquisitionSatisfied(exactUnits, line.remainingUnits());
             int exactDeficit = (int) exactAcquisitionDeficit(line.remainingUnits(), exactUnits);
             int deficit = Math.max(liveDeficit(line), exactDeficit);
-            if (!gather.isFinished() || !exactSatisfied || deficit > 0) {
+            if (gather.isFinished() && exactSatisfied && materialReadPending) {
+                phase = Phase.GATHER;
+            } else if (!gather.isFinished() || !exactSatisfied || deficit > 0) {
                 recordDeficit(line.item, Math.max(1, deficit),
                         gather.isFinished() ? "gather_target_not_carried" : "gather_interrupted");
                 noProgressRepeats++;
@@ -5307,7 +5335,9 @@ public final class SchematicBuildTask extends Task
             } else {
                 reserveLiveMaterials(line);
                 deficit = liveDeficit(line);
-                if (deficit > 0) {
+                if (materialReadPending) {
+                    phase = Phase.GATHER;
+                } else if (deficit > 0) {
                     recordDeficit(line.item, deficit, "material_reservation_unavailable");
                     noProgressRepeats++;
                     phase = Phase.DEFICIT;
