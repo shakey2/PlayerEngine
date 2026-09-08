@@ -1,5 +1,14 @@
 package com.player2.playerengine.tasks.construction.schematic;
 
+import com.player2.playerengine.agentic.MaterialReservationService;
+import com.player2.playerengine.agentic.MaterialReservationServiceSelfTest;
+import com.player2.playerengine.agentic.resume.ClaimBackedReservationService;
+import com.player2.playerengine.agentic.resume.ClaimMutationSink;
+import com.player2.playerengine.agentic.resume.CustodyContract;
+import com.player2.playerengine.agentic.resume.CustodyIdentity;
+import com.player2.playerengine.agentic.resume.DesiredClaim;
+import com.player2.playerengine.agentic.resume.LiveCustodyObserver;
+import com.player2.playerengine.agentic.resume.ResourceKey;
 import com.player2.playerengine.agentic.resume.ChainResumeCoordinatorSelfTest;
 import com.player2.playerengine.agentic.resume.ChainResumeRuntimePort;
 import com.player2.playerengine.agentic.resume.ChainTicketStoreSelfTest;
@@ -8,8 +17,12 @@ import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildKeyedStep
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -159,16 +172,26 @@ public final class SchematicHardeningAcceptanceMatrixSelfTest {
                 "selector replaced intended elevation with a heightmap value");
     }
 
-    private static void admissionOrdering() {
+    private static void admissionOrdering() throws Exception {
         require(SchematicBuildTask.initialMutationPhase() == SchematicBuildTask.Phase.RECONCILE,
                 "fresh task can mutate before reconciliation");
         require(SchematicBuildTask.postAdmissionPhase(
-                        SchematicBuildTask.OperationMode.NEW_BUILD, true)
+                        SchematicBuildTask.OperationMode.NEW_BUILD, true, false)
                         == SchematicBuildTask.Phase.PRESTATE_CLEAR
                         && SchematicBuildTask.postAdmissionPhase(
-                        SchematicBuildTask.OperationMode.MANUAL_REPAIR, true)
+                        SchematicBuildTask.OperationMode.MANUAL_REPAIR, true, false)
                         == SchematicBuildTask.Phase.BUILD_LAYER,
                 "durable admission routing changed");
+        require(SchematicBuildTask.postAdmissionPhase(
+                        SchematicBuildTask.OperationMode.NEW_BUILD, true, true)
+                        == SchematicBuildTask.Phase.BUILD_LAYER
+                        && SchematicBuildTask.postAdmissionPhase(
+                        SchematicBuildTask.OperationMode.NEW_BUILD, false, false)
+                        == SchematicBuildTask.Phase.BUILD_LAYER
+                        && SchematicBuildTask.phaseAfterNotAppliedChild("break_prestate")
+                        == SchematicBuildTask.Phase.PRESTATE_CLEAR,
+                "material replenishment restarted clearing or skipped a recovered clear child");
+        pendingMaterialReadRetainsPlacementState();
 
         BlockPos target = new BlockPos(0, 64, 0);
         BlockState grass = Blocks.GRASS.defaultBlockState();
@@ -217,6 +240,168 @@ public final class SchematicHardeningAcceptanceMatrixSelfTest {
                         && !SchematicBuildTask.prestateBlockEntityContentMatches(digest,
                         () -> { throw new IllegalStateException("fixture digest failure"); }),
                 "block-entity digest failure escaped frozen-prestate drift classification");
+        pendingDurableMaterialReadWaitsInItsPhase(frozenClear);
+    }
+
+    private static void pendingMaterialReadRetainsPlacementState() throws Exception {
+        SchematicBuildTask task = SchematicBuildTask.newBuild(
+                SchematicBuildSiteSelectorSelfTest.entry(), BlockPos.ZERO, "NORTH",
+                SchematicBuildTask.BuildPolicy.survival(), ignored -> {});
+        java.lang.reflect.Field phase = SchematicBuildTask.class.getDeclaredField("phase");
+        java.lang.reflect.Field repeats = SchematicBuildTask.class.getDeclaredField("noProgressRepeats");
+        java.lang.reflect.Field deficits = SchematicBuildTask.class.getDeclaredField("deficits");
+        phase.setAccessible(true);
+        repeats.setAccessible(true);
+        deficits.setAccessible(true);
+        phase.set(task, SchematicBuildTask.Phase.BUILD_LAYER);
+        repeats.setInt(task, 2);
+
+        // Exercise the same transition used before and after the placement reservation read.
+        for (String reason : List.of("carried_stock_disappeared", "material_reservation_unavailable")) {
+            require(!task.materialReadyForPlacement(Items.BOOKSHELF, 1, 0, true, reason),
+                    "pending material authority admitted a placement");
+            require(phase.get(task) == SchematicBuildTask.Phase.BUILD_LAYER
+                            && repeats.getInt(task) == 2 && ((List<?>) deficits.get(task)).isEmpty(),
+                    "pending material authority became a deficit or restarted admission");
+            require(task.materialReadyForPlacement(Items.BOOKSHELF, 1, 12, false, reason)
+                            && phase.get(task) == SchematicBuildTask.Phase.BUILD_LAYER
+                            && repeats.getInt(task) == 2 && ((List<?>) deficits.get(task)).isEmpty(),
+                    "available material after a pending read changed build progress");
+        }
+
+        require(!task.materialReadyForPlacement(
+                        Items.BOOKSHELF, 1, 0, false, "carried_stock_disappeared")
+                        && phase.get(task) == SchematicBuildTask.Phase.DEFICIT
+                        && repeats.getInt(task) == 3,
+                "a real carried-material shortage stopped producing a deficit");
+        List<?> recorded = (List<?>) deficits.get(task);
+        require(recorded.size() == 1
+                        && recorded.get(0) instanceof SchematicBuildOutcome.Deficit deficit
+                        && deficit.resourceId().equals("minecraft:bookshelf") && deficit.units() == 1,
+                "real material deficit lost its exact item and units");
+        require(!task.materialReadyForPlacement(
+                        Items.BOOKSHELF, 1, 0, true, "material_reservation_unavailable")
+                        && phase.get(task) == SchematicBuildTask.Phase.DEFICIT
+                        && repeats.getInt(task) == 3 && ((List<?>) deficits.get(task)).size() == 1,
+                "a pending refresh duplicated an existing material deficit");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void pendingDurableMaterialReadWaitsInItsPhase(
+            SchematicPrestateClearPlan.Entry frozenClear) throws Exception {
+        MaterialReservationService ledger = new MaterialReservationService();
+        SchematicBuildTask task = SchematicBuildTask.newBuild(
+                SchematicBuildSiteSelectorSelfTest.entry(), BlockPos.ZERO, "NORTH",
+                SchematicBuildTask.BuildPolicy.survival().withMaterialReservations(ledger),
+                ignored -> {});
+        UUID operationId = (UUID) taskField("operationId").get(task);
+        ResourceKey key = ResourceKey.simple("minecraft:item", "minecraft:bookshelf");
+        CustodyContract contract = new CustodyContract(
+                "playerengine:inventory", CustodyContract.Scope.OWNER_INVENTORY,
+                CustodyContract.Ownership.CONSUMED, false);
+        CustodyIdentity custody = CustodyIdentity.of(contract, "schematic-pending-owner");
+
+        // Reuse the existing real durable authority and controllable persistence fixture.
+        Class<?> fixtures = MaterialReservationServiceSelfTest.class;
+        DesiredClaim claim = (DesiredClaim) invokePrivate(fixtures, null, "consumptiveClaim",
+                new Class<?>[] {String.class, ResourceKey.class, long.class, CustodyContract.class,
+                        CustodyIdentity.class, String.class, int.class},
+                "schematic-pending-demand", key, 1L, contract, custody, "build_schematic", 0);
+        LiveCustodyObserver observation = (LiveCustodyObserver) invokePrivate(
+                fixtures, null, "availableObservation",
+                new Class<?>[] {CustodyIdentity.class, ResourceKey.class, long.class},
+                custody, key, 1L);
+        Class<?> sinkClass = Class.forName(fixtures.getName() + "$PendingRecountSink");
+        var sinkConstructor = sinkClass.getDeclaredConstructor();
+        sinkConstructor.setAccessible(true);
+        ClaimMutationSink sink = (ClaimMutationSink) sinkConstructor.newInstance();
+        ClaimBackedReservationService authority = (ClaimBackedReservationService) invokePrivate(
+                fixtures, null, "openClaims",
+                new Class<?>[] {UUID.class, List.class, LiveCustodyObserver.class, ClaimMutationSink.class},
+                operationId, List.of(claim), observation, sink);
+        ledger.installDurableAuthority(operationId, authority);
+        ledger.enterDurableStep(operationId, "build_schematic", UUID.randomUUID());
+
+        Class<?> lineClass = Class.forName(SchematicBuildTask.class.getName() + "$MaterialLine");
+        var lineConstructor = lineClass.getDeclaredConstructor(ItemStack.class, ResourceKey.class, int.class);
+        lineConstructor.setAccessible(true);
+        Object line = lineConstructor.newInstance(new ItemStack(Items.BOOKSHELF), key, 1);
+        ((List<Object>) taskField("shoppingList").get(task)).add(line);
+        var phase = taskField("phase");
+        var repeats = taskField("noProgressRepeats");
+        var pending = taskField("materialReadPending");
+        var deficits = taskField("deficits");
+        repeats.setInt(task, 2);
+        phase.set(task, SchematicBuildTask.Phase.BUILD_LAYER);
+
+        require(Boolean.FALSE.equals(invokePrivate(SchematicBuildTask.class, task,
+                        "ensureMaterialForPlacement", new Class<?>[] {lineClass,
+                                net.minecraft.world.item.Item.class, int.class}, line, Items.BOOKSHELF, 1))
+                        && pending.getBoolean(task)
+                        && phase.get(task) == SchematicBuildTask.Phase.BUILD_LAYER
+                        && repeats.getInt(task) == 2 && ((List<?>) deficits.get(task)).isEmpty(),
+                "a real pending durable claim read changed placement progress or admission");
+
+        phase.set(task, SchematicBuildTask.Phase.GATHER);
+        require(Boolean.FALSE.equals(invokePrivate(SchematicBuildTask.class, task,
+                        "startMaterialGather", new Class<?>[0]))
+                        && pending.getBoolean(task)
+                        && phase.get(task) == SchematicBuildTask.Phase.GATHER
+                        && taskField("activeChild").get(task) == null,
+                "pending durable authority started a gather child");
+        phase.set(task, SchematicBuildTask.Phase.DEFICIT);
+        require(Boolean.FALSE.equals(invokePrivate(SchematicBuildTask.class, task,
+                        "reconcileMaterialDeficit", new Class<?>[0]))
+                        && pending.getBoolean(task)
+                        && phase.get(task) == SchematicBuildTask.Phase.DEFICIT
+                        && repeats.getInt(task) == 2 && ((List<?>) deficits.get(task)).isEmpty(),
+                "pending durable authority restarted claims or manufactured a deficit");
+
+        var recount = sinkClass.getDeclaredField("recount");
+        recount.setAccessible(true);
+        ((CompletableFuture<ClaimMutationSink.WriteResult>) recount.get(sink))
+                .complete(ClaimMutationSink.WriteResult.stored());
+        require(ledger.readCurrentConsumptiveClaim(key).status()
+                        == MaterialReservationService.ReadStatus.DURABLE_AVAILABLE,
+                "acknowledged recount did not expose available durable authority");
+        require(Integer.valueOf(0).equals(invokePrivate(SchematicBuildTask.class, task,
+                        "availableMaterialUnits", new Class<?>[] {lineClass}, line))
+                        && !pending.getBoolean(task),
+                "available authority retained the stale pending flag");
+
+        // The headless fixture carries no physical stack: available authority is not carried stock.
+        phase.set(task, SchematicBuildTask.Phase.BUILD_LAYER);
+        require(Boolean.FALSE.equals(invokePrivate(SchematicBuildTask.class, task,
+                        "ensureMaterialForPlacement", new Class<?>[] {lineClass,
+                                net.minecraft.world.item.Item.class, int.class}, line, Items.BOOKSHELF, 1))
+                        && !pending.getBoolean(task)
+                        && phase.get(task) == SchematicBuildTask.Phase.DEFICIT
+                        && repeats.getInt(task) == 3 && ((List<?>) deficits.get(task)).size() == 1,
+                "available authority with missing carried stock did not produce one real deficit");
+
+        taskField("prestateClearPlan").set(task, new SchematicPrestateClearPlan(List.of(frozenClear)));
+        taskField("admissionComplete").setBoolean(task, false);
+        require(invokePrivate(SchematicBuildTask.class, task,
+                        "postAdmissionPhase", new Class<?>[0]) == SchematicBuildTask.Phase.PRESTATE_CLEAR,
+                "first admission skipped the frozen clear stage");
+        taskField("admissionComplete").setBoolean(task, true);
+        require(invokePrivate(SchematicBuildTask.class, task,
+                        "postAdmissionPhase", new Class<?>[0]) == SchematicBuildTask.Phase.BUILD_LAYER,
+                "later material admission restarted the settled clear stage");
+    }
+
+    private static java.lang.reflect.Field taskField(String name) throws Exception {
+        var field = SchematicBuildTask.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    private static Object invokePrivate(
+            Class<?> owner, Object target, String name, Class<?>[] signature, Object... arguments)
+            throws Exception {
+        var method = owner.getDeclaredMethod(name, signature);
+        method.setAccessible(true);
+        return method.invoke(target, arguments);
     }
 
     private static void custodyFailureHasNoTruth() {
