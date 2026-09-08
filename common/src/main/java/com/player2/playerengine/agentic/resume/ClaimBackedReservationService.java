@@ -407,6 +407,19 @@ public final class ClaimBackedReservationService {
         return currentReport;
     }
 
+    /**
+     * Retries a report write after physical completion. The caller must hold terminal ownership;
+     * ordinary execution keeps its latched failure and no debit/credit intent is reset here.
+     */
+    public RecountResult recountForTerminalCapture() {
+        if (recountPersistenceFailure != null) {
+            recountPersistenceFailure = null;
+            currentObservation = null;
+            currentReport = null;
+        }
+        return recount();
+    }
+
     /** Fresh server-thread recount. Unknown custody is represented by status, never by zero stock. */
     public RecountResult recount() {
         if (!authorityRegistry.owns(authorityLease)) {

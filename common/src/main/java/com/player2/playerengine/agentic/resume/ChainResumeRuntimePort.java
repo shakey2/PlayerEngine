@@ -44,6 +44,11 @@ public interface ChainResumeRuntimePort {
 
     TickResult tick(PreparedTask task);
 
+    /** Retries only terminal checkpoint evidence; never ticks or reinstalls physical work. */
+    default TickResult retryTerminalBoundary(PreparedTask task, TickResult pending) {
+        return pending;
+    }
+
     HandoffCapture captureHandoff(ChainTicket ticket, PreparedTask task, String causeToken);
 
     ReactionInstall installReaction(UUID operationId, String reactionKindToken);
@@ -210,8 +215,12 @@ public interface ChainResumeRuntimePort {
             frozenIdentityFingerprints.forEach(fingerprint ->
                     RecoverySchema.requireSha256(fingerprint, "frozen identity fingerprint"));
             reasonToken = RecoverySchema.requireToken(reasonToken, "reasonToken");
-            if ((status == TickStatus.STEP_COMPLETED || status.isTerminal()) && boundary == null) {
-                throw new IllegalArgumentException("completed task result requires a stable boundary");
+            if (status == TickStatus.STEP_COMPLETED && boundary == null) {
+                throw new IllegalArgumentException("completed step requires a stable boundary");
+            }
+            if (status.isTerminal() && boundary == null
+                    && (!receipts.isEmpty() || !frozenIdentityFingerprints.isEmpty())) {
+                throw new IllegalArgumentException("pending terminal capture cannot carry partial evidence");
             }
             if (status != TickStatus.STEP_COMPLETED && nextTask != null) {
                 throw new IllegalArgumentException("only a step completion may carry a next task");

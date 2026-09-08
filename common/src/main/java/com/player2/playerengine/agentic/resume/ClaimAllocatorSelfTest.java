@@ -38,6 +38,7 @@ public final class ClaimAllocatorSelfTest {
     private ClaimAllocatorSelfTest() {}
 
     public static void runAll() {
+        completedSchematicRefreshesMaterialAuthority();
         exactAndFlexibleGoldenCases();
         limitedConsumersAndSlotPermutation();
         externalAddAndLoss();
@@ -69,6 +70,71 @@ public final class ClaimAllocatorSelfTest {
         System.out.println("ClaimAllocatorSelfTest: all checks passed");
     }
 
+    private static void completedSchematicRefreshesMaterialAuthority() {
+        DesiredClaim consumed = consumeClaim("completed-schematic", new ResourceSelector.Exact(OAK),
+                1L, "schematic", 0, true).withAdditionalReconciledUnits(1L);
+        for (boolean successful : new boolean[] {true, false}) {
+        for (List<DesiredClaim> claims : List.of(List.<DesiredClaim>of(), List.of(consumed))) {
+            UUID operationId = UUID.randomUUID();
+            MutableObserver observer = new MutableObserver();
+            FakeSink sink = new FakeSink(claims);
+            ClaimBackedReservationService authority = openService(operationId,
+                    new ClaimAuthorityRegistry(), claims, observer, sink,
+                    command -> { throw new AssertionError("terminal capture debited inventory"); });
+            String hash = "0".repeat(64);
+            SchematicBuildRecoveryContract.FrozenSpec frozen = new SchematicBuildRecoveryContract.FrozenSpec(
+                    "new_build", "catalog_generation_1", hash, hash, hash,
+                    "waypoint_1", "in_progress_build", "minecraft:overworld",
+                    new TypedValue.CoordinateValue("minecraft:overworld", 1, 64, 2),
+                    "north", new SchematicBuildRecoveryContract.Dimensions(2, 3, 4),
+                    claims.isEmpty(), false, 4, true, hash);
+            RecoveryCheckpoint before = new RecoveryCheckpoint(UUID.randomUUID(), 0, "schematic",
+                    RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS, UUID.randomUUID(), 1000L, 100L,
+                    SchematicBuildRecoveryContract.CHECKPOINT_CODEC_ID,
+                    SchematicBuildRecoveryContract.CODEC_VERSION, SchematicBuildRecoveryContract.step("schematic", frozen, List.of(), List.of(), List.of(), RetryContract.none()).canonicalArgs(), List.of());
+            RecoveryCheckpoint complete = new RecoveryCheckpoint(before.checkpointId(), 0, "schematic",
+                    RecoveryCheckpoint.Phase.COMPLETE, before.attemptId(), 1000L, 100L,
+                    before.checkpointCodecId(), before.checkpointCodecVersion(), before.state(), List.of());
+            SchematicMaterialAuthorityView initial = SchematicMaterialAuthorityView.beforeClaims(
+                    operationId, claims, authority.allocationEpoch());
+            expectThrows(IllegalArgumentException.class,
+                    () -> new com.player2.playerengine.agentic.resume.minecraft.SchematicBuildRecoveryTask
+                            .SchematicBuildRecoveryProjection(operationId, frozen, complete,
+                                    List.of(), List.of(hash), initial),
+                    "initial admission view must reject successful COMPLETE capture");
+            ChainTicket.ClaimGroup persisted = new ChainTicket.ClaimGroup(claims, List.of(), null, "not_reconciled");
+            if (claims.isEmpty()) {
+                truth(!SchematicMaterialAuthorityView.rehydrate(operationId, authority, persisted, before)
+                                .view().readyForPostClaimEffect(),
+                        "empty preflight must retain its pre-claim authority");
+            }
+            if (!successful && claims.isEmpty()) {
+                SchematicMaterialAuthorityView.RehydrateResult preflight =
+                        SchematicMaterialAuthorityView.rehydrateForTerminalCapture(
+                                operationId, authority, persisted, before, false);
+                truth(preflight.ready() && !preflight.view().readyForPostClaimEffect(),
+                        "pre-effect failure was forced into post-claim authority");
+                continue;
+            }
+            sink.rejectNextReconciliation = true;
+            truth(!SchematicMaterialAuthorityView.rehydrateForTerminalCapture(
+                            operationId, authority, persisted, before, successful).ready(),
+                    "failed report write authorized terminal capture");
+            equal(ClaimBackedReservationService.RecountStatus.PERSIST_REJECTED,
+                    authority.recount().status(), "ordinary execution must retain its failed-report latch");
+            SchematicMaterialAuthorityView.RehydrateResult refreshed =
+                    SchematicMaterialAuthorityView.rehydrateForTerminalCapture(operationId, authority, persisted, before, successful);
+            truth(refreshed.ready() && refreshed.view().readyForPostClaimEffect(),
+                    "completed physical build must get fresh custody authority");
+            new com.player2.playerengine.agentic.resume.minecraft.SchematicBuildRecoveryTask
+                    .SchematicBuildRecoveryProjection(operationId, frozen, complete,
+                            List.of(), List.of(hash), refreshed.view());
+            equal(claims, authority.desiredClaims(), "terminal capture changed material debits");
+            truth(!SchematicMaterialAuthorityView.rehydrateForTerminalCapture(UUID.randomUUID(),
+                            authority, persisted, before, successful).ready(), "wrong operation authorized completion");
+        }
+        }
+    }
     private static void exactAndFlexibleGoldenCases() {
         ClaimAllocator allocator = new ClaimAllocator();
         DesiredClaim flexible = consumeClaim(
@@ -1707,6 +1773,7 @@ public final class ClaimAllocatorSelfTest {
         private final Map<UUID, CreditIntent> creditIntents = new HashMap<>();
         private ReconciliationReport report;
         private boolean rejectClaimReplacement;
+        private boolean rejectNextReconciliation;
         private int creditPrepareCalls;
         private final List<String> writes = new ArrayList<>();
 
@@ -1720,6 +1787,10 @@ public final class ClaimAllocatorSelfTest {
 
         @Override
         public WriteResult persistReconciliation(ReconciliationReport report) {
+            if (rejectNextReconciliation) {
+                rejectNextReconciliation = false;
+                return new WriteResult(WriteStatus.STALE_REVISION, "write_barrier_busy");
+            }
             this.report = report;
             return WriteResult.stored();
         }
