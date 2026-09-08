@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "normalizationVersion": 1,
-  "canonicalCommandSetHash": "a5afe8617e6d0b447df86af52a560e6406f108fe3e6b92e2f749addecf374331",
+  "canonicalCommandSetHash": "73c1697a7d3d0763bfac472a12dc903b2161a9d8d966285372f5eaa1e67717d9",
   "commands": [
     {
       "commandId": "agentic",
@@ -97,9 +97,9 @@
     {
       "commandId": "build",
       "registrationClass": "SchematicBuildCommand",
-      "sourceIntentRevision": 2,
+      "sourceIntentRevision": 3,
       "canonicalAction": "select_clear_and_execute_one_unique_reviewed_packaged_schematic",
-      "scope": "one active packaged catalog revision at one frozen loaded site with exact breakable prestate clearing and at most three material catalog rewords",
+      "scope": "one active packaged catalog revision at one frozen loaded site with exact breakable prestate clearing and at most three material catalog rewords; waits for entity-blocked placement and may reserve at most one bare-handed nonlethal nudge attempt against a blocking mob per logical operation before retrying placement",
       "nonIntents": [
         "does not load arbitrary files paths resource identifiers or downloads",
         "does not invent uncatalogued freeform designs",
@@ -111,7 +111,8 @@
         "does not run generic agentic planning",
         "does not consult the player before the bounded automatic catalog reword limit is exhausted",
         "does not clear blocks outside the frozen footprint required air action clearance or scaffold-secondary plan",
-        "does not break unbreakable hard-protected unreadable or non-clearable fluid cells"
+        "does not break unbreakable hard-protected unreadable or non-clearable fluid cells",
+        "does not attack players use weapons kill blocking mobs or repeat the nudge within the same logical operation"
       ],
       "confusableIds": [
         "agentic",
@@ -129,7 +130,7 @@
         "common/src/main/java/com/player2/playerengine/commands/SchematicBuildCommand.java",
         "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
       ],
-      "canonicalContractHash": "d93694c87a3e5250337142d13447f8b43b9f88b78f23be42e86802e89237e28e"
+      "canonicalContractHash": "8513e9e1cedfa723d54c417ac1e4fedb55df19cbc81d50642691c44e176150ff"
     },
     {
       "commandId": "chatclef",
@@ -807,16 +808,17 @@
     {
       "commandId": "repair_structure",
       "registrationClass": "SchematicRepairCommand",
-      "sourceIntentRevision": 1,
+      "sourceIntentRevision": 2,
       "canonicalAction": "uniquely_select_and_repair_one_saved_reviewed_schematic",
-      "scope": "one current-dimension in_progress_build or my_structure EllieGPS record pinned to an exact packaged catalog revision",
+      "scope": "one current-dimension in_progress_build or my_structure EllieGPS record pinned to an exact packaged catalog revision; waits for entity-blocked placement and may reserve at most one bare-handed nonlethal nudge attempt against a blocking mob per logical operation before retrying placement",
       "nonIntents": [
         "does not create a new site or design",
         "does not perform background upkeep",
         "does not repair arbitrary terrain or player structures",
         "does not load a filename path or external schematic",
         "does not infer a replacement blueprint",
-        "does not merely locate a saved structure without inspecting it"
+        "does not merely locate a saved structure without inspecting it",
+        "does not attack players use weapons kill blocking mobs or repeat the nudge within the same logical operation"
       ],
       "confusableIds": [
         "agentic",
@@ -832,7 +834,7 @@
         "common/src/main/java/com/player2/playerengine/agentic/elliegps/StructureWaypointSelector.java",
         "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
       ],
-      "canonicalContractHash": "6c8f50f23dcfbf364a8872fcdf399e8b34c4b13cd9e725cf27ca5e4fe6644b6a"
+      "canonicalContractHash": "00978efed165a8b23c180691cf76694c693ff39ebf72d29c01facd046ca858a0"
     },
     {
       "commandId": "resetmemory",

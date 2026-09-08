@@ -83,11 +83,12 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
     private static void publishedChildRuntimeWriteAutomaticallyRearmsRoot() {
         ConcurrentLinkedQueue<Runnable> queued = new ConcurrentLinkedQueue<>();
         AtomicBoolean holdWrites = new AtomicBoolean();
-        CountDownLatch acknowledgementQueued = new CountDownLatch(1);
+        AtomicReference<CountDownLatch> acknowledgementQueued =
+                new AtomicReference<>(new CountDownLatch(1));
         Executor writer = command -> {
             if (holdWrites.get()) {
                 queued.add(command);
-                acknowledgementQueued.countDown();
+                acknowledgementQueued.get().countDown();
             }
             else command.run();
         };
@@ -99,7 +100,7 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
             try (ChainTicketStore store = new ChainTicketStore(storeRoot, writer,
                     RecoveryFaultInjector.NONE, System::currentTimeMillis,
                     "schematic-child-write-rearm", ticket -> null)) {
-                ChainTicket initial = authenticatedTicket();
+                ChainTicket initial = authenticatedTicket(System.currentTimeMillis() + 60_000L);
                 OperationMutationGate gate = new OperationMutationGate(initial.operationId());
                 ChainTicket expected = createRunning(store, initial, gate);
                 RecoveryCheckpoint checkpoint = expected.checkpoint().current();
@@ -126,15 +127,23 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                         "real child-write fixture could not open its root");
 
                 AtomicInteger callbacks = new AtomicInteger();
+                AtomicInteger rejections = new AtomicInteger();
                 AtomicReference<MinecraftChainResumeRuntimePort.SchematicChildRuntime> runtimeRef =
                         new AtomicReference<>();
                 AtomicReference<SchematicBuildKeyedStepExecutor.ChildKey> appliedKey =
                         new AtomicReference<>();
                 AtomicReference<ResourceReceipt> appliedEvidence = new AtomicReference<>();
+                AtomicReference<String> obstruction = new AtomicReference<>();
+                AtomicReference<SchematicBuildRecoveryTask.CheckpointPublisher> publisher =
+                        new AtomicReference<>();
                 SchematicBuildRecoveryTask recoveryTask = schematicRecoveryTask(
-                        appliedKey, appliedEvidence);
+                        appliedKey, appliedEvidence, obstruction, publisher);
                 childRuntime = new MinecraftChainResumeRuntimePort.SchematicChildRuntime(
-                        store, gate, expected, recoveryTask, (source, published) -> {
+                        store, gate, expected, recoveryTask,
+                        new MinecraftChainResumeRuntimePort.SchematicChildWriteAcknowledgement() {
+                    @Override
+                    public void published(MinecraftChainResumeRuntimePort.SchematicChildRuntime source,
+                                          ChainTicket published) {
                     require(source == runtimeRef.get(),
                             "child write acknowledged a replaced runtime");
                     ChainTicket durableCurrent = store.get(published.operationId()).orElseThrow();
@@ -145,6 +154,14 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                     require(root.open(published, owner, 0L, RecoveryFaultInjector.NONE),
                             "real child write callback did not reopen its root");
                     callbacks.incrementAndGet();
+                    }
+
+                    @Override
+                    public void rejected(MinecraftChainResumeRuntimePort.SchematicChildRuntime source,
+                                         ChainTicket current) {
+                        require(source == runtimeRef.get(), "rejected publication came from a stale runtime");
+                        rejections.incrementAndGet();
+                    }
                 });
                 runtimeRef.set(childRuntime);
                 SchematicBuildKeyedStepExecutor.ServerTemplate baseTemplate =
@@ -178,7 +195,7 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                         "child write did not suppress the root scheduler tick");
                 require(!pending.toCompletableFuture().isDone(),
                         "child begin completed before queued acknowledgement");
-                require(awaitLatch(acknowledgementQueued) && !queued.isEmpty(),
+                require(awaitLatch(acknowledgementQueued.get()) && !queued.isEmpty(),
                         "real child begin did not reach the durable write barrier");
                 require(callbacks.get() == 0,
                         "child write callback ran before queued acknowledgement");
@@ -326,6 +343,45 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                                 && reconciled.state().containsKey("schematic_storage_snapshot")
                                 && callbacks.get() == 6 && root.isTaskTickAllowed(),
                         "subsequent child CAS re-added the redundant phase or lost recovery evidence");
+
+                require(publisher.get() == childRuntime && publisher.get().permitsEffects(),
+                        "the root did not receive its authenticated publisher capability");
+                obstruction.set("placement_obstruction:0:1000:true");
+                acknowledgementQueued.set(new CountDownLatch(1));
+                holdWrites.set(true);
+                CompletionStage<Boolean> reservation = publisher.get().publish();
+                require(awaitLatch(acknowledgementQueued.get()) && !queued.isEmpty()
+                                && !reservation.toCompletableFuture().isDone()
+                                && !publisher.get().permitsEffects() && !root.isTaskTickAllowed()
+                                && callbacks.get() == 6
+                                && !store.get(expected.operationId()).orElseThrow().checkpoint().current()
+                                .state().containsKey(SchematicBuildRecoveryTask.PLACEMENT_RUNTIME_KEY),
+                        "volatile obstruction state was treated as durable before the writer acknowledged it");
+                holdWrites.set(false);
+                while ((acknowledgement = queued.poll()) != null) acknowledgement.run();
+                require(Boolean.TRUE.equals(reservation.toCompletableFuture().join())
+                                && callbacks.get() == 7 && root.isTaskTickAllowed()
+                                && publisher.get().permitsEffects(),
+                        "delayed obstruction acknowledgement did not converge and rearm the live root");
+                ChainTicket reservedTicket = store.get(expected.operationId()).orElseThrow();
+                RecoveryCheckpoint reservedCheckpoint = reservedTicket.checkpoint().current();
+                require(reservedCheckpoint.state().size() == RecoverySchema.MAX_TYPED_ARGS_PER_STEP
+                                && reservedCheckpoint.state().containsKey("schematic_storage_snapshot")
+                                && !reservedCheckpoint.state().containsKey("final_observed")
+                                && SchematicBuildRecoveryTask.PlacementRuntimeState
+                                .read(reservedCheckpoint.state()).orElseThrow().obstruction().equals(obstruction.get())
+                                && SchematicBuildRecoveryTask.finalObservedDigest(reservedCheckpoint, "0".repeat(64))
+                                .equals(HASH)
+                                && reservedTicket.checkpoint().receiptLedger()
+                                .equals(reconciledAppliedTicket.checkpoint().receiptLedger()),
+                        "real obstruction CAS lost full child/storage evidence, changed the digest or fabricated a receipt");
+
+                gate.close();
+                require(!publisher.get().publish().toCompletableFuture().join() && rejections.get() == 1
+                                && !publisher.get().permitsEffects(),
+                        "rejected obstruction publication did not resolve through its terminal liveness callback");
+                require(root.open(reservedTicket, owner, 1L, RecoveryFaultInjector.NONE),
+                        "fixture could not restore its root after the explicit rejection check");
 
                 ChainTicket beforeReplacement = store.get(expected.operationId()).orElseThrow();
                 RecoveryCheckpoint replacedCheckpoint = beforeReplacement.checkpoint().current();
@@ -1340,11 +1396,17 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
 
     private static SchematicBuildRecoveryTask schematicRecoveryTask(
             AtomicReference<SchematicBuildKeyedStepExecutor.ChildKey> appliedKey,
-            AtomicReference<ResourceReceipt> appliedEvidence
+            AtomicReference<ResourceReceipt> appliedEvidence,
+            AtomicReference<String> obstruction,
+            AtomicReference<SchematicBuildRecoveryTask.CheckpointPublisher> publisher
     ) {
         Objects.requireNonNull(appliedKey, "applied child key");
         Objects.requireNonNull(appliedEvidence, "applied child evidence");
         return new SchematicBuildRecoveryTask() {
+            @Override
+            public void bindSchematicCheckpointPublisher(CheckpointPublisher capability) {
+                require(publisher.compareAndSet(null, capability), "fixture publisher was rebound");
+            }
             @Override
             public void bindSchematicCheckpointAuthority(
                     SchematicBuildCheckpointAuthority.Bound authority) { }
@@ -1378,10 +1440,15 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
 
             @Override
             public Map<String, TypedValue> schematicCheckpointStateOverlay() {
-                return Map.of(
+                Map<String, TypedValue> overlay = new LinkedHashMap<>(Map.of(
                         "final_observed", new TypedValue.DigestValue("sha256", HASH),
                         "schematic_task_phase", new TypedValue.TokenValue("prestate_clear"),
-                        "schematic_storage_snapshot", new TypedValue.TokenValue("storage_snapshot_1"));
+                        "schematic_storage_snapshot", new TypedValue.TokenValue("storage_snapshot_1")));
+                if (obstruction.get() != null) {
+                    overlay.put(PLACEMENT_RUNTIME_KEY, new PlacementRuntimeState(HASH, obstruction.get()).encoded());
+                    overlay.remove("final_observed");
+                }
+                return Map.copyOf(overlay);
             }
         };
     }
@@ -1512,13 +1579,16 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
     }
 
     private static ChainTicket authenticatedTicket() {
+        return authenticatedTicket(1_000L);
+    }
+
+    private static ChainTicket authenticatedTicket(long deadline) {
         UUID operationId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         UUID completionReceiptId = UUID.randomUUID();
         SchematicBuildRecoveryContract.FrozenSpec frozen = frozen();
         StepRecoveryContract contract = SchematicBuildRecoveryContract.step(
                 "schematic", frozen, List.of(), List.of(), List.of(), RetryContract.none());
-        long deadline = 1_000L;
         DurableChainSnapshot snapshot = DurableChainSnapshot.create(operationId, executionId,
                 completionReceiptId, List.of(contract), List.of(), deadline, 100L);
         RecoveryCheckpoint checkpoint = new RecoveryCheckpoint(UUID.randomUUID(), 0,

@@ -675,6 +675,10 @@ public final class SchematicBuildTask extends Task
     private int pendingTerminalRetryFailures;
     private SchematicRepairPlan repairPlan;
     private Task activeChild;
+    private final SchematicPlacementObstruction placementObstruction = new SchematicPlacementObstruction();
+    private Task placementObstructionMovement;
+    private boolean placementObstructionFeedbackEmitted;
+    private SchematicBuildRecoveryTask.CheckpointPublisher placementCheckpointPublisher;
     private PlannedCell activeCell;
     private MaterialLine activeMaterialLine;
     private ResourceKey activePrestateToolKey;
@@ -922,6 +926,7 @@ public final class SchematicBuildTask extends Task
     protected void onStart() {
         transientCheckpointPrepared = false;
         if (terminal) return;
+        placementObstruction.resume();
         if (controller == null || controller.getEntity() == null || controller.getWorld() == null) {
             finish(SchematicBuildOutcome.Status.INTERNAL_FAILURE, "context_unavailable");
             return;
@@ -1015,6 +1020,7 @@ public final class SchematicBuildTask extends Task
     @Override
     protected Task onTick() {
         if (terminal) return null;
+        placementObstructionMovement = null;
         if (deferredKeyedTerminalStatus != null) {
             if (!drainDeferredKeyedTerminal()) return null;
             SchematicBuildOutcome.Status status = deferredKeyedTerminalStatus;
@@ -1047,6 +1053,12 @@ public final class SchematicBuildTask extends Task
             return null;
         }
         activeTicks++;
+        if (activeChild instanceof PlaceSchematicUnitTask place
+                && (SchematicPlacementObstruction.TIMEOUT.equals(place.controlledReason())
+                || SchematicPlacementObstruction.PERSISTENCE_FAILURE.equals(place.controlledReason()))) {
+            finish(mapChildFailure(place.controlledReason()), place.controlledReason());
+            return null;
+        }
         if (System.currentTimeMillis() >= policy.hardDeadlineEpochMs()
                 || activeTicks >= policy.activeTickBudget()) {
             boolean unloadedWait = waitingOnUnloadedFootprint();
@@ -1115,6 +1127,9 @@ public final class SchematicBuildTask extends Task
             }
             settleChild();
             if (terminal) return null;
+            if (activeChild instanceof PlaceSchematicUnitTask) {
+                placementObstruction.observe(false, System.currentTimeMillis());
+            }
             clearKeyedChild();
             activeChild = null;
             activeCell = null;
@@ -1199,7 +1214,7 @@ public final class SchematicBuildTask extends Task
                         checkpoint = checkpoint(false);
                         if (!persistCheckpoint()) return null;
                     }
-                    return keyedChildForScheduler();
+                    return placementChildForScheduler();
                 }
                 phase = Phase.VERIFY;
             }
@@ -1236,7 +1251,13 @@ public final class SchematicBuildTask extends Task
             case TERMINAL -> { return null; }
         }
         persistCheckpoint();
-        return keyedChildForScheduler();
+        return placementChildForScheduler();
+    }
+
+    /** BUILD_LAYER must dispatch the planner's self-step-away even before it creates a place child. */
+    Task placementChildForScheduler() {
+        return placementObstructionMovement != null
+                ? placementObstructionMovement : keyedChildForScheduler();
     }
 
     /**
@@ -1245,6 +1266,10 @@ public final class SchematicBuildTask extends Task
      */
     private Task keyedChildForScheduler() {
         if (activeChild == null) return null;
+        if (activeChild instanceof PlaceSchematicUnitTask place) {
+            place.bindObstructionRecovery(placementObstruction, this::persistPlacementObstruction,
+                    this::placementEffectsPermitted);
+        }
         if (rootKeyedStepExecutor == null || rootKeyedStepExecutor.executionId() == null) {
             // Fixtures which do not install the production bridge retain the historical scheduler
             // path; an installed checkpoint authority always fails closed instead.
@@ -4591,6 +4616,7 @@ public final class SchematicBuildTask extends Task
                 && unit.observed().isAir() && hasChestNeighbor(cell)) {
             placementState = cell.desired();
         }
+        if (waitForPlacementObstruction(cell.target(), placementState)) return;
         if (!ensureMaterialForPlacement(new ItemStack(resolution.recipe().item()))) {
             return;
         }
@@ -6099,8 +6125,59 @@ public final class SchematicBuildTask extends Task
         finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE, failureToken);
     }
 
+    private CompletionStage<Boolean> persistPlacementObstruction() {
+        checkpoint = checkpoint(false);
+        if (!persistCheckpoint() || placementCheckpointPublisher == null) {
+            return java.util.concurrent.CompletableFuture.completedFuture(false);
+        }
+        if (placementObstruction.waiting() && !placementObstructionFeedbackEmitted) {
+            placementObstructionFeedbackEmitted = true;
+            try {
+                controller.reportAgenticProgress(SchematicFeedback.obstructionWaitingPlayer(), true);
+            } catch (RuntimeException ignored) {
+                // Delivery cannot invalidate the saved collision budget.
+            }
+            try {
+                AiConversationFeedback.deferInfo(controller, SchematicFeedback.obstructionWaitingModel());
+            } catch (RuntimeException ignored) {
+                // The bounded terminal outcome still reports the final obstruction result.
+            }
+        }
+        return placementCheckpointPublisher.publish();
+    }
+
+    private boolean placementEffectsPermitted() {
+        return !terminal && !transientCheckpointPrepared && deferredTerminalStatus == null
+                && deferredKeyedTerminalStatus == null
+                && System.currentTimeMillis() < policy.hardDeadlineEpochMs()
+                && activeTicks < policy.activeTickBudget()
+                && placementCheckpointPublisher != null && placementCheckpointPublisher.permitsEffects();
+    }
+
+    private boolean waitForPlacementObstruction(BlockPos target, BlockState desired) {
+        try {
+            SchematicPlacementObstruction.Recovery recovery = placementObstruction.tick(
+                    controller, target, desired, true, this::persistPlacementObstruction,
+                    this::placementEffectsPermitted);
+            if (!recovery.waiting()) return false;
+            reason = recovery.reason();
+            placementObstructionMovement = recovery.movement();
+            if (recovery.failed()) {
+                finish(mapChildFailure(recovery.reason()), recovery.reason());
+            }
+            return true;
+        } catch (RuntimeException unavailable) {
+            finish(SchematicBuildOutcome.Status.UNSAFE, "placement_obstruction_unavailable");
+            return true;
+        }
+    }
+
     private SchematicBuildOutcome.Status mapChildFailure(String childReason) {
         if (childReason == null) return SchematicBuildOutcome.Status.INTERNAL_FAILURE;
+        if (SchematicPlacementObstruction.TIMEOUT.equals(childReason)) return SchematicBuildOutcome.Status.TIMEOUT;
+        if (SchematicPlacementObstruction.PERSISTENCE_FAILURE.equals(childReason)) {
+            return SchematicBuildOutcome.Status.PERSISTENCE_FAILURE;
+        }
         if (childReason.contains("world_applied") || childReason.contains("world_without")) {
             return SchematicBuildOutcome.Status.PERSISTENCE_FAILURE;
         }
@@ -6538,6 +6615,7 @@ public final class SchematicBuildTask extends Task
         Set<String> tokens = new LinkedHashSet<>(
                 successDegradationTokens(waypointPromotionPending, waypointIndexDegraded()));
         tokens.addAll(temporaryStorageDegradations);
+        if (placementObstruction.nudgeReserved()) tokens.add(SchematicPlacementObstruction.NUDGE_RESERVED);
         if (!temporaryStorageCells.isEmpty()) tokens.add("storage_residue");
         return List.copyOf(tokens);
     }
@@ -6594,9 +6672,12 @@ public final class SchematicBuildTask extends Task
     }
 
     private List<String> custodyStateTokens() {
-        return shoppingList.stream()
+        List<String> state = new ArrayList<>(shoppingList.stream()
                 .map(line -> "owner_inventory:" + line.resourceId + ":" + line.verifiedDebitedUnits)
-                .toList();
+                .toList());
+        // Explicit operation runtime extension; it never contributes material custody or credit.
+        state.add(placementObstruction.checkpointToken());
+        return List.copyOf(state);
     }
 
     private final class TemporaryStorageCheckpointAuthority
@@ -6882,6 +6963,9 @@ public final class SchematicBuildTask extends Task
         frozenActionPlanTokens.addAll(restored.actionPlan());
         activeStepId = restored.activeStepId();
         activeAttemptId = restored.attemptId();
+        // A transient restart of this exact root retains its pending live continuation. A newly
+        // reconstructed root restores only the durable spent reservation, never a candidate.
+        if (!placementObstruction.hasState()) placementObstruction.restore(restored.custodyState());
         cursor = restored.cursor();
         repairPass = restored.repairPass();
         noProgressRepeats = restored.noProgressRepeats();
@@ -7139,6 +7223,8 @@ public final class SchematicBuildTask extends Task
 
     private void finish(SchematicBuildOutcome.Status status, String reasonToken) {
         if (terminal) return;
+        placementObstruction.cancel();
+        placementObstructionMovement = null;
         if (!keyedTerminalAdmission(status, reasonToken)) return;
         if (deferredTerminalStatus != null) return;
         if (!capturePendingChildBeforeTerminal()) {
@@ -7272,6 +7358,8 @@ public final class SchematicBuildTask extends Task
     @Override
     public boolean prepareForTransientResume(TaskSuspensionCause cause) {
         if (terminal || cause == null) return false;
+        placementObstruction.pause();
+        placementObstructionMovement = null;
         if (keyedActiveChild != null && activeChild != null
                 && keyedActiveChild.state() != SchematicBuildKeyedStepExecutor.State.SETTLED
                 && checkpointAuthority != null) {
@@ -8559,10 +8647,20 @@ public final class SchematicBuildTask extends Task
     }
 
     @Override
+    public void bindSchematicCheckpointPublisher(SchematicBuildRecoveryTask.CheckpointPublisher publisher) {
+        placementCheckpointPublisher = Objects.requireNonNull(publisher, "checkpoint publisher");
+    }
+
+    @Override
     public Map<String, TypedValue> schematicCheckpointStateOverlay() {
         Map<String, TypedValue> overlay = new java.util.LinkedHashMap<>();
         overlay.put(TASK_PHASE_OVERLAY_KEY,
                 new TypedValue.TokenValue(phase.name().toLowerCase(java.util.Locale.ROOT)));
+        if (placementObstruction.hasState()) {
+            overlay.put(SchematicBuildRecoveryTask.PLACEMENT_RUNTIME_KEY,
+                    new SchematicBuildRecoveryTask.PlacementRuntimeState(
+                            finalObservedFingerprint, placementObstruction.checkpointToken()).encoded());
+        }
         SchematicTemporaryStorageCheckpointStore.TicketReference reference =
                 pendingTemporaryStorageReference != null
                         ? pendingTemporaryStorageReference : temporaryStorageReference;
@@ -8607,6 +8705,7 @@ public final class SchematicBuildTask extends Task
         persisted.state().forEach((key, value) -> {
             if (key.startsWith("schematic_child_")
                     || TASK_PHASE_OVERLAY_KEY.equals(key)
+                    || SchematicBuildRecoveryTask.PLACEMENT_RUNTIME_KEY.equals(key)
                     || TemporaryStorageRuntime.STORAGE_SNAPSHOT_OVERLAY_KEY.equals(key)) {
                 values.put(key, value);
             }
@@ -8619,6 +8718,14 @@ public final class SchematicBuildTask extends Task
         // generic checkpoint small enough for one complete child marker plus its effect descriptor.
         values.put("final_observed", new TypedValue.DigestValue("sha256", finalObservedFingerprint));
         values.putAll(Objects.requireNonNull(taskOverlay, "schematic task overlay"));
+        if (values.containsKey(SchematicBuildRecoveryTask.PLACEMENT_RUNTIME_KEY)) {
+            SchematicBuildRecoveryTask.PlacementRuntimeState runtime =
+                    SchematicBuildRecoveryTask.PlacementRuntimeState.read(values).orElseThrow();
+            values.put(SchematicBuildRecoveryTask.PLACEMENT_RUNTIME_KEY,
+                    new SchematicBuildRecoveryTask.PlacementRuntimeState(
+                            finalObservedFingerprint, runtime.obstruction()).encoded());
+            values.remove("final_observed");
+        }
         if (liveChildOwnsExactPhase
                 && markerDisposition != ChildMarkerCaptureDisposition.ABSENT) {
             // The generic phase conservatively restores RECONCILE and the authenticated child
@@ -8841,8 +8948,10 @@ public final class SchematicBuildTask extends Task
         Objects.requireNonNull(persisted, "persisted");
         temporaryStorageState = List.copyOf(Objects.requireNonNull(
                 temporaryStorageState, "temporaryStorageState"));
+        java.util.Optional<SchematicBuildRecoveryTask.PlacementRuntimeState> placementRuntime =
+                SchematicBuildRecoveryTask.PlacementRuntimeState.read(persisted.state());
         if (persisted.phase() == RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS
-                && temporaryStorageState.isEmpty()) return null;
+                && temporaryStorageState.isEmpty() && placementRuntime.isEmpty()) return null;
         Phase taskPhase = recoverableTaskPhase(persisted.phase(), persisted.state());
         if (taskPhase == null) return null;
         TypedValue.CoordinateValue coordinate = frozen.origin();
@@ -8853,9 +8962,11 @@ public final class SchematicBuildTask extends Task
                 taskPhase, frozen.dimensionId(), new BlockPos(coordinate.x(), coordinate.y(), coordinate.z()),
                 frozen.rotation(), frozen.dimensions().wireValue(), catalogRevision,
                 frozen.catalogGeneration(), frozen.payloadHash(), frozen.semanticHash(), frozen.orientedHash(),
-                finalObservedFingerprint, actualWaypointId, actualWaypointType, actualWaypointId,
+                SchematicBuildRecoveryTask.finalObservedDigest(persisted, finalObservedFingerprint),
+                actualWaypointId, actualWaypointType, actualWaypointId,
                 actualWaypointProgress, siteReference.token(), policyAuthorityDigest,
-                 List.of(), List.of(), List.of(), temporaryStorageState,
+                 List.of(), List.of(), placementRuntime.map(state -> List.of(state.obstruction()))
+                        .orElseGet(List::of), temporaryStorageState,
                  "callback:" + operationId, "terminal:pending", List.of(), List.of(), true,
                 persisted.phase() != RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS,
                 "clear:recovered",

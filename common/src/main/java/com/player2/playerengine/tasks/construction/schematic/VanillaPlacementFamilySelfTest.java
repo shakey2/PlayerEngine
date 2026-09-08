@@ -4,6 +4,8 @@ import com.player2.playerengine.schematics.VanillaPlacementPolicy;
 import java.lang.reflect.Proxy;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -42,6 +44,7 @@ public final class VanillaPlacementFamilySelfTest {
 
     public static void runAll() {
         VanillaPlacementRecipeResolver resolver = new VanillaPlacementRecipeResolver();
+        checkEntityObstructionRecovery();
         checkRemovalNeighborMutationGuard();
         checkRemovalPreviewMutationGuard();
         require(resolver.frozenSupportOrderingFixture(),
@@ -292,6 +295,164 @@ public final class VanillaPlacementFamilySelfTest {
                 "mangrove ground placement baseline is age four");
         require(!resolver.resolve(Blocks.MANGROVE_PROPAGULE.defaultBlockState()).supported(),
                 "mangrove registry default age zero is not the placement baseline");
+    }
+
+
+    private static void checkEntityObstructionRecovery() {
+        SchematicPlacementObstruction recovery = new SchematicPlacementObstruction();
+        require(recovery.observe(true, 1_000L), "first obstruction starts one clock");
+        require(!recovery.nudgeDue(5_999L) && recovery.nudgeDue(6_000L),
+                "one nudge waits for the grace interval");
+        require(recovery.observe(false, 6_000L) && recovery.elapsed(99_000L) == 5_000L,
+                "clear intervals spend no obstruction budget");
+        require(recovery.observe(true, 100_000L), "a later blocker resumes the accumulated clock");
+        SchematicPlacementObstruction resumed = new SchematicPlacementObstruction();
+        resumed.restore(List.of(recovery.checkpointToken()));
+        require(resumed.elapsed(110_000L) == 15_000L
+                        && !resumed.expired(154_999L) && resumed.expired(155_000L),
+                "reconstruction retains spent time and includes a suspended blocked interval");
+        UUID candidate = UUID.randomUUID();
+        require(resumed.reserveNudge(candidate, () -> CompletableFuture.completedFuture(true))
+                        && !resumed.reserveNudge(candidate, () -> CompletableFuture.completedFuture(true)),
+                "only one nudge reservation per logical operation");
+        SchematicPlacementObstruction restarted = new SchematicPlacementObstruction();
+        restarted.restore(List.of(resumed.checkpointToken()));
+        require(restarted.nudgeReserved() && !restarted.nudgeDue(110_000L)
+                        && !restarted.reserveNudge(candidate, () -> CompletableFuture.completedFuture(true))
+                        && !restarted.consumeNudge(110_000L, true, candidate::equals,
+                        ignored -> { throw new AssertionError("reconstructed nudge replayed"); }),
+                "process recovery cannot repeat a reserved nudge");
+        checkNudgeAcknowledgementLifecycle();
+
+        var shape = net.minecraft.world.phys.shapes.Shapes.or(
+                net.minecraft.world.phys.shapes.Shapes.box(0, 0, 0, 0.25, 1, 1),
+                net.minecraft.world.phys.shapes.Shapes.box(0.75, 0, 0, 1, 1, 1));
+        var hole = new net.minecraft.world.phys.AABB(0.3, 0.1, 0.1, 0.7, 0.9, 0.9);
+        var hit = new net.minecraft.world.phys.AABB(0.1, 0.1, 0.1, 0.2, 0.9, 0.9);
+        require(!SchematicPlacementObstruction.intersects(shape, hole, false, true, false)
+                        && SchematicPlacementObstruction.intersects(shape, hit, false, true, false),
+                "entity obstruction uses exact voxel intersection, not only the shape bounds");
+        require(!SchematicPlacementObstruction.intersects(shape, hit, true, true, false)
+                        && !SchematicPlacementObstruction.intersects(shape, hit, false, false, false)
+                        && !SchematicPlacementObstruction.intersects(shape, hit, false, true, true),
+                "removed, non-building and spectator entities cannot block placement");
+        require(SchematicPlacementObstruction.footprintState(BlockPos.ZERO,
+                        Blocks.OAK_DOOR.defaultBlockState(), BlockPos.ZERO.above())
+                        .getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER
+                        && SchematicPlacementObstruction.footprintState(BlockPos.ZERO,
+                        Blocks.RED_BED.defaultBlockState(), BlockPos.ZERO.north())
+                        .getValue(BedBlock.PART) == BedPart.HEAD,
+                "multipart obstruction checks use the matching upper/head state");
+        require(SchematicPlacementObstruction.supportedPassiveType(net.minecraft.world.entity.animal.Sheep.class)
+                        && !SchematicPlacementObstruction.supportedPassiveType(Player.class)
+                        && !SchematicPlacementObstruction.supportedPassiveType(net.minecraft.world.entity.animal.Wolf.class)
+                        && !SchematicPlacementObstruction.safeNudgeHealth(2.0F)
+                        && !SchematicPlacementObstruction.safeNudgeHealth(Float.NaN)
+                        && SchematicPlacementObstruction.safeNudgeHealth(3.0F),
+                "players, retaliating animals and unsafe health never receive a nudge");
+        require(SchematicPlacementObstruction.dangerous(Blocks.LAVA.defaultBlockState())
+                        && SchematicPlacementObstruction.dangerous(Blocks.MAGMA_BLOCK.defaultBlockState())
+                        && !SchematicPlacementObstruction.dangerous(Blocks.STONE.defaultBlockState()),
+                "nudge terrain guard rejects damaging surfaces");
+
+        PlaceSchematicUnitTask task = new PlaceSchematicUnitTask(
+                BlockPos.ZERO, Blocks.STONE.defaultBlockState(), Items.STONE);
+        task.bindObstructionRecovery(restarted, () -> CompletableFuture.completedFuture(true), () -> true);
+        int[] previews = {0};
+        var waiting = new SchematicPlacementObstruction.Recovery(true, "placement_entity_wait", null);
+        for (int i = 0; i < 20; i++) {
+            require(!task.placementReady(waiting, () -> { previews[0]++; return false; }),
+                    "blocked placement cannot enter the live interaction pipeline");
+        }
+        require(previews[0] == 0 && !task.isTerminal() && task.attempts() == 0
+                        && task.receipt().isEmpty() && task.checkpointPending(0).isEmpty(),
+                "entity waits spend no placement attempt and fabricate no debit or receipt");
+        task.onStop(new com.player2.playerengine.tasks.movement.RunAwayFromPositionTask(2.0D, BlockPos.ZERO));
+        require(!task.isTerminal() && restarted.nudgeReserved(),
+                "a transient child interruption retains the shared operation reservation");
+        require(task.placementReady(SchematicPlacementObstruction.Recovery.CLEAR,
+                        () -> { previews[0]++; return true; }) && previews[0] == 1,
+                "cleared obstruction reruns the full placement preview before allowing interaction");
+        require(!task.placementReady(SchematicPlacementObstruction.Recovery.CLEAR, () -> false)
+                        && task.isTerminal() && task.controlledReason().equals("placement_preview_mismatch"),
+                "a genuine preview mismatch remains terminal after the entity leaves");
+
+        PlaceSchematicUnitTask blocked = new PlaceSchematicUnitTask(
+                BlockPos.ZERO, Blocks.STONE.defaultBlockState(), Items.STONE);
+        require(!blocked.placementReady(new SchematicPlacementObstruction.Recovery(
+                        true, SchematicPlacementObstruction.TIMEOUT, null), () -> true)
+                        && blocked.isTerminal() && !blocked.isSuccessful()
+                        && blocked.controlledReason().equals(SchematicPlacementObstruction.TIMEOUT)
+                        && blocked.attempts() == 0 && blocked.receipt().isEmpty(),
+                "persistent obstruction ends with the typed reason and no placement receipt");
+        PlaceSchematicUnitTask cancelled = new PlaceSchematicUnitTask(
+                BlockPos.ZERO, Blocks.STONE.defaultBlockState(), Items.STONE);
+        cancelled.onStop(null);
+        require(!cancelled.placementReady(SchematicPlacementObstruction.Recovery.CLEAR, () -> true)
+                        && cancelled.controlledReason().equals("cancelled_operator"),
+                "terminal cancellation never becomes a placement retry");
+    }
+
+    private static void checkNudgeAcknowledgementLifecycle() {
+        UUID candidate = UUID.randomUUID();
+        java.util.List<UUID> hits = new java.util.ArrayList<>();
+        CompletableFuture<Boolean> acknowledgement = new CompletableFuture<>();
+        SchematicPlacementObstruction delayed = new SchematicPlacementObstruction();
+        delayed.observe(true, 1_000L);
+        require(delayed.reserveNudge(candidate, () -> acknowledgement), "nudge reservation not created");
+        require(!delayed.consumeNudge(6_000L, true, candidate::equals, hits::add)
+                        && delayed.tick(null, BlockPos.ZERO, Blocks.STONE.defaultBlockState(), true,
+                        () -> acknowledgement, () -> true).waiting() && hits.isEmpty(),
+                "pending durable acknowledgement allowed an effect or entered world placement");
+        delayed.pause();
+        acknowledgement.complete(true);
+        require(!delayed.consumeNudge(6_001L, true, candidate::equals, hits::add) && hits.isEmpty(),
+                "late acknowledgement bypassed a transient pause");
+        delayed.resume();
+        require(!delayed.consumeNudge(6_002L, false, candidate::equals, hits::add),
+                "closed operation gate allowed the pending nudge");
+        require(delayed.consumeNudge(6_003L, true, candidate::equals, hits::add)
+                        && hits.equals(List.of(candidate))
+                        && !delayed.consumeNudge(6_004L, true, candidate::equals, hits::add),
+                "same live root failed to continue once after delayed acknowledgement");
+
+        CompletableFuture<Boolean> cancelledAck = new CompletableFuture<>();
+        SchematicPlacementObstruction cancelled = new SchematicPlacementObstruction();
+        cancelled.observe(true, 1_000L);
+        cancelled.reserveNudge(candidate, () -> cancelledAck);
+        cancelled.cancel();
+        cancelledAck.complete(true);
+        cancelled.resume();
+        require(!cancelled.consumeNudge(6_000L, true, candidate::equals, hits::add)
+                        && hits.size() == 1 && cancelled.nudgeReserved(),
+                "terminal cancellation replayed its late acknowledged continuation");
+
+        SchematicPlacementObstruction moved = new SchematicPlacementObstruction();
+        moved.observe(true, 1_000L);
+        moved.reserveNudge(candidate, () -> CompletableFuture.completedFuture(true));
+        require(!moved.consumeNudge(6_000L, true, UUID.randomUUID()::equals, hits::add)
+                        && !moved.consumeNudge(6_001L, true, candidate::equals, hits::add),
+                "a different blocker inherited the frozen candidate's nudge");
+
+        SchematicPlacementObstruction rejected = new SchematicPlacementObstruction();
+        rejected.observe(true, 1_000L);
+        rejected.reserveNudge(candidate, () -> CompletableFuture.completedFuture(false));
+        var rejection = rejected.tick(null, BlockPos.ZERO, Blocks.STONE.defaultBlockState(), true,
+                () -> CompletableFuture.completedFuture(true), () -> true);
+        PlaceSchematicUnitTask failed = new PlaceSchematicUnitTask(
+                BlockPos.ZERO, Blocks.STONE.defaultBlockState(), Items.STONE);
+        require(rejection.failed() && !failed.placementReady(rejection, () -> true)
+                        && failed.isTerminal()
+                        && failed.controlledReason().equals(SchematicPlacementObstruction.PERSISTENCE_FAILURE)
+                        && failed.attempts() == 0 && failed.receipt().isEmpty()
+                        && !rejected.consumeNudge(6_000L, true, candidate::equals, hits::add),
+                "rejected persistence stalled or consumed a placement/nudge effect");
+
+        SchematicPlacementObstruction expired = new SchematicPlacementObstruction();
+        expired.observe(true, 1_000L);
+        expired.reserveNudge(candidate, () -> CompletableFuture.completedFuture(true));
+        require(!expired.consumeNudge(61_000L, true, candidate::equals, hits::add) && hits.size() == 1,
+                "late acknowledgement extended the obstruction budget");
     }
 
     private static void checkRemovalNeighborMutationGuard() {

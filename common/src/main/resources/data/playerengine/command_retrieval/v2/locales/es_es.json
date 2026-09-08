@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "es_es",
-  "resourceVersion": "1.3.8",
+  "resourceVersion": "1.4.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -46,7 +46,7 @@
           ]
         }
       ],
-          "reviewVersion": 2,
+      "reviewVersion": 2,
       "provenance": {
         "authoringId": "es_es/agentic-author.json",
         "fluentReviewId": "es_es/agentic-fluent-review.json",
@@ -160,7 +160,7 @@
           ]
         }
       ],
-          "reviewVersion": 2,
+      "reviewVersion": 2,
       "provenance": {
         "authoringId": "es_es/audit_waypoint-author.json",
         "fluentReviewId": "es_es/audit_waypoint-fluent-review.json",
@@ -355,7 +355,7 @@
           "slotId": "position",
           "terms": [
             {
-          "text": "coordenadas del waypoint de inventario que se crea o actualiza",
+              "text": "coordenadas del waypoint de inventario que se crea o actualiza",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -364,7 +364,7 @@
           ]
         }
       ],
-          "reviewVersion": 2,
+      "reviewVersion": 2,
       "provenance": {
         "authoringId": "es_es/create_waypoint-author.json",
         "fluentReviewId": "es_es/create_waypoint-fluent-review.json",
@@ -457,7 +457,7 @@
           "slotId": "container",
           "terms": [
             {
-          "text": "contenedor cercano de destino",
+              "text": "contenedor cercano de destino",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -490,7 +490,7 @@
           ]
         }
       ],
-          "reviewVersion": 2,
+      "reviewVersion": 2,
       "provenance": {
         "authoringId": "es_es/deposit-author.json",
         "fluentReviewId": "es_es/deposit-fluent-review.json",
@@ -532,7 +532,7 @@
           "slotId": "botSlot",
           "terms": [
             {
-          "text": "ranura de origen del inventario",
+              "text": "ranura de origen del inventario",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -544,7 +544,7 @@
           "slotId": "containerSlot",
           "terms": [
             {
-          "text": "ranura de destino del contenedor",
+              "text": "ranura de destino del contenedor",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -556,7 +556,7 @@
           "slotId": "count",
           "terms": [
             {
-          "text": "cantidad exacta que se deposita",
+              "text": "cantidad exacta que se deposita",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -568,7 +568,7 @@
           "slotId": "position",
           "terms": [
             {
-          "text": "coordenadas del contenedor de destino",
+              "text": "coordenadas del contenedor de destino",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -577,7 +577,7 @@
           ]
         }
       ],
-          "reviewVersion": 2,
+      "reviewVersion": 2,
       "provenance": {
         "authoringId": "es_es/deposit_storage_slot-author.json",
         "fluentReviewId": "es_es/deposit_storage_slot-fluent-review.json",
@@ -703,7 +703,7 @@
           ]
         }
       ],
-          "reviewVersion": 2,
+      "reviewVersion": 2,
       "provenance": {
         "authoringId": "es_es/eat_food-author.json",
         "fluentReviewId": "es_es/eat_food-fluent-review.json",
@@ -1234,7 +1234,7 @@
         }
       ],
       "slots": [],
-          "reviewVersion": 2,
+      "reviewVersion": 2,
       "provenance": {
         "authoringId": "es_es/idle-author.json",
         "fluentReviewId": "es_es/idle-fluent-review.json",
@@ -1454,7 +1454,7 @@
           "slotId": "count",
           "terms": [
             {
-          "text": "puntuación de comida objetivo",
+              "text": "puntuación de comida objetivo",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -1463,7 +1463,7 @@
           ]
         }
       ],
-          "reviewVersion": 2,
+      "reviewVersion": 2,
       "provenance": {
         "authoringId": "es_es/meat-author.json",
         "fluentReviewId": "es_es/meat-fluent-review.json",
@@ -1630,7 +1630,7 @@
           "slotId": "position",
           "terms": [
             {
-          "text": "coordenadas del bloque de apoyo",
+              "text": "coordenadas del bloque de apoyo",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -1651,7 +1651,7 @@
           ]
         }
       ],
-          "reviewVersion": 2,
+      "reviewVersion": 2,
       "provenance": {
         "authoringId": "es_es/place_sign-author.json",
         "fluentReviewId": "es_es/place_sign-fluent-review.json",
@@ -1738,7 +1738,7 @@
           ]
         }
       ],
-          "reviewVersion": 2,
+      "reviewVersion": 2,
       "provenance": {
         "authoringId": "es_es/plant_farm-author.json",
         "fluentReviewId": "es_es/plant_farm-fluent-review.json",
@@ -1827,7 +1827,7 @@
         }
       ],
       "slots": [],
-          "reviewVersion": 2,
+      "reviewVersion": 2,
       "provenance": {
         "authoringId": "es_es/reload_settings-author.json",
         "fluentReviewId": "es_es/reload_settings-fluent-review.json",
@@ -2488,7 +2488,7 @@
           "slotId": "botSlot",
           "terms": [
             {
-          "text": "ranura de destino del inventario",
+              "text": "ranura de destino del inventario",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -2500,7 +2500,7 @@
           "slotId": "containerSlot",
           "terms": [
             {
-          "text": "ranura de origen del contenedor",
+              "text": "ranura de origen del contenedor",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -2524,7 +2524,7 @@
           "slotId": "position",
           "terms": [
             {
-          "text": "coordenadas del contenedor de origen",
+              "text": "coordenadas del contenedor de origen",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -2533,7 +2533,7 @@
           ]
         }
       ],
-          "reviewVersion": 2,
+      "reviewVersion": 2,
       "provenance": {
         "authoringId": "es_es/withdraw_storage_slot-author.json",
         "fluentReviewId": "es_es/withdraw_storage_slot-fluent-review.json",
@@ -2563,7 +2563,7 @@
       ],
       "glosses": [
         {
-        "text": "mostrar exactamente tres opciones visibles de una mesa de encantamientos para el objeto de la mano principal sin aplicar ningún encantamiento",
+          "text": "mostrar exactamente tres opciones visibles de una mesa de encantamientos para el objeto de la mano principal sin aplicar ningún encantamiento",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
@@ -2581,8 +2581,8 @@
     },
     {
       "commandId": "build",
-      "sourceIntentRevision": 2,
-      "canonicalContractHash": "d93694c87a3e5250337142d13447f8b43b9f88b78f23be42e86802e89237e28e",
+      "sourceIntentRevision": 3,
+      "canonicalContractHash": "8513e9e1cedfa723d54c417ac1e4fedb55df19cbc81d50642691c44e176150ff",
       "aliases": [
         {
           "text": "construye la estructura cuyo plano aprobado sea el único del catálogo que coincida con mi descripción",
@@ -2606,6 +2606,13 @@
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
           ]
+        },
+        {
+          "text": "construcción: tras esperar, puede intentar un único golpe no mortal con la mano vacía a una criatura que bloquea, por operación, y reintentar colocar",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
         }
       ],
       "slots": [
@@ -2622,18 +2629,18 @@
           ]
         }
       ],
-      "reviewVersion": 6,
+      "reviewVersion": 7,
       "provenance": {
-        "authoringId": "es_es/build-author-v6.json",
-        "fluentReviewId": "es_es/build-fluent-review-v6.json",
-        "blindBacktranslationId": "es_es/opaque-build-v6-blind-backtranslation.json",
-        "adjudicationId": "es_es/build-adjudication-v6.json"
+        "authoringId": "es_es/build-nudge-20260908-author.json",
+        "fluentReviewId": "es_es/build-nudge-20260908-fluent.json",
+        "adjudicationId": "es_es/build-nudge-20260908-adjudication.json",
+        "blindBacktranslationId": "es_es/opaque-nudge-1-20260908-blind.json"
       }
     },
     {
       "commandId": "repair_structure",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "6c8f50f23dcfbf364a8872fcdf399e8b34c4b13cd9e725cf27ca5e4fe6644b6a",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "00978efed165a8b23c180691cf76694c693ff39ebf72d29c01facd046ca858a0",
       "aliases": [
         {
           "text": "repara esta estructura guardada",
@@ -2650,7 +2657,7 @@
           ]
         },
         {
-        "text": "revisa y repara la estructura guardada: repón bloques en huecos reparables o repara los propios de la operación guardada; ajenos/peligrosos intactos",
+          "text": "revisa y repara la estructura guardada: repón bloques en huecos reparables o repara los propios de la operación guardada; ajenos/peligrosos intactos",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
@@ -2659,7 +2666,14 @@
       ],
       "glosses": [
         {
-      "text": "dim. actual, obra guardada inacabada: revisa; plan validado: repón bloques faltantes o repara los propios de la operación guardada; ajenos/peligrosos intactos",
+          "text": "dim. actual, obra guardada inacabada: revisa; plan validado: repón bloques faltantes o repara los propios de la operación guardada; ajenos/peligrosos intactos",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "reparación: tras esperar, puede intentar un único golpe no mortal con la mano vacía a una criatura que bloquea, por operación, y reintentar colocar",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
@@ -2680,12 +2694,12 @@
           ]
         }
       ],
-    "reviewVersion": 5,
+      "reviewVersion": 6,
       "provenance": {
-      "authoringId": "es_es/repair_structure-author-v5.json",
-      "fluentReviewId": "es_es/repair_structure-fluent-review-v5.json",
-      "blindBacktranslationId": "es_es/opaque-repair_structure-v5-blind-backtranslation.json",
-      "adjudicationId": "es_es/repair_structure-adjudication-v5.json"
+        "authoringId": "es_es/repair_structure-nudge-20260908-author.json",
+        "fluentReviewId": "es_es/repair_structure-nudge-20260908-fluent.json",
+        "adjudicationId": "es_es/repair_structure-nudge-20260908-adjudication.json",
+        "blindBacktranslationId": "es_es/opaque-nudge-2-20260908-blind.json"
       }
     }
   ]

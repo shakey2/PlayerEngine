@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Blocks;
 
@@ -25,6 +26,8 @@ public final class SchematicBuildResumeSelfTest {
     private SchematicBuildResumeSelfTest() {}
 
     public static void runAll() {
+        placementObstructionCheckpointKeepsBudget();
+        placementObstructionSurvivesGenericRecovery();
         reconstructKeepsRootAndDeadline();
         checkpointRetainsCanonicalWaypointId();
         descriptorOwnedProcessLossStaysOnExactChild();
@@ -39,6 +42,85 @@ public final class SchematicBuildResumeSelfTest {
         partialMaterialDebitCountsAsSettledChild();
         terminalDrainFreezesOneDecision();
         callbackOwnershipIsExactOnce();
+    }
+
+
+    private static void placementObstructionCheckpointKeepsBudget() {
+        SchematicPlacementObstruction state = new SchematicPlacementObstruction();
+        state.observe(true, 1_000L);
+        require(state.reserveNudge(UUID.randomUUID(), () -> CompletableFuture.completedFuture(true)),
+                "fixture reserves the one nudge before effect");
+        SchematicBuildCheckpoint saved = checkpointWithWaypoint(
+                "minecraft:overworld|24,69,70", List.of("custody:test", state.checkpointToken()));
+        SchematicBuildCheckpoint resumed = saved.withPhase(
+                SchematicBuildTask.Phase.RECONCILE, 0, 99L, saved.attemptId(), List.of(), null);
+        SchematicPlacementObstruction restored = new SchematicPlacementObstruction();
+        restored.restore(resumed.custodyState());
+        require(saved.sameRoot(resumed) && saved.hardDeadlineEpochMs() == resumed.hardDeadlineEpochMs()
+                        && restored.elapsed(7_000L) == 6_000L && restored.nudgeReserved()
+                        && !restored.reserveNudge(UUID.randomUUID(),
+                        () -> CompletableFuture.completedFuture(true)),
+                "a reconstructed checkpoint retains the deadline, elapsed obstruction and one-shot cap");
+        requireRejected(() -> checkpointWithWaypoint("minecraft:overworld|24,69,70",
+                        List.of("placement_obstruction:60001:-1:false")),
+                "oversized obstruction budget accepted by the root checkpoint");
+        requireRejected(() -> checkpointWithWaypoint("minecraft:overworld|24,69,70",
+                        List.of("placement_obstruction:0:-2:false")),
+                "invalid obstruction clock accepted by the root checkpoint");
+        requireRejected(() -> checkpointWithWaypoint("minecraft:overworld|24,69,70",
+                        List.of("placement_obstruction:0:-1:maybe")),
+                "ambiguous nudge reservation accepted by the root checkpoint");
+        requireRejected(() -> checkpointWithWaypoint("minecraft:overworld|24,69,70",
+                        List.of("placement_obstruction:0:-1:true", "placement_obstruction:0:-1:false")),
+                "conflicting nudge reservations accepted by the root checkpoint");
+        requireRejected(() -> checkpointWithWaypoint("minecraft:overworld|24,69,70",
+                        List.of("placement_obstruction:0:1900000000001:false")),
+                "obstruction clock extended beyond the original deadline");
+    }
+
+    private static void placementObstructionSurvivesGenericRecovery() {
+        UUID operation = UUID.randomUUID();
+        String digest = "a".repeat(64);
+        SchematicPlacementObstruction original = new SchematicPlacementObstruction();
+        original.observe(true, 1_000L);
+        original.reserveNudge(UUID.randomUUID(), () -> CompletableFuture.completedFuture(true));
+        RecoveryCheckpoint previous = recoveryCheckpoint(UUID.randomUUID(), Map.of());
+        Map<String, TypedValue> encoded = SchematicBuildTask.boundedRecoveryState(
+                operation, UUID.randomUUID(), previous, digest, Map.of(
+                        "schematic_task_phase", new TypedValue.TokenValue("build_layer"),
+                        SchematicBuildRecoveryTask.PLACEMENT_RUNTIME_KEY,
+                        new SchematicBuildRecoveryTask.PlacementRuntimeState(
+                                digest, original.checkpointToken()).encoded()), false);
+        RecoveryCheckpoint persisted = recoveryCheckpoint(previous.checkpointId(), encoded);
+        SchematicBuildRecoveryContract.FrozenSpec frozen = new SchematicBuildRecoveryContract.FrozenSpec(
+                "new_build", "catalog_generation_1", digest, digest, digest,
+                "waypoint_1", "in_progress_build", "minecraft:overworld",
+                new TypedValue.CoordinateValue("minecraft:overworld", 24, 69, 70),
+                "north", new SchematicBuildRecoveryContract.Dimensions(1, 1, 1),
+                false, false, 4, true, digest);
+        SchematicBuildSiteAuthorityStore.Reference reference = new SchematicBuildSiteAuthorityStore.Reference(
+                new SchematicBuildSiteAuthorityStore.Key(operation, frozen.catalogGeneration(),
+                        digest, digest, digest), digest, 0);
+        SchematicBuildCheckpoint recovered = SchematicBuildTask.checkpointFromRecovery(
+                operation, frozen, persisted, "catalog:revision", "minecraft:overworld|24,69,70",
+                frozen.waypointType(), "in_progress", "b".repeat(64), reference, digest);
+        require(recovered != null && recovered.operationId().equals(operation)
+                        && recovered.hardDeadlineEpochMs() == previous.hardDeadlineEpochMs()
+                        && recovered.finalObservedFingerprint().equals(digest),
+                "generic reconstruction lost root, original deadline, or exact observed digest");
+        SchematicPlacementObstruction restored = new SchematicPlacementObstruction();
+        restored.restore(recovered.custodyState());
+        require(restored.elapsed(7_000L) == 6_000L && restored.nudgeReserved()
+                        && !restored.reserveNudge(UUID.randomUUID(),
+                        () -> CompletableFuture.completedFuture(true)),
+                "generic recovery reset the obstruction budget or one-nudge cap");
+        require(!restored.consumeNudge(7_000L, true, candidate -> true, candidate -> {
+            throw new AssertionError("reconstruction replayed an uncertain nudge reservation");
+        }), "reconstructed state retained a live nudge continuation");
+        require(SchematicBuildRecoveryTask.finalObservedDigest(
+                        recoveryCheckpoint(UUID.randomUUID(), Map.of("final_observed",
+                                new TypedValue.DigestValue("sha256", digest))), "b".repeat(64)).equals(digest),
+                "legacy checkpoint digest reader regressed");
     }
 
     private static void reconstructKeepsRootAndDeadline() {
@@ -99,6 +181,22 @@ public final class SchematicBuildResumeSelfTest {
                         && child.entrySet().stream().allMatch(entry ->
                         entry.getValue().equals(bounded.get(entry.getKey()))),
                 "maximum child recovery projection lost evidence or exceeded its schema bound");
+        Map<String, TypedValue> runtimeOverlay = new LinkedHashMap<>(overlay);
+        SchematicBuildRecoveryTask.PlacementRuntimeState runtime =
+                new SchematicBuildRecoveryTask.PlacementRuntimeState(
+                        digest, "placement_obstruction:60000:1900000000000:true");
+        runtimeOverlay.put(SchematicBuildRecoveryTask.PLACEMENT_RUNTIME_KEY, runtime.encoded());
+        Map<String, TypedValue> withRuntime = SchematicBuildTask.boundedRecoveryState(
+                operationId, executionId, unresolved, digest, runtimeOverlay, true);
+        require(withRuntime.size() == RecoverySchema.MAX_TYPED_ARGS_PER_STEP
+                        && !withRuntime.containsKey("final_observed")
+                        && !withRuntime.containsKey("schematic_task_phase")
+                        && withRuntime.containsKey("schematic_storage_snapshot")
+                        && runtime.equals(SchematicBuildRecoveryTask.PlacementRuntimeState.read(withRuntime)
+                        .orElseThrow())
+                        && child.entrySet().stream().allMatch(entry ->
+                        entry.getValue().equals(withRuntime.get(entry.getKey()))),
+                "full child plus runtime and storage projection lost evidence or exceeded its field bound");
         try {
             SchematicBuildTask.boundedRecoveryState(
                     operationId, executionId, unresolved, digest, overlay, false);
@@ -164,6 +262,10 @@ public final class SchematicBuildResumeSelfTest {
     }
 
     private static SchematicBuildCheckpoint checkpointWithWaypoint(String waypointId) {
+        return checkpointWithWaypoint(waypointId, List.of("custody:test"));
+    }
+
+    private static SchematicBuildCheckpoint checkpointWithWaypoint(String waypointId, List<String> custody) {
         UUID operationId = UUID.nameUUIDFromBytes(
                 "schematic-waypoint-checkpoint".getBytes(java.nio.charset.StandardCharsets.UTF_8));
         return new SchematicBuildCheckpoint(
@@ -189,7 +291,7 @@ public final class SchematicBuildResumeSelfTest {
                 "policy:test",
                 List.of("shopping:test"),
                 List.of("claim:test"),
-                List.of("custody:test"),
+                custody,
                 List.of("storage_stage:ready"),
                 "callback:test",
                 "terminal:durable",

@@ -13,6 +13,7 @@ import java.util.Optional;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Predicate;
+import java.util.function.BooleanSupplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -221,6 +222,11 @@ public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOut
     private UUID attemptId;
     private int attempts;
     private int noProgressTicks;
+    private SchematicPlacementObstruction obstructionRecovery = new SchematicPlacementObstruction();
+    private java.util.function.Supplier<java.util.concurrent.CompletionStage<Boolean>> persistObstruction =
+            () -> java.util.concurrent.CompletableFuture.completedFuture(true);
+    private BooleanSupplier permitsObstructionEffects = () -> false;
+    private boolean allowObstructionNudge;
     private int itemBaseline;
     private int outputBaseline;
     private ItemStack baselineInputStack = ItemStack.EMPTY;
@@ -417,9 +423,8 @@ public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOut
             failPlacement("unsafe_support");
             return;
         }
-        if (!previewMatchesLivePipeline()) {
-            failPlacement("placement_preview_mismatch");
-        }
+        // The live preview includes entity collisions. It is rechecked in onTick only after
+        // the bounded obstruction gate, before inventory selection or a placement attempt.
     }
 
     @Override
@@ -484,6 +489,16 @@ public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOut
             ReceiptDisposition disposition = settlePendingTransition();
             if (disposition != ReceiptDisposition.PENDING) return null;
         }
+        SchematicPlacementObstruction.Recovery recovery;
+        try {
+            recovery = obstructionRecovery.tick(controller, target, desired,
+                    allowObstructionNudge, persistObstruction, permitsObstructionEffects);
+        } catch (RuntimeException unavailable) {
+            if (interactionIssued) markReconciliationPending("placement_preview_mismatch");
+            else failPlacement("placement_preview_mismatch");
+            return null;
+        }
+        if (!placementReady(recovery, this::previewMatchesLivePipeline)) return recovery.movement();
         noProgressTicks++;
         if (noProgressTicks > MAX_NO_PROGRESS_TICKS) {
             if (interactionIssued) markReconciliationPending("interaction_timeout");
@@ -580,6 +595,25 @@ public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOut
             else markReconciliationPending("use_on_pending_reconcile");
         }
         return null;
+    }
+
+    /** Shared by the live gate and deterministic obstruction-to-clear lifecycle fixtures. */
+    boolean placementReady(SchematicPlacementObstruction.Recovery recovery, BooleanSupplier preview) {
+        if (terminal) return false;
+        if (recovery.waiting()) {
+            reason = recovery.reason();
+            if (recovery.failed()) {
+                if (interactionIssued) markReconciliationPending(recovery.reason());
+                else failPlacement(recovery.reason());
+            }
+            return false;
+        }
+        if (!preview.getAsBoolean()) {
+            if (interactionIssued) markReconciliationPending("placement_preview_mismatch");
+            else failPlacement("placement_preview_mismatch");
+            return false;
+        }
+        return true;
     }
 
     /** Reconciles the one issued world/item effect from live state; no receipt is guessed. */
@@ -1381,6 +1415,16 @@ public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOut
                 before,
                 worldApplied, itemDebited));
     }
+    /** Every disposable child of a build shares its persisted operation-level recovery budget. */
+    void bindObstructionRecovery(SchematicPlacementObstruction recovery,
+            java.util.function.Supplier<java.util.concurrent.CompletionStage<Boolean>> persist,
+            BooleanSupplier permitsEffects) {
+        obstructionRecovery = Objects.requireNonNull(recovery, "recovery");
+        persistObstruction = Objects.requireNonNull(persist, "persist");
+        permitsObstructionEffects = Objects.requireNonNull(permitsEffects, "permitsEffects");
+        allowObstructionNudge = true;
+    }
+
     public int attempts() { return attempts; }
     public ReceiptDisposition disposition() {
         return terminal && successful ? ReceiptDisposition.SETTLED : terminal

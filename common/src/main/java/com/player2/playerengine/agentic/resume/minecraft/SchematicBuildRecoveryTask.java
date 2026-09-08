@@ -32,6 +32,56 @@ import java.util.UUID;
  */
 public interface SchematicBuildRecoveryTask {
 
+    String PLACEMENT_RUNTIME_KEY = "schematic_placement_runtime";
+
+    /** Publishes the root overlay through the installed runtime's authenticated ticket CAS. */
+    interface CheckpointPublisher {
+        java.util.concurrent.CompletionStage<Boolean> publish();
+        boolean permitsEffects();
+    }
+
+    default void bindSchematicCheckpointPublisher(CheckpointPublisher publisher) { }
+
+    /** One bounded field replaces final_observed while retaining its exact digest authority. */
+    record PlacementRuntimeState(String finalObserved, String obstruction) {
+        public PlacementRuntimeState {
+            finalObserved = RecoverySchema.requireSha256(finalObserved, "placement observed digest");
+            if (obstruction == null || !obstruction.matches(
+                    "placement_obstruction:[0-9]{1,5}:(-1|[0-9]{1,19}):(true|false)")) {
+                throw new IllegalArgumentException("invalid placement runtime state");
+            }
+            String[] fields = obstruction.substring("placement_obstruction:".length()).split(":");
+            if (Long.parseLong(fields[0]) > 60_000L || Long.parseLong(fields[1]) < -1L) {
+                throw new IllegalArgumentException("invalid placement runtime budget");
+            }
+        }
+
+        public TypedValue.TokenValue encoded() {
+            return new TypedValue.TokenValue("v1:" + finalObserved + ":" + obstruction);
+        }
+
+        public static java.util.Optional<PlacementRuntimeState> read(Map<String, TypedValue> state) {
+            TypedValue value = state.get(PLACEMENT_RUNTIME_KEY);
+            if (value == null) return java.util.Optional.empty();
+            if (!(value instanceof TypedValue.TokenValue token)) {
+                throw new IllegalArgumentException("placement runtime is not a typed token");
+            }
+            String[] fields = token.value().split(":", 3);
+            if (fields.length != 3 || !"v1".equals(fields[0])) {
+                throw new IllegalArgumentException("unsupported placement runtime version");
+            }
+            return java.util.Optional.of(new PlacementRuntimeState(fields[1], fields[2]));
+        }
+    }
+
+    static String finalObservedDigest(RecoveryCheckpoint checkpoint, String fallback) {
+        java.util.Optional<PlacementRuntimeState> runtime = PlacementRuntimeState.read(checkpoint.state());
+        if (runtime.isPresent()) return runtime.get().finalObserved();
+        TypedValue old = checkpoint.state().get("final_observed");
+        return old instanceof TypedValue.DigestValue digest ? digest.digest() : fallback;
+    }
+
+
     /**
      * Stable server-start registration key.  Catalog generations are intentionally absent: the
      * frozen task request carries the catalog/site/mode identity, while this key authenticates the

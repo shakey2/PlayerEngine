@@ -40,7 +40,9 @@ public final class SchematicRepairCommand extends Command {
                         + " manual-repair operation at the original frozen site using its exact catalog revision"
                         + " and cardinal rotation; it does not revive the terminal ticket. It never chooses a new"
                         + " site, upgrades a design, clears foreign blocks, or selects by path or coordinates. An"
-                        + " intact structure is reported without mutation.",
+                        + " intact structure is reported without mutation. Entity-blocked placement waits and"
+                        + " retries; after waiting, this operation may attempt one nonlethal bare-handed nudge"
+                        + " of a blocking mob. It never attacks players, uses a weapon, or repeats the nudge.",
                 new Arg<>(String.class, "what", "", 0, false));
     }
 

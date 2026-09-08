@@ -287,6 +287,7 @@ public record SchematicBuildCheckpoint(
         shoppingState = checkedState(shoppingState, "shoppingState");
         claimState = checkedState(claimState, "claimState");
         custodyState = checkedState(custodyState, "custodyState");
+        SchematicPlacementObstruction.validateCheckpoint(custodyState, hardDeadlineEpochMs);
         temporaryStorageState = checkedState(temporaryStorageState, "temporaryStorageState");
         callbackSettlementAuthority = token(callbackSettlementAuthority,
                 "callbackSettlementAuthority");
