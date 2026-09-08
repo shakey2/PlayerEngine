@@ -333,13 +333,27 @@ public class AgentConversationData {
     }
 
     /**
-     * Captures this turn's explicit origin before model command execution. The returned callback is
-     * terminally one-shot and never rereads mutable chain initiator state.
+     * Captures this turn's explicit origin and cancellation watermark before model command execution.
+     * The returned callback is terminally one-shot, never rereads mutable chain initiator state, and
+     * cannot reopen this conversation after a later cancellation.
      */
-    Consumer<CommandExecutionStopReason> captureCommandExecutionCallback() {
+    synchronized Consumer<CommandExecutionStopReason> captureCommandExecutionCallback() {
         DispatchOrigin frozen = activeTurnOrigin;
+        long cancellationWatermark = conversationTurnGate.captureCancellationWatermark();
         return oneShotCommandExecutionCallback(frozen,
-                (reason, origin) -> onCommandFinish(reason, origin));
+                (reason, origin) -> onCommandFinishIfCurrent(reason, origin, cancellationWatermark));
+    }
+
+    /** Drops a delayed completion captured before cancellation before it can mutate or wake this conversation. */
+    private synchronized void onCommandFinishIfCurrent(
+            CommandExecutionStopReason stopReason,
+            DispatchOrigin origin,
+            long cancellationWatermark) {
+        if (!conversationTurnGate.acceptsCancellationWatermark(cancellationWatermark)) {
+            LOGGER.info("Discarding stale command completion after conversation cancellation");
+            return;
+        }
+        onCommandFinish(stopReason, origin);
     }
 
     static Consumer<CommandExecutionStopReason> oneShotCommandExecutionCallback(
@@ -1079,7 +1093,7 @@ public class AgentConversationData {
 
     /** Clears pre-stop events before atomically releasing the dispatcher slot for a new owner request. */
     private synchronized LLMCompleter.CancellationOutcome invalidateProcessingTurnAndClearEvents() {
-        return invalidateProcessingTurn(true);
+        return invalidateProcessingTurn(true, true);
     }
 
     /** Invalidates only an automatic recovery turn; unrelated queued user events remain intact. */
@@ -1087,11 +1101,15 @@ public class AgentConversationData {
         if (!isAutomaticRecoveryOrigin(activeTurnOrigin)) {
             return LLMCompleter.CancellationOutcome.NOT_ACTIVE;
         }
-        return invalidateProcessingTurn(false);
+        return invalidateProcessingTurn(false, false);
     }
 
-    private LLMCompleter.CancellationOutcome invalidateProcessingTurn(boolean clearQueuedEvents) {
+    private LLMCompleter.CancellationOutcome invalidateProcessingTurn(
+            boolean clearQueuedEvents, boolean invalidateCommandCallbacks) {
         conversationTurnGate.invalidate();
+        if (invalidateCommandCallbacks) {
+            conversationTurnGate.invalidateCommandCallbacks();
+        }
         if (clearQueuedEvents) {
             eventQueue.clear();
         }

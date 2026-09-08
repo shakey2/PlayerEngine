@@ -35,6 +35,7 @@ public final class SchematicBuildResumeSelfTest {
         preflightFailureProjectionDoesNotInventClaims();
         maximumChildRecoveryProjectionStaysBounded();
         prestateNotAppliedBreakResumesFrozenClear();
+        breakMiningLivenessAndTerminalDrain();
         partialMaterialDebitCountsAsSettledChild();
         terminalDrainFreezesOneDecision();
         callbackOwnershipIsExactOnce();
@@ -471,6 +472,49 @@ public final class SchematicBuildResumeSelfTest {
         require(SchematicBuildTask.phaseAfterNotAppliedChild("break_owned")
                         == SchematicBuildTask.Phase.RECONCILE,
                 "ordinary BREAK_OWNED recovery phase changed");
+    }
+
+    private static void breakMiningLivenessAndTerminalDrain() {
+        BreakSchematicBlockTask.MiningProgressWatchdog watchdog =
+                new BreakSchematicBlockTask.MiningProgressWatchdog();
+        int[] progressTrace = {0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5,
+                6, 6, 7, 7, 8, 8, 9, 9, 10};
+        int observedProgress = -1;
+        for (int progress : progressTrace) {
+            watchdog.observe(progress);
+            observedProgress = progress;
+            require(!watchdog.exceeded(1, true),
+                    "progressive mining expired after the old eight-tick attempt cap");
+        }
+        require(observedProgress >= 10,
+                "progress trace never reached the native STOP threshold");
+        require(!watchdog.exceeded(BreakSchematicBlockTask.MAX_ATTEMPTS, true),
+                "active native mining was still bounded by restart attempts");
+        require(watchdog.exceeded(BreakSchematicBlockTask.MAX_ATTEMPTS, false),
+                "restart attempts lost their finite cap");
+
+        watchdog.clear();
+        watchdog.observe(0);
+        for (int tick = 0; tick < BreakSchematicBlockTask.MAX_NO_PROGRESS_TICKS; tick++) {
+            watchdog.observe(0);
+            if (tick + 1 < BreakSchematicBlockTask.MAX_NO_PROGRESS_TICKS) {
+                require(!watchdog.exceeded(1, true),
+                        "no-progress watchdog expired before its bounded limit");
+            }
+        }
+        require(watchdog.exceeded(1, true)
+                        && watchdog.noProgressTicks() == BreakSchematicBlockTask.MAX_NO_PROGRESS_TICKS,
+                "unchanged native mining never reached its terminal timeout");
+        require(SchematicBuildTask.terminalFailedBreakNeedsDrain(true, false, true),
+                "unresolved terminal break did not enter keyed terminal routing");
+        require(!SchematicBuildTask.terminalFailedBreakNeedsDrain(true, false, false)
+                        && !SchematicBuildTask.terminalFailedBreakNeedsDrain(true, true, true),
+                "settled or exact no-effect break was incorrectly routed as unresolved");
+        require(!SchematicBuildTask.keyedTerminalDrainMayFinish(
+                        SchematicBuildTask.MAX_KEYED_TERMINAL_DRAIN_ATTEMPTS, false)
+                        && SchematicBuildTask.keyedTerminalSettlementRequired(
+                        SchematicBuildTask.MAX_KEYED_TERMINAL_DRAIN_ATTEMPTS, false),
+                "uncertain terminal break bypassed the keyed unresolved drain");
     }
 
     private static void partialMaterialDebitCountsAsSettledChild() {
