@@ -40,6 +40,7 @@ public final class ChainResumeCoordinatorSelfTest {
         caseVariantSchematicGrantFailureRemainsGeneric();
         physicalFailureBecomesDurableAndRejectsDuplicateTick();
         physicalTerminalSettlementRetriesFromOrdinaryTicks();
+        physicalSuccessWaitsForTerminalCheckpointCapture();
         finalStepWithoutSuccessorSettlesExactlyOnce();
         productionPreflightConflictSettlesThroughCoordinator();
         preflightFailureIsAtomicAcrossRetryAndRestart();
@@ -602,6 +603,76 @@ public final class ChainResumeCoordinatorSelfTest {
             await(runtime.tickAsync(initial.operationId(), CREATED_MS + 3L));
             require(callbacks.get() == 1 && port.tickCount == 1,
                     "settled last step repeated physical work or its callback");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static void physicalSuccessWaitsForTerminalCheckpointCapture() throws Exception {
+        Path root = Files.createTempDirectory("chain-resume-terminal-capture-");
+        FakePort port = new FakePort();
+        AtomicInteger callbacks = new AtomicInteger();
+        try (ChainTicketStore store = store(root, RecoveryFaultInjector.NONE)) {
+            ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(store, port, RecoveryFaultInjector.NONE);
+            ChainTicket initial = fixture();
+            require(await(runtime.acceptAsync(initial, ignored -> callbacks.incrementAndGet(),
+                    CREATED_MS + 1L)).committed(), "terminal-capture fixture acceptance failed");
+            ChainResumeRuntimeRegistry.Entry entry = runtime.runtimes().get(initial.operationId()).orElseThrow();
+            OperationGatedTask physicalRoot = entry.root();
+            ChainResumeRuntimePort.PreparedTask task = physicalRoot.current();
+            RecoveryCheckpoint before = task.checkpoint();
+            RecoveryCheckpoint complete = new RecoveryCheckpoint(before.checkpointId(), before.cursor(),
+                    before.activeStepId(), RecoveryCheckpoint.Phase.COMPLETE, before.attemptId(),
+                    before.hardDeadlineEpochMs(), before.remainingActiveTickBudget() - 1L,
+                    before.checkpointCodecId(), before.checkpointCodecVersion(), before.state(), List.of());
+            StepBoundaryRecord boundary = new StepBoundaryRecord(UUID.randomUUID(), 1L, task.stepId(),
+                    before.cursor(), StepBoundaryRecord.BoundaryKind.VERIFIED_COMPLETE, complete, ZERO_HASH);
+            SchematicBuildTruth truth = terminalTickTruth(initial);
+            port.terminalTickOverride = new ChainResumeRuntimePort.TickResult(
+                    ChainResumeRuntimePort.TickStatus.TERMINAL_SUCCEEDED, task.operationId(),
+                    task.stepId(), task.attemptId(), null, null, 1L, List.of(), List.of(), "complete", truth);
+            port.capturedTerminalTick = new ChainResumeRuntimePort.TickResult(
+                    port.terminalTickOverride.status(), task.operationId(), task.stepId(), task.attemptId(),
+                    boundary, null, 1L, List.of(), List.of(), "complete", truth);
+            port.throwNextTerminalCapture = true;
+            port.pendingTerminalCaptures = 2;
+            int initialBoundaries = store.get(initial.operationId()).orElseThrow()
+                    .checkpoint().boundaryRecords().size();
+            require(!await(runtime.tickAsync(initial.operationId(), CREATED_MS + 2L)).committed()
+                            && entry.pendingTerminalSettlement().tick().boundary() == null
+                            && physicalRoot.gate().isClosed() && callbacks.get() == 0,
+                    "capture exception replaced physical success or left mutations open");
+            ChainResumeRuntimeRegistry.TerminalSettlement retained = entry.pendingTerminalSettlement();
+            try {
+                entry.retainTerminalBoundary(retained, new ChainResumeRuntimePort.TickResult(
+                        port.capturedTerminalTick.status(), task.operationId(), task.stepId(),
+                        task.attemptId(), boundary, null, 2L, List.of(), List.of(), "complete", truth));
+                throw new AssertionError("capture enrichment changed the original tick debit");
+            } catch (IllegalArgumentException expected) { }
+            await(runtime.cancelAsync(initial.operationId(), "runner_shutdown", CREATED_MS + 3L));
+            await(runtime.beginHandoffAsync(initial.operationId(), "body_language", "gesture", CREATED_MS + 4L));
+            require(entry.pendingTerminalSettlement() == retained && port.tickCount == 1
+                            && callbacks.get() == 0 && !port.events.contains("detach"),
+                    "cancel or handoff overwrote an outcome waiting for capture");
+            port.failNextTerminate = true;
+            require(!await(runtime.tickAsync(initial.operationId(), DEADLINE_MS + 1L)).committed()
+                            && entry.pendingTerminalSettlement().tick().boundary().equals(boundary),
+                    "capture did not settle through the original terminal lifecycle after the deadline");
+            int captures = port.terminalCaptureCount;
+            require(await(runtime.tickAsync(initial.operationId(), DEADLINE_MS + 2L)).committed(),
+                    "captured physical success did not complete");
+            ChainTicket durable = store.get(initial.operationId()).orElseThrow();
+            require(durable.state() == ChainTicketState.SUCCEEDED
+                            && durable.completion().terminalOutcome().committedEpochMs() == CREATED_MS + 2L
+                            && durable.completion().outbox().truth().equals(truth)
+                            && durable.checkpoint().boundaryRecords().size() == initialBoundaries + 1
+                            && durable.recovery().retryBudget().remainingActiveTickBudget() == 399L
+                            && port.tickCount == 1 && port.terminalCaptureCount == captures && callbacks.get() == 1
+                            && physicalRoot.isDetached() && runtime.runtimes().get(initial.operationId()).isEmpty()
+                            && runtime.liveOwners().owner(initial.operationId()).isEmpty(),
+                    "terminal capture retry changed truth, time, debit, evidence or callback ownership");
+            await(runtime.tickAsync(initial.operationId(), DEADLINE_MS + 3L));
+            require(callbacks.get() == 1 && port.tickCount == 1, "duplicate terminal delivery replayed work");
         } finally {
             deleteTree(root);
         }
@@ -1404,6 +1475,10 @@ public final class ChainResumeCoordinatorSelfTest {
         private boolean retryTerminalTruth;
         private SchematicBuildTruth terminalTickTruth;
         private TickResult terminalTickOverride;
+        private TickResult capturedTerminalTick;
+        private int pendingTerminalCaptures;
+        private int terminalCaptureCount;
+        private boolean throwNextTerminalCapture;
         private List<ResourceReceipt> terminalReceipts = List.of();
         private SchematicBuildTruth capturedTerminalTruth;
         private String forcedInstallFailure;
@@ -1513,6 +1588,16 @@ public final class ChainResumeCoordinatorSelfTest {
         @Override public PortResult quiesce(PreparedTask task) {
             events.add("quiesce");
             return PortResult.ok();
+        }
+
+        @Override public TickResult retryTerminalBoundary(PreparedTask task, TickResult pending) {
+            terminalCaptureCount++;
+            if (throwNextTerminalCapture) {
+                throwNextTerminalCapture = false;
+                throw new IllegalStateException("fixture capture unavailable");
+            }
+            if (pendingTerminalCaptures-- > 0) return pending;
+            return capturedTerminalTick == null ? pending : capturedTerminalTick;
         }
 
         @Override public TickResult tick(PreparedTask task) {

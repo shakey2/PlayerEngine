@@ -61,6 +61,9 @@ public final class ChainResumeRuntimeRegistry {
         }
 
         TerminalSettlement journaled() {
+            if (tick != null && tick.boundary() == null) {
+                throw new IllegalStateException("terminal boundary has not been captured");
+            }
             return new TerminalSettlement(target, reasonToken, completedEpochMs, tick, true);
         }
     }
@@ -198,6 +201,26 @@ public final class ChainResumeRuntimeRegistry {
         }
 
         public synchronized TerminalSettlement pendingTerminalSettlement() {
+            return pendingTerminalSettlement;
+        }
+
+        public synchronized TerminalSettlement retainTerminalBoundary(
+                TerminalSettlement expected, ChainResumeRuntimePort.TickResult captured) {
+            ChainResumeRuntimePort.TickResult original = expected.tick();
+            if (pendingTerminalSettlement != expected || expected.boundaryJournaled()
+                    || original == null || original.boundary() != null || captured == null
+                    || captured.boundary() == null
+                    || original.status() != captured.status()
+                    || !original.operationId().equals(captured.operationId())
+                    || !original.stepId().equals(captured.stepId())
+                    || !original.attemptId().equals(captured.attemptId())
+                    || original.activeTicksConsumed() != captured.activeTicksConsumed()
+                    || !original.reasonToken().equals(captured.reasonToken())
+                    || !Objects.equals(original.terminalTruth(), captured.terminalTruth())) {
+                throw new IllegalArgumentException("terminal capture changed the retained outcome");
+            }
+            pendingTerminalSettlement = new TerminalSettlement(expected.target(), expected.reasonToken(),
+                    expected.completedEpochMs(), captured, false);
             return pendingTerminalSettlement;
         }
 

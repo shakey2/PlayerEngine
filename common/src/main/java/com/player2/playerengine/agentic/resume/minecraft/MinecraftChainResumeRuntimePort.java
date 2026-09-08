@@ -1083,8 +1083,23 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         SchematicBuildTruth terminalTruth = outcome.schematicTruth() == null
                 ? null : outcome.schematicTruth().withDeliveryId(
                         ticket.identity().completionReceiptId());
-        BoundaryEvidence evidence = completedBoundary(handle, ticket, outcome);
+        BoundaryEvidence evidence;
+        try {
+            evidence = completedBoundary(handle, ticket, outcome);
+        } catch (RuntimeException unavailable) {
+            evidence = null;
+        }
         if (evidence == null) {
+            boolean terminalOutcome = !outcome.successful()
+                    || (task.kind() == TaskKind.ORIGINAL
+                    && handle.contract.order() + 1 >= session.plan.steps().size());
+            if (terminalOutcome) {
+                return new TickResult(outcome.successful()
+                        ? TickStatus.TERMINAL_SUCCEEDED : TickStatus.TERMINAL_FAILED,
+                        task.operationId(), task.stepId(), task.attemptId(), null, null, spent,
+                        List.of(), List.of(), outcome.successful() ? "succeeded" : outcome.controlledReason(),
+                        terminalTruth);
+            }
             return terminalTick(task, TickStatus.TERMINAL_FAILED,
                     "terminal_checkpoint_capture_failed", null, spent, List.of(), List.of());
         }
@@ -1894,11 +1909,49 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                 contract.checkpointCodecId(), contract.codecVersion(), state, List.of());
     }
 
+    @Override
+    public TickResult retryTerminalBoundary(PreparedTask task, TickResult pending) {
+        Session session = sessions.get(task.operationId());
+        Handle handle = session == null ? null : session.handles.get(task.opaqueHandleId());
+        if (handle == null || session.activeHandle != handle || !task.equals(handle.prepared)
+                || !pending.status().isTerminal() || pending.boundary() != null
+                || !task.operationId().equals(pending.operationId())
+                || !task.stepId().equals(pending.stepId())
+                || !task.attemptId().equals(pending.attemptId())) return pending;
+        DurableStepOutcome outcome = handle.outcome.get();
+        ChainTicket ticket = worldRuntime == null ? null
+                : worldRuntime.store().get(task.operationId()).orElse(null);
+        if (outcome == null || ticket == null
+                || outcome.successful() != (pending.status() == TickStatus.TERMINAL_SUCCEEDED)) return pending;
+        BoundaryEvidence evidence = completedBoundary(handle, ticket, outcome);
+        if (evidence == null) return pending;
+        leaveReservationStep(session, task);
+        return new TickResult(pending.status(), pending.operationId(), pending.stepId(),
+                pending.attemptId(), evidence.boundary(), null, pending.activeTicksConsumed(),
+                evidence.receipts(), evidence.fingerprints(), pending.reasonToken(), pending.terminalTruth());
+    }
+
     private BoundaryEvidence completedBoundary(
             Handle handle, ChainTicket ticket, DurableStepOutcome outcome) {
         LiveTaskRecoveryBridge bridge = bridgeFor(ticket, handle.contract.kind());
         if (bridge == null) return null;
-        RecoveryCheckpoint before = handle.prepared.checkpoint();
+        RecoveryCheckpoint before = ticket.checkpoint().current();
+        if (before == null || !before.checkpointId().equals(handle.prepared.checkpoint().checkpointId())
+                || !before.attemptId().equals(handle.prepared.attemptId())) return null;
+        if (bridge instanceof SchematicBuildLiveTaskRecoveryBridge schematic) {
+            Session session = sessions.get(ticket.operationId());
+            if (session == null) return null;
+            boolean terminalCapture = !outcome.successful()
+                    || (handle.prepared.kind() == TaskKind.ORIGINAL
+                    && handle.contract.order() + 1 >= session.plan.steps().size());
+            SchematicMaterialAuthorityView.RehydrateResult refreshed = terminalCapture
+                    ? SchematicMaterialAuthorityView.rehydrateForTerminalCapture(
+                            ticket.operationId(), session.reservations, ticket.claims(), before, outcome.successful())
+                    : SchematicMaterialAuthorityView.rehydrate(
+                            ticket.operationId(), session.reservations, ticket.claims(), before);
+            if (!refreshed.ready()
+                    || !schematic.updateMaterialAuthority(ticket.operationId(), refreshed.view())) return null;
+        }
         LiveTaskRecoveryBridge.CaptureResult captured = bridge.capture(handle.task,
                 new LiveTaskRecoveryBridge.CaptureRequest(ticket.operationId(),
                         ticket.identity().executionId(), handle.contract, before,

@@ -946,6 +946,18 @@ public final class ChainResumeCoordinator {
         }
         if (pending.boundaryJournaled()) return commitTerminalAsync(entry, ticket, pending);
         ChainResumeRuntimePort.TickResult tick = pending.tick();
+        if (tick.boundary() == null) {
+            try {
+                ChainResumeRuntimePort.TickResult captured = port.retryTerminalBoundary(
+                        entry.root().current(), tick);
+                if (captured == null || captured.boundary() == null) {
+                    return completed(Result.noChange(ticket, "terminal_checkpoint_capture_pending"));
+                }
+                return settleTerminalAsync(entry, ticket, entry.retainTerminalBoundary(pending, captured));
+            } catch (RuntimeException unavailable) {
+                return completed(Result.noChange(ticket, "terminal_checkpoint_capture_pending"));
+            }
+        }
         RecoveryRetryBudget.Update spent = ticket.recovery().retryBudget()
                 .spendActiveTicks(pending.completedEpochMs(), tick.activeTicksConsumed());
         if (!spent.allowed()) {

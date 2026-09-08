@@ -159,6 +159,22 @@ public record SchematicMaterialAuthorityView(
             ChainTicket.ClaimGroup persistedClaims,
             RecoveryCheckpoint checkpoint
     ) {
+        return rehydrate(operationId, authority, persistedClaims, checkpoint, false, false);
+    }
+
+    /** Both terminal outcomes may retry report writes; only success forces post-claim evidence. */
+    public static RehydrateResult rehydrateForTerminalCapture(
+            UUID operationId, ClaimBackedReservationService authority,
+            ChainTicket.ClaimGroup persistedClaims, RecoveryCheckpoint checkpoint, boolean successful
+    ) {
+        return rehydrate(operationId, authority, persistedClaims, checkpoint, successful, true);
+    }
+
+    private static RehydrateResult rehydrate(
+            UUID operationId, ClaimBackedReservationService authority,
+            ChainTicket.ClaimGroup persistedClaims, RecoveryCheckpoint checkpoint,
+            boolean completed, boolean terminalCapture
+    ) {
         Objects.requireNonNull(authority, "authority");
         Objects.requireNonNull(persistedClaims, "persistedClaims");
         Objects.requireNonNull(checkpoint, "checkpoint");
@@ -169,7 +185,7 @@ public record SchematicMaterialAuthorityView(
         if (!authority.desiredClaims().equals(persistedClaims.desiredClaims())) {
             return RehydrateResult.rejected("material_claim_projection_drift");
         }
-        boolean postClaim = requiresPostClaimAuthority(checkpoint)
+        boolean postClaim = completed || requiresPostClaimAuthority(checkpoint)
                 || !persistedClaims.effectIntents().isEmpty()
                 || !persistedClaims.creditIntents().isEmpty()
                 || persistedClaims.desiredClaims().stream().anyMatch(claim -> claim.reconciledUnits() > 0L);
@@ -177,7 +193,8 @@ public record SchematicMaterialAuthorityView(
             return RehydrateResult.ready(beforeClaims(
                     authority.operationId(), persistedClaims.desiredClaims(), authority.allocationEpoch()));
         }
-        ClaimBackedReservationService.RecountResult recount = authority.recount();
+        ClaimBackedReservationService.RecountResult recount = terminalCapture
+                ? authority.recountForTerminalCapture() : authority.recount();
         return switch (recount.status()) {
             case FRESH -> {
                 ReconciliationReport report = recount.report();
