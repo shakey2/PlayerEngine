@@ -9,18 +9,26 @@ import com.player2.playerengine.retrieval.RagDeepSearchCommands;
 import com.player2.playerengine.retrieval.SeedToolMetadata;
 import com.player2.playerengine.retrieval.ToolDocument;
 import com.player2.playerengine.schematics.SchematicLookupEpisode;
+import java.lang.reflect.Field;
+import java.util.Deque;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 /** Detached checks for emergency stop parsing, stale-turn invalidation, and retry-loop breaking. */
 public final class ConversationControlSelfTest {
+    private static final UUID CALLBACK_FIXTURE_UUID =
+            UUID.fromString("00000000-0000-0000-0000-000000000001");
+
     private ConversationControlSelfTest() {}
 
     public static void runAll() {
         strictOwnerStopPhrases();
         staleTurnsAreInvalidated();
+        commandCompletionCallbacksRespectCancellationFence();
+        automaticRecoveryCompletionSurvivesOrdinaryChat();
         callbackDrivenLlmFollowUpUsesAuthorizedHandoff();
         cancelledLlmRequestCannotHoldOrReleaseReplacementBucket();
         retiredWorkerQuarantineIsBounded();
@@ -177,14 +185,117 @@ public final class ConversationControlSelfTest {
         ConversationTurnGate gate = new ConversationTurnGate();
         long beforeStop = gate.issueTicket();
         require(gate.accepts(beforeStop), "fresh model turn ticket must be current");
+        long callbackBeforeOrdinaryTurn = gate.captureCancellationWatermark();
+        long ordinaryReplacement = gate.issueTicket();
+        require(gate.accepts(ordinaryReplacement), "ordinary replacement ticket must be current");
+        require(gate.acceptsCancellationWatermark(callbackBeforeOrdinaryTurn),
+                "ordinary new turns must not stale a still-running command callback");
         gate.invalidate();
         require(!gate.accepts(beforeStop), "pre-stop model turn must become stale");
+        require(gate.acceptsCancellationWatermark(callbackBeforeOrdinaryTurn),
+                "model-response replacement must not stale a still-running command callback");
+        gate.invalidateCommandCallbacks();
+        require(!gate.acceptsCancellationWatermark(callbackBeforeOrdinaryTurn),
+                "cancellation must stale command callbacks captured before it");
         long afterStop = gate.issueTicket();
         require(gate.accepts(afterStop), "post-stop model turn ticket must be current");
         require(!gate.accepts(beforeStop), "a new turn must not revive a pre-stop ticket");
         long replacement = gate.issueTicket();
         require(!gate.accepts(afterStop) && gate.accepts(replacement),
                 "a replacement request must supersede every older callback ticket");
+    }
+
+    private static void commandCompletionCallbacksRespectCancellationFence() {
+        AgentConversationData data = detachedCallbackFixture();
+        Consumer<AgentSideEffects.CommandExecutionStopReason> delayedError =
+                data.captureCommandExecutionCallback();
+        Consumer<AgentSideEffects.CommandExecutionStopReason> delayedFinished =
+                data.captureCommandExecutionCallback();
+        Consumer<AgentSideEffects.CommandExecutionStopReason> delayedDurable =
+                data.captureCommandExecutionCallback();
+
+        require(data.cancelPendingModelActionsForOperatorStop() == false,
+                "callback fence fixture must not report an active HTTP request");
+        delayedError.accept(new AgentSideEffects.CommandExecutionStopReason.Error(
+                "@build", "late failure"));
+        delayedFinished.accept(new AgentSideEffects.CommandExecutionStopReason.Finished(
+                "@build", "late completion"));
+        delayedDurable.accept(new AgentSideEffects.CommandExecutionStopReason.DurablyReported(
+                "@build", true));
+        require(dispatchableEventCount(data) == 0,
+                "delayed error, finished, and durable callbacks captured before stop must not mutate feedback");
+
+        Consumer<AgentSideEffects.CommandExecutionStopReason> postStop =
+                data.captureCommandExecutionCallback();
+        postStop.accept(new AgentSideEffects.CommandExecutionStopReason.Error(
+                "@build", "post-stop failure"));
+        postStop.accept(new AgentSideEffects.CommandExecutionStopReason.Finished(
+                "@build", "duplicate completion"));
+        require(dispatchableEventCount(data) == 1,
+                "a post-stop callback must work normally and remain one-shot");
+
+        data.resetForClear();
+        Consumer<AgentSideEffects.CommandExecutionStopReason> beforeOrdinaryChat =
+                data.captureCommandExecutionCallback();
+        data.onEvent(new Event.UserMessage("continue the current request", "owner"));
+        beforeOrdinaryChat.accept(new AgentSideEffects.CommandExecutionStopReason.Finished(
+                "@build", "completion survived an intervening chat"));
+        require(dispatchableEventCount(data) == 2,
+                "an intervening ordinary chat must not invalidate its running command completion");
+    }
+
+    private static void automaticRecoveryCompletionSurvivesOrdinaryChat() {
+        AgentConversationData data = detachedCallbackFixture();
+        setActiveTurnOriginForSelfTest(data,
+                new AgentConversationData.DispatchOrigin(true, "owner", true));
+        Consumer<AgentSideEffects.CommandExecutionStopReason> delayedError =
+                data.captureCommandExecutionCallback();
+        Consumer<AgentSideEffects.CommandExecutionStopReason> delayedFinished =
+                data.captureCommandExecutionCallback();
+
+        data.onEvent(new Event.UserMessage("replace recovery with this request", "owner"));
+        delayedError.accept(new AgentSideEffects.CommandExecutionStopReason.Error(
+                "@build", "recovery failure"));
+        delayedFinished.accept(new AgentSideEffects.CommandExecutionStopReason.Finished(
+                "@build", "recovery completion"));
+        require(dispatchableEventCount(data) == 3,
+                "ordinary chat must cancel the recovery model turn but preserve its live command callbacks");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static int dispatchableEventCount(AgentConversationData data) {
+        try {
+            Field field = AgentConversationData.class.getDeclaredField("eventQueue");
+            field.setAccessible(true);
+            return ((Deque<Event>) field.get(data)).size();
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("unable to inspect callback fence event queue", failure);
+        }
+    }
+
+    private static void setActiveTurnOriginForSelfTest(
+            AgentConversationData data, AgentConversationData.DispatchOrigin origin) {
+        try {
+            Field field = AgentConversationData.class.getDeclaredField("activeTurnOrigin");
+            field.setAccessible(true);
+            field.set(data, origin);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("unable to seed automatic recovery origin fixture", failure);
+        }
+    }
+
+    private static AgentConversationData detachedCallbackFixture() {
+        return new AgentConversationData(null) {
+            @Override
+            public UUID getUUID() {
+                return CALLBACK_FIXTURE_UUID;
+            }
+
+            @Override
+            public String getName() {
+                return "callback-fixture";
+            }
+        };
     }
 
     private static void identicalCommandFailuresStopAfterTwo() {

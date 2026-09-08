@@ -78,9 +78,12 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
     private UUID attemptId;
     private String dimension;
     private int attempts;
-    private int noProgressTicks;
+    private final MiningProgressWatchdog progressWatchdog = new MiningProgressWatchdog();
     private boolean interactionIssued;
     private boolean breakStarted;
+    private boolean startAttemptInFlight;
+    /** Set only when the exact unchanged prestate proves that no world effect was applied. */
+    private boolean effectNotApplied;
     private boolean terminal;
     private boolean successful;
     private String reason = "pending";
@@ -222,9 +225,11 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
         attemptId = requestedAttemptId == null ? UUID.randomUUID() : requestedAttemptId;
         dimension = currentDimension();
         attempts = 0;
-        noProgressTicks = 0;
+        progressWatchdog.reset();
         interactionIssued = false;
         breakStarted = false;
+        startAttemptInFlight = false;
+        effectNotApplied = false;
         terminal = false;
         successful = false;
         reason = "pending";
@@ -324,26 +329,25 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
         }
         approachTask = null;
         if (!preMutationStillAuthorized()) {
-            failPlacement(preMutationFailureReason);
+            if (interactionIssued) terminateBreakFailure(preMutationFailureReason);
+            else failPlacement(preMutationFailureReason);
             return null;
         }
-        noProgressTicks++;
-        if (noProgressTicks > MAX_NO_PROGRESS_TICKS || attempts >= MAX_ATTEMPTS) {
-            if (interactionIssued) markReconciliationPending("break_timeout");
-            else failPlacement("break_timeout");
-            return null;
-        }
-        attempts++;
         try {
             faults.at(SchematicFaultPoint.BEFORE_BREAK, attemptId);
             if (!breakTarget()) return null;
             faults.at(SchematicFaultPoint.AFTER_BREAK, attemptId);
+            observeMiningProgress();
+            if (progressWatchdog.exceeded(attempts, breakStarted)) {
+                terminateBreakFailure("break_timeout");
+            }
         } catch (SchematicFaultPoint.InjectedFault fault) {
             reason = bounded(fault.point().token());
             if (!interactionIssued) failPlacement(fault.point().token());
             else markReconciliationPending(fault.point().token());
         } catch (RuntimeException unavailable) {
             if (!interactionIssued) failPlacement("break_failed");
+            else if (startAttemptInFlight) terminateBreakFailure("break_target_rejected");
             else markReconciliationPending("break_pending_reconcile");
         }
         return null;
@@ -457,14 +461,24 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
         }
         // Recheck the frozen lease/tool immediately before the exact target-bound mutation.
         if (!preMutationStillAuthorized()) {
-            failPlacement(preMutationFailureReason);
+            if (interactionIssued) terminateBreakFailure(preMutationFailureReason);
+            else failPlacement(preMutationFailureReason);
             return false;
         }
         controller.getInputControls().release(Input.CLICK_LEFT);
         interactionIssued = true;
         if (!breakStarted) {
-            if (!controller.getInteractionManager().clickBlock(target, face)) {
-                throw new IllegalStateException("break_target_rejected");
+            if (attempts >= MAX_ATTEMPTS) {
+                terminateBreakFailure("break_timeout");
+                return false;
+            }
+            attempts++;
+            startAttemptInFlight = true;
+            boolean accepted = controller.getInteractionManager().clickBlock(target, face);
+            startAttemptInFlight = false;
+            if (!accepted) {
+                terminateBreakFailure("break_target_rejected");
+                return false;
             }
             breakStarted = true;
         }
@@ -481,6 +495,79 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
         }
         setDebugState("schematic_break_attempt_" + attempts);
         return true;
+    }
+
+    private void observeMiningProgress() {
+        if (!breakStarted || !(controller.getEntity() instanceof IInteractionManagerProvider provider)) {
+            progressWatchdog.clear();
+            return;
+        }
+        LivingEntityInteractionManager manager = provider.getInteractionManager();
+        if (manager == null || !manager.isMining() || !target.equals(manager.getMiningPos())) {
+            progressWatchdog.clear();
+            return;
+        }
+        progressWatchdog.observe(manager.getBlockBreakingProgress());
+    }
+
+    static final class MiningProgressWatchdog {
+        private int lastProgress = -1;
+        private int noProgressTicks;
+
+        void reset() {
+            lastProgress = -1;
+            noProgressTicks = 0;
+        }
+
+        void clear() {
+            reset();
+        }
+
+        void observe(int progress) {
+            if (progress < 0) {
+                clear();
+                return;
+            }
+            noProgressTicks = nextNoProgressTicks(lastProgress, progress, noProgressTicks);
+            lastProgress = progress;
+        }
+
+        boolean exceeded(int attempts, boolean breakStarted) {
+            return breakBudgetExceeded(attempts, breakStarted, noProgressTicks);
+        }
+
+        int noProgressTicks() {
+            return noProgressTicks;
+        }
+    }
+
+    static int nextNoProgressTicks(int previousProgress, int currentProgress, int previousNoProgressTicks) {
+        if (currentProgress > previousProgress) return 0;
+        return Math.min(MAX_NO_PROGRESS_TICKS, Math.max(0, previousNoProgressTicks) + 1);
+    }
+
+    static boolean breakBudgetExceeded(int attempts, boolean breakStarted, int noProgressTicks) {
+        return noProgressTicks >= MAX_NO_PROGRESS_TICKS
+                || (!breakStarted && attempts >= MAX_ATTEMPTS);
+    }
+
+    private void terminateBreakFailure(String failureReason) {
+        boolean miningQuiesced = stopClick();
+        if (miningQuiesced && unchangedPrestateProven()) effectNotApplied = true;
+        terminal = true;
+        successful = false;
+        reason = bounded(failureReason);
+    }
+
+    private boolean unchangedPrestateProven() {
+        if (!interactionIssued || controller == null || controller.getWorld() == null
+                || !loaded(target) || !loadedBreakHalo() || !mutationProtectionClear()) return false;
+        try {
+            BlockState live = controller.getWorld().getBlockState(target);
+            return live.equals(expected) && ownedState.test(live) && preMutationStillAuthorized();
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
     }
 
     private boolean miningTargetMatches() {
@@ -591,8 +678,9 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
         reason = bounded(nextReason);
     }
 
-    private void stopClick() {
+    private boolean stopClick() {
         approachTask = null;
+        boolean miningQuiesced = false;
         if (controller != null) {
             try {
                 controller.getInputControls().release(Input.CLICK_LEFT);
@@ -602,17 +690,20 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
             try {
                 if (controller.getInteractionManager() != null) {
                     controller.getInteractionManager().resetBlockRemoving();
+                    miningQuiesced = true;
                 }
             } catch (RuntimeException ignored) {
-                // The typed terminal state remains authoritative when a runner is already stopping.
+                // A failed native reset leaves effect evidence unresolved.
             }
             try {
                 controller.getBaritone().getPathingBehavior().forceCancel();
             } catch (RuntimeException ignored) {
                 // The typed terminal state remains authoritative when a runner is already stopping.
             }
-            breakStarted = false;
         }
+        breakStarted = false;
+        startAttemptInFlight = false;
+        return miningQuiesced;
     }
 
     private static String bounded(String value) {
@@ -625,6 +716,10 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
     public BlockState expected() { return expected; }
     public UUID operationId() { return operationId; }
     public int attempts() { return attempts; }
+    /** True when a terminal child still has unresolved post-intent effect evidence. */
+    public boolean hasUnresolvedEffect() {
+        return interactionIssued && !effectNotApplied && receipt == null;
+    }
     public Optional<Receipt> receipt() { return Optional.ofNullable(receipt); }
     /** Durable break intent/effect evidence for the root checkpoint. */
     public Optional<SchematicBuildCheckpoint.PendingReceipt> checkpointPending(int sequence) {
@@ -634,9 +729,9 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
 
     /** Same evidence with the root's stable logical step identifier. */
     public Optional<SchematicBuildCheckpoint.PendingReceipt> checkpointPending(int sequence, String unitId) {
-        // Interaction issuance itself is durable intent.  A terminal child with no observed effect
-        // still exposes an unknown receipt so the root can admit and reconcile it before cleanup.
-        if (!interactionIssued) return Optional.empty();
+        // Interaction issuance itself is durable intent.  Only a quiesced child with an exact
+        // unchanged prestate may expose empty evidence for a truthful NOT_APPLIED result.
+        if (!interactionIssued || effectNotApplied) return Optional.empty();
         boolean worldApplied = effectObserved && effectWorldApplied;
         if (controller != null && controller.getWorld() != null && loadedBreakHalo()) {
             worldApplied = controller.getWorld().getBlockState(target).isAir()

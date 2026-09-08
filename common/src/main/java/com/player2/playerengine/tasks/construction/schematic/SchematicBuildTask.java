@@ -485,6 +485,11 @@ public final class SchematicBuildTask extends Task
         return childSettled;
     }
 
+    static boolean terminalFailedBreakNeedsDrain(
+            boolean terminal, boolean successful, boolean unresolvedEffect) {
+        return terminal && !successful && unresolvedEffect;
+    }
+
     static boolean keyedTerminalSettlementRequired(int attempts, boolean childSettled) {
         return !childSettled && attempts >= MAX_KEYED_TERMINAL_DRAIN_ATTEMPTS;
     }
@@ -1085,6 +1090,16 @@ public final class SchematicBuildTask extends Task
                 checkpoint = checkpoint(false);
                 if (!persistCheckpoint()) return null;
                 return admitted;
+            }
+            if (activeChild instanceof BreakSchematicBlockTask broken
+                    && terminalFailedBreakNeedsDrain(
+                    broken.isFinished(), broken.isSuccessful(), broken.hasUnresolvedEffect())) {
+                finish(activeChildKind == ChildKind.BREAK_PRESTATE
+                                && "prestate_drift".equals(broken.controlledReason())
+                                ? SchematicBuildOutcome.Status.FOREIGN_CONFLICT
+                                : mapChildFailure(broken.controlledReason()),
+                        broken.controlledReason());
+                return null;
             }
             if (!settleKeyedChildBeforeRoot()) return null;
             if (keyedActiveChild != null
