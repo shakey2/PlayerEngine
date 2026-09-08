@@ -88,6 +88,27 @@ public final class SchematicFeedbackSelfTest {
                         .contains("message.playerengine.elliegps.index_degraded_saved"),
                 "repair feedback keeps index degradation alongside promotion pending");
 
+
+        SchematicBuildOutcome obstructed = new SchematicBuildOutcome(
+                UUID.randomUUID(), SchematicBuildTask.OperationMode.NEW_BUILD,
+                SchematicBuildOutcome.Status.TIMEOUT, SchematicPlacementObstruction.TIMEOUT,
+                "minecraft:overworld", new BlockPos(1, 64, 2), "NORTH",
+                entry.revisionKey().stableId(), 1, entry.blueprint().cells().size(),
+                List.of(), List.of(), List.of(SchematicPlacementObstruction.NUDGE_RESERVED));
+        String obstructionPlayer = SchematicFeedback.buildPlayer(entry, obstructed).toString();
+        String obstructionModel = SchematicFeedback.buildModel(entry, obstructed);
+        require(obstructionPlayer.contains("command.playerengine.schematic.reason.entity_obstructed")
+                        && obstructionPlayer.contains("command.playerengine.schematic.nudge_reserved"),
+                "the player sees the typed obstruction and uncertain one-nudge outcome");
+        require(obstructionModel.contains("an entity kept blocking placement")
+                        && obstructionModel.contains("movement of the blocker is unconfirmed")
+                        && obstructionModel.length() <= SchematicFeedback.MAX_MODEL_LENGTH,
+                "the model sees bounded obstruction truth without claiming the animal moved");
+        require(SchematicFeedback.obstructionWaitingPlayer().toString()
+                        .contains("command.playerengine.schematic.entity_wait")
+                        && SchematicFeedback.obstructionWaitingModel().contains("temporarily blocked"),
+                "the initial wait reaches both audiences without raw entity or log content");
+
         SchematicBuildOutcome failedWithResidue = new SchematicBuildOutcome(
                 UUID.randomUUID(), SchematicBuildTask.OperationMode.MANUAL_REPAIR,
                 SchematicBuildOutcome.Status.TIMEOUT, "deadline_expired", "minecraft:overworld",

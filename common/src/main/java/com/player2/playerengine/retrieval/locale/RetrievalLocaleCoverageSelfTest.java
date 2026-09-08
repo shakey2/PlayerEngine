@@ -28,7 +28,7 @@ public final class RetrievalLocaleCoverageSelfTest {
 
         require(retrievable.size() == 48, "canonical retrievable count changed");
         require(CanonicalCommandContracts.canonicalCommandSetHash()
-                        .equals("a5afe8617e6d0b447df86af52a560e6406f108fe3e6b92e2f749addecf374331"),
+                        .equals("73c1697a7d3d0763bfac472a12dc903b2161a9d8d966285372f5eaa1e67717d9"),
                 "canonical command-set hash changed");
         require(registeredNonRetrievable.equals(Set.of("enchant_choose")),
                 "registered-non-retrievable set changed");
@@ -80,19 +80,19 @@ public final class RetrievalLocaleCoverageSelfTest {
 
     private static void assertSchematicContracts() {
         CanonicalCommandContracts.Intent build = CanonicalCommandContracts.require("build");
-        require(build.sourceIntentRevision() == 2
+        require(build.sourceIntentRevision() == 3
                         && build.registrationClass().equals("SchematicBuildCommand")
                         && build.canonicalSlots().equals(List.of("what"))
                         && build.canonicalContractHash().equals(
-                                "d93694c87a3e5250337142d13447f8b43b9f88b78f23be42e86802e89237e28e"),
-                "build revision-2 contract changed");
+                                "8513e9e1cedfa723d54c417ac1e4fedb55df19cbc81d50642691c44e176150ff"),
+                "build revision-3 contract changed");
 
         CanonicalCommandContracts.Intent repair = CanonicalCommandContracts.require("repair_structure");
-        require(repair.sourceIntentRevision() == 1
+        require(repair.sourceIntentRevision() == 2
                         && repair.registrationClass().equals("SchematicRepairCommand")
                         && repair.canonicalSlots().equals(List.of("what"))
                         && repair.canonicalContractHash().equals(
-                                "6c8f50f23dcfbf364a8872fcdf399e8b34c4b13cd9e725cf27ca5e4fe6644b6a"),
+                                "00978efed165a8b23c180691cf76694c693ff39ebf72d29c01facd046ca858a0"),
                 "repair_structure contract changed");
 
         CanonicalCommandContracts.Intent locate = CanonicalCommandContracts.require("locate_waypoints");

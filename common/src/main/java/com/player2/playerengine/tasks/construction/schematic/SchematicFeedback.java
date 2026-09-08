@@ -17,6 +17,29 @@ public final class SchematicFeedback {
 
     private SchematicFeedback() {}
 
+    static Component obstructionWaitingPlayer() {
+        return Component.translatable("command.playerengine.schematic.entity_wait");
+    }
+
+    static String obstructionWaitingModel() {
+        return "placement is temporarily blocked by an entity; waiting for space and may use one safe empty-hand nudge";
+    }
+
+    static String nudgeReservationModel() {
+        return "one empty-hand nudge may have been attempted; movement of the blocker is unconfirmed";
+    }
+
+    static String modelReason(SchematicBuildOutcome.Status status, String reasonToken) {
+        return SchematicPlacementObstruction.TIMEOUT.equals(reasonToken)
+                ? "an entity kept blocking placement after the bounded wait" : modelReason(status);
+    }
+
+    private static Component reasonComponent(SchematicBuildOutcome.Status status, String reasonToken) {
+        return SchematicPlacementObstruction.TIMEOUT.equals(reasonToken)
+                ? Component.translatable("command.playerengine.schematic.reason.entity_obstructed")
+                : reasonComponent(status);
+    }
+
     public enum Completion {
         INFO,
         NOTE,
@@ -163,7 +186,7 @@ public final class SchematicFeedback {
             result = Component.translatable("command.playerengine.build.cancelled", name);
         } else {
             result = Component.translatable(
-                    "command.playerengine.build.failed", name, reasonComponent(outcome.status()));
+                    "command.playerengine.build.failed", name, reasonComponent(outcome.status(), outcome.reasonToken()));
         }
         if (!outcome.successful() && outcome.completedUnits() > 0) {
             result.append(" ").append(Component.translatable(
@@ -203,7 +226,7 @@ public final class SchematicFeedback {
                     name, formatPosition(origin));
         } else {
             result = Component.translatable(
-                    "command.playerengine.repair_structure.failed", name, reasonComponent(outcome.status()));
+                    "command.playerengine.repair_structure.failed", name, reasonComponent(outcome.status(), outcome.reasonToken()));
         }
         appendPlayerCaveats(result, outcome, true);
         appendTerminalOwner(result, outcome.truth());
@@ -224,7 +247,7 @@ public final class SchematicFeedback {
                     + " (" + counts + ")";
         } else {
             result = "building " + label + " stopped safely: "
-                    + modelReason(outcome.status()) + " (" + counts + ")";
+                    + modelReason(outcome.status(), outcome.reasonToken()) + " (" + counts + ")";
         }
         if (promotionPending(outcome)) {
             result += "; the physical build is complete but EllieGPS still lists it as in progress";
@@ -252,7 +275,7 @@ public final class SchematicFeedback {
                     + " (" + outcome.completedUnits() + " of " + outcome.totalUnits()
                     + " logical units verified)";
         } else {
-            result = "repairing " + label + " stopped safely: " + modelReason(outcome.status())
+            result = "repairing " + label + " stopped safely: " + modelReason(outcome.status(), outcome.reasonToken())
                     + " (" + outcome.completedUnits() + " of " + outcome.totalUnits()
                     + " logical units verified)";
         }
@@ -304,7 +327,7 @@ public final class SchematicFeedback {
                 result = Component.translatable("command.playerengine.build.cancelled", name);
             } else {
                 result = Component.translatable(
-                        "command.playerengine.build.failed", name, reasonComponent(status));
+                        "command.playerengine.build.failed", name, reasonComponent(status, truth.reasonToken()));
             }
             if (!terminalSuccessful(truth) && truth.mutationOccurred()) {
                 result.append(" ").append(Component.translatable(
@@ -330,7 +353,7 @@ public final class SchematicFeedback {
                         "command.playerengine.repair_structure.conflict", name, position);
             } else {
                 result = Component.translatable(
-                        "command.playerengine.repair_structure.failed", name, reasonComponent(status));
+                        "command.playerengine.repair_structure.failed", name, reasonComponent(status, truth.reasonToken()));
             }
         }
         appendTruthPlayerCaveats(result, truth);
@@ -345,7 +368,10 @@ public final class SchematicFeedback {
         String result = terminalSuccessful(truth)
                 ? "the reviewed schematic " + operation + " finished"
                 : "the reviewed schematic " + operation + " stopped safely: "
-                + modelReason(SchematicBuildOutcome.Status.valueOf(truth.status().name()));
+                + modelReason(SchematicBuildOutcome.Status.valueOf(truth.status().name()), truth.reasonToken());
+        if (truth.degradationTokens().contains(SchematicPlacementObstruction.NUDGE_RESERVED)) {
+            result += "; " + nudgeReservationModel();
+        }
         result += "; " + truth.completedLogicalUnits() + " of " + truth.totalLogicalUnits()
                 + " logical units are verified";
         if (truth.mutationOccurred()) {
@@ -425,6 +451,9 @@ public final class SchematicFeedback {
 
     private static void appendTruthPlayerCaveats(
             MutableComponent result, SchematicBuildTruth truth) {
+        if (truth.degradationTokens().contains(SchematicPlacementObstruction.NUDGE_RESERVED)) {
+            result.append(" ").append(Component.translatable("command.playerengine.schematic.nudge_reserved"));
+        }
         boolean repair = truth.mode() == SchematicBuildTruth.Mode.MANUAL_REPAIR;
         if (truth.degradationTokens().stream().anyMatch(token -> token.equals("waypoint_index_degraded")
                 || token.equals("index_degraded")
@@ -547,6 +576,9 @@ public final class SchematicFeedback {
     private static void appendPlayerCaveats(
             MutableComponent result, SchematicBuildOutcome outcome, boolean repair) {
         if (result == null || outcome == null) return;
+        if (outcome.degradationTokens().contains(SchematicPlacementObstruction.NUDGE_RESERVED)) {
+            result.append(" ").append(Component.translatable("command.playerengine.schematic.nudge_reserved"));
+        }
         if (indexDegraded(outcome)) {
             result.append(" ").append(Component.translatable(
                     repair
@@ -562,7 +594,7 @@ public final class SchematicFeedback {
                     : "command.playerengine.build.scaffold_left";
             result.append(" ").append(Component.translatable(
                     residueKey, safeToken(residuePositionToken(token)),
-                    reasonComponent(outcome.status())));
+                    reasonComponent(outcome.status(), outcome.reasonToken())));
         }
     }
 

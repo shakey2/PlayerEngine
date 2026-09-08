@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "zh_cn",
-  "resourceVersion": "1.3.3",
+  "resourceVersion": "1.4.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -204,8 +204,8 @@
     },
     {
       "commandId": "build",
-      "sourceIntentRevision": 2,
-      "canonicalContractHash": "d93694c87a3e5250337142d13447f8b43b9f88b78f23be42e86802e89237e28e",
+      "sourceIntentRevision": 3,
+      "canonicalContractHash": "8513e9e1cedfa723d54c417ac1e4fedb55df19cbc81d50642691c44e176150ff",
       "aliases": [
         {
           "text": "根据建筑风格、材料和布局描述，从已收录结构中选出唯一匹配项并建造",
@@ -238,6 +238,12 @@
           "matchForms": [
             "PRIMARY"
           ]
+        },
+        {
+          "text": "建造时若生物挡住方块放置位置，等待后可尝试空手轻击且不致死；每次建造操作最多尝试一次，然后重试放置方块",
+          "matchForms": [
+            "PRIMARY"
+          ]
         }
       ],
       "slots": [
@@ -265,12 +271,12 @@
           ]
         }
       ],
-      "reviewVersion": 3,
+      "reviewVersion": 4,
       "provenance": {
-        "authoringId": "zh_cn/build-author-v3.json",
-        "fluentReviewId": "zh_cn/build-fluent-review-v3.json",
-        "blindBacktranslationId": "zh_cn/opaque-build-v3-blind-backtranslation.json",
-        "adjudicationId": "zh_cn/build-adjudication-v3.json"
+        "authoringId": "zh_cn/build-nudge-20260908-author.json",
+        "fluentReviewId": "zh_cn/build-nudge-20260908-fluent.json",
+        "adjudicationId": "zh_cn/build-nudge-20260908-adjudication.json",
+        "blindBacktranslationId": "zh_cn/opaque-nudge-1-20260908-blind.json"
       }
     },
     {
@@ -304,7 +310,7 @@
           "slotId": "state",
           "terms": [
             {
-          "text": "要设置的ChatClef状态",
+              "text": "要设置的ChatClef状态",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -398,7 +404,7 @@
           "slotId": "position",
           "terms": [
             {
-          "text": "待创建或刷新的物品航点坐标",
+              "text": "待创建或刷新的物品航点坐标",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -492,7 +498,7 @@
           "slotId": "container",
           "terms": [
             {
-          "text": "附近目标容器",
+              "text": "附近目标容器",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -561,7 +567,7 @@
           "slotId": "botSlot",
           "terms": [
             {
-          "text": "来源物品栏槽位",
+              "text": "来源物品栏槽位",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -572,7 +578,7 @@
           "slotId": "containerSlot",
           "terms": [
             {
-          "text": "目标容器槽位",
+              "text": "目标容器槽位",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -583,7 +589,7 @@
           "slotId": "count",
           "terms": [
             {
-          "text": "确切存入数量",
+              "text": "确切存入数量",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -594,7 +600,7 @@
           "slotId": "position",
           "terms": [
             {
-          "text": "目标容器坐标",
+              "text": "目标容器坐标",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -641,7 +647,7 @@
           "slotId": "count",
           "terms": [
             {
-          "text": "要存入的数量",
+              "text": "要存入的数量",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -652,7 +658,7 @@
           "slotId": "item",
           "terms": [
             {
-          "text": "要存入的物品",
+              "text": "要存入的物品",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -1013,7 +1019,7 @@
           "slotId": "username",
           "terms": [
             {
-          "text": "接收物品的玩家名称",
+              "text": "接收物品的玩家名称",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -1118,7 +1124,7 @@
           "slotId": "farm",
           "terms": [
             {
-          "text": "待收获的已记录农田",
+              "text": "待收获的已记录农田",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -1410,7 +1416,7 @@
           "slotId": "count",
           "terms": [
             {
-          "text": "肉类收集的目标食物分数",
+              "text": "肉类收集的目标食物分数",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -1550,7 +1556,7 @@
           "slotId": "face",
           "terms": [
             {
-          "text": "方块放置面",
+              "text": "方块放置面",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -1572,7 +1578,7 @@
           "slotId": "position",
           "terms": [
             {
-          "text": "支撑方块坐标",
+              "text": "支撑方块坐标",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -1630,7 +1636,7 @@
           "slotId": "farm",
           "terms": [
             {
-          "text": "已记录的农田",
+              "text": "已记录的农田",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -1663,7 +1669,7 @@
           "slotId": "request",
           "terms": [
             {
-          "text": "指定作物",
+              "text": "指定作物",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -1763,8 +1769,8 @@
     },
     {
       "commandId": "repair_structure",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "6c8f50f23dcfbf364a8872fcdf399e8b34c4b13cd9e725cf27ca5e4fe6644b6a",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "00978efed165a8b23c180691cf76694c693ff39ebf72d29c01facd046ca858a0",
       "aliases": [
         {
           "text": "检查当前维度的已保存结构，只补上可修复的缺失方块",
@@ -1797,6 +1803,12 @@
           "matchForms": [
             "PRIMARY"
           ]
+        },
+        {
+          "text": "修复时若生物挡住方块放置位置，等待后可尝试空手轻击且不致死；每次修复操作最多尝试一次，然后重试放置方块",
+          "matchForms": [
+            "PRIMARY"
+          ]
         }
       ],
       "slots": [
@@ -1824,12 +1836,12 @@
           ]
         }
       ],
-      "reviewVersion": 4,
+      "reviewVersion": 5,
       "provenance": {
-        "authoringId": "zh_cn/repair_structure-author-v4.json",
-        "fluentReviewId": "zh_cn/repair_structure-fluent-review-v4.json",
-        "blindBacktranslationId": "zh_cn/opaque-repair_structure-v4-blind-backtranslation.json",
-        "adjudicationId": "zh_cn/repair_structure-adjudication-v4.json"
+        "authoringId": "zh_cn/repair_structure-nudge-20260908-author.json",
+        "fluentReviewId": "zh_cn/repair_structure-nudge-20260908-fluent.json",
+        "adjudicationId": "zh_cn/repair_structure-nudge-20260908-adjudication.json",
+        "blindBacktranslationId": "zh_cn/opaque-nudge-2-20260908-blind.json"
       }
     },
     {
@@ -1945,7 +1957,7 @@
           "slotId": "item",
           "terms": [
             {
-          "text": "要在容器中查找的物品",
+              "text": "要在容器中查找的物品",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -1956,7 +1968,7 @@
           "slotId": "mode",
           "terms": [
             {
-          "text": "容器读取模式",
+              "text": "容器读取模式",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -1967,7 +1979,7 @@
           "slotId": "position",
           "terms": [
             {
-          "text": "待检查容器坐标",
+              "text": "待检查容器坐标",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -2014,7 +2026,7 @@
           "slotId": "state",
           "terms": [
             {
-          "text": "是否自动攻击敌对生物",
+              "text": "是否自动攻击敌对生物",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -2155,7 +2167,7 @@
           "slotId": "farm",
           "terms": [
             {
-          "text": "待建的固定大小农田",
+              "text": "待建的固定大小农田",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -2166,7 +2178,7 @@
           "slotId": "position",
           "terms": [
             {
-          "text": "农田中心坐标",
+              "text": "农田中心坐标",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -2282,7 +2294,7 @@
           "slotId": "item",
           "terms": [
             {
-          "text": "待升级物品",
+              "text": "待升级物品",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -2433,7 +2445,7 @@
           "slotId": "botSlot",
           "terms": [
             {
-          "text": "目标物品栏槽位",
+              "text": "目标物品栏槽位",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -2444,7 +2456,7 @@
           "slotId": "containerSlot",
           "terms": [
             {
-          "text": "来源容器槽位",
+              "text": "来源容器槽位",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -2455,7 +2467,7 @@
           "slotId": "count",
           "terms": [
             {
-          "text": "确切取出数量",
+              "text": "确切取出数量",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -2466,7 +2478,7 @@
           "slotId": "position",
           "terms": [
             {
-          "text": "来源容器坐标",
+              "text": "来源容器坐标",
               "matchForms": [
                 "PRIMARY"
               ]

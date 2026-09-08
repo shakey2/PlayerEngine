@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "de_de",
-  "resourceVersion": "1.5.7",
+  "resourceVersion": "1.6.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -9,7 +9,7 @@
       "canonicalContractHash": "9bb0293be7b73961e4bf0933e1dcfd44d3efbcf5659a325e1730f8b4bae13de2",
       "aliases": [
         {
-          "text": "plane und f\u00fchre dieses Ziel in mehreren Schritten aus",
+          "text": "plane und führe dieses Ziel in mehreren Schritten aus",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -17,7 +17,7 @@
           ]
         },
         {
-          "text": "f\u00fchre diese Aufgabe in Schritten aus",
+          "text": "führe diese Aufgabe in Schritten aus",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -27,7 +27,7 @@
       ],
       "glosses": [
         {
-          "text": "ein begrenztes Ziel in mehreren Schritten planen und ausf\u00fchren",
+          "text": "ein begrenztes Ziel in mehreren Schritten planen und ausführen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -40,7 +40,7 @@
           "slotId": "goal",
           "terms": [
             {
-              "text": "auszuf\u00fchrendes Ziel",
+              "text": "auszuführendes Ziel",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -95,7 +95,7 @@
           "slotId": "count",
           "terms": [
             {
-              "text": "Anzahl der Schl\u00e4ge",
+              "text": "Anzahl der Schläge",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -140,7 +140,7 @@
           ]
         },
         {
-          "text": "pr\u00fcfe und aktualisiere diesen gespeicherten Wegpunkt",
+          "text": "prüfe und aktualisiere diesen gespeicherten Wegpunkt",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -150,7 +150,7 @@
       ],
       "glosses": [
         {
-          "text": "einen Wegpunkt erneut pr\u00fcfen und aktualisieren",
+          "text": "einen Wegpunkt erneut prüfen und aktualisieren",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -163,7 +163,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "Position des zu pr\u00fcfenden und zu aktualisierenden Wegpunkts",
+              "text": "Position des zu prüfenden und zu aktualisierenden Wegpunkts",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -195,7 +195,7 @@
           ]
         },
         {
-          "text": "f\u00fchre das gew\u00fcnschte Zeichen aus",
+          "text": "führe das gewünschte Zeichen aus",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -205,7 +205,7 @@
       ],
       "glosses": [
         {
-          "text": "eine K\u00f6rpergeste ausf\u00fchren",
+          "text": "eine Körpergeste ausführen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -218,7 +218,7 @@
           "slotId": "action",
           "terms": [
             {
-              "text": "auszuf\u00fchrende Geste",
+              "text": "auszuführende Geste",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -238,8 +238,8 @@
     },
     {
       "commandId": "build",
-      "sourceIntentRevision": 2,
-      "canonicalContractHash": "d93694c87a3e5250337142d13447f8b43b9f88b78f23be42e86802e89237e28e",
+      "sourceIntentRevision": 3,
+      "canonicalContractHash": "8513e9e1cedfa723d54c417ac1e4fedb55df19cbc81d50642691c44e176150ff",
       "aliases": [
         {
           "text": "errichte das Bauwerk nach dem freigegebenen Bauplan, der als einziger im Katalog zur Beschreibung passt",
@@ -266,6 +266,14 @@
             "LATIN_DIACRITIC_FOLD",
             "GERMAN_ASCII_EQUIVALENT"
           ]
+        },
+        {
+          "text": "Je Bau: warten, dann höchstens ein Versuch, die blockierende Kreatur mit leerer Hand nicht tödlich zu schlagen; Blockplatzierung erneut versuchen",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
         }
       ],
       "slots": [
@@ -283,12 +291,12 @@
           ]
         }
       ],
-      "reviewVersion": 4,
+      "reviewVersion": 5,
       "provenance": {
-        "authoringId": "de_de/build-author-v4.json",
-        "fluentReviewId": "de_de/build-fluent-review-v4.json",
-        "blindBacktranslationId": "de_de/opaque-build-v4-blind-backtranslation.json",
-        "adjudicationId": "de_de/build-adjudication-v4.json"
+        "authoringId": "de_de/build-nudge-20260908-author.json",
+        "fluentReviewId": "de_de/build-nudge-20260908-fluent.json",
+        "adjudicationId": "de_de/build-nudge-20260908-adjudication.json",
+        "blindBacktranslationId": "de_de/opaque-nudge-1-20260908-blind.json"
       }
     },
     {
@@ -297,7 +305,7 @@
       "canonicalContractHash": "c066272edc2b5556f9ac2ba7ceba05722b6ef37eef802f5cb2a6c38f43adc3b1",
       "aliases": [
         {
-          "text": "aktiviere die ChatClef-Br\u00fccke",
+          "text": "aktiviere die ChatClef-Brücke",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -315,7 +323,7 @@
       ],
       "glosses": [
         {
-          "text": "den Zustand der ChatClef-Br\u00fccke umschalten",
+          "text": "den Zustand der ChatClef-Brücke umschalten",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -328,7 +336,7 @@
           "slotId": "state",
           "terms": [
             {
-              "text": "Zustand der ChatClef-Br\u00fccke",
+              "text": "Zustand der ChatClef-Brücke",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -462,7 +470,7 @@
       "canonicalContractHash": "bb8de346ae0556c4ba52651863a395122b1ffbeea07d4cc81e5af7ec20cdc98c",
       "aliases": [
         {
-          "text": "l\u00f6sche diesen Wegpunkt",
+          "text": "lösche diesen Wegpunkt",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -480,7 +488,7 @@
       ],
       "glosses": [
         {
-          "text": "einen Wegpunkt an Koordinaten l\u00f6schen",
+          "text": "einen Wegpunkt an Koordinaten löschen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -493,7 +501,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "Koordinaten des zu l\u00f6schenden Wegpunkts",
+              "text": "Koordinaten des zu löschenden Wegpunkts",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -517,7 +525,7 @@
       "canonicalContractHash": "280ebce784f633b78347dee41859d48af95cb4b4771fb4cea784fd4c2e0d73dc",
       "aliases": [
         {
-          "text": "lege die Gegenst\u00e4nde ab",
+          "text": "lege die Gegenstände ab",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -525,7 +533,7 @@
           ]
         },
         {
-          "text": "r\u00e4ume die Ressourcen in eine Truhe",
+          "text": "räume die Ressourcen in eine Truhe",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -535,7 +543,7 @@
       ],
       "glosses": [
         {
-          "text": "Gegenst\u00e4nde aus dem Inventar in einen nahen Beh\u00e4lter legen",
+          "text": "Gegenstände aus dem Inventar in einen nahen Behälter legen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -548,7 +556,7 @@
           "slotId": "container",
           "terms": [
             {
-              "text": "naher Zielbeh\u00e4lter",
+              "text": "naher Zielbehälter",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -598,7 +606,7 @@
       "canonicalContractHash": "43088a8691a99ebe44bcdcada358a559eecfcb05d470b40dd2598b1b9cadc0db",
       "aliases": [
         {
-          "text": "lege eine genaue Menge in einen Inventarplatz des Beh\u00e4lters",
+          "text": "lege eine genaue Menge in einen Inventarplatz des Behälters",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -606,7 +614,7 @@
           ]
         },
         {
-          "text": "verschiebe eine genaue Menge aus dem Inventar in einen Inventarplatz des Beh\u00e4lters",
+          "text": "verschiebe eine genaue Menge aus dem Inventar in einen Inventarplatz des Behälters",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -616,7 +624,7 @@
       ],
       "glosses": [
         {
-          "text": "eine genaue Menge aus einem Inventarplatz in einen Inventarplatz des Beh\u00e4lters legen",
+          "text": "eine genaue Menge aus einem Inventarplatz in einen Inventarplatz des Behälters legen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -642,7 +650,7 @@
           "slotId": "containerSlot",
           "terms": [
             {
-              "text": "Zielplatz im Beh\u00e4lter",
+              "text": "Zielplatz im Behälter",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -668,7 +676,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "Koordinaten des Zielbeh\u00e4lters",
+              "text": "Koordinaten des Zielbehälters",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -710,7 +718,7 @@
       ],
       "glosses": [
         {
-          "text": "benannte Gegenst\u00e4nde an einer Lagerposition ablegen",
+          "text": "benannte Gegenstände an einer Lagerposition ablegen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -749,7 +757,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "Koordinaten des ausgew\u00e4hlten Lagers",
+              "text": "Koordinaten des ausgewählten Lagers",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -828,7 +836,7 @@
       "canonicalContractHash": "7f5668510eb7fdd82fd576aa3d5b893d1471e9f04d277be4f4ae60365e6a0246",
       "aliases": [
         {
-          "text": "zeig am Zaubertisch nur die drei Verzauberungsangebote f\u00fcr den Gegenstand in der Haupthand",
+          "text": "zeig am Zaubertisch nur die drei Verzauberungsangebote für den Gegenstand in der Haupthand",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -836,7 +844,7 @@
           ]
         },
         {
-          "text": "pr\u00fcfe am Zaubertisch die Verzauberungsm\u00f6glichkeiten f\u00fcr den Gegenstand in der Haupthand, ohne etwas anzuwenden",
+          "text": "prüfe am Zaubertisch die Verzauberungsmöglichkeiten für den Gegenstand in der Haupthand, ohne etwas anzuwenden",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -846,7 +854,7 @@
       ],
       "glosses": [
         {
-          "text": "nur die drei Verzauberungsangebote f\u00fcr den Gegenstand in der Haupthand anzeigen, ohne etwas anzuwenden",
+          "text": "nur die drei Verzauberungsangebote für den Gegenstand in der Haupthand anzeigen, ohne etwas anzuwenden",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -869,7 +877,7 @@
       "canonicalContractHash": "3e1abcc4d540bd04308757c5c17e3aa41c8ba063ede05623bbf8e8e1e6cbe2c9",
       "aliases": [
         {
-          "text": "r\u00fcste diesen Gegenstand aus",
+          "text": "rüste diesen Gegenstand aus",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -877,7 +885,7 @@
           ]
         },
         {
-          "text": "ziehe diese R\u00fcstung an",
+          "text": "ziehe diese Rüstung an",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -887,7 +895,7 @@
       ],
       "glosses": [
         {
-          "text": "R\u00fcstung oder Nahkampfwaffe aus dem Inventar anlegen",
+          "text": "Rüstung oder Nahkampfwaffe aus dem Inventar anlegen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -900,7 +908,7 @@
           "slotId": "item",
           "terms": [
             {
-              "text": "anzulegende Ausr\u00fcstung",
+              "text": "anzulegende Ausrüstung",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -1106,7 +1114,7 @@
           "slotId": "count",
           "terms": [
             {
-              "text": "gew\u00fcnschte Anzahl",
+              "text": "gewünschte Anzahl",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -1119,7 +1127,7 @@
           "slotId": "item",
           "terms": [
             {
-              "text": "gew\u00fcnschter Gegenstand",
+              "text": "gewünschter Gegenstand",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -1151,7 +1159,7 @@
           ]
         },
         {
-          "text": "\u00fcbergib die angegebene Menge",
+          "text": "übergib die angegebene Menge",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1161,7 +1169,7 @@
       ],
       "glosses": [
         {
-          "text": "einem Spieler einen Gegenstand geben oder f\u00fcr ihn fallen lassen",
+          "text": "einem Spieler einen Gegenstand geben oder für ihn fallen lassen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1174,7 +1182,7 @@
           "slotId": "count",
           "terms": [
             {
-              "text": "zu \u00fcbergebende Menge",
+              "text": "zu übergebende Menge",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -1187,7 +1195,7 @@
           "slotId": "item",
           "terms": [
             {
-              "text": "zu \u00fcbergebender Gegenstand",
+              "text": "zu übergebender Gegenstand",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -1200,7 +1208,7 @@
           "slotId": "username",
           "terms": [
             {
-              "text": "Name des Empf\u00e4ngers",
+              "text": "Name des Empfängers",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -1310,7 +1318,7 @@
       ],
       "glosses": [
         {
-          "text": "voll ausgewachsene Feldfr\u00fcchte ernten",
+          "text": "voll ausgewachsene Feldfrüchte ernten",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1368,7 +1376,7 @@
           ]
         },
         {
-          "text": "besch\u00fctze mich als Held",
+          "text": "beschütze mich als Held",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1378,7 +1386,7 @@
       ],
       "glosses": [
         {
-          "text": "den dauerhaften Heldenw\u00e4chterzustand setzen",
+          "text": "den dauerhaften Heldenwächterzustand setzen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1401,7 +1409,7 @@
       "canonicalContractHash": "9a97cda1a28d842af89cad40afa4d254267f65bf9d83e8055e2a0726e40dbe5f",
       "aliases": [
         {
-          "text": "verarbeite den alten Inaktivit\u00e4tsbefehl",
+          "text": "verarbeite den alten Inaktivitätsbefehl",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1409,7 +1417,7 @@
           ]
         },
         {
-          "text": "best\u00e4tige den alten Bereitschaftsbefehl",
+          "text": "bestätige den alten Bereitschaftsbefehl",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1419,7 +1427,7 @@
       ],
       "glosses": [
         {
-          "text": "den alten Inaktivit\u00e4tsbefehl aus Kompatibilit\u00e4tsgr\u00fcnden abschlie\u00dfen, ohne den Zustand zu \u00e4ndern oder Aufgaben zu stoppen",
+          "text": "den alten Inaktivitätsbefehl aus Kompatibilitätsgründen abschließen, ohne den Zustand zu ändern oder Aufgaben zu stoppen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1491,7 +1499,7 @@
           ]
         },
         {
-          "text": "melde das Lager in der N\u00e4he",
+          "text": "melde das Lager in der Nähe",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1542,7 +1550,7 @@
       ],
       "glosses": [
         {
-          "text": "eine unterst\u00fctzte Weltstruktur lokalisieren",
+          "text": "eine unterstützte Weltstruktur lokalisieren",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1587,7 +1595,7 @@
           ]
         },
         {
-          "text": "finde gespeicherte Wegpunkte f\u00fcr Lager, Farmen oder Konstruktionen",
+          "text": "finde gespeicherte Wegpunkte für Lager, Farmen oder Konstruktionen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1595,7 +1603,7 @@
           ]
         },
         {
-          "text": "zeige mir gespeicherte Wegpunkte f\u00fcr Lager, Truhen, Farmen, unfertige Bauten und vom Bot fertiggestellte Bauwerke in dieser Dimension",
+          "text": "zeige mir gespeicherte Wegpunkte für Lager, Truhen, Farmen, unfertige Bauten und vom Bot fertiggestellte Bauwerke in dieser Dimension",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1613,7 +1621,7 @@
       ],
       "glosses": [
         {
-          "text": "gespeicherte EllieGPS-Wegpunkte f\u00fcr Lager, Truhen, Farmen, unfertige Bauten und vom Bot fertiggestellte Bauwerke in dieser Dimension abfragen",
+          "text": "gespeicherte EllieGPS-Wegpunkte für Lager, Truhen, Farmen, unfertige Bauten und vom Bot fertiggestellte Bauwerke in dieser Dimension abfragen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1626,7 +1634,7 @@
           "slotId": "query",
           "terms": [
             {
-              "text": "Suchbegriffe f\u00fcr Lager, Truhen, Farmen, unfertige Bauten oder vom Bot fertiggestellte Bauwerke",
+              "text": "Suchbegriffe für Lager, Truhen, Farmen, unfertige Bauten oder vom Bot fertiggestellte Bauwerke",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -1713,7 +1721,7 @@
           ]
         },
         {
-          "text": "f\u00f6rdere die verlangten Bl\u00f6cke",
+          "text": "fördere die verlangten Blöcke",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1723,7 +1731,7 @@
       ],
       "glosses": [
         {
-          "text": "passende Bl\u00f6cke abbauen und einsammeln",
+          "text": "passende Blöcke abbauen und einsammeln",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1749,7 +1757,7 @@
           "slotId": "count",
           "terms": [
             {
-              "text": "Anzahl abzubauender Bl\u00f6cke",
+              "text": "Anzahl abzubauender Blöcke",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -1773,7 +1781,7 @@
       "canonicalContractHash": "e55c76095621632cf77aebec049d9a7b780ec6db236e0f9ba7f0b94c0ec120a4",
       "aliases": [
         {
-          "text": "sammle die Gegenst\u00e4nde auf",
+          "text": "sammle die Gegenstände auf",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1781,7 +1789,7 @@
           ]
         },
         {
-          "text": "hebe Beute in der N\u00e4he auf",
+          "text": "hebe Beute in der Nähe auf",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1791,7 +1799,7 @@
       ],
       "glosses": [
         {
-          "text": "nahe Gegenst\u00e4nde und Drops einsammeln",
+          "text": "nahe Gegenstände und Drops einsammeln",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1916,7 +1924,7 @@
           ]
         },
         {
-          "text": "pflanze die verlangten Feldfr\u00fcchte",
+          "text": "pflanze die verlangten Feldfrüchte",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2010,7 +2018,7 @@
           ]
         },
         {
-          "text": "pr\u00fcfe den Schildtext",
+          "text": "prüfe den Schildtext",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2033,7 +2041,7 @@
           "slotId": "radius",
           "terms": [
             {
-              "text": "Leseradius f\u00fcr Schilder",
+              "text": "Leseradius für Schilder",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -2094,8 +2102,8 @@
     },
     {
       "commandId": "repair_structure",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "6c8f50f23dcfbf364a8872fcdf399e8b34c4b13cd9e725cf27ca5e4fe6644b6a",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "00978efed165a8b23c180691cf76694c693ff39ebf72d29c01facd046ca858a0",
       "aliases": [
         {
           "text": "repariere die gespeicherte Konstruktion",
@@ -2114,7 +2122,7 @@
           ]
         },
         {
-          "text": "pr\u00fcfe die gespeicherte Konstruktion am markierten Standort und setze nur reparierbare Teile instand",
+          "text": "prüfe die gespeicherte Konstruktion am markierten Standort und setze nur reparierbare Teile instand",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2124,7 +2132,15 @@
       ],
       "glosses": [
         {
-          "text": "aktive Dim., gespeichertes Bauwerk auch unfertig: pr\u00fcfen; gepr\u00fcfter Plan: reparierbare L\u00fccken f\u00fcllen oder Agentenbl\u00f6cke reparieren; fremde/gef\u00e4hrliche intakt",
+          "text": "Akt. Dim., geprüfter Plan: Bau auch unfertig prüfen; reparierbare Lücken füllen oder Blöcke des gespeicherten Vorgangs reparieren; fremde/gefährliche belassen",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "Je Reparatur: warten, dann höchstens ein Versuch, die blockierende Kreatur mit leerer Hand nicht tödlich zu schlagen; Blockplatzierung erneut versuchen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2147,12 +2163,12 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "de_de/repair_structure-author-v2.json",
-        "fluentReviewId": "de_de/repair_structure-fluent-review-v2.json",
-        "blindBacktranslationId": "de_de/opaque-repair_structure-v2-blind-backtranslation.json",
-        "adjudicationId": "de_de/repair_structure-adjudication-v2.json"
+        "authoringId": "de_de/repair_structure-nudge-20260908-author.json",
+        "fluentReviewId": "de_de/repair_structure-nudge-20260908-fluent.json",
+        "adjudicationId": "de_de/repair_structure-nudge-20260908-adjudication.json",
+        "blindBacktranslationId": "de_de/opaque-nudge-2-20260908-blind.json"
       }
     },
     {
@@ -2161,7 +2177,7 @@
       "canonicalContractHash": "f20a3386277cf84ab5786a39b00acef869d585de76f045ebc83596845a7fd77a",
       "aliases": [
         {
-          "text": "setze das Ged\u00e4chtnis zur\u00fcck",
+          "text": "setze das Gedächtnis zurück",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2169,7 +2185,7 @@
           ]
         },
         {
-          "text": "vergiss das Gespr\u00e4ch",
+          "text": "vergiss das Gespräch",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2179,7 +2195,7 @@
       ],
       "glosses": [
         {
-          "text": "das Gespr\u00e4chsged\u00e4chtnis zur\u00fccksetzen",
+          "text": "das Gesprächsgedächtnis zurücksetzen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2210,7 +2226,7 @@
           ]
         },
         {
-          "text": "finde den n\u00e4chsten Block",
+          "text": "finde den nächsten Block",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2220,7 +2236,7 @@
       ],
       "glosses": [
         {
-          "text": "den n\u00e4chsten Block eines Typs finden",
+          "text": "den nächsten Block eines Typs finden",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2257,7 +2273,7 @@
       "canonicalContractHash": "96007c9621fdb93609fcdca8cc6f3ca5fe8936baf775df8591eea6411b5b7173",
       "aliases": [
         {
-          "text": "pr\u00fcfe das Lager",
+          "text": "prüfe das Lager",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2314,7 +2330,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "Koordinaten des gepr\u00fcften Beh\u00e4lters",
+              "text": "Koordinaten des geprüften Behälters",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -2448,7 +2464,7 @@
       "canonicalContractHash": "b532f36d3e1b89695f5e4b53c004712dd639c6dbe7b2715cb204025ed916100f",
       "aliases": [
         {
-          "text": "w\u00e4hle den Folgemodus",
+          "text": "wähle den Folgemodus",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2456,7 +2472,7 @@
           ]
         },
         {
-          "text": "\u00e4ndere das Folgeverhalten",
+          "text": "ändere das Folgeverhalten",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2466,7 +2482,7 @@
       ],
       "glosses": [
         {
-          "text": "das Folgeverhalten ausw\u00e4hlen",
+          "text": "das Folgeverhalten auswählen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2479,7 +2495,7 @@
           "slotId": "mode",
           "terms": [
             {
-              "text": "ausgew\u00e4hlter Folgemodus",
+              "text": "ausgewählter Folgemodus",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -2521,7 +2537,7 @@
       ],
       "glosses": [
         {
-          "text": "ein festes bew\u00e4ssertes Feld anlegen und speichern",
+          "text": "ein festes bewässertes Feld anlegen und speichern",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2715,7 +2731,7 @@
           ]
         },
         {
-          "text": "kehre in die Bereitschaft zur\u00fcck",
+          "text": "kehre in die Bereitschaft zurück",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2725,7 +2741,7 @@
       ],
       "glosses": [
         {
-          "text": "den Aufgabenl\u00e4ufer stoppen und unt\u00e4tig bleiben",
+          "text": "den Aufgabenläufer stoppen und untätig bleiben",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2766,7 +2782,7 @@
       ],
       "glosses": [
         {
-          "text": "benannte Gegenst\u00e4nde aus einem Lager entnehmen",
+          "text": "benannte Gegenstände aus einem Lager entnehmen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2829,7 +2845,7 @@
       "canonicalContractHash": "0b00c818cb080e516051f8c9ad76d06ca41803fab1ee93be24203bb8edee14b5",
       "aliases": [
         {
-          "text": "entnimm eine genaue Menge aus einem Inventarplatz des Beh\u00e4lters",
+          "text": "entnimm eine genaue Menge aus einem Inventarplatz des Behälters",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2837,7 +2853,7 @@
           ]
         },
         {
-          "text": "hole die genaue Menge aus dem angegebenen Beh\u00e4lterplatz",
+          "text": "hole die genaue Menge aus dem angegebenen Behälterplatz",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2847,7 +2863,7 @@
       ],
       "glosses": [
         {
-          "text": "eine genaue Menge aus einem Inventarplatz des Beh\u00e4lters entnehmen",
+          "text": "eine genaue Menge aus einem Inventarplatz des Behälters entnehmen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2873,7 +2889,7 @@
           "slotId": "containerSlot",
           "terms": [
             {
-              "text": "Quellplatz im Beh\u00e4lter",
+              "text": "Quellplatz im Behälter",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -2899,7 +2915,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "Koordinaten des Quellbeh\u00e4lters",
+              "text": "Koordinaten des Quellbehälters",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",

@@ -780,8 +780,23 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             try {
                 schematicRuntime = new SchematicChildRuntime(runtime.store(), entry.gate(),
                         durable, (SchematicBuildRecoveryTask) handle.task,
-                        (source, acknowledged) -> durableSchematicChildWriteAcknowledged(
-                                root, handle, source, installedOwner, acknowledged));
+                        new SchematicChildWriteAcknowledgement() {
+                            @Override
+                            public void published(SchematicChildRuntime source, ChainTicket acknowledged) {
+                                durableSchematicChildWriteAcknowledged(
+                                        root, handle, source, installedOwner, acknowledged);
+                            }
+
+                            @Override
+                            public void rejected(SchematicChildRuntime source, ChainTicket current) {
+                                Session live = sessions.get(root.operationId());
+                                if (live != null && live.activeHandle == handle && handle.installed
+                                        && !handle.detachedFromChain && handle.schematicRuntime == source) {
+                                    lifecycleDispatcher.cancelAsync(root.operationId(),
+                                            "placement_obstruction_persist_failed", System.currentTimeMillis());
+                                }
+                            }
+                        });
                 RecoveryCheckpoint recoveredCheckpoint = durable.checkpoint().current();
                 if (!schematicChildMarkerRestartStateValid(recoveredCheckpoint,
                         durable.operationId(), durable.identity().executionId(),
@@ -2157,13 +2172,15 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
     @FunctionalInterface
     interface SchematicChildWriteAcknowledgement {
         void published(SchematicChildRuntime source, ChainTicket acknowledged);
+        default void rejected(SchematicChildRuntime source, ChainTicket current) { }
     }
 
     /** Runtime-owned durable child authorities for one installed schematic root. */
     static final class SchematicChildRuntime implements
             SchematicBuildKeyedStepExecutor.CheckpointJournal,
             SchematicBuildKeyedStepExecutor.LiveReconciler,
-            SchematicBuildKeyedStepExecutor.EffectReceiptProvider {
+            SchematicBuildKeyedStepExecutor.EffectReceiptProvider,
+            SchematicBuildRecoveryTask.CheckpointPublisher {
         private static final String INTENT_ID = "schematic_child_intent_id";
         private static final String CHECKPOINT_ID = "schematic_child_checkpoint_id";
         private static final String CHECKPOINT_REVISION = "schematic_child_checkpoint_revision";
@@ -2207,8 +2224,47 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             this.task = Objects.requireNonNull(task, "schematic child task");
             this.writeAcknowledgement = Objects.requireNonNull(
                     writeAcknowledgement, "schematic child write acknowledgement");
+            task.bindSchematicCheckpointPublisher(this);
             if (!expected.operationId().equals(gate.operationId())) {
                 throw new IllegalArgumentException("schematic child gate identity drift");
+            }
+        }
+
+        @Override
+        public boolean permitsEffects() {
+            ChainTicket current = expected.get();
+            return !closed && !gate.isClosed() && authority.get() != null && current != null
+                    && current.state().isMutating()
+                    && current.equals(store.get(current.operationId()).orElse(null))
+                    && current.checkpoint().current() != null
+                    && System.currentTimeMillis() < current.checkpoint().current().hardDeadlineEpochMs();
+        }
+
+        @Override
+        public CompletionStage<Boolean> publish() {
+            SchematicBuildCheckpointAuthority currentAuthority = authority.get();
+            ChainTicket current = expected.get();
+            if (!permitsEffects() || currentAuthority == null || current == null) {
+                if (!closed && current != null) writeAcknowledgement.rejected(this, current);
+                return CompletableFuture.completedFuture(false);
+            }
+            try {
+                RecoveryCheckpoint next = mergeTaskOverlay(current.checkpoint().current(), null);
+                return currentAuthority.bound().acknowledgeAsync(next, List.of(), List.of(),
+                                current.recovery()).handle((acknowledgement, failure) -> {
+                    if (closed) return false;
+                    if (failure == null && acknowledgement != null && acknowledgement.published()) {
+                        ChainTicket published = acknowledgement.publishedTicket();
+                        expected.set(published);
+                        writeAcknowledgement.published(this, published);
+                        return true;
+                    }
+                    writeAcknowledgement.rejected(this, current);
+                    return false;
+                });
+            } catch (RuntimeException rejected) {
+                writeAcknowledgement.rejected(this, current);
+                return CompletableFuture.completedFuture(false);
             }
         }
 
@@ -2479,8 +2535,8 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             Map<String, TypedValue> overlay = task.schematicCheckpointStateOverlay();
             if (overlay == null || overlay.isEmpty()) return base;
             Map<String, TypedValue> state = new LinkedHashMap<>(base.state());
-            boolean childDescriptorOwnsExactPhase = marker(base).matches(intent)
-                    && descriptor(base) != null;
+            boolean childDescriptorOwnsExactPhase = (intent == null
+                    ? marker(base).present() : marker(base).matches(intent)) && descriptor(base) != null;
             overlay.forEach((key, value) -> {
                 String checked = RecoverySchema.requireToken(key, "schematic checkpoint overlay key");
                 if (checked.startsWith("schematic_child_") || value == null) {
@@ -2489,6 +2545,11 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                 if (TASK_PHASE.equals(checked) && childDescriptorOwnsExactPhase) return;
                 state.put(checked, value);
             });
+            if (state.containsKey(SchematicBuildRecoveryTask.PLACEMENT_RUNTIME_KEY)) {
+                SchematicBuildRecoveryTask.PlacementRuntimeState.read(state);
+                state.remove("final_observed");
+            }
+            if (childDescriptorOwnsExactPhase) state.remove(TASK_PHASE);
             return new RecoveryCheckpoint(base.checkpointId(), base.cursor(), base.activeStepId(),
                     base.phase(), base.attemptId(), base.hardDeadlineEpochMs(),
                     base.remainingActiveTickBudget(), base.checkpointCodecId(),

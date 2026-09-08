@@ -120,7 +120,9 @@ public final class SchematicBuildCommand extends Command {
                         + " mutation, and resumes safely after temporary scheduler interruptions. It does not"
                         + " accept coordinates, paths, downloads, arbitrary files, unbreakable/protected"
                         + " terrain, or uncatalogued freeform designs. Use"
-                        + " repair_structure for a saved build.",
+                        + " repair_structure for a saved build. Entity-blocked placement waits and retries;"
+                        + " after waiting, this operation may attempt one nonlethal bare-handed nudge of a"
+                        + " blocking mob. It never attacks players, uses a weapon, or repeats the nudge.",
                 new Arg<>(String.class, "what", "", 0, false));
     }
 
@@ -806,7 +808,7 @@ public final class SchematicBuildCommand extends Command {
                 new BlockPos(entry.navigationAnchor().x(), entry.navigationAnchor().y(),
                         entry.navigationAnchor().z()), frozen.rotation()));
         String expectedId = WaypointRecord.idFor(frozen.dimensionId(), anchor);
-        String fallbackObserved = checkpointDigest(checkpoint, "final_observed", sha256Hex(""));
+        String fallbackObserved = SchematicBuildRecoveryTask.finalObservedDigest(checkpoint, sha256Hex(""));
         try {
             EllieGPSRouter.RouteResult route = EllieGPSRouter.forServer(
                     controller.getWorld().getServer()).resolve(controller);

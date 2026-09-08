@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "ru_ru",
-  "resourceVersion": "1.4.5",
+  "resourceVersion": "1.5.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -9,14 +9,14 @@
       "canonicalContractHash": "9bb0293be7b73961e4bf0933e1dcfd44d3efbcf5659a325e1730f8b4bae13de2",
       "aliases": [
         {
-          "text": "\u0441\u043f\u043b\u0430\u043d\u0438\u0440\u0443\u0439 \u0438 \u0432\u044b\u043f\u043e\u043b\u043d\u0438 \u044d\u0442\u0443 \u0446\u0435\u043b\u044c \u043f\u043e \u0448\u0430\u0433\u0430\u043c",
+          "text": "спланируй и выполни эту цель по шагам",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0432\u044b\u043f\u043e\u043b\u043d\u0438 \u0437\u0430\u0434\u0430\u0447\u0443 \u043f\u043e \u0448\u0430\u0433\u0430\u043c",
+          "text": "выполни задачу по шагам",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -25,7 +25,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0441\u043f\u043b\u0430\u043d\u0438\u0440\u043e\u0432\u0430\u0442\u044c \u0438 \u0432\u044b\u043f\u043e\u043b\u043d\u0438\u0442\u044c \u043e\u0433\u0440\u0430\u043d\u0438\u0447\u0435\u043d\u043d\u0443\u044e \u0446\u0435\u043b\u044c \u0432 \u043d\u0435\u0441\u043a\u043e\u043b\u044c\u043a\u043e \u0448\u0430\u0433\u043e\u0432",
+          "text": "спланировать и выполнить ограниченную цель в несколько шагов",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -37,7 +37,7 @@
           "slotId": "goal",
           "terms": [
             {
-              "text": "\u0446\u0435\u043b\u044c \u0434\u043b\u044f \u0432\u044b\u043f\u043e\u043b\u043d\u0435\u043d\u0438\u044f",
+              "text": "цель для выполнения",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -60,14 +60,14 @@
       "canonicalContractHash": "5be08a9d59b9ec6e44cf565338288072e6daecff14b8327271de864d8bca32c9",
       "aliases": [
         {
-          "text": "\u0430\u0442\u0430\u043a\u0443\u0439 \u044d\u0442\u0443 \u0446\u0435\u043b\u044c",
+          "text": "атакуй эту цель",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0443\u0434\u0430\u0440\u044c \u0443\u043a\u0430\u0437\u0430\u043d\u043d\u043e\u0433\u043e \u0438\u0433\u0440\u043e\u043a\u0430",
+          "text": "ударь указанного игрока",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -76,7 +76,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0430\u0442\u0430\u043a\u043e\u0432\u0430\u0442\u044c \u043d\u0430\u0437\u0432\u0430\u043d\u043d\u043e\u0433\u043e \u0438\u0433\u0440\u043e\u043a\u0430 \u0438\u043b\u0438 \u043c\u043e\u0431\u0430",
+          "text": "атаковать названного игрока или моба",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -88,7 +88,7 @@
           "slotId": "count",
           "terms": [
             {
-              "text": "\u0447\u0438\u0441\u043b\u043e \u0443\u0434\u0430\u0440\u043e\u0432",
+              "text": "число ударов",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -100,7 +100,7 @@
           "slotId": "target",
           "terms": [
             {
-              "text": "\u0446\u0435\u043b\u044c \u0430\u0442\u0430\u043a\u0438",
+              "text": "цель атаки",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -123,14 +123,14 @@
       "canonicalContractHash": "669a1551b35cfa1715c758b72d8351b0f1cafd0c3b404c9470d24770696d5009",
       "aliases": [
         {
-          "text": "\u043f\u0440\u043e\u0432\u0435\u0440\u044c \u0438 \u043e\u0431\u043d\u043e\u0432\u0438 \u044d\u0442\u0443 \u0442\u043e\u0447\u043a\u0443 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+          "text": "проверь и обнови эту точку маршрута",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u043f\u043e\u0432\u0442\u043e\u0440\u043d\u043e \u043f\u0440\u043e\u0432\u0435\u0440\u044c \u0438 \u043e\u0431\u043d\u043e\u0432\u0438 \u0441\u043e\u0445\u0440\u0430\u043d\u0451\u043d\u043d\u0443\u044e \u0442\u043e\u0447\u043a\u0443 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+          "text": "повторно проверь и обнови сохранённую точку маршрута",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -139,7 +139,7 @@
       ],
       "glosses": [
         {
-          "text": "\u043f\u043e\u0432\u0442\u043e\u0440\u043d\u043e \u043f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c \u0438 \u043e\u0431\u043d\u043e\u0432\u0438\u0442\u044c \u0442\u043e\u0447\u043a\u0443 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+          "text": "повторно проверить и обновить точку маршрута",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -151,7 +151,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0442\u043e\u0447\u043a\u0438 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430 \u0434\u043b\u044f \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0438 \u0438 \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f",
+              "text": "координаты точки маршрута для проверки и обновления",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -174,14 +174,14 @@
       "canonicalContractHash": "4be19de6621e9073a396c5ac3fbb5b862d196c5d89e74da2f99ddfaa1c580466",
       "aliases": [
         {
-          "text": "\u0441\u0434\u0435\u043b\u0430\u0439 \u0436\u0435\u0441\u0442",
+          "text": "сделай жест",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u043f\u043e\u043a\u0430\u0436\u0438 \u043d\u0443\u0436\u043d\u044b\u0439 \u0436\u0435\u0441\u0442",
+          "text": "покажи нужный жест",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -190,7 +190,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0432\u044b\u043f\u043e\u043b\u043d\u0438\u0442\u044c \u0436\u0435\u0441\u0442",
+          "text": "выполнить жест",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -202,7 +202,7 @@
           "slotId": "action",
           "terms": [
             {
-              "text": "\u043d\u0443\u0436\u043d\u044b\u0439 \u0436\u0435\u0441\u0442",
+              "text": "нужный жест",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -225,14 +225,14 @@
       "canonicalContractHash": "c066272edc2b5556f9ac2ba7ceba05722b6ef37eef802f5cb2a6c38f43adc3b1",
       "aliases": [
         {
-          "text": "\u0432\u043a\u043b\u044e\u0447\u0438 \u043c\u043e\u0441\u0442 ChatClef",
+          "text": "включи мост ChatClef",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0432\u044b\u043a\u043b\u044e\u0447\u0438 ChatClef",
+          "text": "выключи ChatClef",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -241,7 +241,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0438\u0437\u043c\u0435\u043d\u0438\u0442\u044c \u0441\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u043c\u043e\u0441\u0442\u0430 ChatClef",
+          "text": "изменить состояние моста ChatClef",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -253,7 +253,7 @@
           "slotId": "state",
           "terms": [
             {
-              "text": "\u0441\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u043c\u043e\u0441\u0442\u0430 ChatClef",
+              "text": "состояние моста ChatClef",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -276,14 +276,14 @@
       "canonicalContractHash": "72c44f5d28af67d90743fd6be8bda720227d5015a58160d8dc8c1604d95c36bc",
       "aliases": [
         {
-          "text": "\u0441\u0440\u0430\u0432\u043d\u0438 \u044d\u0442\u0443 \u0442\u043e\u0447\u043a\u0443 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+          "text": "сравни эту точку маршрута",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0441\u043e\u043e\u0431\u0449\u0438 \u043e\u0431 \u043e\u0442\u043a\u043b\u043e\u043d\u0435\u043d\u0438\u0438 \u0442\u043e\u0447\u043a\u0438 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+          "text": "сообщи об отклонении точки маршрута",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -292,7 +292,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0441\u043e\u043e\u0431\u0449\u0438\u0442\u044c \u043e\u0431 \u043e\u0442\u043a\u043b\u043e\u043d\u0435\u043d\u0438\u0438 \u0442\u043e\u0447\u043a\u0438 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430 \u0431\u0435\u0437 \u0435\u0451 \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f",
+          "text": "сообщить об отклонении точки маршрута без её обновления",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -304,7 +304,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0441\u0440\u0430\u0432\u043d\u0438\u0432\u0430\u0435\u043c\u043e\u0439 \u0442\u043e\u0447\u043a\u0438 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+              "text": "координаты сравниваемой точки маршрута",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -327,14 +327,14 @@
       "canonicalContractHash": "04691598a58e6f690df7b2daf51f299d3e68ee8c430bf5ab020db13636fc73c6",
       "aliases": [
         {
-          "text": "\u0441\u043e\u0437\u0434\u0430\u0439 \u0438\u043b\u0438 \u043e\u0431\u043d\u043e\u0432\u0438 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u043d\u0443\u044e \u0442\u043e\u0447\u043a\u0443 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+          "text": "создай или обнови инвентарную точку маршрута",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0437\u0430\u043f\u0438\u0448\u0438 \u0438\u043b\u0438 \u043e\u0431\u043d\u043e\u0432\u0438 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u043d\u0443\u044e \u0442\u043e\u0447\u043a\u0443 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+          "text": "запиши или обнови инвентарную точку маршрута",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -343,7 +343,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0441\u043e\u0437\u0434\u0430\u0442\u044c \u0438\u043b\u0438 \u043e\u0431\u043d\u043e\u0432\u0438\u0442\u044c \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u043d\u0443\u044e \u0442\u043e\u0447\u043a\u0443 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+          "text": "создать или обновить инвентарную точку маршрута",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -355,7 +355,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0441\u043e\u0437\u0434\u0430\u0432\u0430\u0435\u043c\u043e\u0439 \u0438\u043b\u0438 \u043e\u0431\u043d\u043e\u0432\u043b\u044f\u0435\u043c\u043e\u0439 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u043d\u043e\u0439 \u0442\u043e\u0447\u043a\u0438 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+              "text": "координаты создаваемой или обновляемой инвентарной точки маршрута",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -378,14 +378,14 @@
       "canonicalContractHash": "bb8de346ae0556c4ba52651863a395122b1ffbeea07d4cc81e5af7ec20cdc98c",
       "aliases": [
         {
-          "text": "\u0443\u0434\u0430\u043b\u0438 \u0442\u043e\u0447\u043a\u0443 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+          "text": "удали точку маршрута",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0443\u0434\u0430\u043b\u0438 \u0443\u043a\u0430\u0437\u0430\u043d\u043d\u0443\u044e \u0442\u043e\u0447\u043a\u0443 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+          "text": "удали указанную точку маршрута",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -394,7 +394,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0443\u0434\u0430\u043b\u0438\u0442\u044c \u0442\u043e\u0447\u043a\u0443 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430 \u043f\u043e \u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u0430\u043c",
+          "text": "удалить точку маршрута по координатам",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -406,7 +406,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0443\u0434\u0430\u043b\u044f\u0435\u043c\u043e\u0439 \u0442\u043e\u0447\u043a\u0438 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u0430",
+              "text": "координаты удаляемой точки маршрута",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -429,14 +429,14 @@
       "canonicalContractHash": "280ebce784f633b78347dee41859d48af95cb4b4771fb4cea784fd4c2e0d73dc",
       "aliases": [
         {
-          "text": "\u043f\u043e\u043b\u043e\u0436\u0438 \u043f\u0440\u0435\u0434\u043c\u0435\u0442\u044b \u0432 \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0438\u0439 \u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440",
+          "text": "положи предметы в ближайший контейнер",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0443\u0431\u0435\u0440\u0438 \u0440\u0435\u0441\u0443\u0440\u0441\u044b \u0432 \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0438\u0439 \u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440",
+          "text": "убери ресурсы в ближайший контейнер",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -445,7 +445,7 @@
       ],
       "glosses": [
         {
-          "text": "\u043f\u043e\u043b\u043e\u0436\u0438\u0442\u044c \u043f\u0440\u0435\u0434\u043c\u0435\u0442\u044b \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u044f \u0432 \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0438\u0439 \u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440",
+          "text": "положить предметы инвентаря в ближайший контейнер",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -457,7 +457,7 @@
           "slotId": "container",
           "terms": [
             {
-              "text": "\u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0438\u0439 \u0446\u0435\u043b\u0435\u0432\u043e\u0439 \u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440",
+              "text": "ближайший целевой контейнер",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -469,7 +469,7 @@
           "slotId": "count",
           "terms": [
             {
-              "text": "\u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e \u0434\u043b\u044f \u0445\u0440\u0430\u043d\u0435\u043d\u0438\u044f \u0432 \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0435\u043c \u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440\u0435",
+              "text": "количество для хранения в ближайшем контейнере",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -481,7 +481,7 @@
           "slotId": "item",
           "terms": [
             {
-              "text": "\u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u0434\u043b\u044f \u0445\u0440\u0430\u043d\u0435\u043d\u0438\u044f \u0432 \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0435\u043c \u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440\u0435",
+              "text": "предмет для хранения в ближайшем контейнере",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -504,14 +504,14 @@
       "canonicalContractHash": "43088a8691a99ebe44bcdcada358a559eecfcb05d470b40dd2598b1b9cadc0db",
       "aliases": [
         {
-          "text": "\u043f\u043e\u043b\u043e\u0436\u0438 \u0442\u043e\u0447\u043d\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e \u0438\u0437 \u044f\u0447\u0435\u0439\u043a\u0438 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u044f \u0432 \u044f\u0447\u0435\u0439\u043a\u0443 \u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440\u0430",
+          "text": "положи точное количество из ячейки инвентаря в ячейку контейнера",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u043f\u0435\u0440\u0435\u043c\u0435\u0441\u0442\u0438 \u0442\u043e\u0447\u043d\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e \u0438\u0437 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u044f \u0432 \u0443\u043a\u0430\u0437\u0430\u043d\u043d\u0443\u044e \u044f\u0447\u0435\u0439\u043a\u0443 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+          "text": "перемести точное количество из инвентаря в указанную ячейку хранилища",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -520,7 +520,7 @@
       ],
       "glosses": [
         {
-          "text": "\u043f\u0435\u0440\u0435\u043c\u0435\u0441\u0442\u0438\u0442\u044c \u0442\u043e\u0447\u043d\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e \u0438\u0437 \u044f\u0447\u0435\u0439\u043a\u0438 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u044f \u0432 \u044f\u0447\u0435\u0439\u043a\u0443 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+          "text": "переместить точное количество из ячейки инвентаря в ячейку хранилища",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -532,7 +532,7 @@
           "slotId": "botSlot",
           "terms": [
             {
-              "text": "\u0438\u0441\u0445\u043e\u0434\u043d\u0430\u044f \u044f\u0447\u0435\u0439\u043a\u0430 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u044f",
+              "text": "исходная ячейка инвентаря",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -544,7 +544,7 @@
           "slotId": "containerSlot",
           "terms": [
             {
-              "text": "\u0446\u0435\u043b\u0435\u0432\u0430\u044f \u044f\u0447\u0435\u0439\u043a\u0430 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+              "text": "целевая ячейка хранилища",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -556,7 +556,7 @@
           "slotId": "count",
           "terms": [
             {
-              "text": "\u0442\u043e\u0447\u043d\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e \u0434\u043b\u044f \u0440\u0430\u0437\u043c\u0435\u0449\u0435\u043d\u0438\u044f",
+              "text": "точное количество для размещения",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -568,7 +568,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0446\u0435\u043b\u0435\u0432\u043e\u0433\u043e \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+              "text": "координаты целевого хранилища",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -591,14 +591,14 @@
       "canonicalContractHash": "80905524334703fc8e0c5cd923c40262e6af1df4db346016bd9b4d8ace8489be",
       "aliases": [
         {
-          "text": "\u043f\u043e\u043b\u043e\u0436\u0438 \u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u0432 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0435",
+          "text": "положи предмет в хранилище",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0441\u043e\u0445\u0440\u0430\u043d\u0438 \u0435\u0433\u043e \u043f\u043e \u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u0430\u043c",
+          "text": "сохрани его по координатам",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -607,7 +607,7 @@
       ],
       "glosses": [
         {
-          "text": "\u043f\u043e\u043b\u043e\u0436\u0438\u0442\u044c \u043d\u0430\u0437\u0432\u0430\u043d\u043d\u044b\u0435 \u043f\u0440\u0435\u0434\u043c\u0435\u0442\u044b \u0432 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0435",
+          "text": "положить названные предметы в хранилище",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -619,7 +619,7 @@
           "slotId": "count",
           "terms": [
             {
-              "text": "\u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e \u0434\u043b\u044f \u0445\u0440\u0430\u043d\u0435\u043d\u0438\u044f",
+              "text": "количество для хранения",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -631,7 +631,7 @@
           "slotId": "item",
           "terms": [
             {
-              "text": "\u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u0434\u043b\u044f \u0445\u0440\u0430\u043d\u0435\u043d\u0438\u044f",
+              "text": "предмет для хранения",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -643,7 +643,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0432\u044b\u0431\u0440\u0430\u043d\u043d\u043e\u0433\u043e \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+              "text": "координаты выбранного хранилища",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -666,14 +666,14 @@
       "canonicalContractHash": "8466d338d93fc25dcde7a8b1df1892a57c165e337a6acb3a33a43b7deaf0aba1",
       "aliases": [
         {
-          "text": "\u043f\u043e\u0435\u0448\u044c \u0447\u0442\u043e-\u043d\u0438\u0431\u0443\u0434\u044c",
+          "text": "поешь что-нибудь",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0441\u044a\u0435\u0448\u044c \u0435\u0434\u0443",
+          "text": "съешь еду",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -682,7 +682,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0441\u044a\u0435\u0441\u0442\u044c \u0435\u0434\u0443 \u0438\u0437 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u044f \u043f\u0440\u0438 \u0433\u043e\u043b\u043e\u0434\u0435",
+          "text": "съесть еду из инвентаря при голоде",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -694,7 +694,7 @@
           "slotId": "item",
           "terms": [
             {
-              "text": "\u0441\u044a\u0435\u0434\u0430\u0435\u043c\u0430\u044f \u043f\u0438\u0449\u0430",
+              "text": "съедаемая пища",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -717,14 +717,14 @@
       "canonicalContractHash": "3e1abcc4d540bd04308757c5c17e3aa41c8ba063ede05623bbf8e8e1e6cbe2c9",
       "aliases": [
         {
-          "text": "\u043d\u0430\u0434\u0435\u043d\u044c \u044d\u0442\u043e\u0442 \u043f\u0440\u0435\u0434\u043c\u0435\u0442",
+          "text": "надень этот предмет",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u044d\u043a\u0438\u043f\u0438\u0440\u0443\u0439 \u0431\u0440\u043e\u043d\u044e",
+          "text": "экипируй броню",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -733,7 +733,7 @@
       ],
       "glosses": [
         {
-          "text": "\u043d\u0430\u0434\u0435\u0442\u044c \u0431\u0440\u043e\u043d\u044e \u0438\u043b\u0438 \u043e\u0440\u0443\u0436\u0438\u0435 \u0431\u043b\u0438\u0436\u043d\u0435\u0433\u043e \u0431\u043e\u044f",
+          "text": "надеть броню или оружие ближнего боя",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -745,7 +745,7 @@
           "slotId": "item",
           "terms": [
             {
-              "text": "\u043d\u0430\u0434\u0435\u0432\u0430\u0435\u043c\u043e\u0435 \u0441\u043d\u0430\u0440\u044f\u0436\u0435\u043d\u0438\u0435",
+              "text": "надеваемое снаряжение",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -768,14 +768,14 @@
       "canonicalContractHash": "a3e9c66b4c05a580c4bb10f102c43cf24c1ada67213db8673c9a060573a8b0a9",
       "aliases": [
         {
-          "text": "\u0438\u0434\u0438 \u0440\u044b\u0431\u0430\u0447\u0438\u0442\u044c",
+          "text": "иди рыбачить",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u043b\u043e\u0432\u0438 \u0440\u044b\u0431\u0443 \u0443\u0434\u043e\u0447\u043a\u043e\u0439",
+          "text": "лови рыбу удочкой",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -784,7 +784,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0440\u044b\u0431\u0430\u0447\u0438\u0442\u044c \u0441 \u0443\u0434\u043e\u0447\u043a\u043e\u0439",
+          "text": "рыбачить с удочкой",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -806,14 +806,14 @@
       "canonicalContractHash": "8d637b2e1f96b1c840b5eed3c9a8be57e360e1d18e07cbddaf2bd9aa131787cc",
       "aliases": [
         {
-          "text": "\u0441\u043b\u0435\u0434\u0443\u0439 \u0437\u0430 \u043c\u043d\u043e\u0439",
+          "text": "следуй за мной",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0441\u043b\u0435\u0434\u0443\u0439 \u0437\u0430 \u0438\u0433\u0440\u043e\u043a\u043e\u043c",
+          "text": "следуй за игроком",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -822,7 +822,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0441\u043b\u0435\u0434\u043e\u0432\u0430\u0442\u044c \u0437\u0430 \u0432\u043b\u0430\u0434\u0435\u043b\u044c\u0446\u0435\u043c \u0438\u043b\u0438 \u043d\u0430\u0437\u0432\u0430\u043d\u043d\u044b\u043c \u0438\u0433\u0440\u043e\u043a\u043e\u043c",
+          "text": "следовать за владельцем или названным игроком",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -834,7 +834,7 @@
           "slotId": "username",
           "terms": [
             {
-              "text": "\u0438\u043c\u044f \u0438\u0433\u0440\u043e\u043a\u0430, \u0437\u0430 \u043a\u043e\u0442\u043e\u0440\u044b\u043c \u043d\u0443\u0436\u043d\u043e \u0441\u043b\u0435\u0434\u043e\u0432\u0430\u0442\u044c",
+              "text": "имя игрока, за которым нужно следовать",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -857,14 +857,14 @@
       "canonicalContractHash": "a439fe64668eb80de43c8a46ce792f5a1d339e54378526216a5f3f8a6cfb8d3c",
       "aliases": [
         {
-          "text": "\u0441\u043e\u0431\u0435\u0440\u0438 \u0435\u0434\u0443",
+          "text": "собери еду",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u043d\u0430\u0431\u0435\u0440\u0438 \u0434\u043e\u0441\u0442\u0430\u0442\u043e\u0447\u043d\u043e \u043f\u0438\u0449\u0438",
+          "text": "набери достаточно пищи",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -873,7 +873,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0441\u043e\u0431\u0440\u0430\u0442\u044c \u0435\u0434\u0443 \u0434\u043e \u0437\u0430\u0434\u0430\u043d\u043d\u043e\u0433\u043e \u043f\u043e\u043a\u0430\u0437\u0430\u0442\u0435\u043b\u044f",
+          "text": "собрать еду до заданного показателя",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -885,7 +885,7 @@
           "slotId": "count",
           "terms": [
             {
-              "text": "\u043d\u0443\u0436\u043d\u044b\u0439 \u043f\u043e\u043a\u0430\u0437\u0430\u0442\u0435\u043b\u044c \u0435\u0434\u044b",
+              "text": "нужный показатель еды",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -908,14 +908,14 @@
       "canonicalContractHash": "6aaf19b6aefeb1b8621152ebeb93a8c3a85c55b7003aeacfeb75bfa177829aaa",
       "aliases": [
         {
-          "text": "\u043f\u043e\u043b\u0443\u0447\u0438 \u044d\u0442\u043e\u0442 \u043f\u0440\u0435\u0434\u043c\u0435\u0442",
+          "text": "получи этот предмет",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0434\u043e\u0431\u0443\u0434\u044c \u0440\u0435\u0441\u0443\u0440\u0441",
+          "text": "добудь ресурс",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -924,7 +924,7 @@
       ],
       "glosses": [
         {
-          "text": "\u043f\u043e\u043b\u0443\u0447\u0438\u0442\u044c \u0438\u043b\u0438 \u0438\u0437\u0433\u043e\u0442\u043e\u0432\u0438\u0442\u044c \u043d\u0443\u0436\u043d\u044b\u0439 \u043f\u0440\u0435\u0434\u043c\u0435\u0442",
+          "text": "получить или изготовить нужный предмет",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -936,7 +936,7 @@
           "slotId": "count",
           "terms": [
             {
-              "text": "\u0436\u0435\u043b\u0430\u0435\u043c\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e",
+              "text": "желаемое количество",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -948,7 +948,7 @@
           "slotId": "item",
           "terms": [
             {
-              "text": "\u043d\u0443\u0436\u043d\u044b\u0439 \u043f\u0440\u0435\u0434\u043c\u0435\u0442",
+              "text": "нужный предмет",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -971,14 +971,14 @@
       "canonicalContractHash": "6034689a51c94cdb7ed1b6daded0db3162101ea704271da4eb4412fd5a441716",
       "aliases": [
         {
-          "text": "\u043e\u0442\u0434\u0430\u0439 \u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u0438\u0433\u0440\u043e\u043a\u0443",
+          "text": "отдай предмет игроку",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u043f\u0435\u0440\u0435\u0434\u0430\u0439 \u0443\u043a\u0430\u0437\u0430\u043d\u043d\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e",
+          "text": "передай указанное количество",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -987,7 +987,7 @@
       ],
       "glosses": [
         {
-          "text": "\u043e\u0442\u0434\u0430\u0442\u044c \u0438\u043b\u0438 \u0432\u044b\u0431\u0440\u043e\u0441\u0438\u0442\u044c \u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u0434\u043b\u044f \u0438\u0433\u0440\u043e\u043a\u0430",
+          "text": "отдать или выбросить предмет для игрока",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -999,7 +999,7 @@
           "slotId": "count",
           "terms": [
             {
-              "text": "\u043f\u0435\u0440\u0435\u0434\u0430\u0432\u0430\u0435\u043c\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e",
+              "text": "передаваемое количество",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1011,7 +1011,7 @@
           "slotId": "item",
           "terms": [
             {
-              "text": "\u043e\u0442\u0434\u0430\u0432\u0430\u0435\u043c\u044b\u0439 \u043f\u0440\u0435\u0434\u043c\u0435\u0442",
+              "text": "отдаваемый предмет",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1023,7 +1023,7 @@
           "slotId": "username",
           "terms": [
             {
-              "text": "\u0438\u043c\u044f \u043f\u043e\u043b\u0443\u0447\u0430\u0442\u0435\u043b\u044f",
+              "text": "имя получателя",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1046,14 +1046,14 @@
       "canonicalContractHash": "c410a0583a43936757286ef5054af29f4f6031b1ac2bfe4071265529a59bce34",
       "aliases": [
         {
-          "text": "\u0438\u0434\u0438 \u043a \u044d\u0442\u0438\u043c \u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u0430\u043c",
+          "text": "иди к этим координатам",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u043f\u0435\u0440\u0435\u0439\u0434\u0438 \u0432 \u044d\u0442\u043e \u0438\u0437\u043c\u0435\u0440\u0435\u043d\u0438\u0435",
+          "text": "перейди в это измерение",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1062,7 +1062,7 @@
       ],
       "glosses": [
         {
-          "text": "\u043f\u0435\u0440\u0435\u043c\u0435\u0441\u0442\u0438\u0442\u044c\u0441\u044f \u043a \u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u0430\u043c \u0438\u043b\u0438 \u0432 \u0438\u0437\u043c\u0435\u0440\u0435\u043d\u0438\u0435",
+          "text": "переместиться к координатам или в измерение",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1074,7 +1074,7 @@
           "slotId": "dimension",
           "terms": [
             {
-              "text": "\u0438\u0437\u043c\u0435\u0440\u0435\u043d\u0438\u0435 \u043d\u0430\u0437\u043d\u0430\u0447\u0435\u043d\u0438\u044f",
+              "text": "измерение назначения",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1086,7 +1086,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u043d\u0430\u0437\u043d\u0430\u0447\u0435\u043d\u0438\u044f",
+              "text": "координаты назначения",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1109,14 +1109,14 @@
       "canonicalContractHash": "f0826aca36a76b487952b5000aa0a9786d3b0ab4552a4fe9aeab3febdf7ce811",
       "aliases": [
         {
-          "text": "\u0441\u043e\u0431\u0435\u0440\u0438 \u0443\u0440\u043e\u0436\u0430\u0439",
+          "text": "собери урожай",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0443\u0431\u0435\u0440\u0438 \u0437\u0440\u0435\u043b\u044b\u0435 \u043a\u0443\u043b\u044c\u0442\u0443\u0440\u044b",
+          "text": "убери зрелые культуры",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1125,7 +1125,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0441\u043e\u0431\u0440\u0430\u0442\u044c \u043f\u043e\u043b\u043d\u043e\u0441\u0442\u044c\u044e \u0441\u043e\u0437\u0440\u0435\u0432\u0448\u0438\u0435 \u043a\u0443\u043b\u044c\u0442\u0443\u0440\u044b",
+          "text": "собрать полностью созревшие культуры",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1137,7 +1137,7 @@
           "slotId": "farm",
           "terms": [
             {
-              "text": "\u0441\u043e\u0445\u0440\u0430\u043d\u0451\u043d\u043d\u0430\u044f \u0444\u0435\u0440\u043c\u0430 \u0434\u043b\u044f \u0441\u0431\u043e\u0440\u0430 \u0443\u0440\u043e\u0436\u0430\u044f",
+              "text": "сохранённая ферма для сбора урожая",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1149,7 +1149,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0443\u0447\u0430\u0441\u0442\u043a\u0430",
+              "text": "координаты участка",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1172,14 +1172,14 @@
       "canonicalContractHash": "4cbbc4b0174f4f450422d602a004c2474b5b6d6f99f04bbf71eb752b8cb46b08",
       "aliases": [
         {
-          "text": "\u0432\u043a\u043b\u044e\u0447\u0438 \u0440\u0435\u0436\u0438\u043c \u0433\u0435\u0440\u043e\u044f",
+          "text": "включи режим героя",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u043e\u0445\u0440\u0430\u043d\u044f\u0439 \u043c\u0435\u043d\u044f \u043a\u0430\u043a \u0433\u0435\u0440\u043e\u0439",
+          "text": "охраняй меня как герой",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1188,7 +1188,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u043f\u043e\u0441\u0442\u043e\u044f\u043d\u043d\u0443\u044e \u0433\u0435\u0440\u043e\u0438\u0447\u0435\u0441\u043a\u0443\u044e \u043e\u0445\u0440\u0430\u043d\u0443",
+          "text": "установить постоянную героическую охрану",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1210,14 +1210,14 @@
       "canonicalContractHash": "9a97cda1a28d842af89cad40afa4d254267f65bf9d83e8055e2a0726e40dbe5f",
       "aliases": [
         {
-          "text": "\u043e\u0431\u0440\u0430\u0431\u043e\u0442\u0430\u0439 \u0443\u0441\u0442\u0430\u0440\u0435\u0432\u0448\u0443\u044e \u043a\u043e\u043c\u0430\u043d\u0434\u0443 \u0431\u0435\u0437\u0434\u0435\u0439\u0441\u0442\u0432\u0438\u044f",
+          "text": "обработай устаревшую команду бездействия",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u043f\u043e\u0434\u0442\u0432\u0435\u0440\u0434\u0438 \u0443\u0441\u0442\u0430\u0440\u0435\u0432\u0448\u0443\u044e \u043a\u043e\u043c\u0430\u043d\u0434\u0443 \u043e\u0436\u0438\u0434\u0430\u043d\u0438\u044f",
+          "text": "подтверди устаревшую команду ожидания",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1226,7 +1226,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0437\u0430\u0432\u0435\u0440\u0448\u0438\u0442\u044c \u043e\u0431\u0440\u0430\u0431\u043e\u0442\u043a\u0443 \u0443\u0441\u0442\u0430\u0440\u0435\u0432\u0448\u0435\u0439 \u043a\u043e\u043c\u0430\u043d\u0434\u044b \u0431\u0435\u0437\u0434\u0435\u0439\u0441\u0442\u0432\u0438\u044f \u0434\u043b\u044f \u0441\u043e\u0432\u043c\u0435\u0441\u0442\u0438\u043c\u043e\u0441\u0442\u0438, \u043d\u0435 \u043c\u0435\u043d\u044f\u044f \u0441\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u0438 \u043d\u0435 \u043e\u0441\u0442\u0430\u043d\u0430\u0432\u043b\u0438\u0432\u0430\u044f \u0437\u0430\u0434\u0430\u0447\u0438",
+          "text": "завершить обработку устаревшей команды бездействия для совместимости, не меняя состояние и не останавливая задачи",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1248,14 +1248,14 @@
       "canonicalContractHash": "a1c59afc09285c1b04c5de7917732d0488c4534f37ada76ab413e4c85ceb9f18",
       "aliases": [
         {
-          "text": "\u0432\u044b\u0439\u0434\u0438 \u0438\u0437 \u043b\u043e\u0434\u043a\u0438",
+          "text": "выйди из лодки",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0441\u043b\u0435\u0437\u044c \u0441 \u0442\u0440\u0430\u043d\u0441\u043f\u043e\u0440\u0442\u0430",
+          "text": "слезь с транспорта",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1264,7 +1264,7 @@
       ],
       "glosses": [
         {
-          "text": "\u043f\u043e\u043a\u0438\u043d\u0443\u0442\u044c \u0442\u0435\u043a\u0443\u0449\u0438\u0439 \u0442\u0440\u0430\u043d\u0441\u043f\u043e\u0440\u0442",
+          "text": "покинуть текущий транспорт",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1286,14 +1286,14 @@
       "canonicalContractHash": "f473253f69a4716e1758c4652001261ef093271842b57573ab7da66bdc811d6a",
       "aliases": [
         {
-          "text": "\u043d\u0430\u0439\u0434\u0438 \u0441\u0443\u043d\u0434\u0443\u043a\u0438 \u0440\u044f\u0434\u043e\u043c",
+          "text": "найди сундуки рядом",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0441\u043e\u043e\u0431\u0449\u0438 \u043e \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0435\u043c \u0441\u043a\u043b\u0430\u0434\u0435",
+          "text": "сообщи о ближайшем складе",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1302,7 +1302,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0441\u043e\u043e\u0431\u0449\u0438\u0442\u044c \u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0435\u0433\u043e \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+          "text": "сообщить координаты ближайшего хранилища",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1324,14 +1324,14 @@
       "canonicalContractHash": "648bca44e2a3cafbd5cc5c70c4375b00fb4cd9e3700da9025978e5bee3ba164c",
       "aliases": [
         {
-          "text": "\u043d\u0430\u0439\u0434\u0438 \u044d\u0442\u0443 \u0441\u0442\u0440\u0443\u043a\u0442\u0443\u0440\u0443",
+          "text": "найди эту структуру",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u043e\u0442\u044b\u0449\u0438 \u043d\u0443\u0436\u043d\u043e\u0435 \u0437\u0434\u0430\u043d\u0438\u0435",
+          "text": "отыщи нужное здание",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1340,7 +1340,7 @@
       ],
       "glosses": [
         {
-          "text": "\u043d\u0430\u0439\u0442\u0438 \u043f\u043e\u0434\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u0435\u043c\u0443\u044e \u0441\u0442\u0440\u0443\u043a\u0442\u0443\u0440\u0443 \u043c\u0438\u0440\u0430",
+          "text": "найти поддерживаемую структуру мира",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1352,7 +1352,7 @@
           "slotId": "structure",
           "terms": [
             {
-              "text": "\u0438\u0441\u043a\u043e\u043c\u0430\u044f \u0441\u0442\u0440\u0443\u043a\u0442\u0443\u0440\u0430",
+              "text": "искомая структура",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1426,14 +1426,14 @@
       "canonicalContractHash": "3881d577ff3e4622502728abf260e70acd5e109b7543ed0dc8babbad2f2e2dbf",
       "aliases": [
         {
-          "text": "\u0441\u043e\u0431\u0435\u0440\u0438 \u043c\u044f\u0441\u043e",
+          "text": "собери мясо",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u043d\u0430\u0431\u0435\u0440\u0438 \u0434\u043e\u0441\u0442\u0430\u0442\u043e\u0447\u043d\u043e \u043c\u044f\u0441\u0430",
+          "text": "набери достаточно мяса",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1442,7 +1442,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0441\u043e\u0431\u0440\u0430\u0442\u044c \u043c\u044f\u0441\u043e \u0434\u043e \u0434\u043e\u0441\u0442\u0438\u0436\u0435\u043d\u0438\u044f \u0437\u0430\u0434\u0430\u043d\u043d\u043e\u0433\u043e \u043f\u043e\u043a\u0430\u0437\u0430\u0442\u0435\u043b\u044f \u0435\u0434\u044b",
+          "text": "собрать мясо до достижения заданного показателя еды",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1454,7 +1454,7 @@
           "slotId": "count",
           "terms": [
             {
-              "text": "\u0437\u0430\u0434\u0430\u043d\u043d\u044b\u0439 \u043f\u043e\u043a\u0430\u0437\u0430\u0442\u0435\u043b\u044c \u0435\u0434\u044b",
+              "text": "заданный показатель еды",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1477,14 +1477,14 @@
       "canonicalContractHash": "4251cea41ceddec492d9599be0d2d7c2fe3f399a9d16dbe3ca64ceb639bd75d6",
       "aliases": [
         {
-          "text": "\u0434\u043e\u0431\u0443\u0434\u044c \u044d\u0442\u043e\u0442 \u0431\u043b\u043e\u043a",
+          "text": "добудь этот блок",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0432\u044b\u043a\u043e\u043f\u0430\u0439 \u043d\u0443\u0436\u043d\u044b\u0435 \u0431\u043b\u043e\u043a\u0438",
+          "text": "выкопай нужные блоки",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1493,7 +1493,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0434\u043e\u0431\u044b\u0442\u044c \u0438 \u0441\u043e\u0431\u0440\u0430\u0442\u044c \u043f\u043e\u0434\u0445\u043e\u0434\u044f\u0449\u0438\u0435 \u0431\u043b\u043e\u043a\u0438",
+          "text": "добыть и собрать подходящие блоки",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1505,7 +1505,7 @@
           "slotId": "block",
           "terms": [
             {
-              "text": "\u0434\u043e\u0431\u044b\u0432\u0430\u0435\u043c\u044b\u0439 \u0431\u043b\u043e\u043a",
+              "text": "добываемый блок",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1517,7 +1517,7 @@
           "slotId": "count",
           "terms": [
             {
-              "text": "\u0447\u0438\u0441\u043b\u043e \u0434\u043e\u0431\u044b\u0432\u0430\u0435\u043c\u044b\u0445 \u0431\u043b\u043e\u043a\u043e\u0432",
+              "text": "число добываемых блоков",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1540,14 +1540,14 @@
       "canonicalContractHash": "e55c76095621632cf77aebec049d9a7b780ec6db236e0f9ba7f0b94c0ec120a4",
       "aliases": [
         {
-          "text": "\u043f\u043e\u0434\u0431\u0435\u0440\u0438 \u0432\u044b\u043f\u0430\u0432\u0448\u0438\u0435 \u043f\u0440\u0435\u0434\u043c\u0435\u0442\u044b \u0440\u044f\u0434\u043e\u043c",
+          "text": "подбери выпавшие предметы рядом",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0441\u043e\u0431\u0435\u0440\u0438 \u043f\u0440\u0435\u0434\u043c\u0435\u0442\u044b \u043d\u0430 \u0437\u0435\u043c\u043b\u0435",
+          "text": "собери предметы на земле",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1556,7 +1556,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0441\u043e\u0431\u0440\u0430\u0442\u044c \u043b\u0435\u0436\u0430\u0449\u0438\u0435 \u043f\u043e\u0431\u043b\u0438\u0437\u043e\u0441\u0442\u0438 \u043f\u0440\u0435\u0434\u043c\u0435\u0442\u044b",
+          "text": "собрать лежащие поблизости предметы",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1578,14 +1578,14 @@
       "canonicalContractHash": "80657b5953a16f560047f771178bcdb8b01de464c55bf26754b10a647f727e35",
       "aliases": [
         {
-          "text": "\u043f\u043e\u0441\u0442\u0430\u0432\u044c \u0442\u0430\u0431\u043b\u0438\u0447\u043a\u0443 \u0441 \u0443\u043a\u0430\u0437\u0430\u043d\u043d\u044b\u043c \u0442\u0435\u043a\u0441\u0442\u043e\u043c",
+          "text": "поставь табличку с указанным текстом",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0438 \u0442\u0430\u0431\u043b\u0438\u0447\u043a\u0443 \u0438 \u043d\u0430\u043f\u0438\u0448\u0438 \u043d\u0430 \u043d\u0435\u0439",
+          "text": "установи табличку и напиши на ней",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1594,7 +1594,7 @@
       ],
       "glosses": [
         {
-          "text": "\u043f\u043e\u0441\u0442\u0430\u0432\u0438\u0442\u044c \u0438 \u043f\u043e\u0434\u043f\u0438\u0441\u0430\u0442\u044c \u0442\u0430\u0431\u043b\u0438\u0447\u043a\u0443 \u043d\u0430 \u0431\u043b\u043e\u043a\u0435",
+          "text": "поставить и подписать табличку на блоке",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1606,7 +1606,7 @@
           "slotId": "face",
           "terms": [
             {
-              "text": "\u0441\u0442\u043e\u0440\u043e\u043d\u0430 \u0431\u043b\u043e\u043a\u0430",
+              "text": "сторона блока",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1618,7 +1618,7 @@
           "slotId": "item",
           "terms": [
             {
-              "text": "\u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u0434\u043b\u044f \u0442\u0430\u0431\u043b\u0438\u0447\u043a\u0438",
+              "text": "предмет для таблички",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1630,7 +1630,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0431\u043b\u043e\u043a\u0430, \u043d\u0430 \u043a\u043e\u0442\u043e\u0440\u043e\u043c \u043d\u0443\u0436\u043d\u043e \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u0442\u0430\u0431\u043b\u0438\u0447\u043a\u0443",
+              "text": "координаты блока, на котором нужно установить табличку",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1642,7 +1642,7 @@
           "slotId": "text",
           "terms": [
             {
-              "text": "\u043d\u0430\u0434\u043f\u0438\u0441\u044c \u0442\u0430\u0431\u043b\u0438\u0447\u043a\u0438",
+              "text": "надпись таблички",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1665,14 +1665,14 @@
       "canonicalContractHash": "957e032dbd89282fd00f6c208452c10ef3a436010546362f576f5aa204ba99f9",
       "aliases": [
         {
-          "text": "\u043f\u043e\u0441\u0430\u0434\u0438 \u043a\u0443\u043b\u044c\u0442\u0443\u0440\u044b",
+          "text": "посади культуры",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0437\u0430\u0441\u0435\u0439 \u0444\u0435\u0440\u043c\u0443 \u043d\u0443\u0436\u043d\u044b\u043c\u0438 \u043a\u0443\u043b\u044c\u0442\u0443\u0440\u0430\u043c\u0438",
+          "text": "засей ферму нужными культурами",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1681,7 +1681,7 @@
       ],
       "glosses": [
         {
-          "text": "\u043f\u043e\u0441\u0430\u0434\u0438\u0442\u044c \u0437\u0430\u043f\u0440\u043e\u0448\u0435\u043d\u043d\u044b\u0435 \u043a\u0443\u043b\u044c\u0442\u0443\u0440\u044b \u043d\u0430 \u0441\u043e\u0445\u0440\u0430\u043d\u0451\u043d\u043d\u043e\u0439 \u0444\u0435\u0440\u043c\u0435",
+          "text": "посадить запрошенные культуры на сохранённой ферме",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1693,7 +1693,7 @@
           "slotId": "farm",
           "terms": [
             {
-              "text": "\u0441\u043e\u0445\u0440\u0430\u043d\u0451\u043d\u043d\u0430\u044f \u0444\u0435\u0440\u043c\u0430",
+              "text": "сохранённая ферма",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1705,7 +1705,7 @@
           "slotId": "mode",
           "terms": [
             {
-              "text": "\u0440\u0435\u0436\u0438\u043c \u043f\u043e\u0441\u0430\u0434\u043a\u0438",
+              "text": "режим посадки",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1717,7 +1717,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u043f\u043e\u0441\u0430\u0434\u043a\u0438",
+              "text": "координаты посадки",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1729,7 +1729,7 @@
           "slotId": "request",
           "terms": [
             {
-              "text": "\u0437\u0430\u043f\u0440\u043e\u0448\u0435\u043d\u043d\u0430\u044f \u043a\u0443\u043b\u044c\u0442\u0443\u0440\u0430",
+              "text": "запрошенная культура",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1752,14 +1752,14 @@
       "canonicalContractHash": "c5c933c67d8bd6a6f51e915daf0a2c48f5a3457197f3d60cde622f4506918cf6",
       "aliases": [
         {
-          "text": "\u043f\u0440\u043e\u0447\u0438\u0442\u0430\u0439 \u0442\u0430\u0431\u043b\u0438\u0447\u043a\u0438 \u0440\u044f\u0434\u043e\u043c",
+          "text": "прочитай таблички рядом",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u043f\u0440\u043e\u0432\u0435\u0440\u044c \u0442\u0435\u043a\u0441\u0442 \u0442\u0430\u0431\u043b\u0438\u0447\u0435\u043a",
+          "text": "проверь текст табличек",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1768,7 +1768,7 @@
       ],
       "glosses": [
         {
-          "text": "\u043f\u0440\u043e\u0447\u0438\u0442\u0430\u0442\u044c \u0442\u0435\u043a\u0441\u0442 \u0438 \u043f\u043e\u0437\u0438\u0446\u0438\u0438 \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0438\u0445 \u0442\u0430\u0431\u043b\u0438\u0447\u0435\u043a",
+          "text": "прочитать текст и позиции ближайших табличек",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1780,7 +1780,7 @@
           "slotId": "radius",
           "terms": [
             {
-              "text": "\u0440\u0430\u0434\u0438\u0443\u0441 \u0447\u0442\u0435\u043d\u0438\u044f \u0442\u0430\u0431\u043b\u0438\u0447\u0435\u043a",
+              "text": "радиус чтения табличек",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1803,14 +1803,14 @@
       "canonicalContractHash": "19ef9cae334aaf7f9d86c2b45b4a37c697c7e3ba72dde347c0d431093ffe2d18",
       "aliases": [
         {
-          "text": "\u043f\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u0438 \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438",
+          "text": "перезагрузи настройки",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u043f\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u0438 \u043a\u043e\u043d\u0444\u0438\u0433\u0443\u0440\u0430\u0446\u0438\u044e",
+          "text": "перезагрузи конфигурацию",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1819,7 +1819,7 @@
       ],
       "glosses": [
         {
-          "text": "\u043f\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u044c \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438 \u0431\u043e\u0442\u0430 \u0438 \u0434\u0432\u043e\u0440\u0435\u0446\u043a\u043e\u0433\u043e",
+          "text": "перезагрузить настройки бота и дворецкого",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1841,14 +1841,14 @@
       "canonicalContractHash": "f20a3386277cf84ab5786a39b00acef869d585de76f045ebc83596845a7fd77a",
       "aliases": [
         {
-          "text": "\u0441\u0431\u0440\u043e\u0441\u044c \u043f\u0430\u043c\u044f\u0442\u044c",
+          "text": "сбрось память",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0437\u0430\u0431\u0443\u0434\u044c \u0440\u0430\u0437\u0433\u043e\u0432\u043e\u0440",
+          "text": "забудь разговор",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1857,7 +1857,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0441\u0431\u0440\u043e\u0441\u0438\u0442\u044c \u043f\u0430\u043c\u044f\u0442\u044c \u0440\u0430\u0437\u0433\u043e\u0432\u043e\u0440\u0430",
+          "text": "сбросить память разговора",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1879,14 +1879,14 @@
       "canonicalContractHash": "905bea0be0a32bc04b40c19b948ccd4b9c09c2402fb284815896dfd29d5bed74",
       "aliases": [
         {
-          "text": "\u043d\u0430\u0439\u0434\u0438 \u044d\u0442\u043e\u0442 \u0431\u043b\u043e\u043a",
+          "text": "найди этот блок",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0438\u0449\u0438 \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0438\u0439 \u0431\u043b\u043e\u043a",
+          "text": "ищи ближайший блок",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1895,7 +1895,7 @@
       ],
       "glosses": [
         {
-          "text": "\u043d\u0430\u0439\u0442\u0438 \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0438\u0439 \u0431\u043b\u043e\u043a \u043d\u0443\u0436\u043d\u043e\u0433\u043e \u0442\u0438\u043f\u0430",
+          "text": "найти ближайший блок нужного типа",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1907,7 +1907,7 @@
           "slotId": "block",
           "terms": [
             {
-              "text": "\u0438\u0441\u043a\u043e\u043c\u044b\u0439 \u0442\u0438\u043f \u0431\u043b\u043e\u043a\u0430",
+              "text": "искомый тип блока",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1930,14 +1930,14 @@
       "canonicalContractHash": "96007c9621fdb93609fcdca8cc6f3ca5fe8936baf775df8591eea6411b5b7173",
       "aliases": [
         {
-          "text": "\u043f\u0440\u043e\u0432\u0435\u0440\u044c \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0435",
+          "text": "проверь хранилище",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u043f\u0440\u043e\u0447\u0438\u0442\u0430\u0439 \u0441\u043e\u0434\u0435\u0440\u0436\u0438\u043c\u043e\u0435 \u0441\u0443\u043d\u0434\u0443\u043a\u0430",
+          "text": "прочитай содержимое сундука",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1946,7 +1946,7 @@
       ],
       "glosses": [
         {
-          "text": "\u043f\u0440\u043e\u0447\u0438\u0442\u0430\u0442\u044c \u0441\u043e\u0434\u0435\u0440\u0436\u0438\u043c\u043e\u0435 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430 \u043f\u043e \u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u0430\u043c",
+          "text": "прочитать содержимое хранилища по координатам",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1958,7 +1958,7 @@
           "slotId": "item",
           "terms": [
             {
-              "text": "\u043f\u0440\u0435\u0434\u043c\u0435\u0442, \u043a\u043e\u0442\u043e\u0440\u044b\u0439 \u043d\u0443\u0436\u043d\u043e \u043d\u0430\u0439\u0442\u0438 \u0432 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0435",
+              "text": "предмет, который нужно найти в хранилище",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1970,7 +1970,7 @@
           "slotId": "mode",
           "terms": [
             {
-              "text": "\u0440\u0435\u0436\u0438\u043c \u0447\u0442\u0435\u043d\u0438\u044f \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+              "text": "режим чтения хранилища",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1982,7 +1982,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u043f\u0440\u043e\u0432\u0435\u0440\u044f\u0435\u043c\u043e\u0433\u043e \u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440\u0430",
+              "text": "координаты проверяемого контейнера",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -2005,14 +2005,14 @@
       "canonicalContractHash": "fc831808dbd1294597d40aa56f1299a49b0b147ac6f9ba6b7e864cd27ad9c609",
       "aliases": [
         {
-          "text": "\u0432\u043a\u043b\u044e\u0447\u0438 \u0430\u0432\u0442\u043e\u043c\u0430\u0442\u0438\u0447\u0435\u0441\u043a\u0443\u044e \u0430\u0442\u0430\u043a\u0443 \u043d\u0430 \u0432\u0440\u0430\u0436\u0434\u0435\u0431\u043d\u044b\u0445 \u043c\u043e\u0431\u043e\u0432",
+          "text": "включи автоматическую атаку на враждебных мобов",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0432\u044b\u043a\u043b\u044e\u0447\u0438 \u0430\u0432\u0442\u043e\u043c\u0430\u0442\u0438\u0447\u0435\u0441\u043a\u0443\u044e \u0430\u0442\u0430\u043a\u0443 \u043d\u0430 \u0432\u0440\u0430\u0436\u0434\u0435\u0431\u043d\u044b\u0445 \u043c\u043e\u0431\u043e\u0432",
+          "text": "выключи автоматическую атаку на враждебных мобов",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2021,7 +2021,7 @@
       ],
       "glosses": [
         {
-          "text": "\u043f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0438\u0442\u044c \u0430\u0432\u0442\u043e\u043c\u0430\u0442\u0438\u0447\u0435\u0441\u043a\u0443\u044e \u0430\u0442\u0430\u043a\u0443 \u043d\u0430 \u0432\u0440\u0430\u0436\u0434\u0435\u0431\u043d\u044b\u0445 \u043c\u043e\u0431\u043e\u0432",
+          "text": "переключить автоматическую атаку на враждебных мобов",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2033,7 +2033,7 @@
           "slotId": "state",
           "terms": [
             {
-              "text": "\u0441\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u0430\u0432\u0442\u043e\u043c\u0430\u0442\u0438\u0447\u0435\u0441\u043a\u043e\u0439 \u0430\u0442\u0430\u043a\u0438 \u043d\u0430 \u0432\u0440\u0430\u0436\u0434\u0435\u0431\u043d\u044b\u0445 \u043c\u043e\u0431\u043e\u0432",
+              "text": "состояние автоматической атаки на враждебных мобов",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -2056,14 +2056,14 @@
       "canonicalContractHash": "b068bd0a362ce60f6345bf7932ac842188b62eecd9b50fce7baecd2e141024be",
       "aliases": [
         {
-          "text": "\u0437\u0430\u0434\u0430\u0439 \u0441\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u043f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e",
+          "text": "задай состояние по умолчанию",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0438 \u043f\u043e\u0441\u0442\u043e\u044f\u043d\u043d\u043e\u0435 \u0441\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u043f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e",
+          "text": "установи постоянное состояние по умолчанию",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2072,7 +2072,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0437\u0430\u0434\u0430\u0442\u044c \u043f\u043e\u0441\u0442\u043e\u044f\u043d\u043d\u043e\u0435 \u0441\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u043a\u043e\u043c\u043f\u0430\u043d\u044c\u043e\u043d\u0430 \u043f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e",
+          "text": "задать постоянное состояние компаньона по умолчанию",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2084,7 +2084,7 @@
           "slotId": "state",
           "terms": [
             {
-              "text": "\u0441\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u043a\u043e\u043c\u043f\u0430\u043d\u044c\u043e\u043d\u0430 \u043f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e",
+              "text": "состояние компаньона по умолчанию",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -2107,14 +2107,14 @@
       "canonicalContractHash": "b532f36d3e1b89695f5e4b53c004712dd639c6dbe7b2715cb204025ed916100f",
       "aliases": [
         {
-          "text": "\u0432\u044b\u0431\u0435\u0440\u0438 \u0440\u0435\u0436\u0438\u043c \u0441\u043b\u0435\u0434\u043e\u0432\u0430\u043d\u0438\u044f",
+          "text": "выбери режим следования",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0438\u0437\u043c\u0435\u043d\u0438 \u043f\u043e\u0432\u0435\u0434\u0435\u043d\u0438\u0435 \u0441\u043b\u0435\u0434\u043e\u0432\u0430\u043d\u0438\u044f",
+          "text": "измени поведение следования",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2123,7 +2123,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0432\u044b\u0431\u0440\u0430\u0442\u044c \u043f\u043e\u0432\u0435\u0434\u0435\u043d\u0438\u0435 \u0441\u043b\u0435\u0434\u043e\u0432\u0430\u043d\u0438\u044f",
+          "text": "выбрать поведение следования",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2135,7 +2135,7 @@
           "slotId": "mode",
           "terms": [
             {
-              "text": "\u0432\u044b\u0431\u0440\u0430\u043d\u043d\u044b\u0439 \u0440\u0435\u0436\u0438\u043c \u0441\u043b\u0435\u0434\u043e\u0432\u0430\u043d\u0438\u044f",
+              "text": "выбранный режим следования",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -2158,14 +2158,14 @@
       "canonicalContractHash": "90ab3c6642d73421bb37adc3a6122e20d95455cc3dfe2bb545e9991c974d03c1",
       "aliases": [
         {
-          "text": "\u043e\u0431\u0443\u0441\u0442\u0440\u043e\u0439 \u0438 \u0441\u043e\u0445\u0440\u0430\u043d\u0438 \u043f\u043e\u0441\u0442\u043e\u044f\u043d\u043d\u0443\u044e \u0444\u0435\u0440\u043c\u0443",
+          "text": "обустрой и сохрани постоянную ферму",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u043f\u043e\u0434\u0433\u043e\u0442\u043e\u0432\u044c \u043e\u0440\u043e\u0448\u0430\u0435\u043c\u044b\u0439 \u0443\u0447\u0430\u0441\u0442\u043e\u043a \u0434\u043b\u044f \u0444\u0435\u0440\u043c\u044b",
+          "text": "подготовь орошаемый участок для фермы",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2174,7 +2174,7 @@
       ],
       "glosses": [
         {
-          "text": "\u043e\u0431\u0443\u0441\u0442\u0440\u043e\u0438\u0442\u044c \u0438 \u0441\u043e\u0445\u0440\u0430\u043d\u0438\u0442\u044c \u043f\u043e\u0441\u0442\u043e\u044f\u043d\u043d\u0443\u044e \u043e\u0440\u043e\u0448\u0430\u0435\u043c\u0443\u044e \u0444\u0435\u0440\u043c\u0443",
+          "text": "обустроить и сохранить постоянную орошаемую ферму",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2186,7 +2186,7 @@
           "slotId": "farm",
           "terms": [
             {
-              "text": "\u0441\u043e\u0437\u0434\u0430\u0432\u0430\u0435\u043c\u0430\u044f \u0444\u0435\u0440\u043c\u0430",
+              "text": "создаваемая ферма",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -2198,7 +2198,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "\u0446\u0435\u043d\u0442\u0440 \u0444\u0435\u0440\u043c\u044b",
+              "text": "центр фермы",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -2221,14 +2221,14 @@
       "canonicalContractHash": "31656eb18e60f7a3105d0e31b122b8e997c050693041196f93e23548d242eacd",
       "aliases": [
         {
-          "text": "\u043f\u0435\u0440\u0435\u043f\u043b\u0430\u0432\u044c \u044d\u0442\u043e\u0442 \u043f\u0440\u0435\u0434\u043c\u0435\u0442",
+          "text": "переплавь этот предмет",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u043e\u0431\u0440\u0430\u0431\u043e\u0442\u0430\u0439 \u0440\u0435\u0441\u0443\u0440\u0441 \u0432 \u043f\u0435\u0447\u0438",
+          "text": "обработай ресурс в печи",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2237,7 +2237,7 @@
       ],
       "glosses": [
         {
-          "text": "\u043e\u0431\u0440\u0430\u0431\u043e\u0442\u0430\u0442\u044c \u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u043f\u043e \u0440\u0435\u0446\u0435\u043f\u0442\u0443 \u043f\u0435\u0447\u0438",
+          "text": "обработать предмет по рецепту печи",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2249,7 +2249,7 @@
           "slotId": "count",
           "terms": [
             {
-              "text": "\u043f\u0435\u0440\u0435\u043f\u043b\u0430\u0432\u043b\u044f\u0435\u043c\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e",
+              "text": "переплавляемое количество",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -2261,7 +2261,7 @@
           "slotId": "item",
           "terms": [
             {
-              "text": "\u043f\u0435\u0440\u0435\u043f\u043b\u0430\u0432\u043b\u044f\u0435\u043c\u044b\u0439 \u043f\u0440\u0435\u0434\u043c\u0435\u0442",
+              "text": "переплавляемый предмет",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -2284,14 +2284,14 @@
       "canonicalContractHash": "e744e29e7918b83f180cef62e553359ebf6847675e18bca4cccf5ee1c6ededae",
       "aliases": [
         {
-          "text": "\u0443\u043b\u0443\u0447\u0448\u0438 \u044d\u0442\u043e\u0442 \u043f\u0440\u0435\u0434\u043c\u0435\u0442",
+          "text": "улучши этот предмет",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0443\u043b\u0443\u0447\u0448\u0438 \u044d\u0442\u043e\u0442 \u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u043d\u0430 \u0441\u0442\u043e\u043b\u0435 \u043a\u0443\u0437\u043d\u0435\u0446\u0430",
+          "text": "улучши этот предмет на столе кузнеца",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2300,7 +2300,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0443\u043b\u0443\u0447\u0448\u0438\u0442\u044c \u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u043d\u0430 \u0441\u0442\u043e\u043b\u0435 \u043a\u0443\u0437\u043d\u0435\u0446\u0430",
+          "text": "улучшить предмет на столе кузнеца",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2312,7 +2312,7 @@
           "slotId": "count",
           "terms": [
             {
-              "text": "\u0443\u043b\u0443\u0447\u0448\u0430\u0435\u043c\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e",
+              "text": "улучшаемое количество",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -2324,7 +2324,7 @@
           "slotId": "item",
           "terms": [
             {
-              "text": "\u0443\u043b\u0443\u0447\u0448\u0430\u0435\u043c\u044b\u0439 \u043f\u0440\u0435\u0434\u043c\u0435\u0442",
+              "text": "улучшаемый предмет",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -2347,14 +2347,14 @@
       "canonicalContractHash": "b3d15666e3d1518196eeaf0b642d5d3ee9121d7b36d15cde064481144daa9e5d",
       "aliases": [
         {
-          "text": "\u043e\u0441\u0442\u0430\u043d\u043e\u0432\u0438 \u0437\u0430\u0434\u0430\u0447\u0443",
+          "text": "останови задачу",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0432\u0435\u0440\u043d\u0438\u0441\u044c \u0432 \u043e\u0436\u0438\u0434\u0430\u043d\u0438\u0435",
+          "text": "вернись в ожидание",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2363,7 +2363,7 @@
       ],
       "glosses": [
         {
-          "text": "\u043e\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u0438\u0441\u043f\u043e\u043b\u043d\u0438\u0442\u0435\u043b\u044c \u0437\u0430\u0434\u0430\u0447 \u0438 \u0431\u0435\u0437\u0434\u0435\u0439\u0441\u0442\u0432\u043e\u0432\u0430\u0442\u044c",
+          "text": "остановить исполнитель задач и бездействовать",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2385,14 +2385,14 @@
       "canonicalContractHash": "a331ea3c1874b7d118f8f870d28c293566e3e33f41d7f17643e33da54d56805c",
       "aliases": [
         {
-          "text": "\u0437\u0430\u0431\u0435\u0440\u0438 \u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u0438\u0437 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+          "text": "забери предмет из хранилища",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u0434\u043e\u0441\u0442\u0430\u043d\u044c \u0440\u0435\u0441\u0443\u0440\u0441 \u0438\u0437 \u0441\u0443\u043d\u0434\u0443\u043a\u0430",
+          "text": "достань ресурс из сундука",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2401,7 +2401,7 @@
       ],
       "glosses": [
         {
-          "text": "\u0438\u0437\u0432\u043b\u0435\u0447\u044c \u043d\u0430\u0437\u0432\u0430\u043d\u043d\u044b\u0435 \u043f\u0440\u0435\u0434\u043c\u0435\u0442\u044b \u0438\u0437 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+          "text": "извлечь названные предметы из хранилища",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2413,7 +2413,7 @@
           "slotId": "count",
           "terms": [
             {
-              "text": "\u0438\u0437\u0432\u043b\u0435\u043a\u0430\u0435\u043c\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e",
+              "text": "извлекаемое количество",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -2425,7 +2425,7 @@
           "slotId": "item",
           "terms": [
             {
-              "text": "\u0438\u0437\u0432\u043b\u0435\u043a\u0430\u0435\u043c\u044b\u0439 \u043f\u0440\u0435\u0434\u043c\u0435\u0442",
+              "text": "извлекаемый предмет",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -2437,7 +2437,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0438\u0441\u0445\u043e\u0434\u043d\u043e\u0433\u043e \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+              "text": "координаты исходного хранилища",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -2460,14 +2460,14 @@
       "canonicalContractHash": "0b00c818cb080e516051f8c9ad76d06ca41803fab1ee93be24203bb8edee14b5",
       "aliases": [
         {
-          "text": "\u0438\u0437\u0432\u043b\u0435\u043a\u0438 \u0442\u043e\u0447\u043d\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e \u0438\u0437 \u044f\u0447\u0435\u0439\u043a\u0438 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+          "text": "извлеки точное количество из ячейки хранилища",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "\u043f\u0435\u0440\u0435\u043c\u0435\u0441\u0442\u0438 \u0442\u043e\u0447\u043d\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e \u0438\u0437 \u0443\u043a\u0430\u0437\u0430\u043d\u043d\u043e\u0439 \u044f\u0447\u0435\u0439\u043a\u0438 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430 \u0432 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u044c",
+          "text": "перемести точное количество из указанной ячейки хранилища в инвентарь",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2476,7 +2476,7 @@
       ],
       "glosses": [
         {
-          "text": "\u043f\u0435\u0440\u0435\u043c\u0435\u0441\u0442\u0438\u0442\u044c \u0442\u043e\u0447\u043d\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e \u0438\u0437 \u044f\u0447\u0435\u0439\u043a\u0438 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430 \u0432 \u044f\u0447\u0435\u0439\u043a\u0443 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u044f",
+          "text": "переместить точное количество из ячейки хранилища в ячейку инвентаря",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2488,7 +2488,7 @@
           "slotId": "botSlot",
           "terms": [
             {
-              "text": "\u0446\u0435\u043b\u0435\u0432\u0430\u044f \u044f\u0447\u0435\u0439\u043a\u0430 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u044f",
+              "text": "целевая ячейка инвентаря",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -2500,7 +2500,7 @@
           "slotId": "containerSlot",
           "terms": [
             {
-              "text": "\u0438\u0441\u0445\u043e\u0434\u043d\u0430\u044f \u044f\u0447\u0435\u0439\u043a\u0430 \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430",
+              "text": "исходная ячейка хранилища",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -2512,7 +2512,7 @@
           "slotId": "count",
           "terms": [
             {
-              "text": "\u0442\u043e\u0447\u043d\u043e\u0435 \u043a\u043e\u043b\u0438\u0447\u0435\u0441\u0442\u0432\u043e \u0434\u043b\u044f \u0438\u0437\u0432\u043b\u0435\u0447\u0435\u043d\u0438\u044f",
+              "text": "точное количество для извлечения",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -2524,7 +2524,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "\u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442\u044b \u0438\u0441\u0445\u043e\u0434\u043d\u043e\u0433\u043e \u0445\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0430 \u0441 \u0443\u043a\u0430\u0437\u0430\u043d\u043d\u043e\u0439 \u044f\u0447\u0435\u0439\u043a\u043e\u0439",
+              "text": "координаты исходного хранилища с указанной ячейкой",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -2581,8 +2581,8 @@
     },
     {
       "commandId": "build",
-      "sourceIntentRevision": 2,
-      "canonicalContractHash": "d93694c87a3e5250337142d13447f8b43b9f88b78f23be42e86802e89237e28e",
+      "sourceIntentRevision": 3,
+      "canonicalContractHash": "8513e9e1cedfa723d54c417ac1e4fedb55df19cbc81d50642691c44e176150ff",
       "aliases": [
         {
           "text": "построй по моему описанию одно подходящее строение из проверенного каталога",
@@ -2648,6 +2648,13 @@
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
+        },
+        {
+          "text": "Строительство: после ожидания можно один раз за операцию попытаться несмертельно ударить мешающего моба пустой рукой, затем повторить установку блока",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
         }
       ],
       "slots": [
@@ -2685,18 +2692,18 @@
           ]
         }
       ],
-      "reviewVersion": 4,
+      "reviewVersion": 5,
       "provenance": {
-        "authoringId": "ru_ru/build-author-v4.json",
-        "fluentReviewId": "ru_ru/build-fluent-review-v4.json",
-        "blindBacktranslationId": "ru_ru/opaque-build-v4-blind-backtranslation.json",
-        "adjudicationId": "ru_ru/build-adjudication-v4.json"
+        "authoringId": "ru_ru/build-nudge-20260908-author.json",
+        "fluentReviewId": "ru_ru/build-nudge-20260908-fluent.json",
+        "adjudicationId": "ru_ru/build-nudge-20260908-adjudication.json",
+        "blindBacktranslationId": "ru_ru/opaque-nudge-1-20260908-blind.json"
       }
     },
     {
       "commandId": "repair_structure",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "6c8f50f23dcfbf364a8872fcdf399e8b34c4b13cd9e725cf27ca5e4fe6644b6a",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "00978efed165a8b23c180691cf76694c693ff39ebf72d29c01facd046ca858a0",
       "aliases": [
         {
           "text": "проверь сохранённую недостроенную постройку и восстанови только разрешённые планом недостающие блоки",
@@ -2769,6 +2776,13 @@
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
+        },
+        {
+          "text": "Ремонт: после ожидания можно один раз за операцию попытаться несмертельно ударить мешающего моба пустой рукой, затем повторить установку блока",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
         }
       ],
       "slots": [
@@ -2806,12 +2820,12 @@
           ]
         }
       ],
-      "reviewVersion": 5,
+      "reviewVersion": 6,
       "provenance": {
-        "authoringId": "ru_ru/repair_structure-author-v5.json",
-        "fluentReviewId": "ru_ru/repair_structure-fluent-review-v5.json",
-        "blindBacktranslationId": "ru_ru/opaque-repair_structure-v5-blind-backtranslation.json",
-        "adjudicationId": "ru_ru/repair_structure-adjudication-v5.json"
+        "authoringId": "ru_ru/repair_structure-nudge-20260908-author.json",
+        "fluentReviewId": "ru_ru/repair_structure-nudge-20260908-fluent.json",
+        "adjudicationId": "ru_ru/repair_structure-nudge-20260908-adjudication.json",
+        "blindBacktranslationId": "ru_ru/opaque-nudge-2-20260908-blind.json"
       }
     }
   ]
