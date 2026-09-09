@@ -858,6 +858,14 @@ public final class SchematicScaffoldFeasibility {
 
         ArrayList<ActionPlan> plans = new ArrayList<>(resolved.size());
         Map<BlockPos, StagedFinalSupport> stagedFinalSupports = new HashMap<>();
+        // The selector already proved credited cells exact, including their payloads. They are
+        // settled final dependencies even when their canonical action sorts after the next repair.
+        for (ActionRequest action : actions) {
+            if (!action.requiresPlacement()) {
+                stagedFinalSupports.put(action.target(), new StagedFinalSupport(
+                        action.desired(), action.payloadSemanticSha256()));
+            }
+        }
         try {
             for (ResolvedAction action : resolved) {
                 VanillaPlacementRecipeResolver.SupportHint selected = null;
@@ -972,6 +980,12 @@ public final class SchematicScaffoldFeasibility {
                 return new SupportPathResult(pathWithTerminal(temporary,
                         new SupportPathStep(below, Blocks.AIR.defaultBlockState(), "",
                                 dependentAction, SupportLifetime.PLACEMENT_ONLY)));
+            }
+            StagedFinalSupport stagedBelow = stagedFinalSupports.get(below);
+            if (stagedBelow != null && plannedSupportFace(stagedBelow.state(), below, Direction.UP)) {
+                return new SupportPathResult(pathWithTerminal(temporary,
+                        new SupportPathStep(below, stagedBelow.state(), stagedBelow.blockEntitySha256(),
+                                dependentAction, SupportLifetime.FINAL_DEPENDENCY)));
             }
             SchematicBuildSiteSelector.CellObservation belowObservation = source.observe(below);
             if (belowObservation == null || !belowObservation.readable()

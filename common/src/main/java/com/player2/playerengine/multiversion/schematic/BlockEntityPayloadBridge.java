@@ -500,6 +500,12 @@ public final class BlockEntityPayloadBridge {
         }
     }
 
+    /** Only explicitly reviewed empty hosts may omit their authored block-entity payload. */
+    public static Optional<Payload> defaultPayload(String hostBlockId) {
+        return ENCHANTING_TABLE_ID.equals(hostBlockId)
+                ? Optional.of(EmptyEnchantingTableAdapter.EMPTY) : Optional.empty();
+    }
+
     /** Resolves the executable version adapter from immutable payload identity, never from raw NBT. */
     public static Adapter requireAdapter(Payload payload) {
         if (payload == null) {

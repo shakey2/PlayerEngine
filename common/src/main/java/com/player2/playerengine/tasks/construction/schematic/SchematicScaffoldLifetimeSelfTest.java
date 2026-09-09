@@ -1,20 +1,195 @@
 package com.player2.playerengine.tasks.construction.schematic;
 
+import com.player2.playerengine.multiversion.schematic.BlockEntityPayloadBridge;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.entity.EnchantmentTableBlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 
 /** Deterministic checks for ordered support paths and cleanup lifetimes. */
 public final class SchematicScaffoldLifetimeSelfTest {
     private SchematicScaffoldLifetimeSelfTest() {}
 
     public static void runAll() {
+        creditedFinalCellsSupportRemainingActions();
+        scaffoldDescentRetainsCreditedFinalDependency();
+        admissionSupportRequiresCurrentExactStateAndPayload();
         bottomUpPathRetainsLifetimes();
         reversedPathFailsClosed();
         temporarySupportRequiresExactAirPrestate();
         cleanupOwnershipIsPlacementOnly();
         runCleanupAuthorityAcceptance();
+    }
+
+    private static void creditedFinalCellsSupportRemainingActions() {
+        BlockPos target = new BlockPos(3, 64, 3);
+        for (BlockPos support : List.of(target.below(), target.east())) {
+            SchematicScaffoldFeasibility.ObservationSource world = position -> {
+                boolean present = position.equals(support);
+                return new SchematicBuildSiteSelector.CellObservation(
+                        true, true, true,
+                        present ? Blocks.BOOKSHELF.defaultBlockState() : Blocks.AIR.defaultBlockState(),
+                        null, false, present,
+                        present ? EnumSet.allOf(Direction.class) : Set.of());
+            };
+            for (boolean creditedFinal : List.of(false, true)) {
+                List<SchematicScaffoldFeasibility.ActionRequest> actions = creditedFinal
+                        ? List.of(
+                                new SchematicScaffoldFeasibility.ActionRequest(
+                                        target, Blocks.BOOKSHELF.defaultBlockState(), true),
+                                new SchematicScaffoldFeasibility.ActionRequest(
+                                        support, Blocks.BOOKSHELF.defaultBlockState(), false))
+                        : List.of(new SchematicScaffoldFeasibility.ActionRequest(
+                                target, Blocks.BOOKSHELF.defaultBlockState(), true));
+                SchematicScaffoldFeasibility.Plan plan = SchematicScaffoldFeasibility.plan(
+                        world, creditedFinal ? Set.of(target, support) : Set.of(target),
+                        Set.of(), Set.of(), actions);
+                require(plan.feasible() && plan.positions().isEmpty(),
+                        "an exact settled support must not need disposable scaffolding");
+                SchematicScaffoldFeasibility.ActionPlan action = plan.actionPlans().stream()
+                        .filter(candidate -> candidate.target().equals(target)).findFirst().orElseThrow();
+                SchematicScaffoldFeasibility.SupportPathStep step = action.supportPath().get(0);
+                require(step.position().equals(support) && step.expectedPrestate().is(Blocks.BOOKSHELF)
+                                && step.lifetime() == (creditedFinal
+                                ? SchematicScaffoldFeasibility.SupportLifetime.FINAL_DEPENDENCY
+                                : SchematicScaffoldFeasibility.SupportLifetime.MUST_REMAIN),
+                        "credited final support and external borrowed support must retain distinct lifetimes");
+                if (creditedFinal) {
+                    require(plan.actionPlans().stream().filter(candidate -> candidate.target().equals(support))
+                                    .allMatch(candidate -> !candidate.requiresPlacement()
+                                            && candidate.supportPath().isEmpty()),
+                            "an already exact support must not become a placement or scaffold action");
+                }
+            }
+        }
+    }
+
+    private static void scaffoldDescentRetainsCreditedFinalDependency() {
+        BlockPos target = new BlockPos(3, 64, 3);
+        BlockPos temporary = target.below();
+        BlockPos support = target.below(2);
+        SchematicScaffoldFeasibility.ObservationSource world = new SchematicScaffoldFeasibility.ObservationSource() {
+            @Override
+            public SchematicBuildSiteSelector.CellObservation observe(BlockPos position) {
+                boolean present = position.equals(support);
+                return new SchematicBuildSiteSelector.CellObservation(
+                        true, true, true,
+                        present ? Blocks.BOOKSHELF.defaultBlockState() : Blocks.AIR.defaultBlockState(),
+                        null, false, present, present ? EnumSet.allOf(Direction.class) : Set.of());
+            }
+
+            @Override
+            public boolean finalStateSurvivesSupportRemoval(
+                    BlockPos dependent, BlockState desired, BlockPos removedSupport) {
+                return dependent.equals(target) && desired.is(Blocks.BOOKSHELF)
+                        && removedSupport.equals(temporary);
+            }
+        };
+        for (boolean creditedFinal : List.of(false, true)) {
+            List<SchematicScaffoldFeasibility.ActionRequest> actions = creditedFinal
+                    ? List.of(
+                            new SchematicScaffoldFeasibility.ActionRequest(
+                                    target, Blocks.BOOKSHELF.defaultBlockState(), true),
+                            new SchematicScaffoldFeasibility.ActionRequest(
+                                    support, Blocks.BOOKSHELF.defaultBlockState(), false))
+                    : List.of(new SchematicScaffoldFeasibility.ActionRequest(
+                            target, Blocks.BOOKSHELF.defaultBlockState(), true));
+            SchematicScaffoldFeasibility.Plan plan = SchematicScaffoldFeasibility.plan(
+                    world, creditedFinal ? Set.of(target, support) : Set.of(target),
+                    Set.of(), Set.of(), actions);
+            require(plan.feasible() && plan.positions().equals(List.of(temporary)),
+                    "one air gap must authorize exactly its temporary support cell");
+            SchematicScaffoldFeasibility.ActionPlan action = plan.actionPlans().stream()
+                    .filter(candidate -> candidate.target().equals(target)).findFirst().orElseThrow();
+            require(action.supportPath().equals(List.of(
+                            new SchematicScaffoldFeasibility.SupportPathStep(
+                                    support, Blocks.BOOKSHELF.defaultBlockState(), "", target,
+                                    creditedFinal ? SchematicScaffoldFeasibility.SupportLifetime.FINAL_DEPENDENCY
+                                            : SchematicScaffoldFeasibility.SupportLifetime.MUST_REMAIN),
+                            new SchematicScaffoldFeasibility.SupportPathStep(
+                                    temporary, Blocks.AIR.defaultBlockState(), "", target,
+                                    SchematicScaffoldFeasibility.SupportLifetime.PLACEMENT_ONLY))),
+                    "descent through one air gap must retain exact foundation and temporary lifetimes");
+        }
+    }
+
+    private static void admissionSupportRequiresCurrentExactStateAndPayload() {
+        BlockPos support = new BlockPos(7, 64, 7);
+        BlockState bookshelf = Blocks.BOOKSHELF.defaultBlockState();
+        SchematicScaffoldFeasibility.ActionPlan admitted = creditedAction(support, bookshelf);
+        SchematicScaffoldFeasibility.SupportPathStep step = finalStep(support, bookshelf);
+        PlaceSchematicUnitTask.PayloadRuntime noPayload = PlaceSchematicUnitTask.PayloadRuntime.NONE;
+        boolean credited = SchematicBuildTask.admissionExactSupportVerified(
+                admitted, step, true, null, noPayload);
+        require(credited && SchematicBuildTask.finalSupportDependencyAdmitted(true, credited, true, true),
+                "an immutable exact admission must support repair without a new placement receipt");
+        require(!SchematicBuildTask.admissionExactSupportVerified(null, step, true, null, noPayload)
+                        && !SchematicBuildTask.admissionExactSupportVerified(
+                                admitted, step, false, null, noPayload)
+                        && !SchematicBuildTask.admissionExactSupportVerified(
+                                admitted, finalStep(support, Blocks.STONE.defaultBlockState()),
+                                true, null, noPayload)
+                        && !SchematicBuildTask.admissionExactSupportVerified(
+                                admitted, finalStep(support.east(), bookshelf), true, null, noPayload),
+                "missing admission, changed live state, desired state, or position must reject support");
+        SchematicScaffoldFeasibility.ActionPlan uncredited = new SchematicScaffoldFeasibility.ActionPlan(
+                support, bookshelf, new VanillaPlacementRecipeResolver.SupportHint(support.below(), Direction.UP),
+                null, List.of(support), true, null, List.of());
+        require(!SchematicBuildTask.admissionExactSupportVerified(
+                        uncredited, step, true, null, noPayload)
+                        && !SchematicBuildTask.finalSupportDependencyAdmitted(true, false, true, true)
+                        && !SchematicBuildTask.finalSupportDependencyAdmitted(true, true, false, true)
+                        && !SchematicBuildTask.finalSupportDependencyAdmitted(true, true, true, false),
+                "uncredited, unsettled, changed, or payload-drifted dependencies must stay rejected");
+
+        BlockState enchanting = Blocks.ENCHANTING_TABLE.defaultBlockState();
+        SchematicScaffoldFeasibility.ActionPlan admittedTable = creditedAction(support, enchanting);
+        SchematicScaffoldFeasibility.SupportPathStep tableStep = finalStep(support, enchanting);
+        PlaceSchematicUnitTask.PayloadRuntime verifier = PlaceSchematicUnitTask.PayloadRuntime.bridge(
+                BlockEntityPayloadBridge.adapterFor("minecraft:enchanting_table").orElseThrow());
+        EnchantmentTableBlockEntity emptyTable = new EnchantmentTableBlockEntity(support, enchanting);
+        require(SchematicBuildTask.admissionExactSupportVerified(
+                        admittedTable, tableStep, true, emptyTable, verifier),
+                "an omitted table payload must re-prove the reviewed empty default");
+        EnchantmentTableBlockEntity renamed = new EnchantmentTableBlockEntity(support, enchanting);
+        renamed.setCustomName(Component.literal("changed after admission"));
+        EnchantmentTableBlockEntity unsafe = new EnchantmentTableBlockEntity(support, enchanting) {
+            @Override
+            protected void saveAdditional(CompoundTag tag) {
+                super.saveAdditional(tag);
+                tag.putString("Command", "denied fixture");
+            }
+        };
+        ChestBlockEntity foreign = new ChestBlockEntity(support, Blocks.CHEST.defaultBlockState());
+        require(!SchematicBuildTask.admissionExactSupportVerified(
+                        admittedTable, tableStep, true, renamed, verifier)
+                        && !SchematicBuildTask.admissionExactSupportVerified(
+                                admittedTable, tableStep, true, unsafe, verifier)
+                        && !SchematicBuildTask.admissionExactSupportVerified(
+                                admittedTable, tableStep, true, foreign, verifier)
+                        && !SchematicBuildTask.admissionExactSupportVerified(
+                                admittedTable, tableStep, true, null, verifier)
+                        && !SchematicBuildTask.admissionExactSupportVerified(
+                                admitted, step, true, foreign, noPayload)
+                        && renamed.hasCustomName(),
+                "custom, unsafe, missing, or foreign live data must deny credit without rewriting it");
+    }
+
+    private static SchematicScaffoldFeasibility.ActionPlan creditedAction(BlockPos target, BlockState state) {
+        return new SchematicScaffoldFeasibility.ActionPlan(
+                target, state, null, null, List.of(target), false, null, List.of());
+    }
+
+    private static SchematicScaffoldFeasibility.SupportPathStep finalStep(BlockPos support, BlockState state) {
+        return new SchematicScaffoldFeasibility.SupportPathStep(support, state, "", support.above(),
+                SchematicScaffoldFeasibility.SupportLifetime.FINAL_DEPENDENCY);
     }
 
     private static void bottomUpPathRetainsLifetimes() {
