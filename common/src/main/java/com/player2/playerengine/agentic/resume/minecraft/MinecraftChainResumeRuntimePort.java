@@ -2232,8 +2232,11 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
 
         @Override
         public boolean permitsEffects() {
-            ChainTicket current = expected.get();
-            return !closed && !gate.isClosed() && authority.get() != null && current != null
+            if (closed || gate.isClosed() || authority.get() == null) return false;
+            // Active-tick journals reopen the scheduler directly. Adopt only a newer durable
+            // revision of this installed checkpoint, as the keyed child journal already does.
+            ChainTicket current = refreshDurableTicket(expected.get()).orElse(null);
+            return current != null && !gate.isClosed()
                     && current.state().isMutating()
                     && current.equals(store.get(current.operationId()).orElse(null))
                     && current.checkpoint().current() != null
@@ -2242,9 +2245,10 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
 
         @Override
         public CompletionStage<Boolean> publish() {
+            boolean permitted = permitsEffects();
             SchematicBuildCheckpointAuthority currentAuthority = authority.get();
             ChainTicket current = expected.get();
-            if (!permitsEffects() || currentAuthority == null || current == null) {
+            if (!permitted || currentAuthority == null || current == null) {
                 if (!closed && current != null) writeAcknowledgement.rejected(this, current);
                 return CompletableFuture.completedFuture(false);
             }

@@ -1,6 +1,10 @@
 package com.player2.playerengine.tasks.construction.schematic;
 
 import com.player2.playerengine.schematics.VanillaPlacementPolicy;
+import com.player2.playerengine.automaton.api.pathing.goals.GoalRunAway;
+import com.player2.playerengine.tasks.base.Task;
+import com.player2.playerengine.tasks.base.TaskChain;
+import com.player2.playerengine.tasks.base.TaskRunner;
 import java.lang.reflect.Proxy;
 import java.util.List;
 import java.util.Map;
@@ -46,6 +50,7 @@ public final class VanillaPlacementFamilySelfTest {
     public static void runAll() {
         VanillaPlacementRecipeResolver resolver = new VanillaPlacementRecipeResolver();
         checkEntityObstructionRecovery();
+        checkSelfObstructionMovementLifecycle();
         checkRemovalNeighborMutationGuard();
         checkRemovalPreviewMutationGuard();
         require(resolver.frozenSupportOrderingFixture(),
@@ -392,6 +397,74 @@ public final class VanillaPlacementFamilySelfTest {
         require(!cancelled.placementReady(SchematicPlacementObstruction.Recovery.CLEAR, () -> true)
                         && cancelled.controlledReason().equals("cancelled_operator"),
                 "terminal cancellation never becomes a placement retry");
+    }
+
+    private static void checkSelfObstructionMovementLifecycle() {
+        SchematicPlacementObstruction recovery = new SchematicPlacementObstruction();
+        BlockPos[] position = {BlockPos.ZERO};
+        GoalRunAway goal = new GoalRunAway(2.0D, BlockPos.ZERO);
+        int[] created = {0};
+        int[] stopped = {0};
+        Supplier<Task> create = () -> {
+            created[0]++;
+            return new Task() {
+                @Override public boolean isFinished() { return goal.isInGoal(position[0]); }
+                @Override protected void onStart() { }
+                @Override protected Task onTick() { return null; }
+                @Override protected void onStop(Task interruptTask) { stopped[0]++; }
+                @Override protected boolean isEqual(Task other) { return this == other; }
+                @Override protected String toDebugString() { return "schematic-self-step-fixture"; }
+            };
+        };
+        TaskChain chain = new TaskChain(new TaskRunner(null)) {
+            @Override protected void onStop() { }
+            @Override public void onInterrupt(TaskChain other) { }
+            @Override protected void onTick() { }
+            @Override public float getPriority() { return 0.0F; }
+            @Override public boolean isActive() { return true; }
+            @Override public String getName() { return "schematic-self-step-fixture"; }
+        };
+        require(recovery.continueSelfMovement(false, create) == null && created[0] == 0,
+                "a non-self blocker started movement");
+        Task movement = recovery.continueSelfMovement(true, create);
+        require(recovery.observe(true, 1_000L)
+                        && recovery.continueSelfMovement(true, create) == movement && created[0] == 1,
+                "unstarted self-movement was repeatedly replaced");
+        movement.tick(chain);
+        position[0] = new BlockPos(1, 0, 0);
+        require(recovery.continueSelfMovement(false, create) == movement
+                        && !recovery.observe(false, 1_100L) && recovery.waiting()
+                        && recovery.elapsed(1_200L) == 200L && !recovery.nudgeReserved(),
+                "clearing the collision discarded the unfinished two-block goal or spent a nudge");
+        require(recovery.expired(61_000L),
+                "continuing self-movement bypassed the original obstruction deadline");
+
+        recovery.pause();
+        movement.stop(); // The resumable parent seals its disposable movement child after quiescence.
+        require(recovery.continueSelfMovement(false, create) == null
+                        && created[0] == 1 && stopped[0] == 1 && recovery.waiting(),
+                "a paused self-step retained physical input or lost its pending evacuation");
+        recovery.resume();
+        Task resumed = recovery.continueSelfMovement(false, create);
+        require(resumed != null && resumed != movement && created[0] == 2,
+                "resume failed to reconstruct the unfinished goal after collision had cleared");
+        resumed.tick(chain);
+        position[0] = new BlockPos(2, 0, 0);
+        require(recovery.continueSelfMovement(false, create) == null
+                        && recovery.observe(false, 1_500L) && !recovery.waiting()
+                        && recovery.elapsed(9_000L) == 500L && created[0] == 2,
+                "the completed two-block goal did not release placement with its original wait budget");
+        resumed.stop();
+
+        position[0] = BlockPos.ZERO;
+        Task cancelled = recovery.continueSelfMovement(true, create);
+        cancelled.tick(chain);
+        recovery.cancel();
+        cancelled.stop();
+        recovery.resume();
+        require(recovery.continueSelfMovement(true, create) == null
+                        && created[0] == 3 && stopped[0] == 3 && !recovery.nudgeReserved(),
+                "terminal cancellation recreated movement or consumed the passive-animal reservation");
     }
 
     private static void checkNudgeAcknowledgementLifecycle() {

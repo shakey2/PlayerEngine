@@ -4891,18 +4891,44 @@ public final class SchematicBuildTask extends Task
         if (dependency == null) return false;
         String payloadDigest = dependency.source().payload() == null ? ""
                 : BlockEntityPayloadBridge.semanticPayloadSha256(dependency.source().payload());
+        boolean liveExact = logicalCellExact(dependency);
+        boolean supportSettled = hasSettledFinalReceipt(dependency)
+                || admissionExactSupportVerified(frozenActionPlans.get(step.position()), step, liveExact,
+                        controller.getWorld().getBlockEntity(step.position()), policy.payloadRuntime());
         return finalSupportDependencyAdmitted(
                 dependency.desired().equals(step.expectedPrestate()),
-                hasSettledFinalReceipt(dependency), logicalCellExact(dependency),
-                payloadDigest.equals(step.expectedBlockEntitySha256()));
+                supportSettled, liveExact, payloadDigest.equals(step.expectedBlockEntitySha256()));
+    }
+
+    /** Admission credit is read-only evidence; it never creates placement or material receipts. */
+    static boolean admissionExactSupportVerified(
+            SchematicScaffoldFeasibility.ActionPlan admission,
+            SchematicScaffoldFeasibility.SupportPathStep step,
+            boolean liveExact,
+            BlockEntity live,
+            PlaceSchematicUnitTask.PayloadRuntime payloadRuntime) {
+        if (admission == null || step == null || !liveExact || admission.requiresPlacement()
+                || step.lifetime() != SchematicScaffoldFeasibility.SupportLifetime.FINAL_DEPENDENCY
+                || !admission.target().equals(step.position())
+                || !admission.desired().equals(step.expectedPrestate())
+                || !Objects.toString(admission.payloadSemanticSha256(), "")
+                        .equals(step.expectedBlockEntitySha256())) return false;
+        if (!admission.desired().hasBlockEntity()) return live == null;
+        if (live == null) return false;
+        // Authored payloads are already covered by logicalCellExact. Omitted payloads must now
+        // re-prove the same reviewed default used at admission, rather than inherit null's shortcut.
+        if (admission.payloadSemanticSha256() != null) return true;
+        BlockEntityPayloadBridge.Payload expected = BlockEntityPayloadBridge.defaultPayload(
+                BuiltInRegistries.BLOCK.getKey(admission.desired().getBlock()).toString()).orElse(null);
+        return expected != null && payloadRuntime != null && payloadRuntime.matches(expected, live);
     }
 
     static boolean finalSupportDependencyAdmitted(
             boolean desiredMatches,
-            boolean receiptSettled,
+            boolean supportSettled,
             boolean liveExact,
             boolean payloadMatches) {
-        return desiredMatches && receiptSettled && liveExact && payloadMatches;
+        return desiredMatches && supportSettled && liveExact && payloadMatches;
     }
 
     private boolean scaffoldReceiptsBelongToFrozenPlan() {

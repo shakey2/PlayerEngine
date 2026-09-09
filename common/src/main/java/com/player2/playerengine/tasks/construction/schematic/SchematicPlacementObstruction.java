@@ -49,6 +49,7 @@ final class SchematicPlacementObstruction {
     private boolean publicationRejected;
     private boolean paused;
     private boolean cancelled;
+    private Task selfMovement;
 
     record Recovery(boolean waiting, String reason, Task movement) {
         static final Recovery CLEAR = new Recovery(false, "pending", null);
@@ -62,12 +63,15 @@ final class SchematicPlacementObstruction {
         if (cancelled || paused) return new Recovery(true, "placement_entity_wait", null);
         if (!acknowledgePersistence()) return publicationWait();
         List<Entity> blockers = blockers(controller.getWorld(), controller.getEntity(), target, desired);
+        Task movement = continueSelfMovement(blockers.contains(controller.getEntity()),
+                () -> new RunAwayFromPositionTask(2.0D,
+                        VanillaPlacementRecipeResolver.footprint(target, desired).toArray(BlockPos[]::new)));
         long now = System.currentTimeMillis();
         if (observe(!blockers.isEmpty(), now)) {
             beginPublication(publish);
             if (!acknowledgePersistence()) return publicationWait();
         }
-        if (blockers.isEmpty()) {
+        if (blockers.isEmpty() && movement == null) {
             pendingNudgeTarget = null;
             return Recovery.CLEAR;
         }
@@ -90,11 +94,21 @@ final class SchematicPlacementObstruction {
                 id -> blockers.stream().filter(entity -> entity.getUUID().equals(id))
                         .filter(LivingEntity.class::isInstance).map(LivingEntity.class::cast)
                         .findFirst().ifPresent(animal -> nudge(controller.getEntity(), animal)));
-        Task movement = blockers.contains(controller.getEntity())
-                ? new RunAwayFromPositionTask(2.0D,
-                        VanillaPlacementRecipeResolver.footprint(target, desired).toArray(BlockPos[]::new))
-                : null;
+
         return new Recovery(true, "placement_entity_wait", movement);
+    }
+
+    /** A collision can clear before the two-block goal; retain that same evacuation until done. */
+    Task continueSelfMovement(boolean selfBlocking, java.util.function.Supplier<Task> create) {
+        if (cancelled || paused) return null;
+        if (selfMovement != null && selfMovement.isActive() && selfMovement.isFinished()) {
+            selfMovement = null;
+        }
+        if ((selfMovement == null && selfBlocking)
+                || (selfMovement != null && selfMovement.stopped())) {
+            selfMovement = create.get();
+        }
+        return selfMovement;
     }
 
     private Recovery publicationWait() {
@@ -135,7 +149,7 @@ final class SchematicPlacementObstruction {
     boolean hasState() { return waiting() || waitedMs > 0L || nudgeReserved; }
     void pause() { paused = true; }
     void resume() { if (!cancelled) paused = false; }
-    void cancel() { cancelled = true; pendingNudgeTarget = null; }
+    void cancel() { cancelled = true; pendingNudgeTarget = null; selfMovement = null; }
 
     static void validateCheckpoint(List<String> tokens, long hardDeadlineMs) {
         SchematicPlacementObstruction state = new SchematicPlacementObstruction();
@@ -224,6 +238,7 @@ final class SchematicPlacementObstruction {
 
     /** The timer accumulates only obstructed intervals, including a suspended open interval. */
     boolean observe(boolean blocked, long now) {
+        blocked |= selfMovement != null;
         if (blocked && blockedSinceMs < 0L) {
             blockedSinceMs = now;
             return true;
@@ -270,6 +285,7 @@ final class SchematicPlacementObstruction {
         publicationRejected = false;
         paused = false;
         cancelled = false;
+        selfMovement = null;
     }
 
     static List<Entity> blockers(Level level, LivingEntity placer, BlockPos target, BlockState desired) {

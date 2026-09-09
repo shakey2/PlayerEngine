@@ -3,8 +3,11 @@ package com.player2.playerengine.tasks.construction.schematic;
 import com.player2.playerengine.multiversion.schematic.BlockEntityPayloadBridge;
 import com.player2.playerengine.schematics.SchematicBlueprintCodec;
 import com.player2.playerengine.schematics.SchematicCatalogEntry;
+import com.player2.playerengine.schematics.SchematicCatalogSelfTest;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
@@ -46,6 +49,8 @@ public final class SchematicBuildSiteSelectorSelfTest {
         scaffoldSafetyMatrixRejectsProtectedUnloadedBoundsAndNoPath();
         breakableScaffoldObstructionsAreCleared();
         exactBlockEntityPayloadIsCredited();
+        payloadlessPackagedRepairKeepsItsFrozenSite();
+        payloadlessDefaultVerificationRemainsFailClosed();
         rawNbtCustodyHashPreservesExactUnicode();
         missingMismatchedForeignAndUnverifiablePayloadsAreRebuilt();
         unsafeReviewedPayloadRejectsAtCatalogBoundary();
@@ -310,6 +315,93 @@ public final class SchematicBuildSiteSelectorSelfTest {
                 "an exact live block entity and reviewed safe payload must be credited as already built");
     }
 
+    private static void payloadlessPackagedRepairKeepsItsFrozenSite() {
+        final SchematicCatalogEntry packaged;
+        try {
+            packaged = SchematicCatalogSelfTest.loadPackagedForMatchTest().entries().get(0);
+        } catch (Exception unavailable) {
+            throw new AssertionError("packaged repair fixture did not load", unavailable);
+        }
+        SchematicBlueprint.Cell tableCell = packaged.blueprint().cells().stream()
+                .filter(cell -> cell.blockId().equals("minecraft:enchanting_table")).findFirst().orElseThrow();
+        require(tableCell.blockEntityPayload() == null,
+                "the published revision must retain the omitted table payload that triggered this regression");
+        String fingerprint = SchematicBlueprintCodec.semanticFingerprintSha256(packaged.blueprint());
+        BlockPos origin = new BlockPos(-1078, 64, 762);
+        for (String rotation : List.of("NORTH", "EAST", "SOUTH", "WEST")) {
+            Map<BlockPos, BlockState> completed = new HashMap<>();
+            packaged.blueprint().cells().stream()
+                    .sorted(Comparator.comparingInt((SchematicBlueprint.Cell cell) -> cell.position().y())
+                            .thenComparingInt(cell -> cell.position().x())
+                            .thenComparingInt(cell -> cell.position().z()))
+                    .limit(11)
+                    .forEach(cell -> completed.put(
+                            SchematicBuildSiteSelector.transformed(origin, cell.position(), rotation),
+                            SchematicBuildSiteSelector.rotateState(
+                                    SchematicBuildSiteSelector.stateOf(cell), rotation)));
+            BlockPos tablePosition = SchematicBuildSiteSelector.transformed(
+                    origin, tableCell.position(), rotation);
+            EnchantingTableBlockEntity table = new EnchantingTableBlockEntity(
+                    tablePosition, Blocks.ENCHANTING_TABLE.defaultBlockState());
+            SchematicBuildSiteSelector.WorldView world = new SchematicBuildSiteSelector.WorldView() {
+                @Override public void assertServerThread() {}
+                @Override public boolean contextAvailable() { return true; }
+                @Override
+                public SchematicBuildSiteSelector.CellObservation observe(BlockPos position) {
+                    BlockState state = position.getY() < origin.getY() ? Blocks.STONE.defaultBlockState()
+                            : completed.getOrDefault(position, Blocks.AIR.defaultBlockState());
+                    boolean solid = !state.isAir() && !state.hasBlockEntity();
+                    return new SchematicBuildSiteSelector.CellObservation(
+                            true, true, true, state, position.equals(tablePosition) ? table : null,
+                            false, solid, solid ? EnumSet.allOf(Direction.class) : java.util.Set.of());
+                }
+                @Override
+                public boolean verifyPayload(
+                        SchematicBuildSiteSelector.CellObservation observation,
+                        BlockEntityPayloadBridge.Payload expected) {
+                    return BlockEntityPayloadBridge.verify(
+                            TEST_REGISTRIES, observation.blockEntity(), expected);
+                }
+            };
+            SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectFixed(
+                    world, packaged, origin, rotation);
+            require(selected.selected() && selected.origin().equals(origin)
+                            && selected.rotationToken().equals(rotation) && selected.prestateClearPlan().isEmpty(),
+                    "the partly built published default table must retain its fixed repair site: " + rotation
+                            + " / " + selected.status() + " / " + selected.diagnostics().dominantCategory());
+        }
+        require(fingerprint.equals(SchematicBlueprintCodec.semanticFingerprintSha256(packaged.blueprint())),
+                "default-payload verification must not rewrite the pinned blueprint fingerprint");
+    }
+
+    private static void payloadlessDefaultVerificationRemainsFailClosed() {
+        BlockPos origin = new BlockPos(0, 64, 0);
+        SchematicBuildSiteSelector.Selection credited = SchematicBuildSiteSelector.select(
+                new PayloadWorld(PayloadMode.EXACT), payloadEntry(null), origin, Direction.SOUTH);
+        require(credited.selected() && credited.prestateClearPlan().isEmpty(),
+                "a new-build scan must also credit a verified default table without clearing it");
+        require(SchematicBuildSiteSelector.inspectFixed(
+                        new PayloadWorld(PayloadMode.MISSING), payloadEntry(null), origin, "WEST").selected(),
+                "an absent table block must remain repairable");
+        require(BlockEntityPayloadBridge.defaultPayload("minecraft:chest").isEmpty()
+                        && BlockEntityPayloadBridge.defaultPayload("minecraft:sign").isEmpty()
+                        && BlockEntityPayloadBridge.defaultPayload("other:enchanting_table").isEmpty(),
+                "omitted payloads must not authorize unreviewed defaults");
+
+        for (PayloadMode mode : List.of(PayloadMode.MISSING_ENTITY, PayloadMode.MISMATCHED,
+                PayloadMode.FOREIGN_ENTITY, PayloadMode.UNSAFE, PayloadMode.UNVERIFIABLE)) {
+            for (boolean authoredPayload : List.of(false, true)) {
+                SchematicBuildSiteSelector.Selection rejected = SchematicBuildSiteSelector.inspectFixed(
+                        new PayloadWorld(mode), payloadEntry(authoredPayload ? emptyPayload() : null),
+                        origin, "WEST");
+                require(!rejected.selected() && rejected.diagnostics().dominantCategory()
+                                == SchematicBuildSiteSelector.RejectionReason.REPLACEMENT_PAYLOAD_MISMATCH,
+                        "missing, custom, foreign, unsafe, or unverifiable live data must reject repair: "
+                                + mode + " / authored=" + authoredPayload);
+            }
+        }
+    }
+
     private static void rawNbtCustodyHashPreservesExactUnicode() {
         String composed = "\u00e9";
         String decomposed = "e\u0301";
@@ -497,8 +589,11 @@ public final class SchematicBuildSiteSelectorSelfTest {
     private enum PayloadMode {
         EXACT,
         MISSING,
+        MISSING_ENTITY,
         MISMATCHED,
         FOREIGN,
+        FOREIGN_ENTITY,
+        UNSAFE,
         UNVERIFIABLE
     }
 
@@ -676,10 +771,18 @@ public final class SchematicBuildSiteSelectorSelfTest {
             this.liveEntity = switch (mode) {
                 case EXACT, UNVERIFIABLE -> new EnchantingTableBlockEntity(
                         new BlockPos(0, 64, 0), Blocks.ENCHANTING_TABLE.defaultBlockState());
-                case MISSING -> null;
+                case MISSING, MISSING_ENTITY -> null;
                 case MISMATCHED -> mismatchedTable();
-                case FOREIGN -> new ChestBlockEntity(
+                case FOREIGN, FOREIGN_ENTITY -> new ChestBlockEntity(
                         new BlockPos(0, 64, 0), Blocks.CHEST.defaultBlockState());
+                case UNSAFE -> new EnchantingTableBlockEntity(
+                        new BlockPos(0, 64, 0), Blocks.ENCHANTING_TABLE.defaultBlockState()) {
+                    @Override
+                    protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
+                        super.saveAdditional(tag, registries);
+                        tag.putString("Command", "denied fixture");
+                    }
+                };
             };
         }
 
@@ -722,7 +825,7 @@ public final class SchematicBuildSiteSelectorSelfTest {
                 SchematicBuildSiteSelector.CellObservation observation,
                 BlockEntityPayloadBridge.Payload expected) {
             return mode != PayloadMode.UNVERIFIABLE
-                    && SchematicBuildSiteSelector.WorldView.super.verifyPayload(observation, expected);
+                    && BlockEntityPayloadBridge.verify(TEST_REGISTRIES, observation.blockEntity(), expected);
         }
     }
 

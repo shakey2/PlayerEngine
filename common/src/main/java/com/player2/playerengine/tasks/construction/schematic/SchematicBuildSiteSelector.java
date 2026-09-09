@@ -481,7 +481,20 @@ public final class SchematicBuildSiteSelector {
             BlockPos origin,
             String rotationToken,
             boolean allowReplacement) {
-        if (level == null || entry == null || origin == null || rotationToken == null) {
+        return inspectCandidate(level == null ? null : new LiveWorldView(
+                level, null, PlayerPlacedBlockStore.get(), false, true),
+                entry, origin, rotationToken, allowReplacement);
+    }
+
+    static Selection inspectFixed(
+            WorldView world, SchematicCatalogEntry entry, BlockPos origin, String rotationToken) {
+        return inspectCandidate(world, entry, origin, rotationToken, true);
+    }
+
+    private static Selection inspectCandidate(
+            WorldView world, SchematicCatalogEntry entry, BlockPos origin,
+            String rotationToken, boolean allowReplacement) {
+        if (world == null || entry == null || origin == null || rotationToken == null) {
             return new Selection(Status.CONTEXT_UNAVAILABLE, null, "NORTH", null, 0);
         }
         String rotation = rotationToken.toUpperCase(java.util.Locale.ROOT);
@@ -494,8 +507,6 @@ public final class SchematicBuildSiteSelector {
         if (!entry.allowedRotations().contains(cardinal)) {
             return new Selection(Status.UNSUPPORTED_ROTATION, null, rotation, null, 0);
         }
-        WorldView world = new LiveWorldView(
-                level, null, PlayerPlacedBlockStore.get(), false, true);
         world.assertServerThread();
         if (!world.contextAvailable()) {
             return new Selection(Status.CONTEXT_UNAVAILABLE, null, rotation, null, 0);
@@ -1052,8 +1063,10 @@ public final class SchematicBuildSiteSelector {
             CellObservation observed,
             BlockEntityPayloadBridge.Payload expected) {
         if (expected == null) {
-            // An exact state with a live BE but no reviewed payload is foreign to this build.
-            return !observed.state().hasBlockEntity() && observed.blockEntity() == null;
+            if (!observed.state().hasBlockEntity()) return observed.blockEntity() == null;
+            expected = BlockEntityPayloadBridge.defaultPayload(
+                    BuiltInRegistries.BLOCK.getKey(observed.state().getBlock()).toString()).orElse(null);
+            if (expected == null) return false;
         }
         if (!observed.state().hasBlockEntity()) return false;
         if (!payloadSafe(expected)) return false;

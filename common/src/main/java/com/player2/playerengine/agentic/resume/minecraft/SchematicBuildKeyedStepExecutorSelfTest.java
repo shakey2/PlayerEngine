@@ -24,6 +24,8 @@ import com.player2.playerengine.agentic.resume.ChainTicketState;
 import com.player2.playerengine.executor.StepExecution;
 import com.player2.playerengine.executor.TaskStepExecutorAdapterSelfTest;
 import com.player2.playerengine.tasks.base.Task;
+import com.player2.playerengine.tasks.base.TaskRunner;
+import com.player2.playerengine.chains.UserTaskChain;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -125,6 +127,16 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                                 checkpoint.attemptId(), UUID.randomUUID());
                 require(root.open(expected, owner, 0L, RecoveryFaultInjector.NONE),
                         "real child-write fixture could not open its root");
+
+                AtomicInteger physicalCompletions = new AtomicInteger();
+                Task physicalRoot = task();
+                UserTaskChain scheduler = detachedUserTaskChain();
+                scheduler.runTask(null, physicalRoot, physicalCompletions::incrementAndGet);
+                require(scheduler.bindDurableRoot(root, physicalRoot),
+                        "fixture could not bind the real user-task scheduler");
+                scheduler.tick();
+                require(scheduler.getTasks().contains(physicalRoot),
+                        "the open durable root did not reach the physical scheduler");
 
                 AtomicInteger callbacks = new AtomicInteger();
                 AtomicInteger rejections = new AtomicInteger();
@@ -376,11 +388,43 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                                 .equals(reconciledAppliedTicket.checkpoint().receiptLedger()),
                         "real obstruction CAS lost full child/storage evidence, changed the digest or fabricated a receipt");
 
+                // The coordinator reopens a periodic active-tick journal without calling the
+                // schematic child's refresh hook. Publication must adopt that exact lineage itself.
+                ChainTicket afterObstructionTick = journalActiveTick(store, gate, reservedTicket);
+                scheduler.tick();
+                require(scheduler.getTasks().isEmpty() && scheduler.getCurrentTask() == physicalRoot
+                                && physicalCompletions.get() == 0 && !physicalRoot.stopped(),
+                        "an active-tick write stopped or completed the installed physical root");
+                require(root.open(afterObstructionTick, owner, 1L, RecoveryFaultInjector.NONE),
+                        "the coordinator-style active-tick reopen failed");
+                obstruction.set("placement_obstruction:200:-1:true");
+                require(publisher.get().publish().toCompletableFuture().join()
+                                && callbacks.get() == 8 && rejections.get() == 0,
+                        "clearance publication cancelled the root after an unrefreshed active-tick journal");
+                ChainTicket clearedTicket = store.get(expected.operationId()).orElseThrow();
+                scheduler.tick();
+                require(scheduler.getCurrentTask() == physicalRoot
+                                && scheduler.getTasks().contains(physicalRoot)
+                                && !physicalRoot.stopped() && physicalCompletions.get() == 0,
+                        "clearance publication lost the same live root or fired its terminal callback");
+                require(clearedTicket.plan().equals(reservedTicket.plan())
+                                && clearedTicket.budget().equals(reservedTicket.budget())
+                                && clearedTicket.checkpoint().current().hardDeadlineEpochMs()
+                                == reservedCheckpoint.hardDeadlineEpochMs()
+                                && clearedTicket.checkpoint().receiptLedger()
+                                .equals(reservedTicket.checkpoint().receiptLedger())
+                                && clearedTicket.checkpoint().current().state().get("schematic_child_intent_id")
+                                .equals(reservedCheckpoint.state().get("schematic_child_intent_id"))
+                                && SchematicBuildRecoveryTask.PlacementRuntimeState.read(
+                                clearedTicket.checkpoint().current().state()).orElseThrow()
+                                .obstruction().equals(obstruction.get()),
+                        "clearance changed site/deadline/child identity, duplicated a receipt or lost the wait budget");
+
                 gate.close();
                 require(!publisher.get().publish().toCompletableFuture().join() && rejections.get() == 1
                                 && !publisher.get().permitsEffects(),
                         "rejected obstruction publication did not resolve through its terminal liveness callback");
-                require(root.open(reservedTicket, owner, 1L, RecoveryFaultInjector.NONE),
+                require(root.open(clearedTicket, owner, 1L, RecoveryFaultInjector.NONE),
                         "fixture could not restore its root after the explicit rejection check");
 
                 ChainTicket beforeReplacement = store.get(expected.operationId()).orElseThrow();
@@ -409,6 +453,12 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                                 && childRuntime.refreshDurableTicket(
                                 replacementWrite.publishedTicket()).isEmpty(),
                         "child authority crossed into a replacement checkpoint identity");
+                require(root.open(replacementWrite.publishedTicket(), owner, 1L, RecoveryFaultInjector.NONE)
+                                && !publisher.get().publish().toCompletableFuture().join()
+                                && rejections.get() == 2
+                                && store.get(expected.operationId()).orElseThrow()
+                                .equals(replacementWrite.publishedTicket()),
+                        "obstruction publication accepted or rewrote a foreign installed checkpoint");
             }
         } catch (Exception failure) {
             throw new AssertionError("real child-write rearm fixture failed", failure);
@@ -417,6 +467,37 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
             if (authority != null) authority.close();
             deleteTree(storeRoot, "real child-write rearm cleanup failed");
         }
+    }
+
+    private static UserTaskChain detachedUserTaskChain() throws ReflectiveOperationException {
+        Class<?> mode = Class.forName(UserTaskChain.class.getName() + "$RuntimeMode");
+        Constructor<UserTaskChain> constructor = UserTaskChain.class.getDeclaredConstructor(TaskRunner.class, mode);
+        constructor.setAccessible(true);
+        Object detached = java.util.Arrays.stream(mode.getEnumConstants())
+                .filter(value -> value.toString().equals("DETACHED_SELF_TEST")).findFirst().orElseThrow();
+        return constructor.newInstance(new TaskRunner(null), detached);
+    }
+
+    private static ChainTicket journalActiveTick(ChainTicketStore store, OperationMutationGate gate,
+                                                 ChainTicket before) {
+        RecoveryCheckpoint old = before.checkpoint().current();
+        RecoveryCheckpoint next = new RecoveryCheckpoint(old.checkpointId(), old.cursor(),
+                old.activeStepId(), old.phase(), old.attemptId(), old.hardDeadlineEpochMs(),
+                old.remainingActiveTickBudget() - 1L, old.checkpointCodecId(),
+                old.checkpointCodecVersion(), old.state(), old.settledReceipts());
+        ChainTicket.CheckpointGroup group = before.checkpoint();
+        ChainTicket.CheckpointGroup updated = new ChainTicket.CheckpointGroup(group.originalResumeCursor(),
+                group.originalResumeStepId(), group.lastStableBoundary(), next, group.suspendedExecutorState(),
+                group.boundaryRecords(), group.receiptLedger(), group.frozenIdentityFingerprints());
+        ChainTicket.RecoveryGroup recovery = new ChainTicket.RecoveryGroup(before.recovery().overlay(),
+                before.recovery().retryBudget().spendActiveTicks(1L, 1L).budget(),
+                before.recovery().nextEligibleTick(), "active_tick_journal");
+        TicketMutationResult write = store.compareAndSetAsync(before.operationId(),
+                ChainTicketStore.ExpectedVersion.of(before),
+                (stored, nonce) -> stored.journalRevision(updated, stored.claims(), recovery, nonce), gate)
+                .toCompletableFuture().join();
+        require(write.committed(), "fixture active-tick journal failed");
+        return write.publishedTicket();
     }
 
     private static void canonicalCheckpointCompactionIsAllOrNothing() {
