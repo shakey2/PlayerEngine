@@ -2,6 +2,9 @@ package com.player2.playerengine.agentic.resume.minecraft;
 
 import com.player2.playerengine.agentic.resume.SchematicBuildCheckpointAuthority;
 import com.player2.playerengine.agentic.resume.ChainResumeCoordinator;
+import com.player2.playerengine.agentic.resume.ChainResumeWorldRuntime;
+import com.player2.playerengine.agentic.resume.ClaimAuthorityRegistry;
+import com.player2.playerengine.agentic.resume.SchematicBuildTruth;
 import com.player2.playerengine.agentic.resume.ChainTicket;
 import com.player2.playerengine.agentic.resume.ChainTicketStore;
 import com.player2.playerengine.agentic.resume.DurableChainSnapshot;
@@ -22,6 +25,9 @@ import com.player2.playerengine.agentic.resume.TicketMutationResult;
 import com.player2.playerengine.agentic.resume.TypedValue;
 import com.player2.playerengine.agentic.resume.ChainTicketState;
 import com.player2.playerengine.executor.StepExecution;
+import com.player2.playerengine.executor.StepState;
+import com.player2.playerengine.executor.DurableStepOutcome;
+import com.player2.playerengine.tasks.construction.schematic.SchematicBuildResumeSelfTest;
 import com.player2.playerengine.executor.TaskStepExecutorAdapterSelfTest;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TaskRunner;
@@ -80,6 +86,177 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
         factoryRegistrationIsServerStartOnly();
         publishedChildRuntimeWriteAutomaticallyRearmsRoot();
         publishedChildWriteRearmsOnlyCurrentRoot();
+        settledChildClosesDurableOperation();
+    }
+
+    private static void settledChildClosesDurableOperation() {
+        Path storeRoot = null;
+        AtomicReference<MinecraftChainResumeRuntimePort.SchematicChildRuntime> childRuntimeRef =
+                new AtomicReference<>();
+        SchematicBuildCheckpointAuthority authority = null;
+        try {
+            storeRoot = Files.createTempDirectory("schematic-receipt-terminal-");
+            try (ChainTicketStore store = new ChainTicketStore(storeRoot, Runnable::run,
+                    RecoveryFaultInjector.NONE, System::currentTimeMillis,
+                    "schematic-receipt-terminal", ticket -> null)) {
+                UserTaskChain scheduler = detachedUserTaskChain();
+                Task physicalRoot = task();
+                AtomicInteger physicalCallbacks = new AtomicInteger();
+                AtomicInteger callbacks = new AtomicInteger();
+                AtomicReference<OperationGatedTask> rootRef = new AtomicReference<>();
+                AtomicReference<ChainResumeRuntimePort.TickResult> terminalTick = new AtomicReference<>();
+                ChainResumeRuntimePort port = (ChainResumeRuntimePort) Proxy.newProxyInstance(
+                        ChainResumeRuntimePort.class.getClassLoader(),
+                        new Class<?>[] { ChainResumeRuntimePort.class }, (proxy, method, args) -> {
+                    return switch (method.getName()) {
+                        case "prepareInitial" -> {
+                            ChainTicket ticket = (ChainTicket) args[0];
+                            RecoveryCheckpoint checkpoint = ticket.checkpoint().current();
+                            yield ChainResumeRuntimePort.Preparation.ok(new ChainResumeRuntimePort.PreparedTask(
+                                    ticket.operationId(), ticket.identity().executionId(),
+                                    checkpoint.activeStepId(), checkpoint.attemptId(), UUID.randomUUID(),
+                                    ChainResumeRuntimePort.TaskKind.ORIGINAL, checkpoint));
+                        }
+                        case "installGatedRoot" -> {
+                            OperationGatedTask root = (OperationGatedTask) args[0];
+                            rootRef.set(root);
+                            scheduler.runTask(null, physicalRoot, physicalCallbacks::incrementAndGet);
+                            require(scheduler.bindDurableRoot(root, physicalRoot),
+                                    "terminal fixture did not bind the exact scheduler root");
+                            yield ChainResumeRuntimePort.PortResult.ok();
+                        }
+                        case "tick", "retryTerminalBoundary" -> terminalTick.get();
+                        case "captureTerminalTruth" -> ChainResumeRuntimePort.TerminalTruthCapture.ready(
+                                terminalTick.get().terminalTruth());
+                        case "terminateGatedRoot" -> {
+                            require(scheduler.detachForDurableTerminal(physicalRoot),
+                                    "coordinator did not detach the completed physical root");
+                            childRuntimeRef.get().close();
+                            yield ChainResumeRuntimePort.PortResult.ok();
+                        }
+                        case "quiesce", "clearDerivedAllocations" -> ChainResumeRuntimePort.PortResult.ok();
+                        default -> throw new AssertionError("unexpected closeout port call: " + method.getName());
+                    };
+                });
+                ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(store, port, RecoveryFaultInjector.NONE);
+                ChainTicket candidate = authenticatedTicket(System.currentTimeMillis() + 60_000L);
+                ChainTicket accepting = new ChainTicket(candidate.identity(), candidate.budget(),
+                        candidate.plan(), candidate.checkpoint(), candidate.claims(), candidate.recovery(),
+                        new ChainTicket.OwnershipGroup(ChainTicketState.PLAN_ACCEPTING, 0L, null,
+                                UUID.randomUUID(), 0L, candidate.ownership().completionOwnerKey()), candidate.completion());
+                ClaimAuthorityRegistry registry = new ClaimAuthorityRegistry();
+                ClaimAuthorityRegistry.AuthorityLease lease = registry.select(accepting.operationId(),
+                        UUID.randomUUID(), ClaimAuthorityRegistry.ReservationMode.DURABLE_CLAIMS).lease();
+                SchematicBuildTerminalLeaseGate leaseGate = new SchematicBuildTerminalLeaseGate(registry, lease);
+                require(runtime.acceptAsync(accepting, outcome -> {
+                    require(store.get(accepting.operationId()).orElseThrow().state() == ChainTicketState.SUCCEEDED
+                                    && outcome.truth() != null,
+                            "terminal callback preceded durable success or lost schematic truth");
+                    callbacks.incrementAndGet();
+                    leaseGate.markClaimsReleased();
+                }, 2L).toCompletableFuture().join().committed(), "terminal fixture admission failed");
+                ChainTicket running = store.get(accepting.operationId()).orElseThrow();
+                OperationGatedTask root = rootRef.get();
+                AtomicReference<SchematicBuildKeyedStepExecutor.ChildKey> appliedKey = new AtomicReference<>();
+                AtomicReference<ResourceReceipt> appliedEvidence = new AtomicReference<>();
+                SchematicBuildRecoveryTask recoveryTask = schematicRecoveryTask(appliedKey, appliedEvidence,
+                        new AtomicReference<>(), new AtomicReference<>());
+                MinecraftChainResumeRuntimePort.SchematicChildRuntime childRuntime =
+                        new MinecraftChainResumeRuntimePort.SchematicChildRuntime(store, root.gate(), running,
+                                recoveryTask, new MinecraftChainResumeRuntimePort.SchematicChildWriteAcknowledgement() {
+                    @Override public void published(MinecraftChainResumeRuntimePort.SchematicChildRuntime source,
+                                                    ChainTicket published) {
+                        require(root.open(published, runtime.runtimes().get(published.operationId())
+                                        .orElseThrow().liveOwner(), 3L, RecoveryFaultInjector.NONE),
+                                "settled child could not rearm the exact root");
+                    }
+                    @Override public void rejected(MinecraftChainResumeRuntimePort.SchematicChildRuntime source,
+                                                   ChainTicket current) {
+                        throw new AssertionError("terminal fixture child checkpoint was rejected");
+                    }
+                });
+                childRuntimeRef.set(childRuntime);
+                SchematicBuildKeyedStepExecutor.ServerTemplate base =
+                        SchematicBuildKeyedStepExecutor.serverTemplate(childRuntime, childRuntime, childRuntime);
+                authority = new SchematicBuildCheckpointAuthority(store, root.gate(), running.operationId(),
+                        running.identity().executionId(), running, base.serverGeneration());
+                childRuntime.bindAuthority(authority);
+                SchematicBuildKeyedStepExecutor.ServerTemplate template = base.withAuthority(authority);
+                SchematicBuildCheckpointAuthority.CASGrant grant = authority.acknowledgeGrantAsync(
+                        running.checkpoint().current(), List.of(), List.of(), running.recovery())
+                        .toCompletableFuture().join().orElseThrow();
+                childRuntime.bindGrant(grant);
+                SchematicBuildKeyedStepExecutor.Bound bound = SchematicBuildKeyedStepExecutor.serverOwned(template)
+                        .bindServer(SchematicBuildKeyedStepExecutor.ServerBinding.afterCheckpointCas(template, grant));
+                SchematicBuildKeyedStepExecutor.RootOwnedChild child = bound.openChild(
+                        bound.childKey("clear-grass", UUID.randomUUID(), "break_prestate"), task());
+                require(child.begin().toCompletableFuture().join().acknowledged(),
+                        "terminal fixture child intent was not durable");
+                ChainTicket intent = store.get(running.operationId()).orElseThrow();
+                expectThrows(IllegalStateException.class, () -> SchematicBuildResumeSelfTest
+                                .completedRecoveryCheckpoint(intent.operationId(), intent.identity().executionId(),
+                                        intent.checkpoint().current()),
+                        "unsettled child gained terminal checkpoint authority");
+                ResourceReceipt childReceipt = new ResourceReceipt(UUID.randomUUID(), child.key().attemptId(),
+                        child.key().stepId(), 0L, new ResourceReceipt.WorldMutation(UUID.randomUUID(),
+                        new TypedValue.CoordinateValue("minecraft:overworld", 1, 64, 2),
+                        "0".repeat(64), "1".repeat(64)));
+                appliedKey.set(child.key());
+                appliedEvidence.set(childReceipt);
+                require(child.markEffectStarted() && child.settle().toCompletableFuture().join().resolution()
+                                == SchematicBuildKeyedStepExecutor.Resolution.SETTLED,
+                        "terminal fixture child receipt did not settle");
+                ChainTicket settled = store.get(running.operationId()).orElseThrow();
+                RecoveryCheckpoint complete = SchematicBuildResumeSelfTest.completedRecoveryCheckpoint(
+                        settled.operationId(), settled.identity().executionId(), settled.checkpoint().current());
+                require(complete.settledReceipts().equals(settled.checkpoint().current().settledReceipts())
+                                && complete.settledReceipts().size() == 1
+                                && complete.settledReceipts().get(0).receiptId().equals(childReceipt.receiptId()),
+                        "root completion replaced or duplicated the keyed child receipt");
+                SchematicBuildTruth truth = new SchematicBuildTruth(settled.operationId(),
+                        settled.identity().completionReceiptId(), SchematicBuildTruth.Status.SUCCESS,
+                        SchematicBuildTruth.causeFor(SchematicBuildTruth.Status.SUCCESS, "complete"), "complete",
+                        SchematicBuildTruth.ownerFor("complete"), SchematicBuildTruth.Mode.NEW_BUILD,
+                        "minecraft:overworld", new SchematicBuildTruth.Coordinate(1, 64, 2), "NORTH",
+                        new SchematicBuildTruth.ReviewedStructure("Reviewed Fixture",
+                                "schematic.playerengine.fixture.name", "revision:test", "catalog:test",
+                                HASH, HASH, HASH), true, 1, 0, 0, 1, 1, List.of(), List.of(), false, null,
+                        SchematicBuildTruth.waitFor(SchematicBuildTruth.Status.SUCCESS, "complete"));
+                ChainResumeRuntimePort.PreparedTask prepared = root.current();
+                DurableStepOutcome outcome = new DurableStepOutcome(settled.operationId(), prepared.stepId(),
+                        prepared.attemptId(), StepState.SUCCEEDED, "complete", truth);
+                MinecraftChainResumeRuntimePort.BoundaryEvidence evidence = MinecraftChainResumeRuntimePort
+                        .terminalBoundary(prepared, settled.plan().snapshot().steps().get(0), settled, outcome,
+                                LiveTaskRecoveryBridge.CaptureResult.ok(complete, complete.settledReceipts(), List.of()), 1L);
+                require(evidence != null, "production terminal mapping refused the durable receipt projection");
+                terminalTick.set(new ChainResumeRuntimePort.TickResult(
+                        ChainResumeRuntimePort.TickStatus.TERMINAL_SUCCEEDED, settled.operationId(),
+                        prepared.stepId(), prepared.attemptId(), evidence.boundary(), null, 1L,
+                        evidence.receipts(), evidence.fingerprints(), "complete", truth));
+                ChainResumeCoordinator.Result finished = runtime.tickAsync(settled.operationId(), 4L)
+                        .toCompletableFuture().join();
+                ChainTicket durable = store.get(settled.operationId()).orElseThrow();
+                require(finished.committed() && durable.state() == ChainTicketState.SUCCEEDED
+                                && durable.completion().outbox().truth().equals(truth)
+                                && durable.checkpoint().receiptLedger().equals(complete.settledReceipts())
+                                && callbacks.get() == 1 && physicalCallbacks.get() == 0
+                                && scheduler.getCurrentTask() == null && runtime.runtimes().get(settled.operationId()).isEmpty(),
+                        "keyed completion did not close ticket, scheduler, truth and callback ownership");
+                require(leaseGate.claimsReleased() && !leaseGate.authorityReleased() && registry.owns(lease),
+                        "terminal callback released authority before outbox settlement");
+                require(leaseGate.finishAfterOutbox() && !registry.owns(lease),
+                        "settled terminal session retained admission authority");
+                require(!runtime.tickAsync(settled.operationId(), 5L).toCompletableFuture().join().committed()
+                                && callbacks.get() == 1 && leaseGate.finishAfterOutbox(),
+                        "duplicate terminal continuation redelivered its callback or reopened authority");
+            }
+        } catch (Exception failure) {
+            throw new AssertionError("keyed receipt terminal closeout regression failed", failure);
+        } finally {
+            if (childRuntimeRef.get() != null) childRuntimeRef.get().close();
+            if (authority != null) authority.close();
+            deleteTree(storeRoot, "terminal receipt fixture cleanup failed");
+        }
     }
 
     private static void publishedChildRuntimeWriteAutomaticallyRearmsRoot() {
