@@ -72,6 +72,7 @@ public class AIPersistantData {
         Path worldRoot = resolveWorldRootOrNull(mod);
         Path targetHistoryFile = getConversationHistoryFileOrNull(mod, worldRoot, this.characterId);
         if (targetHistoryFile != null && !Objects.equals(this.conversationHistoryFile, targetHistoryFile)) {
+            invalidatePendingCompaction();
             Path previousHistoryFile = this.conversationHistoryFile;
             migrateLegacyHistoryIfPresent(this.character, this.characterId, worldRoot, targetHistoryFile, mod);
             copyFileIfTargetMissing(previousHistoryFile, targetHistoryFile);
@@ -279,6 +280,11 @@ public class AIPersistantData {
         return this.conversationHistory
                 .copyThenWrapLatestWithStatus(worldStatus, agentStatus, player2apiService, reminderString, validCommandsBlock, memoryBlock, moodBlock, additionalPromptBlock());
     }
+    /** Stops a stale background summary from committing after conversation teardown or owner rebind. */
+    public void invalidatePendingCompaction() {
+        conversationHistory.invalidatePendingCompaction();
+    }
+
     public void addAssistantMessage(String llmMessage, Player2APIService player2apiService){
         this.conversationHistory.addAssistantMessage(llmMessage, player2apiService);
     }

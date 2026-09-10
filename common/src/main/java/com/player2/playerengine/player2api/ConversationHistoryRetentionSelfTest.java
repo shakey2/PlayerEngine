@@ -18,6 +18,11 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 /** Deterministic checks for bounded conversation-history retention. */
 public final class ConversationHistoryRetentionSelfTest {
@@ -43,6 +48,10 @@ public final class ConversationHistoryRetentionSelfTest {
         pendingAdmissionChecks();
         queueRetryChecks();
         compactionValidationChecks();
+        asynchronousCompactionChecks();
+        saturatedCompactionRecoveryChecks();
+        boundedCompactionWorkerChecks();
+        jsonFormatAndBillingSnapshotChecks();
         responseShapeChecks();
         LLMCompleterResponseShapeRetrySelfTest.runAll();
         com.player2.playerengine.player2api.utils.HTTPUtilsSelfTest.runAll();
@@ -53,6 +62,7 @@ public final class ConversationHistoryRetentionSelfTest {
 
         try {
             reloadRetryChecks();
+            concurrentReceiptAndAuthorityChecks();
             authorityAndCorruptionChecks();
             receiptPersistenceChecks();
             receiptFaultWindowChecks();
@@ -154,6 +164,7 @@ public final class ConversationHistoryRetentionSelfTest {
         }
         rejected.addAssistantMessage("newest assistant", responding(
                 "{\"items\":[{\"kind\":\"fact\",\"text\":\"I'm ready to help.\",\"sources\":[\"m1\"]}]}"));
+        awaitCompaction(rejected);
         require(rejected.getListJSON().size() == 17,
                 "generic acknowledgement must leave every pre-compaction record authoritative");
         require(rejected.getListJSON().stream().anyMatch(value -> value.has("content")
@@ -165,6 +176,7 @@ public final class ConversationHistoryRetentionSelfTest {
             accepted.addUserMessage("raw-before-valid-" + i, null);
         }
         accepted.addAssistantMessage("newest assistant", responding(validSummaryResponse()));
+        awaitCompaction(accepted);
         require(accepted.getListJSON().size() == ConversationHistory.COMPACTION_TAIL_COUNT + 2,
                 "validated compaction must commit system, one summary, and the newest eight entries");
         require(accepted.getListJSON().get(1).get("content").getAsString()
@@ -177,14 +189,319 @@ public final class ConversationHistoryRetentionSelfTest {
             failureChain.addUserMessage("failure-chain-source-" + i, null);
         }
         failureChain.addAssistantMessage("first failure summary trigger", responding(validFailureSummaryResponse()));
+        awaitCompaction(failureChain);
         require(ConversationHistory.isTaggedSummaryFailure(failureChain.getListJSON().get(1)),
                 "a validated summary covering a controlled failure must carry private coverage provenance");
         for (int i = 0; i < 6; i++) {
             failureChain.addUserMessage("later-source-" + i, null);
         }
         failureChain.addAssistantMessage("second failure summary trigger", responding(validFailureSummaryResponse()));
+        awaitCompaction(failureChain);
         require(ConversationHistory.isTaggedSummaryFailure(failureChain.getListJSON().get(1)),
                 "mandatory failure coverage must survive repeated summary generations");
+    }
+
+    private static void asynchronousCompactionChecks() {
+        ConversationHistory history = summaryReadyHistory();
+        AgentConversationData conversation = new AgentConversationData(null);
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        Player2APIService blocked = responding(() -> {
+            calls.incrementAndGet();
+            require(!Thread.holdsLock(history) && !Thread.holdsLock(conversation),
+                    "Player2 summary work must hold neither tick-critical monitor");
+            entered.countDown();
+            await(release);
+            return validSummaryResponse();
+        });
+        try {
+            CompletableFuture<Void> admission = onTestThread(() -> {
+                synchronized (conversation) {
+                    history.addAssistantMessage("trigger", blocked);
+                }
+            });
+            await(entered);
+            awaitPromptly(admission, "assistant admission must not wait for Player2 summary latency");
+            awaitPromptly(onTestThread(() -> {
+                synchronized (conversation) {
+                    history.addUserMessage("user during summary", null);
+                    history.addAssistantMessage("second assistant during summary", blocked);
+                    history.setBaseSystemPrompt("updated live system");
+                    conversation.onCommandFinish(new AgentSideEffects.CommandExecutionStopReason.Finished("idle", null));
+                }
+            }), "history appends and command completion must proceed while the summary is blocked");
+            require(calls.get() == 1, "concurrent assistant appends must coalesce into one pending summary");
+        } finally {
+            release.countDown();
+            awaitCompaction(history);
+        }
+        List<JsonObject> committed = history.getListJSON();
+        require(committed.size() == 12, "summary commit must preserve its eight-entry tail and both concurrent appends");
+        require("updated live system".equals(committed.get(0).get("content").getAsString()),
+                "summary commit must retain the live system prompt");
+        require("user during summary".equals(committed.get(10).get("content").getAsString())
+                        && "second assistant during summary".equals(committed.get(11).get("content").getAsString()),
+                "concurrent user/assistant messages must survive once, in order");
+
+        for (boolean clear : new boolean[]{false, true}) {
+            ConversationHistory stopped = summaryReadyHistory();
+            CountDownLatch stoppingEntered = new CountDownLatch(1);
+            CountDownLatch stoppingRelease = new CountDownLatch(1);
+            try {
+                stopped.addAssistantMessage("pre-stop trigger", responding(() -> {
+                    stoppingEntered.countDown();
+                    await(stoppingRelease);
+                    return validSummaryResponse();
+                }));
+                await(stoppingEntered);
+                awaitPromptly(onTestThread(() -> {
+                    conversation.cancelPendingModelActionsForOperatorStop();
+                    if (clear) stopped.clear();
+                    else stopped.invalidatePendingCompaction();
+                    stopped.addUserMessage("post-stop user", null);
+                }), "operator stop/reset must not wait for an in-flight summary");
+                List<JsonObject> afterStop = stopped.getListJSON();
+                stoppingRelease.countDown();
+                awaitCompaction(stopped);
+                require(stopped.getListJSON().equals(afterStop),
+                        "a stale summary must not overwrite history or resurrect pre-stop content");
+            } finally {
+                stoppingRelease.countDown();
+                awaitCompaction(stopped);
+            }
+        }
+
+        for (String invalid : new String[]{"", "not-json"}) {
+            ConversationHistory failed = summaryReadyHistory();
+            failed.addAssistantMessage("failed summary trigger", responding(invalid));
+            awaitCompaction(failed);
+            require(failed.getListJSON().size() == 17, "empty/malformed summaries must retain every raw record");
+        }
+        ConversationHistory timedOut = summaryReadyHistory();
+        timedOut.addAssistantMessage("timeout trigger", responding(() -> { throw new RuntimeException("timeout"); }));
+        awaitCompaction(timedOut);
+        require(timedOut.getListJSON().size() == 17, "summary provider exceptions must retain raw history");
+    }
+
+    private static void saturatedCompactionRecoveryChecks() {
+        ConversationHistory history = protectedHistory(30);
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        Player2APIService provider = responding(() -> {
+            int call = calls.incrementAndGet();
+            if (call == 1) {
+                entered.countDown();
+                await(release);
+            }
+            return call == 2 ? "not-json" : validProtectedSummaryResponse();
+        });
+        try {
+            history.addAssistantMessage("only unprotected assistant", provider);
+            await(entered);
+            require(history.tryAddUserMessage("concurrent controlled failure", true, provider)
+                            == ConversationHistory.AdmissionResult.ADDED,
+                    "concurrent controlled feedback must replace the sole unprotected assistant");
+            require(history.getListJSON().size() == 32
+                            && history.getListJSON().stream().filter(ConversationHistory::isTaggedSummaryFailure).count() == 31,
+                    "the reported race must leave a full system-plus-protected-records history");
+            require(history.tryAddUserMessage("queued user", false, provider)
+                            == ConversationHistory.AdmissionResult.SATURATED_PROTECTED,
+                    "a blocked event must remain unconsumed while the old summary drains");
+        } finally {
+            release.countDown();
+            awaitCompaction(history);
+        }
+        require(calls.get() == 1 && history.getListJSON().size() == 32,
+                "source eviction must discard the stale summary without spawning another request");
+        require(history.tryAddUserMessage("queued user", false, provider)
+                        == ConversationHistory.AdmissionResult.SATURATED_PROTECTED,
+                "blocked user admission must initiate changed-source recovery without an assistant");
+        awaitCompaction(history);
+        require(calls.get() == 2 && history.getListJSON().size() == 32,
+                "an invalid recovery response must retain every protected record");
+        for (int i = 0; i < 5; i++) {
+            require(history.tryAddUserMessage("queued user", false, provider)
+                            == ConversationHistory.AdmissionResult.SATURATED_PROTECTED,
+                    "unchanged protected admission must remain queued during backoff");
+        }
+        require(calls.get() == 2 && history.pendingCompactionCompletion().isDone(),
+                "rapid admission retries after provider failure must not create a model-call storm");
+        expireCompactionRetry(history);
+        history.tryAddUserMessage("queued user", false, provider);
+        awaitCompaction(history);
+        require(calls.get() == 3 && history.tryAddUserMessage("queued user", false, provider)
+                        == ConversationHistory.AdmissionResult.ADDED,
+                "a later eligible retry must compact unchanged protected history and admit the queued user");
+        require(history.getListJSON().stream().filter(value -> value.has("content")
+                        && "queued user".equals(value.get("content").getAsString())).count() == 1,
+                "the retained user event must commit exactly once after saturation recovery");
+
+        ConversationHistory stopped = protectedHistory(30);
+        CountDownLatch stoppedEntered = new CountDownLatch(1);
+        CountDownLatch stoppedRelease = new CountDownLatch(1);
+        AtomicInteger stoppedCalls = new AtomicInteger();
+        Player2APIService stoppedProvider = responding(() -> {
+            stoppedCalls.incrementAndGet();
+            stoppedEntered.countDown();
+            await(stoppedRelease);
+            return validProtectedSummaryResponse();
+        });
+        try {
+            stopped.addAssistantMessage("pre-stop assistant", stoppedProvider);
+            await(stoppedEntered);
+            stopped.tryAddUserMessage("pre-stop controlled feedback", true, stoppedProvider);
+            stopped.tryAddUserMessage("pre-stop queued user", false, stoppedProvider);
+            stopped.invalidatePendingCompaction();
+        } finally {
+            stoppedRelease.countDown();
+            awaitCompaction(stopped);
+        }
+        for (int i = 0; i < 5; i++) stopped.tryAddUserMessage("pre-stop queued user", false, stoppedProvider);
+        require(stoppedCalls.get() == 1 && stopped.getListJSON().size() == 32,
+                "terminal invalidation must close changed-source retry demand from before the stop");
+        expireCompactionRetry(stopped);
+        require(stoppedCalls.get() == 1 && stopped.pendingCompactionCompletion().isDone(),
+                "neither stale completion nor cooldown expiry may autonomously restart a canceled summary");
+    }
+
+    private static ConversationHistory protectedHistory(int failures) {
+        ConversationHistory history = new ConversationHistory("system");
+        for (int i = 0; i < failures; i++) history.tryAddUserMessage("protected failure " + i, true, null);
+        return history;
+    }
+
+    private static String validProtectedSummaryResponse() {
+        List<String> sources = new ArrayList<>();
+        int sourceCount = ConversationHistory.MAX_PENDING_HISTORY - ConversationHistory.COMPACTION_TAIL_COUNT - 1;
+        for (int i = 1; i <= sourceCount; i++) sources.add("\"m" + i + "\"");
+        return "{\"items\":[{\"kind\":\"failure\",\"text\":\"The controlled test operations failed.\",\"sources\":["
+                + String.join(",", sources) + "]}]}";
+    }
+
+    private static void expireCompactionRetry(ConversationHistory history) {
+        try {
+            Field field = ConversationHistory.class.getDeclaredField("nextCompactionRetryNanos");
+            field.setAccessible(true);
+            synchronized (history) {
+                field.setLong(history, System.nanoTime() - 1L);
+            }
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("unable to advance the compaction retry fixture", failure);
+        }
+    }
+
+    private static void boundedCompactionWorkerChecks() {
+        CountDownLatch entered = new CountDownLatch(2);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        Player2APIService blocked = responding(() -> {
+            calls.incrementAndGet();
+            entered.countDown();
+            await(release);
+            return validProtectedSummaryResponse();
+        });
+        List<ConversationHistory> histories = new ArrayList<>();
+        try {
+            for (int i = 0; i < 20; i++) {
+                ConversationHistory history = protectedHistory(31);
+                histories.add(history);
+                history.tryAddUserMessage("bounded worker trigger", false, blocked);
+                if (i == 1) await(entered);
+            }
+            await(entered);
+            require(calls.get() == 2, "summary concurrency must stay capped at two workers");
+            require(histories.stream().filter(history -> !history.pendingCompactionCompletion().isDone()).count() == 18,
+                    "only two running and sixteen queued summaries may be retained");
+            // Invalidation before execution must not send the queued request, even with spare capacity later.
+            histories.get(2).invalidatePendingCompaction();
+        } finally {
+            release.countDown();
+            histories.forEach(ConversationHistoryRetentionSelfTest::awaitCompaction);
+        }
+        require(calls.get() == 17, "stale queued summaries and saturated submissions must make zero API calls");
+        require(histories.get(18).getListJSON().size() == 32 && histories.get(19).getListJSON().size() == 32,
+                "worker rejection must preserve the raw history and must never fall back to caller-runs");
+        ConversationHistory rejected = histories.get(18);
+        rejected.tryAddUserMessage("capacity recovery user", false, blocked);
+        require(calls.get() == 17 && rejected.pendingCompactionCompletion().isDone(),
+                "queue rejection must also apply admission backoff");
+        expireCompactionRetry(rejected);
+        rejected.tryAddUserMessage("capacity recovery user", false, blocked);
+        awaitCompaction(rejected);
+        require(calls.get() == 18 && rejected.tryAddUserMessage("capacity recovery user", false, blocked)
+                        == ConversationHistory.AdmissionResult.ADDED,
+                "capacity rejection must leave a later caller-driven recovery path for protected history");
+    }
+
+    private static void jsonFormatAndBillingSnapshotChecks() {
+        List<JsonObject> requests = new ArrayList<>();
+        List<AiTaskClass> classes = new ArrayList<>();
+        Player2APIService capturedTransport = new Player2APIService(null, "request-shape-self-test") {
+            @Override
+            Map<String, JsonElement> sendChatCompletionRequest(JsonObject body, AiTaskClass taskClass) {
+                requests.add(body.deepCopy());
+                classes.add(taskClass);
+                return responseMap("[{\"message\":{\"content\":\"{}\"}}]");
+            }
+        };
+        try {
+            ConversationHistory request = new ConversationHistory("Output the requested JSON object.");
+            capturedTransport.completeConversation(request, AiTaskClass.DECISION);
+            capturedTransport.completeConversationSummaryToString(request);
+            capturedTransport.completeConversationToString(request, AiTaskClass.SUMMARIZATION);
+            require(classes.equals(List.of(AiTaskClass.DECISION, AiTaskClass.SUMMARIZATION, AiTaskClass.SUMMARIZATION)),
+                    "JSON format hints must retain DECISION and SUMMARIZATION task routing");
+            for (JsonObject structured : requests.subList(0, 2)) {
+                require("json_object".equals(structured.getAsJsonObject("response_format").get("type").getAsString()),
+                        "decision and structured summary requests must request the documented json_object format");
+                require(structured.has("messages") && structured.has("max_tokens"),
+                        "structured requests must retain messages and the bounded output-token cap");
+            }
+            require(!requests.get(2).has("response_format"),
+                    "unrelated free-text summarization callers must retain their response format");
+        } catch (Exception failure) {
+            throw new AssertionError("outgoing Player2 request contract failed", failure);
+        }
+
+        Player2APIService live = new Player2APIService(null, "billing-snapshot-self-test");
+        var first = new Player2PayerResolution.ApiBillingContext(null, "first-payer");
+        var next = new Player2PayerResolution.ApiBillingContext(null, "next-payer");
+        live.setActiveBillingContext(first);
+        Player2APIService captured = live.captureBillingForBackgroundWork();
+        live.setActiveBillingContext(next);
+        require(captured != live && captured.billingOrFallback().equals(first) && live.billingOrFallback().equals(next),
+                "queued summary service must retain its original payer when the next user owns the live service");
+    }
+
+    private static ConversationHistory summaryReadyHistory() {
+        ConversationHistory history = new ConversationHistory("system");
+        for (int i = 0; i < 15; i++) history.addUserMessage("raw-source-" + i, null);
+        return history;
+    }
+
+    private static CompletableFuture<Void> onTestThread(Runnable work) {
+        CompletableFuture<Void> completion = new CompletableFuture<>();
+        Thread thread = new Thread(() -> {
+            try {
+                work.run();
+                completion.complete(null);
+            } catch (Throwable failure) {
+                completion.completeExceptionally(failure);
+            }
+        }, "conversation-summary-self-test");
+        thread.setDaemon(true);
+        thread.start();
+        return completion;
+    }
+
+    private static void awaitPromptly(CompletableFuture<Void> completion, String message) {
+        try {
+            completion.get(1, TimeUnit.SECONDS);
+        } catch (Exception failure) {
+            throw new AssertionError(message, failure);
+        }
     }
 
     private static void queueRetryChecks() {
@@ -199,15 +516,13 @@ public final class ConversationHistoryRetentionSelfTest {
         Deque<Event> selected = new ArrayDeque<>(List.of(first, second));
         List<String> committed = new ArrayList<>();
         int[] summaryCalls = {0};
-        Player2APIService countingService = new Player2APIService(null, "requeue-self-test") {
-            @Override
-            public String completeConversationToString(
-                    ConversationHistory history,
-                    AiTaskClass taskClass) {
-                summaryCalls[0]++;
-                return validFailureSummaryResponse();
-            }
-        };
+        AtomicInteger synchronousCalls = new AtomicInteger();
+        Thread admissionThread = Thread.currentThread();
+        Player2APIService countingService = responding(() -> {
+            summaryCalls[0]++;
+            if (Thread.currentThread() == admissionThread) synchronousCalls.incrementAndGet();
+            return validFailureSummaryResponse();
+        });
 
         Event last = AIPersistantData.drainEventsToHistory(
                 selected, protectedHistory, countingService, committed);
@@ -215,8 +530,9 @@ public final class ConversationHistoryRetentionSelfTest {
                 "saturated protected admission must commit no partial event suffix");
         require(selected.size() == 2 && selected.peekFirst() == first,
                 "AIP history drain must leave the unconsumed event and exact suffix queued");
-        require(summaryCalls[0] == 0,
-                "server-tick admission must not make a synchronous summarization call");
+        awaitCompaction(protectedHistory);
+        require(summaryCalls[0] == 1 && synchronousCalls.get() == 0,
+                "saturated server-tick admission must request recovery only on the summary worker");
 
         Deque<Event> destination = new ArrayDeque<>();
         Event later = new Event.UserMessage("newer event", "owner");
@@ -472,6 +788,7 @@ public final class ConversationHistoryRetentionSelfTest {
             }
             pending.addAssistantMessage("invalid summary trigger", responding(
                     "{\"items\":[{\"kind\":\"fact\",\"text\":\"I'm ready to help.\",\"sources\":[\"m1\"]}]}"));
+            awaitCompaction(pending);
             require(pending.getListJSON().size() == 17,
                     "invalid response must persist the retry-pending raw candidate atomically");
 
@@ -479,6 +796,7 @@ public final class ConversationHistoryRetentionSelfTest {
             require(reloaded.getListJSON().size() == 17,
                     "retry-pending raw history must survive reload without a destructive trim");
             reloaded.addAssistantMessage("retry trigger", responding(validSummaryResponse()));
+            awaitCompaction(reloaded);
             require(reloaded.getListJSON().size() == ConversationHistory.COMPACTION_TAIL_COUNT + 2,
                     "a later eligible addition must retry and commit valid compaction");
 
@@ -492,6 +810,82 @@ public final class ConversationHistoryRetentionSelfTest {
         }
     }
 
+    private static void concurrentReceiptAndAuthorityChecks() throws Exception {
+        Path directory = Files.createTempDirectory("playerengine-summary-concurrency-");
+        Path receiptFile = directory.resolve("receipt.jsonl");
+        Path reloadFile = directory.resolve("reload.jsonl");
+        Path replacementFile = directory.resolve("replacement.jsonl");
+        try {
+            ConversationHistory history = new ConversationHistory("system", receiptFile);
+            for (int i = 0; i < 15; i++) history.addUserMessage("receipt-source-" + i, null);
+            CountDownLatch entered = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            UUID receipt = new UUID(41L, 1L);
+            String feedback = AgentConversationData.recoveryFeedbackTemplate("deadline_expired");
+            try {
+                history.addAssistantMessage("durable raw trigger", responding(() -> {
+                    entered.countDown();
+                    await(release);
+                    return validSummaryResponse();
+                }));
+                await(entered);
+                require(Files.readString(receiptFile).contains("durable raw trigger"),
+                        "raw admission must be durable before the asynchronous provider returns");
+                require(history.appendSystemMessageOnce(receipt, feedback, null)
+                                == ConversationHistory.AppendOnceResult.APPENDED,
+                        "durable command feedback must append while a summary is in flight");
+            } finally {
+                release.countDown();
+                awaitCompaction(history);
+            }
+            ConversationHistory reloaded = new ConversationHistory("system", receiptFile);
+            require(reloaded.hasDeliveredRecoveryFeedbackReceipt(receipt),
+                    "summary commit must retain concurrent destination receipt deduplication metadata");
+            require(reloaded.getListJSON().stream().filter(value -> value.has("content")
+                            && feedback.equals(value.get("content").getAsString())
+                            && ConversationHistory.isTaggedSummaryFailure(value)).count() == 1,
+                    "concurrent controlled failure feedback must survive the summary and reload exactly once");
+
+            for (Path file : List.of(reloadFile, replacementFile)) {
+                ConversationHistory original = new ConversationHistory("system", file);
+                for (int i = 0; i < 15; i++) original.addUserMessage("stale-source-" + i, null);
+                CountDownLatch staleEntered = new CountDownLatch(1);
+                CountDownLatch staleRelease = new CountDownLatch(1);
+                try {
+                    original.addAssistantMessage("stale trigger", responding(() -> {
+                        staleEntered.countDown();
+                        await(staleRelease);
+                        return validSummaryResponse();
+                    }));
+                    await(staleEntered);
+                    ConversationHistory current;
+                    if (file.equals(reloadFile)) {
+                        original.reloadNow();
+                        current = original;
+                    } else {
+                        current = new ConversationHistory("replacement system", file);
+                    }
+                    current.addUserMessage("post-lifecycle message", null);
+                    current.saveNow();
+                    List<JsonObject> currentBefore = current.getListJSON();
+                    String diskBefore = Files.readString(file);
+                    staleRelease.countDown();
+                    awaitCompaction(original);
+                    require(current.getListJSON().equals(currentBefore) && Files.readString(file).equals(diskBefore),
+                            "a stale summary must never overwrite reloaded or replacement-authority memory/disk");
+                } finally {
+                    staleRelease.countDown();
+                    awaitCompaction(original);
+                }
+            }
+        } finally {
+            Files.deleteIfExists(receiptFile);
+            Files.deleteIfExists(reloadFile);
+            Files.deleteIfExists(replacementFile);
+            Files.deleteIfExists(directory);
+        }
+    }
+
     private static void authorityAndCorruptionChecks() throws Exception {
         Path tempDir = Files.createTempDirectory("playerengine-history-authority-");
         Path sharedFile = tempDir.resolve("shared.jsonl");
@@ -499,15 +893,10 @@ public final class ConversationHistoryRetentionSelfTest {
         Path overCapFile = tempDir.resolve("over-cap.jsonl");
         try {
             int[] summaryCalls = {0};
-            Player2APIService countingService = new Player2APIService(null, "authority-self-test") {
-                @Override
-                public String completeConversationToString(
-                        ConversationHistory history,
-                        AiTaskClass taskClass) {
-                    summaryCalls[0]++;
-                    return validSummaryResponse();
-                }
-            };
+            Player2APIService countingService = responding(() -> {
+                summaryCalls[0]++;
+                return validSummaryResponse();
+            });
 
             ConversationHistory first = new ConversationHistory("system", sharedFile);
             first.saveNow();
@@ -584,16 +973,38 @@ public final class ConversationHistoryRetentionSelfTest {
     }
 
     private static Player2APIService responding(String response) {
+        return responding(() -> response);
+    }
+
+    private static Player2APIService responding(Supplier<String> response) {
         return new Player2APIService(null, "summary-self-test") {
             @Override
-            public String completeConversationToString(
-                    ConversationHistory history,
-                    AiTaskClass taskClass) {
-                require(taskClass == AiTaskClass.SUMMARIZATION,
-                        "history compaction must retain SUMMARIZATION routing");
-                return response;
+            Player2APIService captureBillingForBackgroundWork() {
+                return this; // Controlled provider: never consult config, routing, or the network.
+            }
+
+            @Override
+            public String completeConversationSummaryToString(ConversationHistory history) {
+                return response.get();
             }
         };
+    }
+
+    private static void awaitCompaction(ConversationHistory history) {
+        try {
+            history.pendingCompactionCompletion().get(5, TimeUnit.SECONDS);
+        } catch (Exception failure) {
+            throw new AssertionError("bounded summary regression did not finish", failure);
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            require(latch.await(5, TimeUnit.SECONDS), "bounded summary regression latch timed out");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("summary regression interrupted", interrupted);
+        }
     }
 
     private static String validSummaryResponse() {

@@ -25,8 +25,13 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 import org.apache.logging.log4j.LogManager;
@@ -39,6 +44,13 @@ public class ConversationHistory {
          new ConcurrentHashMap<>();
    private static final ConcurrentMap<Path, Object> FILE_LOCKS = new ConcurrentHashMap<>();
    private static final AtomicLong AUTHORITY_SEQUENCE = new AtomicLong();
+   /** Never run a summary on its caller (which may hold the server's conversation monitor). */
+   private static final ThreadPoolExecutor SUMMARY_EXECUTOR = new ThreadPoolExecutor(
+         2, 2, 30L, TimeUnit.SECONDS, new ArrayBlockingQueue<>(16), runnable -> {
+            Thread thread = new Thread(runnable, "playerengine-history-summary");
+            thread.setDaemon(true);
+            return thread;
+         }, new ThreadPoolExecutor.AbortPolicy());
    private final List<JsonObject> conversationHistory = new ArrayList<>();
    private final Path historyFile;
    private RecoveryFeedbackReceiptLedger recoveryFeedbackReceipts = new RecoveryFeedbackReceiptLedger();
@@ -50,6 +62,11 @@ public class ConversationHistory {
    static final int COMPACTION_TAIL_COUNT = 8;
    static final String SUMMARY_FAILURE_FIELD = "_playerengine_summary_failure";
    private long summaryGeneration;
+   private long historyRevision;
+   private long lastCompactionAttemptRevision = -1L;
+   private long nextCompactionRetryNanos;
+   private int compactionFailureCount;
+   private CompletableFuture<Void> pendingCompaction;
    private long authorityGeneration;
 
    public ConversationHistory(String initialSystemPrompt, Path historyFile) {
@@ -137,35 +154,36 @@ public class ConversationHistory {
 
       List<JsonObject> candidate = new ArrayList<>(this.conversationHistory);
       candidate.add(Utils.deepCopy(text));
-      boolean compactionAttempted = false;
+      boolean compactionEligible = false;
       if (candidate.size() > MAX_HISTORY && doCutOff) {
          if (this.historyFile != null && (!this.recoveryReceiptMetadataHealthy
                || !this.isCurrentAuthority(this.historyFile.toAbsolutePath().normalize()))) {
             LOGGER.warn("Conversation-summary deferred reason=PERSISTENCE_AUTHORITY_UNAVAILABLE");
             return AdmissionResult.DURABILITY_FAILED;
          }
-         compactionAttempted = true;
-         List<JsonObject> compacted = this.compactCandidate(candidate, player2apiService);
-         if (compacted != null) {
-            candidate = compacted;
-         }
+         compactionEligible = true;
       }
 
+      boolean sourceEvicted = false;
       if (candidate.size() > MAX_PENDING_HISTORY) {
          int removeIndex = oldestUnprotectedRawIndex(candidate);
          if (removeIndex < 0 || removeIndex == candidate.size() - 1) {
             LOGGER.warn("Conversation-history admission deferred reason=SATURATED_PROTECTED size={}",
                   this.conversationHistory.size());
+            // A full protected history cannot admit a user/event, so no assistant response can
+            // arrive to trigger recovery. The blocked admission itself supplies bounded demand.
+            this.scheduleCompaction(player2apiService);
             return AdmissionResult.SATURATED_PROTECTED;
          }
          candidate.remove(removeIndex);
+         sourceEvicted = true;
          LOGGER.warn("Conversation-history pending window evicted one oldest unprotected record size={}",
                candidate.size());
       }
 
       // Once raw history is pending beyond the normal 16-entry target, make disk and memory one
       // transaction. A persistence failure leaves both the previous memory and disk authoritative.
-      boolean atomicSnapshotRequired = compactionAttempted || candidate.size() > MAX_HISTORY;
+      boolean atomicSnapshotRequired = compactionEligible || candidate.size() > MAX_HISTORY;
       if (atomicSnapshotRequired && this.historyFile != null) {
          try {
             this.writeSnapshot(candidate, this.recoveryFeedbackReceipts);
@@ -177,22 +195,138 @@ public class ConversationHistory {
 
       this.conversationHistory.clear();
       this.conversationHistory.addAll(candidate);
+      this.recordHistoryChange(sourceEvicted);
       if (!atomicSnapshotRequired && doCutOff
             && this.conversationHistory.size() % 8 == 0
             && this.historyFile != null) {
          this.saveToFile();
       }
+      if (compactionEligible) this.scheduleCompaction(player2apiService);
       return AdmissionResult.ADDED;
    }
 
-   /** Returns a validated compacted candidate, or null while the raw candidate remains authoritative. */
-   private List<JsonObject> compactCandidate(
+   /** Called only under the history monitor, after raw admission has committed. No network work here. */
+   private void scheduleCompaction(Player2APIService player2apiService) {
+      if (pendingCompaction != null || player2apiService == null
+            || conversationHistory.size() <= MAX_HISTORY) return;
+      if (!hasCompactionAuthority()) return;
+      if (lastCompactionAttemptRevision == historyRevision && nextCompactionRetryNanos != 0L
+            && System.nanoTime() - nextCompactionRetryNanos < 0L) return;
+      if (lastCompactionAttemptRevision != historyRevision) compactionFailureCount = 0;
+      lastCompactionAttemptRevision = historyRevision;
+      final Player2APIService capturedService;
+      try {
+         capturedService = player2apiService.captureBillingForBackgroundWork();
+      } catch (RuntimeException unavailable) {
+         deferCompactionRetry();
+         LOGGER.warn("Conversation-summary deferred reason=SERVICE_UNAVAILABLE");
+         return;
+      }
+      List<JsonObject> snapshot = getListJSON();
+      long generation = ++summaryGeneration;
+      CompletableFuture<Void> completion = new CompletableFuture<>();
+      pendingCompaction = completion;
+      try {
+         SUMMARY_EXECUTOR.execute(() -> runCompaction(snapshot, capturedService, generation, completion));
+      } catch (RejectedExecutionException saturated) {
+         pendingCompaction = null;
+         deferCompactionRetry();
+         completion.complete(null);
+         LOGGER.warn("Conversation-summary deferred reason=WORKER_CAPACITY");
+      }
+   }
+
+   private void runCompaction(List<JsonObject> snapshot, Player2APIService service,
+         long generation, CompletableFuture<Void> completion) {
+      boolean committed = false;
+      try {
+         synchronized (this) {
+            if (generation != summaryGeneration || !hasCompactionAuthority()) return;
+         }
+         // Both history and AgentConversationData are unlocked for the entire Player2 round trip.
+         JsonObject summary = compactCandidate(snapshot, service, generation);
+         if (summary == null) return;
+         synchronized (this) {
+            int tailStart = compactionTailStart(snapshot.size());
+            if (generation != summaryGeneration || !hasCompactionAuthority()
+                  || conversationHistory.size() < tailStart
+                  || !conversationHistory.subList(1, tailStart).equals(snapshot.subList(1, tailStart))) {
+               LOGGER.info("Conversation-summary discarded generation={} reason=STALE_SNAPSHOT", generation);
+               return;
+            }
+            // Keep the live base prompt, all concurrent appends, and the live durable receipt ledger.
+            List<JsonObject> candidate = new ArrayList<>();
+            candidate.add(Utils.deepCopy(conversationHistory.get(0)));
+            candidate.add(summary);
+            candidate.addAll(conversationHistory.subList(tailStart, conversationHistory.size()));
+            if (historyFile != null) {
+               try {
+                  writeSnapshot(candidate, recoveryFeedbackReceipts);
+               } catch (IOException | RuntimeException unavailable) {
+                  LOGGER.warn("Conversation-summary deferred generation={} reason=DURABILITY_FAILED", generation);
+                  return;
+               }
+            }
+            conversationHistory.clear();
+            conversationHistory.addAll(candidate);
+            recordHistoryChange(false);
+            compactionFailureCount = 0;
+            nextCompactionRetryNanos = 0L;
+            committed = true;
+            LOGGER.info("Conversation-summary committed generation={} resultEntries={}", generation, candidate.size());
+         }
+      } catch (RuntimeException invalid) {
+         LOGGER.warn("Conversation-summary deferred generation={} reason=COMPACTION_FAILED", generation);
+      } finally {
+         synchronized (this) {
+            if (pendingCompaction == completion) pendingCompaction = null;
+            if (!committed && generation == summaryGeneration) deferCompactionRetry();
+         }
+         completion.complete(null);
+      }
+   }
+
+   private boolean hasCompactionAuthority() {
+      return historyFile == null || (recoveryReceiptMetadataHealthy
+            && isCurrentAuthority(historyFile.toAbsolutePath().normalize()));
+   }
+
+   /** A changed source may retry after its stale job drains; this is not a terminal cancellation. */
+   private void recordHistoryChange(boolean sourceEvicted) {
+      historyRevision++;
+      if (sourceEvicted) summaryGeneration++;
+   }
+
+   /** Caller-driven backoff only: completion never opens another model request by itself. */
+   private void deferCompactionRetry() {
+      compactionFailureCount = Math.min(5, compactionFailureCount + 1);
+      long delaySeconds = Math.min(300L, 30L << (compactionFailureCount - 1));
+      nextCompactionRetryNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(delaySeconds);
+   }
+
+   /** Stop/reset invalidates queued and in-flight summaries without waiting for an uncooperative provider. */
+   public synchronized void invalidatePendingCompaction() {
+      summaryGeneration++;
+      // Suppress the pre-cancellation demand even if an eviction changed its revision. A later
+      // blocked admission can still recover after the cooldown; it never needs an assistant first.
+      lastCompactionAttemptRevision = historyRevision;
+      compactionFailureCount = 0;
+      deferCompactionRetry();
+   }
+
+   /** Diagnostic barrier for the regression suite; conversation/tick code never waits on summaries. */
+   synchronized CompletableFuture<Void> pendingCompactionCompletion() {
+      return pendingCompaction == null ? CompletableFuture.completedFuture(null) : pendingCompaction;
+   }
+
+   /** Returns only a validated summary; the live history remains authoritative until guarded commit. */
+   private JsonObject compactCandidate(
          List<JsonObject> candidate,
-         Player2APIService player2apiService
+         Player2APIService player2apiService,
+         long generation
    ) {
       int tailStart = compactionTailStart(candidate.size());
       List<JsonObject> sources = new ArrayList<>(candidate.subList(1, tailStart));
-      long generation = ++this.summaryGeneration;
       int sourceChars = 0;
       int systemRoles = 0;
       int userRoles = 0;
@@ -233,7 +367,7 @@ public class ConversationHistory {
 
       final String response;
       try {
-         response = player2apiService.completeConversationToString(request, AiTaskClass.SUMMARIZATION);
+         response = player2apiService.completeConversationSummaryToString(request);
       } catch (Player2APIService.InvalidTextResponseException invalidResponse) {
          LOGGER.warn("Conversation-summary deferred generation={} reason=RESPONSE_{} sources={} chars={} requiredFailures={}",
                generation, invalidResponse.failure(), sources.size(), sourceChars, requiredFailures);
@@ -261,15 +395,7 @@ public class ConversationHistory {
          // private request metadata; the next compactor sees only required_kind=failure.
          summary.addProperty(SUMMARY_FAILURE_FIELD, true);
       }
-      List<JsonObject> compacted = new ArrayList<>(COMPACTION_TAIL_COUNT + 2);
-      compacted.add(Utils.deepCopy(candidate.get(0)));
-      compacted.add(summary);
-      for (int i = tailStart; i < candidate.size(); i++) {
-         compacted.add(Utils.deepCopy(candidate.get(i)));
-      }
-      LOGGER.info("Conversation-summary committed generation={} sources={} chars={} responseChars={} requiredFailures={} resultEntries={}",
-            generation, sources.size(), sourceChars, responseChars, requiredFailures, compacted.size());
-      return compacted;
+      return summary;
    }
 
    private void saveToFile() {
@@ -346,6 +472,8 @@ public class ConversationHistory {
    }
 
    private synchronized void loadFromFile() {
+      this.recordHistoryChange(false);
+      this.invalidatePendingCompaction();
       List<JsonObject> loaded = new ArrayList<>();
       RecoveryFeedbackReceiptLedger loadedReceipts = new RecoveryFeedbackReceiptLedger();
       boolean metadataSeen = false;
@@ -447,12 +575,14 @@ public class ConversationHistory {
       }
       // A corrupt/missing persisted system line can leave the pending window full. Restore the
       // base prompt while keeping the hard total pending-history ceiling.
+      boolean sourceEvicted = candidate.size() > MAX_PENDING_HISTORY;
       if (!trimOldestToPendingLimit(candidate)) {
          LOGGER.warn("setBaseSystemPrompt: deferred because every pending history record is protected");
          return;
       }
       this.conversationHistory.clear();
       this.conversationHistory.addAll(candidate);
+      if (sourceEvicted) this.recordHistoryChange(true);
    }
 
    public void addSystemMessage(String systemText, Player2APIService player2apiService) {
@@ -528,6 +658,7 @@ public class ConversationHistory {
       }
       List<JsonObject> candidateHistory = new ArrayList<>(this.conversationHistory);
       candidateHistory.add(message);
+      boolean sourceEvicted = candidateHistory.size() > MAX_PENDING_HISTORY;
       if (candidateHistory.size() > MAX_PENDING_HISTORY) {
          // Durable receipt delivery can run on the server tick. Never perform a second synchronous
          // Player2 call here; assistant completion already owns remote compaction attempts.
@@ -553,6 +684,7 @@ public class ConversationHistory {
       this.conversationHistory.clear();
       this.conversationHistory.addAll(candidateHistory);
       this.recoveryFeedbackReceipts = candidateLedger;
+      this.recordHistoryChange(sourceEvicted);
       try {
          faults.at(RecoveryFaultInjector.Hook.AFTER_HISTORY_RECEIPT_APPEND, receiptId);
       } catch (RecoveryFaultInjector.InjectedFault injected) {
@@ -870,6 +1002,8 @@ public class ConversationHistory {
    }
 
    public synchronized void clear() {
+      this.recordHistoryChange(false);
+      this.invalidatePendingCompaction();
       if (!this.conversationHistory.isEmpty()) {
          JsonObject systemPrompt = this.conversationHistory.get(0);
          this.conversationHistory.clear();

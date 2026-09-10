@@ -1,6 +1,9 @@
 package com.player2.playerengine.tasks.construction.schematic;
 
 import com.player2.playerengine.tasks.farming.FarmBreakToolRequirement;
+import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.tasks.ResourceTask;
+import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.agentic.resume.DebitResult;
 import com.player2.playerengine.agentic.resume.EffectIntent;
 import com.player2.playerengine.agentic.resume.SchematicBuildRecoveryAdapter;
@@ -34,6 +37,7 @@ public final class SchematicBuildResumeSelfTest {
         descriptorOwnedProcessLossStaysOnExactChild();
         prestateRecoveryBindsExactBlockEntityEvidence();
         beforeReceiptPersistRetainsPrestateDigest();
+        checkpointDoesNotProbeUnstartedResourceChild();
         prestatePhaseSurvivesProcessRecovery();
         preClaimTransientProjectionDoesNotInventMutation();
         preflightFailureProjectionDoesNotInventClaims();
@@ -46,6 +50,28 @@ public final class SchematicBuildResumeSelfTest {
         recoveryProjectionPreservesDurableReceipts();
     }
 
+
+    private static void checkpointDoesNotProbeUnstartedResourceChild() {
+        // ResourceTask.isFinished requires a controller, which Task.tick has not assigned yet.
+        ResourceTask gather = new ResourceTask(Blocks.BOOKSHELF.asItem(), 1) {
+            @Override protected boolean shouldAvoidPickingUp(PlayerEngineController mod) { return false; }
+            @Override protected void onResourceStart(PlayerEngineController mod) { }
+            @Override protected Task onResourceTick(PlayerEngineController mod) { return null; }
+            @Override protected void onResourceStop(PlayerEngineController mod, Task task) { }
+            @Override protected boolean isEqualResource(ResourceTask task) { return task == this; }
+            @Override protected String toDebugStringName() { return "unstarted schematic material"; }
+        };
+        require(!SchematicBuildTask.hasPendingMutationReceipt(gather)
+                        && !SchematicBuildTask.hasPendingMutationReceipt(null),
+                "non-interaction children must not be probed for pending mutation receipts");
+        var desired = Blocks.BOOKSHELF.defaultBlockState();
+        PlaceSchematicUnitTask place = new PlaceSchematicUnitTask(
+                BlockPos.ZERO, desired, desired.getBlock().asItem());
+        BreakSchematicBlockTask broken = new BreakSchematicBlockTask(BlockPos.ZERO, desired);
+        require(SchematicBuildTask.hasPendingMutationReceipt(place)
+                        && SchematicBuildTask.hasPendingMutationReceipt(broken),
+                "unstarted placement and break children must still journal their pre-interaction receipt");
+    }
 
     private static void recoveryProjectionPreservesDurableReceipts() {
         UUID operation = UUID.randomUUID();

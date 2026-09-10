@@ -1107,6 +1107,9 @@ public class AgentConversationData {
     private LLMCompleter.CancellationOutcome invalidateProcessingTurn(
             boolean clearQueuedEvents, boolean invalidateCommandCallbacks) {
         conversationTurnGate.invalidate();
+        if (mod != null && mod.getAIPersistantData() != null) {
+            mod.getAIPersistantData().invalidatePendingCompaction();
+        }
         if (invalidateCommandCallbacks) {
             conversationTurnGate.invalidateCommandCallbacks();
         }
