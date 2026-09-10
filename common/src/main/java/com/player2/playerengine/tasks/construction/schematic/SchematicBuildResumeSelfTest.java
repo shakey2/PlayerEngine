@@ -8,6 +8,7 @@ import com.player2.playerengine.agentic.resume.RecoveryCheckpoint;
 import com.player2.playerengine.agentic.resume.RecoveryIds;
 import com.player2.playerengine.agentic.resume.RecoverySchema;
 import com.player2.playerengine.agentic.resume.ResourceKey;
+import com.player2.playerengine.agentic.resume.ResourceReceipt;
 import com.player2.playerengine.agentic.resume.SchematicBuildRecoveryContract;
 import com.player2.playerengine.agentic.resume.SchematicMaterialAuthorityView;
 import com.player2.playerengine.agentic.resume.TypedValue;
@@ -42,8 +43,55 @@ public final class SchematicBuildResumeSelfTest {
         partialMaterialDebitCountsAsSettledChild();
         terminalDrainFreezesOneDecision();
         callbackOwnershipIsExactOnce();
+        recoveryProjectionPreservesDurableReceipts();
     }
 
+
+    private static void recoveryProjectionPreservesDurableReceipts() {
+        UUID operation = UUID.randomUUID();
+        UUID execution = UUID.randomUUID();
+        UUID originalAttempt = UUID.randomUUID();
+        UUID currentAttempt = UUID.randomUUID();
+        ResourceReceipt original = new ResourceReceipt(UUID.randomUUID(), originalAttempt,
+                "schematic", 0L, new ResourceReceipt.WorldMutation(UUID.randomUUID(),
+                new TypedValue.CoordinateValue("minecraft:overworld", 1, 64, 2),
+                "0".repeat(64), "1".repeat(64)));
+        ResourceReceipt current = new ResourceReceipt(UUID.randomUUID(), currentAttempt,
+                "schematic", 1L, new ResourceReceipt.WorldMutation(UUID.randomUUID(),
+                new TypedValue.CoordinateValue("minecraft:overworld", 1, 64, 3),
+                "0".repeat(64), "2".repeat(64)));
+        RecoveryCheckpoint before = new RecoveryCheckpoint(UUID.randomUUID(), 0, "schematic",
+                RecoveryCheckpoint.Phase.MUTATING, currentAttempt, 1_900_000_000_000L, 90L,
+                SchematicBuildRecoveryContract.CHECKPOINT_CODEC_ID,
+                SchematicBuildRecoveryContract.CODEC_VERSION, Map.of(), List.of(original, current));
+        RecoveryCheckpoint completed = completedRecoveryCheckpoint(operation, execution, before);
+        require(completed.phase() == RecoveryCheckpoint.Phase.COMPLETE
+                        && completed.settledReceipts().equals(before.settledReceipts())
+                        && completed.settledReceipts().get(0).attemptId().equals(originalAttempt)
+                        && completed.remainingActiveTickBudget() == before.remainingActiveTickBudget(),
+                "terminal projection replaced durable receipt identity, rebound a prior attempt, or renewed budget");
+        require(completedRecoveryCheckpoint(operation, execution, completed).settledReceipts()
+                        .equals(completed.settledReceipts()),
+                "repeated terminal capture duplicated a settled effect");
+        try {
+            completed.settledReceipts().clear();
+            throw new AssertionError("terminal receipt projection exposed a mutable durable ledger");
+        } catch (UnsupportedOperationException expected) { }
+    }
+
+    /** Composes the production state/phase/receipt projection for the durable coordinator regression. */
+    public static RecoveryCheckpoint completedRecoveryCheckpoint(
+            UUID operationId, UUID executionId, RecoveryCheckpoint before) {
+        Map<String, TypedValue> state = SchematicBuildTask.boundedRecoveryState(
+                operationId, executionId, before, "0".repeat(64),
+                Map.of("schematic_task_phase", new TypedValue.TokenValue("terminal")), false);
+        return new RecoveryCheckpoint(before.checkpointId(), before.cursor(), before.activeStepId(),
+                SchematicBuildTask.recoveryProjectionPhase(
+                        true, true, SchematicBuildTask.Phase.TERMINAL, true),
+                before.attemptId(), before.hardDeadlineEpochMs(), before.remainingActiveTickBudget(),
+                before.checkpointCodecId(), before.checkpointCodecVersion(), state,
+                SchematicBuildTask.recoveryReceipts(before));
+    }
 
     private static void placementObstructionCheckpointKeepsBudget() {
         SchematicPlacementObstruction state = new SchematicPlacementObstruction();

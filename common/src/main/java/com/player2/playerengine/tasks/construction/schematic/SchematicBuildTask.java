@@ -7835,7 +7835,7 @@ public final class SchematicBuildTask extends Task
                 terminal, successful, phase, hasPostClaimOrEffectEvidence());
         Map<String, TypedValue> state = recoveryState(
                 request.operationId(), request.executionId(), genericPhase, persisted);
-        List<ResourceReceipt> receipts = recoveryReceipts(request);
+        List<ResourceReceipt> receipts = recoveryReceipts(persisted);
         RecoveryCheckpoint captured = new RecoveryCheckpoint(
                 persisted.checkpointId(), persisted.cursor(), persisted.activeStepId(), genericPhase,
                 persisted.attemptId(), request.hardDeadlineEpochMs(),
@@ -8876,43 +8876,9 @@ public final class SchematicBuildTask extends Task
         state.keySet().removeIf(key -> key.startsWith("schematic_child_effect_"));
     }
 
-    private List<ResourceReceipt> recoveryReceipts(SchematicBuildRecoveryTask.CaptureRequest request) {
-        String stepId = request.persistedCheckpoint().activeStepId();
-        UUID attemptId = request.persistedCheckpoint().attemptId();
-        List<ResourceReceipt> result = new ArrayList<>();
-        for (SchematicBuildCheckpoint.UnitReceipt receipt : settledReceipts) {
-            result.add(new ResourceReceipt(
-                    RecoveryIds.semanticId("playerengine:schematic_world_receipt",
-                            operationId.toString(), receipt.unitId(), Integer.toString(receipt.sequence())),
-                    attemptId, stepId, receipt.sequence(),
-                    new ResourceReceipt.WorldMutation(
-                            RecoveryIds.semanticId("playerengine:schematic_world_effect",
-                                    operationId.toString(), receipt.unitId()),
-                            new TypedValue.CoordinateValue(dimensionId, receipt.target().getX(),
-                                    receipt.target().getY(), receipt.target().getZ()),
-                            sha256Fingerprint(receipt.beforeFingerprint()),
-                            sha256Fingerprint(receipt.afterFingerprint()))));
-            if (result.size() >= com.player2.playerengine.agentic.resume.RecoverySchema.MAX_RECEIPTS) break;
-        }
-        if (temporaryStorage != null
-                && result.size() < com.player2.playerengine.agentic.resume.RecoverySchema.MAX_RECEIPTS) {
-            for (TemporaryStoragePlan.SettledTransfer settled : temporaryStorage.settledTransfers()) {
-                String from = settled.direction() == TemporaryStoragePlan.ScanDirection.DEPOSIT
-                        ? TemporaryStorageRuntime.BOT_CUSTODY_PROTOCOL
-                        : settled.container().custodyProtocolId();
-                String to = settled.direction() == TemporaryStoragePlan.ScanDirection.DEPOSIT
-                        ? settled.container().custodyProtocolId()
-                        : TemporaryStorageRuntime.BOT_CUSTODY_PROTOCOL;
-                result.add(new ResourceReceipt(
-                        settled.outerReceiptId(), settled.attemptId(), settled.stepId(),
-                        settled.recoverySequence(),
-                        new ResourceReceipt.Transfer(settled.demandId(), settled.exactKey(),
-                                settled.movedUnits(), from, to)));
-                if (result.size()
-                        >= com.player2.playerengine.agentic.resume.RecoverySchema.MAX_RECEIPTS) break;
-            }
-        }
-        return List.copyOf(result);
+    /** The keyed child journal owns receipt identity, including receipts from earlier attempts. */
+    static List<ResourceReceipt> recoveryReceipts(RecoveryCheckpoint persisted) {
+        return Objects.requireNonNull(persisted, "persisted recovery checkpoint").settledReceipts();
     }
 
     private static String sha256Fingerprint(String value) {
