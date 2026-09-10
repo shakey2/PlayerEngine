@@ -4,6 +4,7 @@ import com.player2.playerengine.agentic.elliegps.StructureWaypointData;
 import com.player2.playerengine.agentic.elliegps.WaypointReportFormatter;
 import com.player2.playerengine.agentic.elliegps.WaypointTypes;
 import java.util.Set;
+import java.util.List;
 
 /** Exact domain and query-free structure rendering contract for locate_waypoints revision 2. */
 public final class LocateWaypointsStructureTypesSelfTest {
@@ -11,6 +12,12 @@ public final class LocateWaypointsStructureTypesSelfTest {
     }
 
     public static void runAll() {
+        String boundedFallback = LocateWaypointsCommand.resultPayload(
+                List.of("(24,69,71) " + "long structure description ".repeat(100)), true);
+        require(boundedFallback.startsWith(WaypointReportFormatter.searchFallbackModel()),
+                "long waypoint descriptions must not truncate the model's fallback notice");
+        require(boundedFallback.equals(WaypointReportFormatter.boundModel(boundedFallback)),
+                "the combined waypoint result must remain bounded");
         require(LocateWaypointsCommand.supportedTypes().equals(Set.of(
                         WaypointTypes.INVENTORY,
                         WaypointTypes.FARM,

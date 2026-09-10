@@ -72,6 +72,13 @@ public class Player2APIService {
       return Player2PayerResolution.resolve(controller, null, clientId);
    }
 
+   /** A queued background call must retain its originating payer when the next turn changes ours. */
+   Player2APIService captureBillingForBackgroundWork() {
+      Player2APIService captured = new Player2APIService(controller, clientId);
+      captured.setActiveBillingContext(billingOrFallback());
+      return captured;
+   }
+
    private Map<String, JsonElement> api(String method, String endpoint, JsonObject body) throws Exception {
       return Player2ApiDispatcher.route(controller, clientId, method, endpoint, body, billingOrFallback());
    }
@@ -96,6 +103,9 @@ public class Player2APIService {
       JsonArray messagesArray = LogEgressGuard.cappedMessages(
             conversationHistory.getListJSON(), "Player2APIService.completeConversation");
       requestBody.add("messages", messagesArray);
+      if (taskClass == AiTaskClass.DECISION) {
+         requestJsonObject(requestBody);
+      }
       LogEgressGuard.applyChatCompletionRequestCaps(requestBody, "Player2APIService.completeConversation");
       LOGGER.info("Player2 chat completion started taskClass={} messages={} responseMode=json",
             taskClass, messagesArray.size());
@@ -112,17 +122,36 @@ public class Player2APIService {
     * Player2 profile based on {@code taskClass} (B3) and the A4 budget guard.
     */
    public String completeConversationToString(ConversationHistory conversationHistory, AiTaskClass taskClass) throws Exception {
+      return completeConversationToString(conversationHistory, taskClass, false);
+   }
+
+   /** History compaction has a JSON contract; other text/SUMMARIZATION callers may require prose. */
+   public String completeConversationSummaryToString(ConversationHistory conversationHistory) throws Exception {
+      return completeConversationToString(conversationHistory, AiTaskClass.SUMMARIZATION, true);
+   }
+
+   private String completeConversationToString(
+         ConversationHistory conversationHistory, AiTaskClass taskClass, boolean jsonObject) throws Exception {
       JsonObject requestBody = new JsonObject();
       JsonArray messagesArray = LogEgressGuard.cappedMessages(
             conversationHistory.getListJSON(), "Player2APIService.completeConversationToString");
 
       requestBody.add("messages", messagesArray);
+      if (jsonObject) {
+         requestJsonObject(requestBody);
+      }
       LogEgressGuard.applyChatCompletionRequestCaps(requestBody, "Player2APIService.completeConversationToString");
       LOGGER.info("Player2 chat completion started taskClass={} messages={} responseMode=text",
             taskClass, messagesArray.size());
       Map<String, JsonElement> responseMap = sendChatCompletionRequest(requestBody, taskClass);
        return extractTextResponse(responseMap, taskClass);
     }
+
+   private static void requestJsonObject(JsonObject requestBody) {
+      JsonObject responseFormat = new JsonObject();
+      responseFormat.addProperty("type", "json_object");
+      requestBody.add("response_format", responseFormat);
+   }
 
     static String extractTextResponse(
           Map<String, JsonElement> responseMap,
@@ -226,7 +255,7 @@ public class Player2APIService {
       return JoulesCache.isFreshPatronSnapshot(snapshot, thresholds);
    }
 
-   private Map<String, JsonElement> sendChatCompletionRequest(JsonObject requestBody, AiTaskClass taskClass) throws Exception {
+   Map<String, JsonElement> sendChatCompletionRequest(JsonObject requestBody, AiTaskClass taskClass) throws Exception {
       Player2PayerResolution.ApiBillingContext billing = billingOrFallback();
       String billingKey = billing != null ? billing.billingKey() : null;
       Player2ServerRuntimeConfig config = Player2ServerConfigHolder.get();

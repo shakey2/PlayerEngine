@@ -2,6 +2,10 @@ package com.player2.playerengine.player2api;
 
 import com.google.gson.JsonObject;
 import com.player2.playerengine.commands.LocateStorageCommand;
+import com.player2.playerengine.commands.LocateWaypointsCommand;
+import com.player2.playerengine.commands.base.ArgParser;
+import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.agentic.elliegps.WaypointReportFormatter;
 import com.player2.playerengine.commands.ScanStorageCommand;
 import com.player2.playerengine.commands.WithdrawFromStorageCommand;
 import com.player2.playerengine.commands.base.CommandException;
@@ -11,6 +15,7 @@ import com.player2.playerengine.retrieval.ToolDocument;
 import com.player2.playerengine.schematics.SchematicLookupEpisode;
 import java.lang.reflect.Field;
 import java.util.Deque;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -29,6 +34,7 @@ public final class ConversationControlSelfTest {
         staleTurnsAreInvalidated();
         commandCompletionCallbacksRespectCancellationFence();
         automaticRecoveryCompletionSurvivesOrdinaryChat();
+        informationalCommandResultUsesOneOriginTurn();
         callbackDrivenLlmFollowUpUsesAuthorizedHandoff();
         cancelledLlmRequestCannotHoldOrReleaseReplacementBucket();
         retiredWorkerQuarantineIsBounded();
@@ -262,12 +268,60 @@ public final class ConversationControlSelfTest {
                 "ordinary chat must cancel the recovery model turn but preserve its live command callbacks");
     }
 
-    @SuppressWarnings("unchecked")
+    private static void informationalCommandResultUsesOneOriginTurn() {
+        AgentConversationData data = detachedCallbackFixture();
+        setActiveTurnOriginForSelfTest(data,
+                new AgentConversationData.DispatchOrigin(true, "owner", false));
+        Consumer<AgentSideEffects.CommandExecutionStopReason> completion =
+                data.captureCommandExecutionCallback();
+        String hit = "Unfinished enchanting station at (24,69,71).";
+        try {
+            // Bypass world search only: exercise the live command's terminal result producer and
+            // Command.run note wiring, not a manually constructed combined feedback message.
+            LocateWaypointsCommand lookup = new LocateWaypointsCommand() {
+                @Override protected void call(PlayerEngineController mod, ArgParser parser) {
+                    finishSearchResults(List.of(hit), true);
+                    finishSearchResults(List.of(hit), true);
+                }
+            };
+            lookup.run(null, "", () -> completion.accept(
+                            new AgentSideEffects.CommandExecutionStopReason.Finished("@locate_waypoints", null)),
+                    failure -> { throw new AssertionError("waypoint result failed", failure); },
+                    note -> completion.accept(
+                            new AgentSideEffects.CommandExecutionStopReason.Finished("@locate_waypoints", note)));
+        } catch (CommandException failure) {
+            throw new AssertionError("unable to create waypoint completion fixture", failure);
+        }
+        Deque<Event> queued = dispatchableEvents(data);
+        require(queued.size() == 1 && queued.peekFirst() instanceof Event.InfoMessage,
+                "waypoint result and terminal completion must produce exactly one response trigger");
+        Event.InfoMessage info = (Event.InfoMessage) queued.peekFirst();
+        require(info.dispatchOriginTagged() && "owner".equals(info.dispatchOriginUsername())
+                        && info.message().contains("Result: " + WaypointReportFormatter.searchFallbackModel())
+                        && info.message().contains(hit),
+                "one completion must preserve the lookup result, degradation detail, and frozen payer origin");
+        Event.UserMessage laterRequest = new Event.UserMessage("a different request", "visitor");
+        AgentConversationData.DispatchSlice selected =
+                AgentConversationData.selectDispatchSlice(List.of(info, laterRequest), "visitor");
+        require(selected.count() == 1 && selected.commandFeedback()
+                        && "owner".equals(selected.originUsername())
+                        && "owner".equals(selected.relayInitiator()),
+                "the combined result must not absorb or rebill a later user's request");
+        data.onEvent(laterRequest);
+        require(queued.size() == 1 && queued.peekFirst() == laterRequest,
+                "ordinary chat must replace queued automatic feedback instead of resurrecting its reply");
+    }
+
     private static int dispatchableEventCount(AgentConversationData data) {
+        return dispatchableEvents(data).size();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Deque<Event> dispatchableEvents(AgentConversationData data) {
         try {
             Field field = AgentConversationData.class.getDeclaredField("eventQueue");
             field.setAccessible(true);
-            return ((Deque<Event>) field.get(data)).size();
+            return (Deque<Event>) field.get(data);
         } catch (ReflectiveOperationException failure) {
             throw new AssertionError("unable to inspect callback fence event queue", failure);
         }

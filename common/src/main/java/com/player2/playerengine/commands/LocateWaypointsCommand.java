@@ -17,7 +17,6 @@ import com.player2.playerengine.commands.base.Command;
 import com.player2.playerengine.commands.base.CommandException;
 import com.player2.playerengine.containeraccess.ContainerResolver;
 import com.player2.playerengine.containeraccess.StorageAccessCode;
-import com.player2.playerengine.player2api.AiConversationFeedback;
 import com.player2.playerengine.util.Debug;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -135,20 +134,24 @@ public class LocateWaypointsCommand extends Command {
                     pos, kind, record.description, record.stale));
         }
 
-        String payload = WaypointReportFormatter.boundModel(
-                WaypointReportFormatter.nearestResultsModel() + " " + String.join("\n", lines)
-                + (fallback ? " " + WaypointReportFormatter.searchFallbackModel() : ""));
-        AiConversationFeedback.enqueueInfo(mod, payload);
         mod.reportAgenticProgress(
                 WaypointReportFormatter.locateFoundComponent(results.size(), query), true);
         Debug.logMessage("waypoint-locate ok hits=" + results.size()
                 + " dimension=" + dimensionId
                 + " bot=" + mod.getEntity().getName().getString());
-        if (fallback) {
-            this.finishWithNote(WaypointReportFormatter.searchFallbackModel());
-        } else {
-            this.finish();
-        }
+        this.finishSearchResults(lines, fallback);
+    }
+
+    /** One terminal producer for live lookup results, including any bounded fallback notice. */
+    protected final void finishSearchResults(List<String> lines, boolean fallback) {
+        this.finishWithInfo(resultPayload(lines, fallback));
+    }
+
+    static String resultPayload(List<String> lines, boolean fallback) {
+        // Put degradation first so bounded result descriptions cannot truncate it away.
+        return WaypointReportFormatter.boundModel(
+                (fallback ? WaypointReportFormatter.searchFallbackModel() + " " : "")
+                        + WaypointReportFormatter.nearestResultsModel() + " " + String.join("\n", lines));
     }
 
     @Override

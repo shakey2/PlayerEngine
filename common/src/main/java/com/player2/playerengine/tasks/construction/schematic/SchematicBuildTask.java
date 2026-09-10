@@ -5714,8 +5714,15 @@ public final class SchematicBuildTask extends Task
                         0, 0, false, false));
     }
 
+    static boolean hasPendingMutationReceipt(Task child) {
+        // Resource acquisition can be selected before its first tick assigns a controller.
+        // Only these interaction children own mutation receipts; their terminal checks are local.
+        return (child instanceof PlaceSchematicUnitTask || child instanceof BreakSchematicBlockTask)
+                && !child.isFinished();
+    }
+
     private SchematicBuildCheckpoint.PendingReceipt pendingReceiptForCheckpoint() {
-        if (activeChild == null || activeChild.isFinished()) return null;
+        if (!hasPendingMutationReceipt(activeChild)) return null;
         int pendingSequence = nextReceiptSequence();
         if (activeChild instanceof PlaceSchematicUnitTask place) {
             String unitId = activeCell == null ? activeStepId : activeCell.unitId();
