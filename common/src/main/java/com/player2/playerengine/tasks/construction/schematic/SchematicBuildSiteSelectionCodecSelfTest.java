@@ -57,6 +57,12 @@ public final class SchematicBuildSiteSelectionCodecSelfTest {
                 "all prestate clear rows must survive restart");
         require(restored.selection().prestateClearPlan().entries().get(2).hasBlockEntityContent(),
                 "block-entity content hash must survive restart");
+        List<BlockPos> finalCells = restored.selection().scaffoldPlan().actionPlans().stream()
+                .map(SchematicScaffoldFeasibility.ActionPlan::target).toList();
+        require(SchematicScaffoldFeasibility.permanentFoundationPositions(finalCells,
+                        java.util.Set.copyOf(restored.selection().scaffoldPlan().dirtPositions()))
+                        .equals(List.of(finalCells.get(0).below())),
+                "serialized frozen positions must retain foundation lifetime without changing receipt schema");
     }
 
     private static void completeClearCapacityRoundTripsWithinEnvelope() {

@@ -1224,6 +1224,7 @@ public final class SchematicBuildTask extends Task
                     phase = Phase.BUILD_LAYER;
                     return null;
                 }
+                if (!verifyPermanentFoundation()) return null;
                 phase = Phase.CLEAN_SCAFFOLD;
             }
             case CLEAN_SCAFFOLD -> {
@@ -1232,6 +1233,7 @@ public final class SchematicBuildTask extends Task
                     if (!persistCheckpoint()) return null;
                     return keyedChildForScheduler();
                 }
+                if (terminal) return null;
                 phase = Phase.FINALIZE_STORAGE;
             }
             case FINALIZE_STORAGE -> {
@@ -1989,7 +1991,25 @@ public final class SchematicBuildTask extends Task
         recoveredDescriptorState = RecoveredDescriptorState.NONE;
         BlockPos target = recoveredTarget(descriptor);
         if (target == null || !loaded(target)) return false;
-        String live = recoveredWorldDigest(kind, target);
+        return prepareRecoveredWorldChild(recovered, kind, descriptor, target,
+                recoveredWorldDigest(kind, target));
+    }
+
+    /** Shared dispatch after the loaded world observation, also exercised by recovery fixtures. */
+    private boolean prepareRecoveredWorldChild(
+            SchematicBuildRecoveryTask.RecoveredChild recovered,
+            ChildKind kind,
+            SchematicBuildRecoveryTask.ChildRecoveryDescriptor descriptor,
+            BlockPos target,
+            String live) {
+        if (kind == ChildKind.CLEAN_SCAFFOLD && permanentFoundationPositions().contains(target)) {
+            // Old checkpoints may contain an unexecuted cleanup intent for what is foundation.
+            // Settle exact no-effect evidence through the existing keyed CAS; never replay the break.
+            recoveredDescriptorState = descriptor.beforeDigest().equals(live)
+                    ? RecoveredDescriptorState.BEFORE : RecoveredDescriptorState.FOREIGN;
+            activeChild = new RecoveredChildProbeTask(recovered.stepId());
+            return true;
+        }
         if (kind == ChildKind.BREAK_PRESTATE) {
             return prepareRecoveredPrestateWorldChild(recovered, descriptor, target, live);
         }
@@ -5041,7 +5061,8 @@ public final class SchematicBuildTask extends Task
 
     /** Requires every dependent final action to be settled and safe without this support. */
     private boolean scaffoldCleanupSafe(BlockPos target) {
-        if (controller == null || controller.getWorld() == null) return false;
+        if (controller == null || controller.getWorld() == null
+                || permanentFoundationPositions().contains(target)) return false;
         boolean referenced = false;
         for (SchematicScaffoldFeasibility.ActionPlan action : frozenActionPlans.values()) {
             boolean pathContains = action.supportPath().stream().anyMatch(step ->
@@ -5849,6 +5870,7 @@ public final class SchematicBuildTask extends Task
         if (scaffoldCleanupStep) {
             SchematicBuildCheckpoint.ScaffoldSupportIdentity identity =
                     ownedScaffold.contains(pending.target())
+                            && !permanentFoundationPositions().contains(pending.target())
                             ? scaffoldPlacementIdentity(pending.target()) : null;
             if (identity != null && !scaffoldIdentityBelongsToFrozenPlan(identity, pending.target())) {
                 identity = null;
@@ -6014,8 +6036,61 @@ public final class SchematicBuildTask extends Task
         }
     }
 
+    /** Receipt provenance stays in the existing checkpoint; retention is derived from frozen geometry. */
+    private List<BlockPos> permanentFoundationPositions() {
+        return SchematicScaffoldFeasibility.permanentFoundationPositions(
+                cells.stream().map(PlannedCell::target).toList(), plannedScaffoldSupports);
+    }
+
+    private List<BlockPos> temporaryScaffoldPositions() {
+        Set<BlockPos> foundation = new HashSet<>(permanentFoundationPositions());
+        return ownedScaffold.stream().filter(position -> !foundation.contains(position)).toList();
+    }
+
+    private List<BlockPos> finalizedStructurePositions() {
+        List<BlockPos> positions = new ArrayList<>(cells.stream().map(PlannedCell::target).toList());
+        positions.addAll(permanentFoundationPositions());
+        return List.copyOf(positions);
+    }
+
+    private boolean verifyPermanentFoundation() {
+        for (BlockPos target : permanentFoundationPositions()) {
+            if (!loaded(target)) {
+                reason = "chunk_unloaded";
+                return false;
+            }
+            if (!permanentFoundationMatches(target, controller.getWorld().getBlockState(target),
+                    ownedScaffold.contains(target), settledReceipts,
+                    identity -> scaffoldIdentityBelongsToFrozenPlan(identity, target))
+                    || controller.getWorld().getBlockEntity(target) != null
+                    || protectedByOther(target)) {
+                finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT, "scaffold_receipt_drift");
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Historical placement alone cannot authorize a missing, replaced, cleaned, or unowned foundation. */
+    static boolean permanentFoundationMatches(
+            BlockPos target, BlockState observed, boolean owned,
+            List<SchematicBuildCheckpoint.UnitReceipt> receipts,
+            Predicate<SchematicBuildCheckpoint.ScaffoldSupportIdentity> frozenIdentity) {
+        if (!owned || !Blocks.DIRT.defaultBlockState().equals(observed)) return false;
+        for (int index = receipts.size() - 1; index >= 0; index--) {
+            SchematicBuildCheckpoint.UnitReceipt receipt = receipts.get(index);
+            if (!receipt.target().equals(target) || !receipt.worldApplied()) continue;
+            SchematicBuildCheckpoint.ScaffoldSupportIdentity identity = receipt.scaffoldSupport();
+            return identity != null && frozenIdentity.test(identity)
+                    && receipt.unitId().equals(identity.unitId())
+                    && receipt.beforeFingerprint().equals(stateFingerprint(Blocks.AIR.defaultBlockState()))
+                    && receipt.afterFingerprint().equals(stateFingerprint(Blocks.DIRT.defaultBlockState()));
+        }
+        return false;
+    }
+
     private boolean startScaffoldCleanup() {
-        BlockPos target = ownedScaffold.stream().max(Comparator.comparingInt((BlockPos position) -> position.getY())
+        BlockPos target = temporaryScaffoldPositions().stream().max(Comparator.comparingInt((BlockPos position) -> position.getY())
                 .thenComparingInt(position -> position.getX()).thenComparingInt(position -> position.getZ())).orElse(null);
         if (target == null) return false;
         if (!loaded(target)) {
@@ -6057,10 +6132,13 @@ public final class SchematicBuildTask extends Task
     }
 
     private void commit() {
-        if (repairPlan == null || !repairPlan.finalExact()) {
+        // Cleanup/storage may span ticks. Re-prove the complete structure at the actual commit fence.
+        if (!scanLivePlan() || repairPlan.hasUnloaded()) return;
+        if (!repairPlan.finalExact()) {
             phase = Phase.RECONCILE;
             return;
         }
+        if (!verifyPermanentFoundation()) return;
         // A durable COMMIT_PENDING marker proves only that the final verification passed.  It
         // does not prove that the soft protection write completed, so keep the two fences
         // separate across recovery and fault probes.
@@ -6101,10 +6179,10 @@ public final class SchematicBuildTask extends Task
             if (finalizedStore == null) throw new IllegalStateException("protection store unavailable");
             finalizedStore.commitFinalizedBuildDurably(
                     dimensionId,
-                    cells.stream().map(PlannedCell::target).toList(),
-                    ownedScaffold,
+                    finalizedStructurePositions(),
+                    temporaryScaffoldPositions(),
                     temporaryStorageCells);
-            policy.finalizedProtection().commit(cells.stream().map(PlannedCell::target).toList());
+            policy.finalizedProtection().commit(finalizedStructurePositions());
             // The physical/soft commit is now durable for this root.  Any subsequent failure is
             // a promotion degradation, never a reason to report that the world was uncommitted.
             waypointSoftCommitSucceeded = true;
@@ -7070,7 +7148,8 @@ public final class SchematicBuildTask extends Task
                 || !restored.actionPlan().isEmpty();
         for (SchematicBuildCheckpoint.UnitReceipt receipt : settledReceipts) {
             String unitId = receipt.unitId();
-            if (!unitId.startsWith("scaffold_") && !unitId.startsWith("clean_scaffold_")) {
+            if (receipt.scaffoldSupport() == null
+                    && !unitId.startsWith("scaffold_") && !unitId.startsWith("clean_scaffold_")) {
                 ownedPositions.add(receipt.target());
             }
         }
@@ -7203,7 +7282,7 @@ public final class SchematicBuildTask extends Task
         Objects.requireNonNull(status, "status");
         Objects.requireNonNull(deliveryId, "deliveryId");
         List<String> residue = new ArrayList<>(SchematicBuildOutcome.MAX_TOKENS);
-        ownedScaffold.stream().limit(SchematicBuildOutcome.MAX_TOKENS)
+        temporaryScaffoldPositions().stream().limit(SchematicBuildOutcome.MAX_TOKENS)
                 .map(position -> "scaffold:" + encodePosition(position))
                 .forEach(residue::add);
         temporaryStorageCells.stream()
@@ -7303,7 +7382,7 @@ public final class SchematicBuildTask extends Task
         }
         int completed = completedUnitCount();
         List<String> residue = new ArrayList<>(SchematicBuildOutcome.MAX_TOKENS);
-        ownedScaffold.stream().limit(SchematicBuildOutcome.MAX_TOKENS)
+        temporaryScaffoldPositions().stream().limit(SchematicBuildOutcome.MAX_TOKENS)
                 .map(position -> "scaffold:" + encodePosition(position))
                 .forEach(residue::add);
         temporaryStorageCells.stream()
@@ -8182,6 +8261,17 @@ public final class SchematicBuildTask extends Task
     private SchematicBuildRecoveryTask.ChildEvidence localChildEvidence(
             SchematicBuildKeyedStepExecutor.ChildKey key) {
         Task physical = physicalChildForEvidence();
+        if (physical instanceof RecoveredChildProbeTask
+                && activeChildKind == ChildKind.CLEAN_SCAFFOLD
+                && recoveredDescriptorState == RecoveredDescriptorState.BEFORE
+                && recoveredKeyedChild != null
+                && recoveredKeyedChild.stepId().equals(key.stepId())
+                && recoveredKeyedChild.attemptId().equals(key.attemptId())
+                && permanentFoundationPositions().contains(recoveredTarget(recoveredKeyedChild.descriptor()))) {
+            // The exact before-state was observed before installing this inert replacement; it
+            // cannot perform the obsolete cleanup, even without a cached live-reconciliation result.
+            return SchematicBuildRecoveryTask.ChildEvidence.notApplied();
+        }
         if (physical == null && keyedChildPausedBeforeEffect && !keyedChildReturnedToScheduler) {
             return SchematicBuildRecoveryTask.ChildEvidence.notApplied();
         }

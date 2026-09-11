@@ -1,6 +1,9 @@
 package com.player2.playerengine.tasks.construction.schematic;
 
 import com.player2.playerengine.multiversion.schematic.BlockEntityPayloadBridge;
+import com.player2.playerengine.agentic.resume.TypedValue;
+import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildKeyedStepExecutor;
+import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildRecoveryTask;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -21,6 +24,11 @@ public final class SchematicScaffoldLifetimeSelfTest {
         creditedFinalCellsSupportRemainingActions();
         scaffoldDescentRetainsCreditedFinalDependency();
         admissionSupportRequiresCurrentExactStateAndPayload();
+        permanentFoundationGeometry();
+        foundationReceiptDrift();
+        foundationCleanupAndCheckpoint();
+        com.player2.playerengine.agentic.resume.minecraft.SchematicBuildKeyedStepExecutorSelfTest
+                .legacyFoundationCleanupSettlesWithoutBreaking();
         bottomUpPathRetainsLifetimes();
         reversedPathFailsClosed();
         temporarySupportRequiresExactAirPrestate();
@@ -190,6 +198,229 @@ public final class SchematicScaffoldLifetimeSelfTest {
     private static SchematicScaffoldFeasibility.SupportPathStep finalStep(BlockPos support, BlockState state) {
         return new SchematicScaffoldFeasibility.SupportPathStep(support, state, "", support.above(),
                 SchematicScaffoldFeasibility.SupportLifetime.FINAL_DEPENDENCY);
+    }
+
+    private static void permanentFoundationGeometry() {
+        BlockPos target = new BlockPos(3, 64, 3);
+        List<BlockPos> finals = List.of(target, target.east());
+        Set<BlockPos> generated = Set.of(target.below(), target.below(2),
+                target.east().below(), target.west(), target.west().below(), target.below(4));
+        List<BlockPos> foundation = SchematicScaffoldFeasibility.permanentFoundationPositions(finals, generated);
+        require(Set.copyOf(foundation).equals(Set.of(target.below(), target.below(2), target.east().below())),
+                "retain only directly connected under-final columns, regardless of the resolver click face");
+        require(SchematicScaffoldFeasibility.permanentFoundationPositions(finals, Set.of()).isEmpty(),
+                "natural or foreign live dirt must not become generated foundation");
+        require(generated.size() == 6 && finals.size() == 2,
+                "foundation classification changed the frozen footprint or catalog unit count");
+    }
+
+    private static void foundationReceiptDrift() {
+        BlockPos target = new BlockPos(3, 63, 3);
+        var identity = new SchematicBuildCheckpoint.ScaffoldSupportIdentity(
+                "d".repeat(64), "3_64_3", 1, 2,
+                SchematicScaffoldFeasibility.SupportLifetime.PLACEMENT_ONLY);
+        String air = SchematicBuildTask.stateFingerprint(Blocks.AIR.defaultBlockState());
+        String dirt = SchematicBuildTask.stateFingerprint(Blocks.DIRT.defaultBlockState());
+        var placed = new SchematicBuildCheckpoint.UnitReceipt(
+                0, identity.unitId(), target, air, dirt, 1, true, false, null, identity);
+        var cleaned = SchematicBuildTask.composeScaffoldCleanupReceipt(1, identity, target, dirt, air);
+        var pending = new SchematicBuildCheckpoint.UnitReceipt(
+                0, identity.unitId(), target, air, dirt, 1, false, false, null, identity);
+        require(SchematicBuildTask.permanentFoundationMatches(
+                        target, Blocks.DIRT.defaultBlockState(), true, List.of(placed), identity::equals),
+                "exact settled generated foundation must verify without becoming a catalog unit");
+        for (BlockState foreign : List.of(Blocks.AIR.defaultBlockState(), Blocks.STONE.defaultBlockState())) {
+            require(!SchematicBuildTask.permanentFoundationMatches(
+                            target, foreign, true, List.of(placed), identity::equals),
+                    "missing or replaced foundation must block final verification");
+        }
+        require(!SchematicBuildTask.permanentFoundationMatches(
+                        target, Blocks.DIRT.defaultBlockState(), false, List.of(placed), identity::equals)
+                        && !SchematicBuildTask.permanentFoundationMatches(
+                        target, Blocks.DIRT.defaultBlockState(), true, List.of(), identity::equals)
+                        && !SchematicBuildTask.permanentFoundationMatches(
+                        target, Blocks.DIRT.defaultBlockState(), true, List.of(pending), identity::equals)
+                        && !SchematicBuildTask.permanentFoundationMatches(
+                        target, Blocks.DIRT.defaultBlockState(), true, List.of(placed), ignored -> false)
+                        && !SchematicBuildTask.permanentFoundationMatches(
+                        target, Blocks.DIRT.defaultBlockState(), true, List.of(placed, cleaned), identity::equals),
+                "unowned, unreceipted, unsettled, wrong-plan or foreign replacement dirt gained foundation authority");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void foundationCleanupAndCheckpoint() {
+        try {
+            BlockPos target = new BlockPos(3, 64, 3);
+            BlockPos lower = target.below(2);
+            BlockPos upper = target.below();
+            BlockPos temporary = target.west();
+            var action = new SchematicScaffoldFeasibility.ActionPlan(
+                    target, Blocks.BOOKSHELF.defaultBlockState(),
+                    new VanillaPlacementRecipeResolver.SupportHint(upper, Direction.UP),
+                    List.of(target), true, null, List.of(
+                    new SchematicScaffoldFeasibility.SupportPathStep(target.below(3),
+                            Blocks.STONE.defaultBlockState(), "", target,
+                            SchematicScaffoldFeasibility.SupportLifetime.MUST_REMAIN),
+                    new SchematicScaffoldFeasibility.SupportPathStep(lower,
+                            Blocks.AIR.defaultBlockState(), "", target,
+                            SchematicScaffoldFeasibility.SupportLifetime.PLACEMENT_ONLY),
+                    new SchematicScaffoldFeasibility.SupportPathStep(upper,
+                            Blocks.AIR.defaultBlockState(), "", target,
+                            SchematicScaffoldFeasibility.SupportLifetime.PLACEMENT_ONLY)));
+            var plan = SchematicScaffoldFeasibility.Plan.feasible(
+                    List.of(lower, upper, temporary), List.of(action));
+            var policy = SchematicBuildTask.BuildPolicy.survival();
+            SchematicBuildTask root = SchematicBuildTask.newBuild(
+                    SchematicBuildSiteSelectorSelfTest.entry(), target, "NORTH", policy, ignored -> {});
+            root.bindFrozenSitePlan(plan);
+            ((java.util.Map<BlockPos, SchematicScaffoldFeasibility.ActionPlan>) field(root, "frozenActionPlans"))
+                    .put(target, action);
+            Set<BlockPos> owned = (Set<BlockPos>) field(root, "ownedScaffold");
+            owned.addAll(plan.positions());
+            var receipts = (List<SchematicBuildCheckpoint.UnitReceipt>) field(root, "settledReceipts");
+            for (int index = 1; index <= 2; index++) {
+                var identity = (SchematicBuildCheckpoint.ScaffoldSupportIdentity) invoke(root,
+                        "scaffoldSupportIdentity", new Class<?>[]{SchematicScaffoldFeasibility.ActionPlan.class, int.class},
+                        action, index);
+                receipts.add(new SchematicBuildCheckpoint.UnitReceipt(
+                        index - 1, identity.unitId(), action.supportPath().get(index).position(),
+                        SchematicBuildTask.stateFingerprint(Blocks.AIR.defaultBlockState()),
+                        SchematicBuildTask.stateFingerprint(Blocks.DIRT.defaultBlockState()),
+                        1, true, false, null, identity));
+            }
+            require(invoke(root, "temporaryScaffoldPositions", new Class<?>[]{}).equals(List.of(temporary)),
+                    "temporary interaction support must remain cleanup-eligible beside permanent foundation");
+            require(Set.copyOf((List<BlockPos>) invoke(root, "finalizedStructurePositions", new Class<?>[]{}))
+                            .equals(Set.of(target, lower, upper)),
+                    "final protection must include foundation and exclude temporary support");
+            var saved = (SchematicBuildCheckpoint) invoke(root, "checkpoint", new Class<?>[]{boolean.class}, false);
+            SchematicBuildTask restored = new SchematicBuildTask(null,
+                    SchematicBuildSiteSelectorSelfTest.entry(), SchematicBuildTask.OperationMode.NEW_BUILD,
+                    target, "NORTH", policy, ignored -> {}, SchematicFaultPoint.Injector.NONE, null, saved);
+            restored.bindFrozenSitePlan(plan);
+            invoke(restored, "restoreCheckpoint", new Class<?>[]{SchematicBuildCheckpoint.class}, saved);
+            require(invoke(restored, "permanentFoundationPositions", new Class<?>[]{})
+                            .equals(List.of(lower, upper))
+                            && invoke(restored, "temporaryScaffoldPositions", new Class<?>[]{})
+                            .equals(List.of(temporary))
+                            && field(restored, "operationId").equals(saved.operationId())
+                            && field(restored, "settledReceipts").equals(receipts)
+                            && ((Set<BlockPos>) field(restored, "ownedPositions")).isEmpty(),
+                    "restore changed lifetime/receipts or promoted support receipts into final-cell ownership");
+            require((int) invoke(restored, "completedUnitCount", new Class<?>[]{}) == 0,
+                    "support receipts fabricated completed catalog units");
+            owned.remove(temporary);
+            require(!(boolean) invoke(root, "startScaffoldCleanup", new Class<?>[]{})
+                            && field(root, "activeChild") == null && owned.equals(Set.of(lower, upper)),
+                    "foundation-only closeout scheduled a break child or erased support ownership");
+        } catch (ReflectiveOperationException failure) {
+            throw new IllegalStateException("foundation root/checkpoint regression fixture failed", failure);
+        }
+    }
+
+    /** Runs with a real authenticated child binding supplied by the existing keyed-executor harness. */
+    @SuppressWarnings("unchecked")
+    public static void legacyFoundationCleanupRecovery(
+            SchematicBuildKeyedStepExecutor.Bound bound,
+            BlockState observed, java.util.function.Consumer<SchematicBuildTask> publishRoot) {
+        try {
+            BlockPos target = new BlockPos(3, 64, 3);
+            BlockPos support = target.below();
+            var root = new SchematicBuildTask(null, SchematicBuildSiteSelectorSelfTest.entry(),
+                    SchematicBuildTask.OperationMode.NEW_BUILD, target, "NORTH",
+                    SchematicBuildTask.BuildPolicy.survival(), ignored -> {}, SchematicFaultPoint.Injector.NONE,
+                    null, bound.operationId(), null);
+            var action = new SchematicScaffoldFeasibility.ActionPlan(target, Blocks.BOOKSHELF.defaultBlockState(),
+                    new VanillaPlacementRecipeResolver.SupportHint(support, Direction.UP), List.of(target), true,
+                    null, List.of(
+                    new SchematicScaffoldFeasibility.SupportPathStep(support.below(),
+                            Blocks.STONE.defaultBlockState(), "", target,
+                            SchematicScaffoldFeasibility.SupportLifetime.MUST_REMAIN),
+                    new SchematicScaffoldFeasibility.SupportPathStep(support,
+                            Blocks.AIR.defaultBlockState(), "", target,
+                            SchematicScaffoldFeasibility.SupportLifetime.PLACEMENT_ONLY)));
+            root.bindFrozenSitePlan(SchematicScaffoldFeasibility.Plan.feasible(List.of(support), List.of(action)));
+            ((java.util.Map<BlockPos, SchematicScaffoldFeasibility.ActionPlan>) field(root, "frozenActionPlans"))
+                    .put(target, action);
+            ((Set<BlockPos>) field(root, "ownedScaffold")).add(support);
+            var supportIdentity = (SchematicBuildCheckpoint.ScaffoldSupportIdentity) invoke(root,
+                    "scaffoldSupportIdentity", new Class<?>[]{SchematicScaffoldFeasibility.ActionPlan.class, int.class},
+                    action, 1);
+            var receipt = new SchematicBuildCheckpoint.UnitReceipt(0, supportIdentity.unitId(), support,
+                    SchematicBuildTask.stateFingerprint(Blocks.AIR.defaultBlockState()),
+                    SchematicBuildTask.stateFingerprint(Blocks.DIRT.defaultBlockState()), 1, true, false,
+                    null, supportIdentity);
+            ((List<SchematicBuildCheckpoint.UnitReceipt>) field(root, "settledReceipts")).add(receipt);
+            field(root, "dimensionId", "minecraft:overworld");
+            field(root, "checkpointExecutionId", bound.executionId());
+            root.bindSchematicKeyedStepExecutor(bound);
+            var descriptor = SchematicBuildRecoveryTask
+                    .ChildRecoveryDescriptor.world(
+                    new TypedValue.CoordinateValue(
+                            "minecraft:overworld", support.getX(), support.getY(), support.getZ()),
+                    supportWorldDigest(root, support, Blocks.DIRT.defaultBlockState()),
+                    supportWorldDigest(root, support, Blocks.AIR.defaultBlockState()));
+            var legacy = new SchematicBuildRecoveryTask
+                    .RecoveredChild("clean_scaffold_3_63_3", java.util.UUID.randomUUID(),
+                    "clean_scaffold", "retry_effect", descriptor);
+            require(root.restoreSchematicChild(legacy), "legacy authenticated cleanup descriptor was not restored");
+            publishRoot.accept(root);
+            Class<?> kindType = SchematicBuildTask.class.getDeclaredField("activeChildKind").getType();
+            require((boolean) invoke(root, "prepareRecoveredWorldChild", new Class<?>[]{
+                            legacy.getClass(), kindType, descriptor.getClass(), BlockPos.class, String.class},
+                            legacy, field(root, "activeChildKind"), descriptor, support,
+                            supportWorldDigest(root, support, observed))
+                            && !(field(root, "activeChild") instanceof BreakSchematicBlockTask),
+                    "legacy foundation cleanup recreated a physical break task");
+            boolean unchanged = observed.equals(Blocks.DIRT.defaultBlockState());
+            require(field(root, "recoveredDescriptorState").toString().equals(unchanged ? "BEFORE" : "FOREIGN"),
+                    "legacy cleanup failed to distinguish exact prestate from missing/replaced foundation");
+            if (!unchanged) {
+                require(field(root, "keyedActiveChild") == null,
+                        "missing or changed foundation crossed the physical child authorization fence");
+                return;
+            }
+            require((boolean) invoke(root, "settleRecoveredNotAppliedBeforeScheduler", new Class<?>[]{}),
+                    "exact pre-effect foundation cleanup probe never settled its keyed NOT_APPLIED receipt");
+            var child = (SchematicBuildKeyedStepExecutor.RootOwnedChild)
+                    field(root, "keyedActiveChild");
+            require(child.key().equals(bound.childKey(legacy.stepId(), legacy.attemptId(), legacy.stepKind()))
+                            && child.state() == SchematicBuildKeyedStepExecutor.State.SETTLED
+                            && root.childReceiptEvidence(child.key()).kind()
+                            == SchematicBuildRecoveryTask.ChildEvidence.Kind.NOT_APPLIED
+                            && !(boolean) field(root, "keyedChildReturnedToScheduler")
+                            && field(root, "settledReceipts").equals(List.of(receipt)),
+                    "retired cleanup changed attempt identity, entered scheduler, or minted a dirt-to-air effect");
+            invoke(root, "discardDurablyNotAppliedChild", new Class<?>[]{});
+            require(field(root, "activeChild") == null
+                            && ((Set<BlockPos>) field(root, "ownedScaffold")).equals(Set.of(support))
+                            && invoke(root, "temporaryScaffoldPositions", new Class<?>[]{}).equals(List.of()),
+                    "settled legacy cleanup lost foundation ownership or reopened temporary cleanup");
+        } catch (ReflectiveOperationException failure) {
+            throw new IllegalStateException("legacy foundation cleanup recovery fixture failed", failure);
+        }
+    }
+
+    private static String supportWorldDigest(SchematicBuildTask root, BlockPos support, BlockState state)
+            throws ReflectiveOperationException {
+        return (String) invoke(root, "worldEffectDigest", new Class<?>[]{
+                List.class, java.util.Map.class, BlockEntityPayloadBridge.Payload.class, boolean.class},
+                List.of(support), java.util.Map.of(support, state), null, true);
+    }
+
+    private static Object field(SchematicBuildTask root, String name, Object... value)
+            throws ReflectiveOperationException {
+        var field = SchematicBuildTask.class.getDeclaredField(name);
+        field.setAccessible(true);
+        if (value.length == 1) field.set(root, value[0]);
+        return field.get(root);
+    }
+
+    private static Object invoke(SchematicBuildTask root, String name, Class<?>[] signature, Object... args)
+            throws ReflectiveOperationException {
+        var method = SchematicBuildTask.class.getDeclaredMethod(name, signature);
+        method.setAccessible(true);
+        return method.invoke(root, args);
     }
 
     private static void bottomUpPathRetainsLifetimes() {
