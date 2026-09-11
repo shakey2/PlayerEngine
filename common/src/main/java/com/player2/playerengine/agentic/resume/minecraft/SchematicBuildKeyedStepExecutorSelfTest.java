@@ -28,6 +28,9 @@ import com.player2.playerengine.executor.StepExecution;
 import com.player2.playerengine.executor.StepState;
 import com.player2.playerengine.executor.DurableStepOutcome;
 import com.player2.playerengine.tasks.construction.schematic.SchematicBuildResumeSelfTest;
+import com.player2.playerengine.tasks.construction.schematic.SchematicBuildTask;
+import com.player2.playerengine.tasks.construction.schematic.SchematicScaffoldLifetimeSelfTest;
+import net.minecraft.world.level.block.Blocks;
 import com.player2.playerengine.executor.TaskStepExecutorAdapterSelfTest;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TaskRunner;
@@ -1204,6 +1207,25 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                 "not-applied reconciliation minted or duplicated a child attempt");
     }
 
+    public static void legacyFoundationCleanupSettlesWithoutBreaking() {
+        for (var observed : List.of(Blocks.DIRT.defaultBlockState(), Blocks.AIR.defaultBlockState(),
+                Blocks.STONE.defaultBlockState())) {
+            Fixture fixture = new Fixture(false);
+            fixture.reconcileNotApplied = true;
+            fixture.observationKind = SchematicBuildKeyedStepExecutor.ObservationKind.EFFECT_NOT_APPLIED;
+            SchematicBuildKeyedStepExecutor.Bound bound = artifacts(fixture).bound();
+            SchematicScaffoldLifetimeSelfTest.legacyFoundationCleanupRecovery(bound, observed, root -> {
+                fixture.foundationRecoveryRoot = root;
+                SchematicBuildTask.KeyedStep original = root.activeKeyedStep();
+                fixture.intents.add(bound.childKey(original.stepId(), original.attemptId(), "clean_scaffold"));
+            });
+            boolean unchanged = observed.is(Blocks.DIRT);
+            require(fixture.settleCalls == (unchanged ? 1 : 0)
+                            && fixture.reconcileCalls == (unchanged ? 1 : 0),
+                    "legacy foundation cleanup did not settle exactly one no-effect child, or credited drift");
+        }
+    }
+
     private static void wrongBindingAndLiveEvidenceAreRejected() {
         Fixture firstFixture = new Fixture(true);
         Fixture wrongFixture = new Fixture(true);
@@ -1908,6 +1930,7 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
             SchematicBuildKeyedStepExecutor.LiveReconciler,
             SchematicBuildKeyedStepExecutor.EffectReceiptProvider {
         private final boolean provideReceipt;
+        private SchematicBuildTask foundationRecoveryRoot;
         private final Set<SchematicBuildKeyedStepExecutor.ChildKey> intents = new HashSet<>();
         private final Set<SchematicBuildKeyedStepExecutor.ChildKey> settled = new HashSet<>();
         private boolean failNextSettle;
@@ -2033,6 +2056,12 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
         public SchematicBuildKeyedStepExecutor.ChildReceipt receiptFor(
                 SchematicBuildKeyedStepExecutor.ChildIntent intent) {
             receiptCalls++;
+            if (foundationRecoveryRoot != null) {
+                return foundationRecoveryRoot.childReceiptEvidence(intent.key()).kind()
+                        == SchematicBuildRecoveryTask.ChildEvidence.Kind.NOT_APPLIED
+                        ? SchematicBuildKeyedStepExecutor.ChildReceipt.fromTrustedProvider(intent,
+                        SchematicBuildKeyedStepExecutor.ReceiptKind.EFFECT_NOT_APPLIED) : null;
+            }
             if (throwReceipt) throw new IllegalStateException("receipt provider outage");
             return provideReceipt
                     ? SchematicBuildKeyedStepExecutor.ChildReceipt.fromTrustedProvider(

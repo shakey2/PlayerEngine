@@ -46,6 +46,24 @@ public final class SchematicScaffoldFeasibility {
     private SchematicScaffoldFeasibility() {
     }
 
+    /**
+     * Generated dirt directly beneath a final cell, and its contiguous generated column, is
+     * permanent foundation. Derive this from frozen positions, never live dirt or the chosen
+     * click face, so restart preserves both the footprint and the original receipt identities.
+     */
+    static List<BlockPos> permanentFoundationPositions(
+            List<BlockPos> finalCells, Set<BlockPos> generatedSupports) {
+        Set<BlockPos> remaining = new HashSet<>(generatedSupports);
+        List<BlockPos> foundation = new ArrayList<>();
+        for (BlockPos cell : finalCells) {
+            for (BlockPos below = cell.below(); remaining.remove(below); below = below.below()) {
+                foundation.add(below.immutable());
+            }
+        }
+        foundation.sort(LEXICOGRAPHIC);
+        return List.copyOf(foundation);
+    }
+
     /** A source of already-loaded observations; implementations must not load chunks. */
     @FunctionalInterface
     public interface ObservationSource {
@@ -112,7 +130,7 @@ public final class SchematicScaffoldFeasibility {
 
     /** The lifetime contract for one frozen support-path step. */
     public enum SupportLifetime {
-        /** Temporary dirt exists only to make this placement interaction possible. */
+        /** Generated dirt placement; the frozen final footprint determines foundation retention. */
         PLACEMENT_ONLY,
         /** Existing support is part of the settled world and may not be removed by cleanup. */
         MUST_REMAIN,
