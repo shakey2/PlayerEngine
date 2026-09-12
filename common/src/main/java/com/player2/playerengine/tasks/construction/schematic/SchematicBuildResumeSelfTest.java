@@ -22,7 +22,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import com.player2.playerengine.automaton.api.pathing.goals.GoalNear;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.block.Blocks;
 
 /** Resume/cancellation invariants for the same-root, cumulative-deadline contract. */
@@ -44,6 +46,7 @@ public final class SchematicBuildResumeSelfTest {
         maximumChildRecoveryProjectionStaysBounded();
         prestateNotAppliedBreakResumesFrozenClear();
         breakMiningLivenessAndTerminalDrain();
+        placementReachAndTravelBudget();
         partialMaterialDebitCountsAsSettledChild();
         terminalDrainFreezesOneDecision();
         callbackOwnershipIsExactOnce();
@@ -691,6 +694,81 @@ public final class SchematicBuildResumeSelfTest {
                         && SchematicBuildTask.keyedTerminalSettlementRequired(
                         SchematicBuildTask.MAX_KEYED_TERMINAL_DRAIN_ATTEMPTS, false),
                 "uncertain terminal break bypassed the keyed unresolved drain");
+    }
+
+    private static void placementReachAndTravelBudget() {
+        double reach = PlaceSchematicUnitTask.DEFAULT_REACH;
+        BlockPos target = new BlockPos(-1347, 80, 605);
+        BlockPos oldFeet = new BlockPos(-1347, 80, 600);
+        Vec3 oldEye = new Vec3(-1346.5D, 81.62D, 600.5D);
+        var survival = PlaceSchematicUnitTask.InteractionPolicy.survival();
+        require(new GoalNear(target.north(), 4).isInGoal(oldFeet)
+                        && PlaceSchematicUnitTask.needsApproach(survival, oldEye, target),
+                "concrete support-near but target-unreachable geometry was not reproduced");
+        var approach = new PlaceSchematicUnitTask.PlacementApproachTask(target, reach, 1.62D);
+        var goal = approach.newGoal(null);
+        require(approach.isNonDestructive() && !goal.isInGoal(oldFeet),
+                "production placement approach still accepts the old unreachable feet cell");
+        require(approach.getFenceUnstuckTask() == null,
+                "placement approach can still schedule the attack-bearing manual unstuck fallback");
+        require(goal.isInGoal(-1347, 80, 602), "reachable nearby stance was excluded");
+        for (double dx : new double[]{0.0D, 0.999D}) {
+            for (double dy : new double[]{0.0D, 0.999D}) {
+                for (double dz : new double[]{0.0D, 0.999D}) {
+                    require(PlaceSchematicUnitTask.withinReach(
+                                    new Vec3(-1347 + dx, 81.62D + dy, 602 + dz), target, reach),
+                            "accepted feet cell contains an unreachable fractional eye position");
+                }
+            }
+        }
+        var originGoal = new PlaceSchematicUnitTask.PlacementReachGoal(BlockPos.ZERO, reach, 1.62D);
+        require(PlaceSchematicUnitTask.withinReach(new Vec3(4.5D, 1.62D, 3.5D), BlockPos.ZERO, reach)
+                        && !PlaceSchematicUnitTask.withinReach(
+                                new Vec3(4.99D, 1.62D, 3.99D), BlockPos.ZERO, reach)
+                        && !originGoal.isInGoal(4, 0, 3),
+                "horizontal feet rounding still admits a target-unreachable stance");
+        require(PlaceSchematicUnitTask.withinReach(new Vec3(0.5D, 4.62D, 0.5D), BlockPos.ZERO, reach)
+                        && !PlaceSchematicUnitTask.withinReach(
+                                new Vec3(0.5D, 5.61D, 0.5D), BlockPos.ZERO, reach)
+                        && !originGoal.isInGoal(0, 3, 0) && originGoal.isInGoal(0, -6, 0),
+                "vertical eye height or fractional feet offsets diverged from placement reach");
+        require(!PlaceSchematicUnitTask.needsApproach(survival,
+                        new Vec3(-1346.5D, 81.62D, 602.5D), target),
+                "an in-range placement unnecessarily requires movement");
+        var bypass = new PlaceSchematicUnitTask.InteractionPolicy(
+                true, false, reach, ignored -> false, ignored -> false);
+        require(!PlaceSchematicUnitTask.needsApproach(bypass, oldEye, target)
+                        && PlaceSchematicUnitTask.needsApproach(
+                                PlaceSchematicUnitTask.InteractionPolicy.freeBuildingPolicy(), oldEye, target),
+                "reach bypass or free-building reach behavior changed");
+
+        var watchdog = new PlaceSchematicUnitTask.PlacementProgressWatchdog();
+        for (int tick = 0; tick < 200; tick++) {
+            watchdog.observe(true, new Vec3(tick / 32.0D, 0.0D, 0.0D));
+            require(!watchdog.exceeded(true, false) && !watchdog.exceeded(false, false),
+                    "healthy slow travel longer than 80 ticks spent the interaction budget");
+        }
+        watchdog.reset();
+        for (int tick = 0; tick <= PlaceSchematicUnitTask.MAX_NO_PROGRESS_TICKS; tick++) {
+            watchdog.observe(true, Vec3.ZERO);
+            require(!watchdog.exceeded(true, false), "stalled approach expired before its limit");
+        }
+        watchdog.observe(true, Vec3.ZERO);
+        require(watchdog.exceeded(true, false), "motionless approach never reached its finite timeout");
+        watchdog.reset();
+        require(watchdog.exceeded(true, true), "failed non-destructive route was retried forever");
+        for (int tick = 1; tick <= PlaceSchematicUnitTask.MAX_APPROACH_TICKS; tick++) {
+            watchdog.observe(true, new Vec3((tick % 2) * 0.5D, 0.0D, 0.0D));
+            require(watchdog.exceeded(true, false) == (tick == PlaceSchematicUnitTask.MAX_APPROACH_TICKS),
+                    "moving but unreachable approach lost its total active-travel bound");
+        }
+        watchdog.reset();
+        for (int tick = 0; tick <= PlaceSchematicUnitTask.MAX_NO_PROGRESS_TICKS; tick++) {
+            watchdog.observe(false, Vec3.ZERO);
+        }
+        require(watchdog.exceeded(false, false), "in-range interaction timeout was removed");
+        watchdog.interactionAttempted();
+        require(!watchdog.exceeded(false, false), "actual placement attempt did not reset interaction budget");
     }
 
     private static void partialMaterialDebitCountsAsSettledChild() {

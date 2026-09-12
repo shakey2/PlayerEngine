@@ -1,5 +1,7 @@
 package com.player2.playerengine.tasks.construction.schematic;
 
+import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.automaton.api.pathing.goals.Goal;
 import com.player2.playerengine.automaton.api.entity.LivingEntityPlacementContext;
 import com.player2.playerengine.automaton.api.entity.IInventoryProvider;
 import com.player2.playerengine.automaton.api.entity.LivingEntityInventory;
@@ -32,7 +34,6 @@ import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -40,6 +41,8 @@ import net.minecraft.world.phys.Vec3;
 public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOutcomeProvider {
     public static final int MAX_ATTEMPTS = 8;
     public static final int MAX_NO_PROGRESS_TICKS = 80;
+    /** Final active-travel bound even if a failed route keeps moving in a loop. */
+    static final int MAX_APPROACH_TICKS = 20 * 60;
     public static final double DEFAULT_REACH = 4.5D;
 
     public enum ReceiptDisposition {
@@ -221,7 +224,8 @@ public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOut
     private String dimension;
     private UUID attemptId;
     private int attempts;
-    private int noProgressTicks;
+    private final PlacementProgressWatchdog progressWatchdog = new PlacementProgressWatchdog();
+    private PlacementApproachTask approachTask;
     private SchematicPlacementObstruction obstructionRecovery = new SchematicPlacementObstruction();
     private java.util.function.Supplier<java.util.concurrent.CompletionStage<Boolean>> persistObstruction =
             () -> java.util.concurrent.CompletableFuture.completedFuture(true);
@@ -359,7 +363,8 @@ public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOut
     @Override
     protected void onStart() {
         attempts = 0;
-        noProgressTicks = 0;
+        progressWatchdog.reset();
+        approachTask = null;
         baselineCaptured = false;
         outputBaseline = 0;
         baselineInputStack = ItemStack.EMPTY;
@@ -499,15 +504,21 @@ public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOut
             return null;
         }
         if (!placementReady(recovery, this::previewMatchesLivePipeline)) return recovery.movement();
-        noProgressTicks++;
-        if (noProgressTicks > MAX_NO_PROGRESS_TICKS) {
+        LivingEntity entity = controller.getEntity();
+        boolean approaching = needsApproach(policy, entity.getEyePosition(1.0F), target);
+        progressWatchdog.observe(approaching, entity.position());
+        if (progressWatchdog.exceeded(approaching, approachTask != null && approachTask.routeFailed())) {
             if (interactionIssued) markReconciliationPending("interaction_timeout");
             else failPlacement("interaction_timeout");
             return null;
         }
-        if (!policy.ignoreBuildReach() && !withinReach(controller.getEntity(), target, policy.reach())) {
-            setDebugState("approach_schematic_support");
-            return new ApproachNearBlockPosTask(support, 4);
+        if (approaching) {
+            if (approachTask == null || approachTask.stopped()
+                    || Double.compare(approachTask.goal.eyeHeight, entity.getEyeHeight()) != 0) {
+                approachTask = new PlacementApproachTask(target, policy.reach(), entity.getEyeHeight());
+            }
+            setDebugState("approach_schematic_target_reach");
+            return approachTask;
         }
         if (attempts >= MAX_ATTEMPTS) {
             if (interactionIssued) markReconciliationPending("interaction_denied");
@@ -555,7 +566,7 @@ public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOut
         }
 
         attempts++;
-        noProgressTicks = 0;
+        progressWatchdog.interactionAttempted();
         if (!baselineCaptured) {
             baselineInputStack = requiredInput.copy();
             itemBaseline = countStack(baselineInputStack);
@@ -1287,14 +1298,162 @@ public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOut
     }
 
     public static boolean withinReach(LivingEntity entity, BlockPos target, double reach) {
-        Objects.requireNonNull(entity, "entity");
+        return withinReach(Objects.requireNonNull(entity, "entity").getEyePosition(1.0F), target, reach);
+    }
+
+    static boolean withinReach(Vec3 eye, BlockPos target, double reach) {
+        Objects.requireNonNull(eye, "eye");
+        return distanceToTargetSquared(eye.x, eye.y, eye.z, target) <= reach * reach;
+    }
+
+    static boolean needsApproach(InteractionPolicy policy, Vec3 eye, BlockPos target) {
+        return !policy.ignoreBuildReach() && !withinReach(eye, target, policy.reach());
+    }
+
+    private static double distanceToTargetSquared(double x, double y, double z, BlockPos target) {
         Objects.requireNonNull(target, "target");
-        Vec3 eye = entity.getEyePosition(1.0F);
-        AABB box = new AABB(target);
-        double dx = clampDistance(eye.x, box.minX, box.maxX);
-        double dy = clampDistance(eye.y, box.minY, box.maxY);
-        double dz = clampDistance(eye.z, box.minZ, box.maxZ);
-        return dx * dx + dy * dy + dz * dz <= reach * reach;
+        double dx = clampDistance(x, target.getX(), target.getX() + 1.0D);
+        double dy = clampDistance(y, target.getY(), target.getY() + 1.0D);
+        double dz = clampDistance(z, target.getZ(), target.getZ() + 1.0D);
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    /** Every eye position in an accepted feet cell satisfies the actual placement reach rule. */
+    static final class PlacementReachGoal implements Goal {
+        private final BlockPos target;
+        private final double reach;
+        private final double eyeHeight;
+
+        PlacementReachGoal(BlockPos target, double reach, double eyeHeight) {
+            this.target = target.immutable();
+            this.reach = reach;
+            this.eyeHeight = eyeHeight;
+        }
+
+        private double farthestEyeDistanceSquared(int x, int y, int z) {
+            return distanceToTargetSquared(
+                    farthest(x, x + 1.0D, target.getX() + 0.5D),
+                    farthest(y + eyeHeight, y + 1.0D + eyeHeight, target.getY() + 0.5D),
+                    farthest(z, z + 1.0D, target.getZ() + 0.5D), target);
+        }
+
+        private static double farthest(double min, double max, double center) {
+            return center - min > max - center ? min : max;
+        }
+
+        @Override public boolean isInGoal(int x, int y, int z) {
+            return farthestEyeDistanceSquared(x, y, z) <= reach * reach;
+        }
+
+        @Override public double heuristic(int x, int y, int z) {
+            return Math.max(0.0D, Math.sqrt(farthestEyeDistanceSquared(x, y, z)) - reach);
+        }
+    }
+
+    /** Reuses route-failure detection, input cleanup, and the non-destructive break-setting guard. */
+    static final class PlacementApproachTask extends ApproachNearBlockPosTask {
+        private final PlacementReachGoal goal;
+        private boolean allowPlaceCaptured;
+        private boolean savedAllowPlace;
+
+        PlacementApproachTask(BlockPos target, double reach, double eyeHeight) {
+            super(target, 1, true);
+            goal = new PlacementReachGoal(target, reach, eyeHeight);
+        }
+
+        @Override protected Goal newGoal(PlayerEngineController mod) { return goal; }
+
+        // SafeRandomShimmyTask forces CLICK_LEFT independently of Baritone's allowBreak setting.
+        // The placement watchdog bounds this blocked route without an unowned world mutation.
+        @Override protected Task getFenceUnstuckTask() { return null; }
+
+        @Override public boolean isFinished() {
+            return routeFailed() || (controller != null && controller.getEntity() != null
+                    && withinReach(controller.getEntity(), goal.target, goal.reach));
+        }
+
+        @Override protected void onStart() {
+            savedAllowPlace = controller.getBaritoneSettings().allowPlace.get();
+            allowPlaceCaptured = true;
+            controller.getBaritoneSettings().allowPlace.set(false);
+            try {
+                super.onStart();
+            } catch (RuntimeException failure) {
+                restoreAllowPlace();
+                throw failure;
+            }
+        }
+
+        @Override protected void onStop(Task interruptTask) {
+            try {
+                super.onStop(interruptTask);
+            } finally {
+                restoreAllowPlace();
+            }
+        }
+
+        @Override public void reset() {
+            restoreAllowPlace();
+            super.reset();
+        }
+
+        private void restoreAllowPlace() {
+            if (allowPlaceCaptured && controller != null) {
+                controller.getBaritoneSettings().allowPlace.set(savedAllowPlace);
+                allowPlaceCaptured = false;
+            }
+        }
+
+        @Override protected boolean isEqual(Task other) {
+            return other instanceof PlacementApproachTask task && super.isEqual(task)
+                    && Double.compare(goal.reach, task.goal.reach) == 0
+                    && Double.compare(goal.eyeHeight, task.goal.eyeHeight) == 0;
+        }
+
+        @Override protected String toDebugString() {
+            return "ApproachSchematicTargetReach:" + goal.target.toShortString();
+        }
+    }
+
+    /** Travel progress cannot spend the interaction budget, and neither phase can wait forever. */
+    static final class PlacementProgressWatchdog {
+        private Vec3 movementAnchor;
+        private int stalledApproachTicks;
+        private int approachTicks;
+        private int interactionTicks;
+
+        void reset() {
+            movementAnchor = null;
+            stalledApproachTicks = 0;
+            approachTicks = 0;
+            interactionTicks = 0;
+        }
+
+        void observe(boolean approaching, Vec3 feet) {
+            if (!approaching) {
+                movementAnchor = null;
+                stalledApproachTicks = 0;
+                interactionTicks = Math.min(MAX_NO_PROGRESS_TICKS + 1, interactionTicks + 1);
+                return;
+            }
+            approachTicks = Math.min(MAX_APPROACH_TICKS, approachTicks + 1);
+            // Accumulate slow movement as well as detours; sub-block jitter alone is not progress.
+            if (movementAnchor == null || movementAnchor.distanceToSqr(feet) >= 0.25D * 0.25D) {
+                movementAnchor = feet;
+                stalledApproachTicks = 0;
+            } else {
+                stalledApproachTicks = Math.min(MAX_NO_PROGRESS_TICKS + 1, stalledApproachTicks + 1);
+            }
+        }
+
+        void interactionAttempted() { interactionTicks = 0; }
+
+        boolean exceeded(boolean approaching, boolean routeFailed) {
+            return approaching
+                    ? routeFailed || stalledApproachTicks > MAX_NO_PROGRESS_TICKS
+                            || approachTicks >= MAX_APPROACH_TICKS
+                    : interactionTicks > MAX_NO_PROGRESS_TICKS;
+        }
     }
 
     private static double clampDistance(double point, double min, double max) {
