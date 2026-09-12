@@ -4,16 +4,22 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.commands.PlaceSignCommand;
+import com.player2.playerengine.commands.SchematicBuildCommand;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
 import com.player2.playerengine.commands.base.CommandException;
+import com.player2.playerengine.commands.base.CommandExecutor;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
 import com.player2.playerengine.player2api.config.Player2ServerRuntimeConfig;
 import com.player2.playerengine.retrieval.RagDeepSearchCommands;
+import com.player2.playerengine.retrieval.RagPromptBuilder;
+import com.player2.playerengine.retrieval.SeedToolMetadata;
+import com.player2.playerengine.retrieval.ToolMetadataRegistry;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.List;
+import java.util.Set;
 
 /** Deterministic contract checks for the compact prompt and its exact legacy escape hatch. */
 public final class PromptCompactionSelfTest {
@@ -137,6 +143,8 @@ public final class PromptCompactionSelfTest {
             requireFingerprint(legacyDeep, LEGACY_DEEP_INSTRUCTION_SHA256, "deep instruction");
             requireFingerprint(legacyFooter.toString(), LEGACY_DEEP_FOOTER_SHA256, "deep footer");
 
+            requireBuildSyntaxOnFirstAttempt(fixture);
+
             int saved = legacy.length() - compactMoodOff.length();
             int percent = saved * 100 / legacy.length();
             System.out.println("PromptCompactionSelfTest: compact=" + compactMoodOff.length()
@@ -156,6 +164,37 @@ public final class PromptCompactionSelfTest {
                 System.setProperty(Prompts.AI_NPC_PROMPT_COMPACT_PROPERTY, priorProperty);
             }
         }
+    }
+
+    private static void requireBuildSyntaxOnFirstAttempt(Character fixture) throws CommandException {
+        SchematicBuildCommand build = new SchematicBuildCommand();
+        CommandExecutor executor = new CommandExecutor(null);
+        executor.registerNewCommand(build);
+        require("build [x] [y] [z] [facing] [what]".equals(build.getHelpRepresentation()),
+                "prompt syntax must match the registered build argument order");
+        for (String compact : List.of("true", "false")) {
+            System.setProperty(Prompts.AI_NPC_PROMPT_COMPACT_PROPERTY, compact);
+            requireBuildSyntax(Prompts.getAINPCSystemPrompt(fixture, List.of(build), "Owner"));
+            for (ToolMetadataRegistry registry : List.of(
+                    ToolMetadataRegistry.create(SeedToolMetadata.retrievable()),
+                    ToolMetadataRegistry.create(List.of()))) {
+                requireBuildSyntax(RagPromptBuilder.buildValidCommandsBlock(
+                        registry, List.of(), executor, Set.of("build")));
+            }
+            require(!Prompts.getAINPCSystemPromptNoCommandsBlock(fixture, "Owner")
+                            .contains("Required syntax on the FIRST attempt: build"),
+                    "build details must remain scoped to turns exposing build");
+        }
+    }
+
+    private static void requireBuildSyntax(String prompt) {
+        require(prompt.contains("build <x> <y> <z> <facing> \"<what>\"")
+                        && prompt.contains("build 120 64 -30 north \"maximum level enchanting station\"")
+                        && prompt.contains("absolute integer world origin")
+                        && prompt.contains("north/east/south/west")
+                        && prompt.contains("Keep x/y/z/facing unchanged on catalog retries")
+                        && prompt.contains("old build \"<what>\" form is invalid"),
+                "build syntax and example must reach the model before any failure, even without RAG metadata");
     }
 
     private static void requireValidResponseExample(String prompt) {

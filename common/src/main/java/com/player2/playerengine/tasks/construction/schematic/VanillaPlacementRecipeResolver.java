@@ -112,6 +112,204 @@ import net.minecraft.world.phys.Vec3;
  * live verifier, and fixture contract are all the values implemented by this release.</p>
  */
 public final class VanillaPlacementRecipeResolver {
+    // [DEBUG-INSTR:schematic-site-authority-2026-09-11] One disk-only result per authority attempt.
+    private static final ThreadLocal<SiteAuthorityProbe> SITE_AUTHORITY_PROBE = new ThreadLocal<>();
+
+    private static final class SiteAuthorityProbe {
+        final UUID operationId;
+        final SchematicBuildSiteSelector.Selection selection;
+        final SiteAuthorityProbe previous;
+        String phase = "arguments";
+        String failure;
+        String livePreviewFailure;
+        String exceptionCategory;
+        SchematicScaffoldFeasibility.ActionPlan action;
+        BlockPos affected;
+        BlockState observed;
+        BlockState frozenPrestate;
+        BlockState liveSupport;
+        BlockState projectedSupport;
+        BlockState predicted;
+        boolean issued;
+
+        SiteAuthorityProbe(UUID operationId, SchematicBuildSiteSelector.Selection selection,
+                SiteAuthorityProbe previous) {
+            this.operationId = operationId;
+            this.selection = selection;
+            this.previous = previous;
+        }
+    }
+
+    private static SiteAuthorityProbe debugAuthorityBegin(
+            UUID operationId, SchematicBuildSiteSelector.Selection selection) {
+        try {
+            SiteAuthorityProbe probe = new SiteAuthorityProbe(operationId, selection, SITE_AUTHORITY_PROBE.get());
+            SITE_AUTHORITY_PROBE.set(probe);
+            return probe;
+        } catch (Throwable ignored) { return null; }
+    }
+
+    private static void debugAuthorityPhase(String phase) {
+        try {
+            SiteAuthorityProbe probe = SITE_AUTHORITY_PROBE.get();
+            if (probe != null) probe.phase = phase;
+        } catch (Throwable ignored) { }
+    }
+
+    private static boolean debugAuthorityReject(boolean rejected, String check, BlockPos affected) {
+        if (rejected) {
+            try {
+                SiteAuthorityProbe probe = SITE_AUTHORITY_PROBE.get();
+                if (probe != null && probe.failure == null) {
+                    probe.failure = check;
+                    probe.affected = affected;
+                }
+            } catch (Throwable ignored) { }
+        }
+        return rejected;
+    }
+
+    private static Predicate<BlockPos> debugAuthorityPredicate(Predicate<BlockPos> predicate, String check) {
+        return position -> {
+            boolean accepted = predicate.test(position);
+            debugAuthorityReject(!accepted, check, position);
+            return accepted;
+        };
+    }
+
+    private static void debugAuthorityAction(SchematicScaffoldFeasibility.ActionPlan action) {
+        try {
+            SiteAuthorityProbe probe = SITE_AUTHORITY_PROBE.get();
+            if (probe != null) {
+                probe.action = action;
+                probe.failure = null;
+                probe.affected = null;
+                probe.observed = null;
+                probe.frozenPrestate = null;
+                probe.liveSupport = null;
+                probe.projectedSupport = null;
+                probe.predicted = null;
+                probe.livePreviewFailure = null;
+                probe.exceptionCategory = null;
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private static BlockState debugAuthorityObserved(BlockState observed, BlockState frozenPrestate) {
+        try {
+            SiteAuthorityProbe probe = SITE_AUTHORITY_PROBE.get();
+            if (probe != null) {
+                probe.observed = observed;
+                probe.frozenPrestate = frozenPrestate;
+            }
+        } catch (Throwable ignored) { }
+        return observed;
+    }
+
+    private static void debugAuthoritySupport(BlockState projected, BlockState live) {
+        try {
+            SiteAuthorityProbe probe = SITE_AUTHORITY_PROBE.get();
+            if (probe != null) {
+                probe.projectedSupport = projected;
+                probe.liveSupport = live;
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private static void debugAuthorityPrediction(BlockState predicted) {
+        try {
+            SiteAuthorityProbe probe = SITE_AUTHORITY_PROBE.get();
+            if (probe != null) probe.predicted = predicted;
+        } catch (Throwable ignored) { }
+    }
+
+    private static void debugAuthorityFallback() {
+        try {
+            SiteAuthorityProbe probe = SITE_AUTHORITY_PROBE.get();
+            if (probe != null) {
+                probe.livePreviewFailure = probe.failure == null ? null : probe.failure
+                        + (probe.exceptionCategory == null ? "" : ":" + probe.exceptionCategory);
+                probe.failure = null;
+                probe.affected = null;
+                probe.exceptionCategory = null;
+                probe.phase = "projected_support";
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private static void debugAuthorityClearFailure() {
+        try {
+            SiteAuthorityProbe probe = SITE_AUTHORITY_PROBE.get();
+            if (probe != null) {
+                probe.failure = null;
+                probe.affected = null;
+                probe.exceptionCategory = null;
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private static void debugAuthorityException(RuntimeException failure) {
+        try {
+            SiteAuthorityProbe probe = SITE_AUTHORITY_PROBE.get();
+            if (probe != null) {
+                probe.failure = probe.phase + "_exception";
+                probe.exceptionCategory = failure instanceof NullPointerException ? "null_pointer"
+                        : failure instanceof IllegalArgumentException ? "illegal_argument"
+                        : failure instanceof IllegalStateException ? "illegal_state"
+                        : failure instanceof IndexOutOfBoundsException ? "index_bounds"
+                        : failure instanceof ClassCastException ? "class_cast"
+                        : failure instanceof UnsupportedOperationException ? "unsupported_operation"
+                        : "runtime_exception";
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private static <T> T debugAuthorityIssued(T authority) {
+        try {
+            SiteAuthorityProbe probe = SITE_AUTHORITY_PROBE.get();
+            if (probe != null) probe.issued = authority != null;
+        } catch (Throwable ignored) { }
+        return authority;
+    }
+
+    private static String debugAuthorityToken(Object value) {
+        String text = String.valueOf(value).replace('\r', ' ').replace('\n', ' ');
+        return text.substring(0, Math.min(160, text.length()));
+    }
+
+    private static void debugAuthorityFinish(SiteAuthorityProbe probe) {
+        if (probe == null) return;
+        try {
+            String message = "[DBG schematic-site-authority-2026-09-11] operation=" + probe.operationId
+                    + " check=" + (probe.issued ? "authority_issued"
+                    : probe.failure == null ? probe.phase + "_rejected" : probe.failure)
+                    + " phase=" + probe.phase + " exception=" + probe.exceptionCategory
+                    + " origin=" + debugAuthorityToken(probe.selection == null ? null : probe.selection.origin())
+                    + " rotation=" + debugAuthorityToken(probe.selection == null ? null : probe.selection.rotationToken());
+            if (!probe.issued) {
+                message += " target=" + debugAuthorityToken(probe.action == null ? null : probe.action.target())
+                        + " affected=" + debugAuthorityToken(probe.affected)
+                        + " desired=" + debugAuthorityToken(probe.action == null ? null : probe.action.desired())
+                        + " observed=" + debugAuthorityToken(probe.observed)
+                        + " frozenPrestate=" + debugAuthorityToken(probe.frozenPrestate)
+                        + " frozenSupport=" + debugAuthorityToken(probe.action == null ? null : probe.action.supportHint())
+                        + " liveSupport=" + debugAuthorityToken(probe.liveSupport)
+                        + " projectedSupport=" + debugAuthorityToken(probe.projectedSupport)
+                        + " predicted=" + debugAuthorityToken(probe.predicted)
+                        + " livePreviewCheck=" + debugAuthorityToken(probe.livePreviewFailure);
+            }
+            com.player2.playerengine.PlayerEngine.LOGGER.info(message.substring(0, Math.min(2048, message.length())));
+        } catch (Throwable ignored) {
+            // Diagnostics cannot turn a rejected or accepted authority into a different result.
+        } finally {
+            try {
+                if (probe.previous == null) SITE_AUTHORITY_PROBE.remove();
+                else SITE_AUTHORITY_PROBE.set(probe.previous);
+            } catch (Throwable ignored) { }
+        }
+    }
+    // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
+
     /** Layer/count blocks have at most eight vanilla right-click actions in 1.20.1. */
     public static final int MAX_ITEM_UNITS_PER_UNIT = 8;
     /** Wall top-update closure is bounded; a deeper or unloaded column is denied. */
@@ -1860,6 +2058,10 @@ public final class VanillaPlacementRecipeResolver {
             Predicate<BlockPos> writable,
             Map<BlockPos, CropOperatorMutationPlan> cropPlans,
             Map<BlockPos, BlockState> prestateExpectedStates) {
+        // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Prestate checks precede the first ordered action.
+        debugAuthorityAction(null);
+        debugAuthorityPhase("live_preview_context");
+        // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
         if (level == null || placer == null || loaded == null || writable == null) {
             return Optional.empty();
         }
@@ -1870,24 +2072,37 @@ public final class VanillaPlacementRecipeResolver {
         // each actual interaction.
         Map<BlockPos, BlockState> projectedStates = projectedPreviewStates(
                 scaffoldPlan, prestateExpectedStates);
+        debugAuthorityPhase("live_clear_prestate"); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
         for (Map.Entry<BlockPos, BlockState> prestate : prestateExpectedStates.entrySet()) {
+            debugAuthorityAction(null); // [DEBUG-INSTR:schematic-site-authority-2026-09-11] An unread row has no inherited observation.
+            // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Preserve short-circuiting and each original Level read.
             if (prestate.getKey() == null || prestate.getValue() == null
                     || !loaded.test(prestate.getKey()) || !writable.test(prestate.getKey())
-                    || !level.getBlockState(prestate.getKey()).equals(prestate.getValue())
-                    || !removalNeighborStatesUnchanged(level, prestate.getKey(), loaded)) {
+                    || debugAuthorityReject(!debugAuthorityObserved(level.getBlockState(prestate.getKey()),
+                    prestate.getValue()).equals(prestate.getValue()), "clear_prestate_mismatch", prestate.getKey())
+                    || debugAuthorityReject(!removalNeighborStatesUnchanged(level, prestate.getKey(), loaded),
+                    "clear_prestate_neighbor_change", prestate.getKey())) {
+                debugAuthorityReject(true, "clear_prestate_invalid_row", prestate.getKey());
                 return Optional.empty();
             }
+            // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
         }
         return issuePreviewReceipt(identity, orientedFingerprint, scaffoldPlan, (action, recipe) -> {
             BlockState liveObserved = level.getBlockState(action.target());
             BlockState frozenPrestate = prestateExpectedStates.get(action.target());
+            // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Snapshots already read by the production oracle.
+            debugAuthorityObserved(liveObserved, frozenPrestate);
+            debugAuthorityPhase("live_action_prestate");
+            // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
             if (frozenPrestate != null && !liveObserved.equals(frozenPrestate)) {
+                debugAuthorityReject(true, "action_prestate_mismatch", action.target()); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
                 return Optional.empty();
             }
             BlockState observed = frozenPrestate == null
                     ? liveObserved : Blocks.AIR.defaultBlockState();
             CropOperatorMutationPlan crop = cropPlans.get(action.target());
             if (crop != null) {
+                debugAuthorityPhase("crop_preview"); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
                 if (frozenPrestate != null) return Optional.empty();
                 if (!crop.target().equals(action.target()) || !crop.desiredState().equals(action.desired())
                         || !observed.equals(crop.expectedObserved())) return Optional.empty();
@@ -1910,7 +2125,7 @@ public final class VanillaPlacementRecipeResolver {
                         geometry, null, null, null, crop, null,
                         crop.authorityContract().reconciliationVerifier())));
             }
-            if (recipe == null) return Optional.empty();
+            if (debugAuthorityReject(recipe == null, "preview_recipe_missing", action.target())) return Optional.empty(); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
             String adapter = resolve(action.desired()).supported()
                     && !resolve(action.desired()).recipe().contract().actionSequence().isEmpty()
                     ? resolve(action.desired()).recipe().contract().actionSequence().get(0).adapterId() : "";
@@ -1922,6 +2137,7 @@ public final class VanillaPlacementRecipeResolver {
             if (frozenPrestate != null && (isPottedAdapter(adapter)
                     || isFluidSourceAdapter(adapter) || isCropAdapter(adapter)
                     || isCauldronAdapter(adapter) && !projectedCompound)) {
+                debugAuthorityReject(true, "typed_adapter_projected_clear_denied", action.target()); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
                 return Optional.empty();
             }
             ItemStack stack = compound.flatMap(CompoundCauldronPlan::nextStep)
@@ -1929,16 +2145,19 @@ public final class VanillaPlacementRecipeResolver {
                     .orElseGet(() -> new ItemStack(recipe.item(), recipe.itemUnits()));
             BlockPos clicked = action.supportHint() == null
                     ? action.target() : action.supportHint().clickedPos();
+            debugAuthorityPhase("preview_halo"); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
             if (!hasLoadedPreviewHalo(level, action.target(), action.desired(), clicked)) {
                 return Optional.empty();
             }
             // Every ordinary or typed placement may emit a game event. Fence the complete
             // listener radius before issuing any opaque interaction receipt, not only host paths.
+            debugAuthorityPhase("listener_fence"); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
             if (!listenerFenceSafe(level, action.target(), loaded, writable)) {
                 return Optional.empty();
             }
             if (isPottedAdapter(adapter) || isCauldronAdapter(adapter)
                     || isFluidSourceAdapter(adapter) || isCropAdapter(adapter)) {
+                debugAuthorityPhase("typed_interaction_preview"); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
                 Optional<InteractionPlan> preview = projectedCompound
                         ? previewCompoundAgainstProjectedClear(
                         level, placer, recipe, action, compound.orElseThrow(), loaded, writable)
@@ -1947,9 +2166,11 @@ public final class VanillaPlacementRecipeResolver {
                 preview.ifPresent(value -> rememberProjectedAction(projectedStates, action));
                 return preview;
             }
+            debugAuthorityPhase("ordinary_interaction_preview"); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
             Optional<InteractionPlan> preview = plan(level, placer, stack, action.target(),
                     action.desired(), observed, action.supportHint());
             if (preview.isEmpty()) {
+                debugAuthorityFallback(); // [DEBUG-INSTR:schematic-site-authority-2026-09-11] A failed live candidate may still recover.
                 preview = previewAgainstProjectedSupport(level, placer, recipe, action, observed,
                         loaded, writable, projectedStates);
             }
@@ -2007,6 +2228,7 @@ public final class VanillaPlacementRecipeResolver {
         BlockPos clicked = support.clickedPos();
         BlockState projectedSupport = projectedStates.get(clicked);
         BlockState liveSupport = level.getBlockState(clicked);
+        debugAuthoritySupport(projectedSupport, liveSupport); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
         BlockState projectedTarget = projectedStates.get(action.target());
         BlockState liveTarget = level.getBlockState(action.target());
         Optional<ProjectedSupportGeometry> geometry = projectedAdmissionGeometry(
@@ -2016,13 +2238,15 @@ public final class VanillaPlacementRecipeResolver {
                         && projectedSupport.isFaceSturdy(level, clicked, support.face()),
                 liveSupport, liveSupport.isFaceSturdy(level, clicked, support.face()),
                 projectedTarget, liveTarget);
-        if (geometry.isEmpty()
+        // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Inner geometry checks retain their first failure.
+        if (debugAuthorityReject(geometry.isEmpty(), "projected_geometry_unavailable", clicked)
                 || !loaded.test(clicked)
                 || !writable.test(clicked)
                 || !hasLoadedPreviewHalo(level, action.target(), action.desired(), clicked)
                 || !listenerFenceSafe(level, action.target(), loaded, writable)) {
             return Optional.empty();
         }
+        // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
         for (BlockPos position : action.placementFootprint()) {
             if (!loaded.test(position) || !writable.test(position)) return Optional.empty();
         }
@@ -2120,6 +2344,7 @@ public final class VanillaPlacementRecipeResolver {
         boolean targetWillBeCleared = projectedTarget != null && projectedTarget.isAir()
                 && liveTarget != null && !liveTarget.isAir();
         if (geometry.isPresent() || !targetWillBeCleared) return geometry;
+        debugAuthorityClearFailure(); // [DEBUG-INSTR:schematic-site-authority-2026-09-11] The projected-clear alternative may recover.
         BlockState effectiveSupport = projectedSupport == null ? liveSupport : projectedSupport;
         boolean effectiveFaceSturdy = projectedSupport == null
                 ? liveFaceSturdy : projectedFaceSturdy;
@@ -2138,7 +2363,7 @@ public final class VanillaPlacementRecipeResolver {
             BlockState projectedSupport,
             boolean projectedFaceSturdy,
             boolean liveFaceSturdy) {
-        if (liveFaceSturdy) return Optional.empty();
+        if (debugAuthorityReject(liveFaceSturdy, "projected_support_live_face_already_sturdy", null)) return Optional.empty(); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
         return frozenSupportGeometry(
                 recipe, action, observed, projectedSupport, projectedFaceSturdy);
     }
@@ -2149,23 +2374,33 @@ public final class VanillaPlacementRecipeResolver {
             BlockState observed,
             BlockState supportState,
             boolean supportFaceSturdy) {
-        if (recipe == null || action == null || observed == null || supportState == null
-                || recipe.contract().safetyClassification()
-                        != VanillaPlacementPolicy.SafetyClassification.SURVIVAL_RECIPE
-                || !recipe.contract().support().required()
-                || recipe.contract().secondaryUse() == VanillaPlacementPolicy.SecondaryUse.REQUIRED
-                || action.supportHint() == null || !observed.isAir()
-                || supportState.isAir() || !supportFaceSturdy) {
+        // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Each wrapper returns its exact original boolean.
+        if (debugAuthorityReject(recipe == null, "projected_recipe_missing", null)
+                || debugAuthorityReject(action == null, "projected_action_missing", null)
+                || debugAuthorityReject(observed == null, "projected_observed_missing", null)
+                || debugAuthorityReject(supportState == null, "projected_support_state_missing", null)
+                || debugAuthorityReject(recipe.contract().safetyClassification()
+                        != VanillaPlacementPolicy.SafetyClassification.SURVIVAL_RECIPE, "projected_recipe_not_survival", null)
+                || debugAuthorityReject(!recipe.contract().support().required(), "projected_contract_support_not_required", null)
+                || debugAuthorityReject(recipe.contract().secondaryUse() == VanillaPlacementPolicy.SecondaryUse.REQUIRED,
+                        "projected_secondary_use_required", null)
+                || debugAuthorityReject(action.supportHint() == null, "projected_frozen_support_missing", null)
+                || debugAuthorityReject(!observed.isAir(), "projected_target_not_air", action.target())
+                || debugAuthorityReject(supportState.isAir(), "projected_support_is_air", null)
+                || debugAuthorityReject(!supportFaceSturdy, "projected_support_face_not_sturdy", null)) {
             return Optional.empty();
         }
+        // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
         String adapter = recipe.contract().actionSequence().isEmpty()
                 ? "" : recipe.contract().actionSequence().get(0).adapterId();
         if (isPottedAdapter(adapter) || isCauldronAdapter(adapter)
                 || isFluidSourceAdapter(adapter) || isCropAdapter(adapter)) {
+            debugAuthorityReject(true, "projected_support_typed_adapter", null); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
             return Optional.empty();
         }
         SupportHint support = action.supportHint();
         if (!recipe.contract().hitFaces().contains(faceToken(support.face()))) {
+            debugAuthorityReject(true, "projected_support_face_not_in_contract", support.clickedPos()); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
             return Optional.empty();
         }
         Vec3 hit = Vec3.atCenterOf(support.clickedPos()).add(
@@ -2186,6 +2421,7 @@ public final class VanillaPlacementRecipeResolver {
             SchematicCatalogEntry entry) {
         if (selection == null || entry == null || !selection.selected()
                 || selection.origin() == null || !selection.scaffoldPlan().plannerProven()) {
+            debugAuthorityReject(true, "selector_prestate_selection_unproven", null); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
             return Optional.empty();
         }
         try {
@@ -2195,9 +2431,13 @@ public final class VanillaPlacementRecipeResolver {
                         selection.origin(), cell.position(), selection.rotationToken());
                 BlockState expected = SchematicBuildSiteSelector.rotateState(
                         SchematicBuildSiteSelector.stateOf(cell), selection.rotationToken());
-                if (expectedRows.put(target, expected) != null) return Optional.empty();
+                // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Observe the original put exactly once.
+                if (debugAuthorityReject(expectedRows.put(target, expected) != null,
+                        "selector_prestate_duplicate_target", target)) return Optional.empty();
+                // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
             }
             if (expectedRows.size() != selection.scaffoldPlan().actionPlans().size()) {
+                debugAuthorityReject(true, "selector_prestate_action_count", null); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
                 return Optional.empty();
             }
             Set<BlockPos> allowedClearPositions = new HashSet<>();
@@ -2207,19 +2447,26 @@ public final class VanillaPlacementRecipeResolver {
             allowedClearPositions.addAll(selection.scaffoldPlan().dirtPositions());
             for (SchematicScaffoldFeasibility.ActionPlan action
                     : selection.scaffoldPlan().actionPlans()) {
+                debugAuthorityAction(action); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
                 BlockState expected = expectedRows.remove(action.target());
-                if (expected == null || !expected.equals(action.desired())) return Optional.empty();
+                // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Capture frozen row identity without another world read.
+                debugAuthorityObserved(expected, action.desired());
+                if (debugAuthorityReject(expected == null || !expected.equals(action.desired()),
+                        "selector_prestate_desired_mismatch", action.target())) return Optional.empty();
+                // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
                 allowedClearPositions.addAll(action.placementFootprint());
             }
-            if (!expectedRows.isEmpty()) return Optional.empty();
+            if (debugAuthorityReject(!expectedRows.isEmpty(), "selector_prestate_unmatched_rows", null)) return Optional.empty(); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
             Map<BlockPos, BlockState> prestates = new HashMap<>();
             for (SchematicPrestateClearPlan.Entry clear
                     : selection.prestateClearPlan().entries()) {
-                if (!allowedClearPositions.contains(clear.position())) return Optional.empty();
+                debugAuthorityAction(null); // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Clear-list validation is not the preceding action.
+                if (debugAuthorityReject(!allowedClearPositions.contains(clear.position()), "selector_prestate_clear_outside_plan", clear.position())) return Optional.empty(); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
                 prestates.put(clear.position(), clear.expectedState());
             }
             return Optional.of(Map.copyOf(prestates));
         } catch (RuntimeException invalid) {
+            debugAuthorityException(invalid); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
             return Optional.empty();
         }
     }
@@ -2305,15 +2552,30 @@ public final class VanillaPlacementRecipeResolver {
             boolean freeBuilding,
             Predicate<BlockPos> loaded,
             Predicate<BlockPos> writable) {
-        if (operationId == null || selection == null || entry == null
-                || orientedFingerprint == null || level == null || placer == null
-                || loaded == null || writable == null) return Optional.empty();
+        // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Scope includes every production exit.
+        SiteAuthorityProbe debugProbe = debugAuthorityBegin(operationId, selection);
+        try {
+        if (debugAuthorityReject(operationId == null, "operation_id_missing", null)
+                || debugAuthorityReject(selection == null, "selection_missing", null)
+                || debugAuthorityReject(entry == null, "catalog_entry_missing", null)
+                || debugAuthorityReject(orientedFingerprint == null, "fingerprint_missing", null)
+                || debugAuthorityReject(level == null, "level_missing", null)
+                || debugAuthorityReject(placer == null, "placer_missing", null)
+                || debugAuthorityReject(loaded == null, "loaded_predicate_missing", null)
+                || debugAuthorityReject(writable == null, "writable_predicate_missing", null)) return Optional.empty();
+        loaded = debugAuthorityPredicate(loaded, "unloaded");
+        writable = debugAuthorityPredicate(writable, "not_writable");
+        debugAuthorityPhase("policy_digest");
+        // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
         String policyDigest = loadedPolicyAuthorityDigest();
         if (policyDigest == null) return Optional.empty();
         try {
+            debugAuthorityPhase("selector_prestate"); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
             Map<BlockPos, BlockState> prestateExpectedStates = selectorPrestateExpectedStates(
                     selection, entry).orElse(null);
             if (prestateExpectedStates == null) return Optional.empty();
+            debugAuthorityAction(null); // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Identity validation belongs to the whole selected site.
+            debugAuthorityPhase("authority_identity"); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
             SchematicBuildSiteSelectionCodec.Identity identity =
                     SchematicBuildSiteSelectionCodec.Identity.from(entry, policyDigest, freeBuilding);
             String bindingDigest = sha256Hex(operationId + "|" + entry.revisionKey().stableId()
@@ -2329,7 +2591,12 @@ public final class VanillaPlacementRecipeResolver {
                         ? Optional.empty() : operatorFreeCropContract(row);
                 if (cropPlacementBaseline(action.desired())) continue;
                 if (!operatorCropDesiredAllowed(row, action.desired(), operator.orElse(null))) continue;
+                // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Only operator crop actions enter this branch.
+                debugAuthorityAction(action);
+                debugAuthorityPhase("operator_crop_requires_free_building");
+                // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
                 if (!freeBuilding) return Optional.empty();
+                debugAuthorityPhase("operator_crop_item"); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
                 Item item = itemForContract(row, action.desired());
                 if (item == null) return Optional.empty();
                 ResourceKey pristine = resourceKeys.key(item);
@@ -2337,6 +2604,7 @@ public final class VanillaPlacementRecipeResolver {
                         operationId, bindingDigest, policyDigest, freeBuilding,
                         action.target(), action.desired(),
                         pristine, operator.get().contractId());
+                debugAuthorityPhase("operator_crop_plan"); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
                 CropOperatorMutationPlan plan = cropOperatorMutationPlan(
                         level, operationId, action.target(), action.desired(), new ItemStack(item),
                         cropAuthority, loaded, writable).orElse(null);
@@ -2344,14 +2612,26 @@ public final class VanillaPlacementRecipeResolver {
                     return Optional.empty();
                 }
             }
+            debugAuthorityPhase("receipt_preview"); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
+            // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Freeze exceptions stay in the original catch.
             return issuePreviewReceipt(identity, orientedFingerprint, selection.scaffoldPlan(), level,
-                    placer, loaded, writable, cropPlans, prestateExpectedStates).map(receipt ->
-                    SchematicBuildSiteSelectionCodec.Authority.freeze(
+                    placer, loaded, writable, cropPlans, prestateExpectedStates).map(receipt -> {
+                    debugAuthorityAction(null);
+                    debugAuthorityPhase("authority_freeze");
+                    return debugAuthorityIssued(SchematicBuildSiteSelectionCodec.Authority.freeze(
                      SchematicBuildSiteSelectionCodec.withResolverInteractions(selection, receipt),
                              entry, policyDigest, orientedFingerprint, freeBuilding));
+                    });
+            // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
         } catch (RuntimeException invalid) {
+            debugAuthorityException(invalid); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
             return Optional.empty();
         }
+        // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Always remove this attempt's scoped context.
+        } finally {
+            debugAuthorityFinish(debugProbe);
+        }
+        // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
     }
 
     private static String sha256Hex(String value) {
@@ -2385,38 +2665,53 @@ public final class VanillaPlacementRecipeResolver {
             SchematicScaffoldFeasibility.Plan scaffoldPlan,
             PreviewOracle oracle,
             Map<BlockPos, CropOperatorMutationPlan> cropPlans) {
+        // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Seal prerequisites are distinct from live preview.
+        debugAuthorityAction(null);
+        debugAuthorityPhase("receipt_contract");
+        // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
         if (identity == null || orientedFingerprint == null || scaffoldPlan == null || oracle == null
                 || !scaffoldPlan.plannerProven()
                 || !orientedFingerprint.matches("[0-9a-f]{64}")
                 || !activePolicyAuthority().available()) {
+            debugAuthorityReject(true, "receipt_identity_plan_fingerprint_or_policy_invalid", null); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
             return Optional.empty();
         }
         if (cropPlans == null) return Optional.empty();
         String loadedPolicyDigest = loadedPolicyAuthorityDigest();
         if (loadedPolicyDigest == null
                 || !loadedPolicyDigest.equals(identity.policyAuthorityToken())) {
+            debugAuthorityReject(true, "receipt_policy_digest_mismatch", null); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
             return Optional.empty();
         }
         Set<BlockPos> actionTargets = new HashSet<>();
         for (SchematicScaffoldFeasibility.ActionPlan action : scaffoldPlan.actionPlans()) {
-            if (!actionTargets.add(action.target())) return Optional.empty();
+            if (debugAuthorityReject(!actionTargets.add(action.target()), "receipt_duplicate_target", action.target())) return Optional.empty(); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
         }
         if (cropPlans.keySet().stream().anyMatch(position -> position == null
                 || !actionTargets.contains(position))) {
+            debugAuthorityReject(true, "receipt_crop_target_outside_plan", null); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
             return Optional.empty();
         }
         Map<BlockPos, InteractionPlan> interactionsByTarget = new HashMap<>();
         for (SchematicScaffoldFeasibility.ActionPlan action
                 : SchematicScaffoldFeasibility.executionOrderedActions(scaffoldPlan.actionPlans())) {
+            // [DEBUG-INSTR:schematic-site-authority-2026-09-11] At most this action's final failure is retained.
+            debugAuthorityAction(action);
+            debugAuthorityPhase("receipt_action");
+            // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
             // A checkpoint action may not bring its own InteractionPlan into the receipt.  The
             // resolver must derive it from the live state and the typed policy row below.
-            if (action.interactionPlan() != null
-                    || (action.requiresPlacement() && action.supportHint() == null)) {
+            // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Preserve the original short-circuit evaluation.
+            if (debugAuthorityReject(action.interactionPlan() != null, "receipt_action_preissued_interaction", action.target())
+                    || debugAuthorityReject(action.requiresPlacement() && action.supportHint() == null,
+                    "receipt_action_frozen_support_missing", action.target())) {
                 return Optional.empty();
             }
+            // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
             CropOperatorMutationPlan crop = cropPlans.get(action.target());
             Resolution resolution = resolve(action.desired(), ExecutionMode.SURVIVAL_RECIPE);
             if (!resolution.supported() && crop == null) {
+                debugAuthorityReject(true, "receipt_desired_state_unsupported", action.target()); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
                 return Optional.empty();
             }
             String adapter = crop != null ? "adapter.crop_seed.v2" : resolution.recipe().contract().actionSequence().isEmpty()
@@ -2425,34 +2720,50 @@ public final class VanillaPlacementRecipeResolver {
             try {
                 preview = oracle.preview(action, resolution.recipe());
             } catch (RuntimeException invalidPreview) {
+                debugAuthorityException(invalidPreview); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
                 return Optional.empty();
             }
-            if (preview.isEmpty()) return Optional.empty();
+            // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Only empty final preview is decisive; recovered candidates are cleared.
+            if (debugAuthorityReject(preview.isEmpty(), "interaction_preview_empty", action.target())) return Optional.empty();
+            debugAuthorityClearFailure();
+            debugAuthorityPhase("receipt_interaction");
+            // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
             InteractionPlan interaction = preview.get();
-            if (!interaction.target().equals(action.target())
-                    || !interaction.footprint().equals(action.placementFootprint())
+            // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Exact mismatch against the frozen action.
+            if (debugAuthorityReject(!interaction.target().equals(action.target()), "receipt_interaction_target_mismatch", action.target())
+                    || debugAuthorityReject(!interaction.footprint().equals(action.placementFootprint()), "receipt_interaction_footprint_mismatch", action.target())
                     || (action.supportHint() != null
-                    && (!interaction.clickedPos().equals(action.supportHint().clickedPos())
-                    || interaction.face() != action.supportHint().face()))) {
+                    && (debugAuthorityReject(!interaction.clickedPos().equals(action.supportHint().clickedPos()),
+                    "receipt_interaction_support_position_mismatch", interaction.clickedPos())
+                    || debugAuthorityReject(interaction.face() != action.supportHint().face(),
+                    "receipt_interaction_support_face_mismatch", interaction.clickedPos())))) {
                 return Optional.empty();
             }
+            // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
             boolean typedAdapter = isPottedAdapter(adapter) || isCauldronAdapter(adapter)
                     || isFluidSourceAdapter(adapter) || isCropAdapter(adapter);
             if (typedAdapter != (interaction.hostHandoff() != null)
                     || (typedAdapter && !hostHandoffMatchesAdapter(interaction.hostHandoff(), adapter))) {
+                debugAuthorityReject(true, "receipt_typed_handoff_mismatch", action.target()); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
                 return Optional.empty();
             }
             if (interactionsByTarget.put(action.target(), interaction) != null) {
+                debugAuthorityReject(true, "receipt_duplicate_interaction", action.target()); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
                 return Optional.empty();
             }
         }
         List<InteractionPlan> interactions = new ArrayList<>(scaffoldPlan.actionPlans().size());
+        debugAuthorityAction(null); // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Ordering is a fresh check of the complete receipt.
+        debugAuthorityPhase("receipt_interaction_order"); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
         for (SchematicScaffoldFeasibility.ActionPlan action : scaffoldPlan.actionPlans()) {
+            debugAuthorityAction(action); // [DEBUG-INSTR:schematic-site-authority-2026-09-11] A missing interaction belongs only to this iteration.
             InteractionPlan interaction = interactionsByTarget.get(action.target());
             if (interaction == null) return Optional.empty();
             interactions.add(interaction);
         }
-        if (interactions.isEmpty()) return Optional.empty();
+        debugAuthorityAction(null); // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Empty-batch and seal failures have no per-action observation.
+        if (debugAuthorityReject(interactions.isEmpty(), "receipt_no_interactions", null)) return Optional.empty(); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
+        debugAuthorityPhase("receipt_seal"); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
         ResolverPreviewBatch batch = new ResolverPreviewBatch(
                 scaffoldPlan.plannerProofToken(), interactions);
         return Optional.of(SchematicResolverPreviewReceipt.issueFromResolver(
@@ -3427,6 +3738,7 @@ public final class VanillaPlacementRecipeResolver {
                         : placementStateAtTarget(expectedPlacementTarget, placement);
             });
         } catch (RuntimeException invalidPlacement) {
+            debugAuthorityException(invalidPlacement); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
             return Optional.empty();
         } finally {
             placer.setYRot(oldYaw);
@@ -4138,6 +4450,7 @@ public final class VanillaPlacementRecipeResolver {
                 && isCauldronAdapter(resolution.recipe().contract().actionSequence().get(0).adapterId())
                 && cauldronStackAllowed(desired, observed, stack);
         if (!resolution.supported() || (!exactRecipeItem && !dynamicCauldronItem)) {
+            debugAuthorityReject(true, "ordinary_recipe_or_item_mismatch", target); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
             return Optional.empty();
         }
         String resolvedAdapter = resolution.recipe().contract().actionSequence().get(0).adapterId();
@@ -4152,7 +4465,11 @@ public final class VanillaPlacementRecipeResolver {
                 resolution.recipe().family());
         for (Candidate candidate : candidates) {
             if (!matchesFrozenSupport(frozenSupport, candidate.clickedPos(), candidate.face())) continue;
-            if (!resolution.recipe().contract().hitFaces().contains(faceToken(candidate.face()))) continue;
+            // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Keep the last attempted matching candidate's reason and snapshot together.
+            debugAuthorityClearFailure();
+            debugAuthorityPrediction(null);
+            // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
+            if (debugAuthorityReject(!resolution.recipe().contract().hitFaces().contains(faceToken(candidate.face())), "ordinary_frozen_face_not_in_contract", candidate.clickedPos())) continue; // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
             if (candidate.secondaryUse()
                     && resolution.recipe().contract().secondaryUse()
                     != VanillaPlacementPolicy.SecondaryUse.ALLOWED) continue;
@@ -4162,17 +4479,24 @@ public final class VanillaPlacementRecipeResolver {
             float[] aim = aim(placer, candidate.hitLocation());
             Optional<BlockState> predicted = preview(level, placer, stack, hit, aim[0], aim[1],
                     candidate.secondaryUse(), placementTarget);
-            if (predicted.isEmpty() || (!predicted.get().equals(desired)
+            // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Retain one candidate failure; a later success still wins normally.
+            predicted.ifPresent(VanillaPlacementRecipeResolver::debugAuthorityPrediction);
+            if (debugAuthorityReject(predicted.isEmpty(), "ordinary_prediction_empty", target)
+                    || debugAuthorityReject((!predicted.get().equals(desired)
                     && !multipartPredictionMatches(desired, predicted.get())
-                    && !neighborDerivedPredecessor(desired, predicted.get()))) continue;
+                    && !neighborDerivedPredecessor(desired, predicted.get())), "ordinary_predicted_state_mismatch", target)) continue;
+            // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
             Resolution predictedResolution = resolve(predicted.get());
-            if (!predictedResolution.supported()
+            // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Preserve the predicted contract check exactly.
+            if (debugAuthorityReject(!predictedResolution.supported()
                     || !predictedResolution.recipe().contract().contractId()
-                            .equals(resolution.recipe().contract().contractId())) continue;
+                            .equals(resolution.recipe().contract().contractId()), "ordinary_predicted_contract_mismatch", target)) continue;
+            // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
             List<BlockPos> footprint = footprint(target, desired);
             return Optional.of(new InteractionPlan(target, candidate.clickedPos(), candidate.face(),
                     candidate.hitLocation(), aim[0], aim[1], candidate.secondaryUse(), footprint));
         }
+        debugAuthorityReject(true, "ordinary_no_usable_frozen_support_candidate", target); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
         return Optional.empty();
     }
 
@@ -5012,12 +5336,18 @@ public final class VanillaPlacementRecipeResolver {
                         if (!listenerOffsetInRange(x, y, z)) continue;
                         BlockPos position = target.offset(x, y, z).immutable();
                         if (!loaded.test(position)) return false;
-                        if (isListenerBackedState(level.getBlockState(position))) return false;
+                        // [DEBUG-INSTR:schematic-site-authority-2026-09-11] The first listener-backed position is decisive.
+                        if (isListenerBackedState(level.getBlockState(position))) {
+                            debugAuthorityReject(true, "listener_backed_state", position);
+                            return false;
+                        }
+                        // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
                     }
                 }
             }
             return true;
         } catch (RuntimeException unavailable) {
+            debugAuthorityException(unavailable); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
             return false;
         }
     }
@@ -5127,7 +5457,7 @@ public final class VanillaPlacementRecipeResolver {
     private static boolean hasLoadedPreviewHalo(
             Level level, BlockPos target, BlockState desired, BlockPos clickedPos) {
         for (BlockPos position : previewReadHalo(target, desired, clickedPos)) {
-            if (!level.hasChunkAt(position)) return false;
+            if (debugAuthorityReject(!level.hasChunkAt(position), "preview_halo_unloaded", position)) return false; // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
         }
         return true;
     }
@@ -5632,18 +5962,32 @@ public final class VanillaPlacementRecipeResolver {
 
     private static Optional<BlockState> placementStateAtTarget(
             BlockPos expectedTarget, VirtualPlacement placement) {
-        return placement == null || !placement.placementPos().equals(expectedTarget)
+        // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Distinguish a null preview from an off-target vanilla placement.
+        return debugAuthorityReject(placement == null, "virtual_placement_missing", expectedTarget)
+                || debugAuthorityReject(!placement.placementPos().equals(expectedTarget),
+                "virtual_placement_target_mismatch", placement.placementPos())
                 ? Optional.empty() : Optional.ofNullable(placement.state());
+        // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
     }
 
     private static VirtualPlacement virtualPlacement(BlockItem item, BlockPlaceContext context) {
         try {
             BlockPlaceContext updated = item.updatePlacementContext(context);
-            if (updated == null) return null;
-            if (!(item instanceof BlockItemPlacementAccessor accessor)) return null;
+            // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Observe existing null gates without retrying vanilla code.
+            if (debugAuthorityReject(updated == null, "virtual_context_null", null)) return null;
+            if (!(item instanceof BlockItemPlacementAccessor accessor)) {
+                debugAuthorityReject(true, "virtual_placement_accessor_missing", null);
+                return null;
+            }
+            // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
             BlockState state = accessor.playerengine$invokeGetPlacementState(updated);
+            // [DEBUG-INSTR:schematic-site-authority-2026-09-11] Capture the returned state only, without world/NBT reads.
+            debugAuthorityPrediction(state);
+            debugAuthorityReject(state == null, "virtual_placement_state_null", null);
+            // [/DEBUG-INSTR:schematic-site-authority-2026-09-11]
             return state == null ? null : new VirtualPlacement(updated.getClickedPos().immutable(), state);
         } catch (RuntimeException unavailable) {
+            debugAuthorityException(unavailable); // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
             return null;
         }
     }
