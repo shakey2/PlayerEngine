@@ -155,7 +155,7 @@ public final class RagPromptBuilder {
     }
 
     private static void appendPromptDetails(StringBuilder out, Command cmd) {
-        if (!Prompts.isCompactAiNpcPromptEnabled()) {
+        if (!Prompts.isCompactAiNpcPromptEnabled() && !"build".equals(cmd.getName())) {
             return;
         }
         String details = Prompts.commandPromptDetails(cmd);

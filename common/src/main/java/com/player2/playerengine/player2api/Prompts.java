@@ -160,11 +160,13 @@ public class Prompts {
       commandListBuilder.append(c.getName()).append(": ");
       if (isCompactAiNpcPromptEnabled()) {
         commandListBuilder.append(c.getDescription()).append('\n');
-        appendPromptDetails(commandListBuilder, c);
       } else {
         int toAdd = 10 - c.getName().length();
         commandListBuilder.append(" ".repeat(Math.max(0, toAdd)));
         commandListBuilder.append(c.getDescription()).append('\n');
+      }
+      if (isCompactAiNpcPromptEnabled() || "build".equals(c.getName())) {
+        appendPromptDetails(commandListBuilder, c);
       }
     }
     String validCommandsFormatted = commandListBuilder.toString();
@@ -249,6 +251,14 @@ public class Prompts {
 
   /** Prompt-only scenario detail; kept out of executable command sources and retrieval source digests. */
   public static String commandPromptDetails(Command command) {
+    if (command != null && "build".equals(command.getName())) {
+      return "Required syntax on the FIRST attempt: build <x> <y> <z> <facing> \"<what>\". "
+          + "Example: build 120 64 -30 north \"maximum level enchanting station\". "
+          + "Replace the example coordinates with the intended absolute integer world origin "
+          + "(blueprint relative zero, not the navigation anchor); choose north/east/south/west "
+          + "for the schematic front. Quote what and keep the player's structure noun/type. "
+          + "Keep x/y/z/facing unchanged on catalog retries. The old build \"<what>\" form is invalid.";
+    }
     return command != null && "place_sign".equals(command.getName()) ? PLACE_SIGN_PROMPT_DETAILS : "";
   }
 
