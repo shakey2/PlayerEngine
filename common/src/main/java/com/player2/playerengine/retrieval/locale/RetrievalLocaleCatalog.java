@@ -434,7 +434,7 @@ public final class RetrievalLocaleCatalog {
     private static final Set<String> V2_SLOT_IDS = Set.of("username", "dimension", "x", "y", "z",
             "container", "containerSlot", "botSlot", "item", "count", "target", "position",
             "structure", "block", "radius", "maxBlocks", "slot", "mode", "state", "action",
-            "goal", "farm", "query", "what", "text", "request", "face");
+            "goal", "farm", "query", "what", "text", "request", "face", "facing");
 
     private static Set<String> v2KnownIds(Set<String> supplied) {
         LinkedHashSet<String> known = new LinkedHashSet<>();

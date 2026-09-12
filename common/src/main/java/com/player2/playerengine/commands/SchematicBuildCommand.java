@@ -86,9 +86,8 @@ public final class SchematicBuildCommand extends Command {
     private static final SchematicBuildRecoveryTask.TaskFactory PRODUCTION_FACTORY =
             SchematicBuildCommand::createProductionTask;
     public static final String LOOKUP_RETRY_GUIDANCE =
-            "keep the player's exact structure noun/type unchanged in @build what; change only optional "
-                    + "non-noun catalog terms; room, alcove, design, layout, and dimensions cannot replace "
-                    + "that noun; preserve stated constraints; never emit a catalog ID";
+            "keep exact x/y/z/facing, the player's exact structure noun/type and stated constraints; "
+                    + "change only optional non-noun catalog terms; never replace the noun or emit a catalog ID";
 
     /** Installs the identity-stable recovery factory before any command can admit a root. */
     public static void onServerStarted(MinecraftServer server) {
@@ -114,16 +113,23 @@ public final class SchematicBuildCommand extends Command {
                         + " alcove, design, layout, and dimensions cannot replace the structure noun. Never emit"
                         + " a catalog ID. Catalog misses retry automatically with only those optional terms"
                         + " changed, up to the bounded limit before consulting the player. The command"
-                        + " chooses a nearby loaded site and cardinal orientation, freezes and clears exact"
+                        + " requires integer world x/y/z for the exact blueprint origin (relative zero) and"
+                        + " facing north/east/south/west for the schematic front's world compass direction. You choose"
+                        + " them explicitly and keep them unchanged on every catalog retry. It never searches"
+                        + " nearby, uses the companion position/facing, or snaps Y to the surface. It clears exact"
                         + " breakable terrain conflicts with suitable survival tools, accounts for materials"
                         + " unless Free Building is enabled, records the unfinished build in EllieGPS before"
                         + " mutation, and resumes safely after temporary scheduler interruptions. It does not"
-                        + " accept coordinates, paths, downloads, arbitrary files, unbreakable/protected"
+                        + " accept relative coordinates, paths, downloads, arbitrary files, unbreakable/HARD-protected"
                         + " terrain, or uncatalogued freeform designs. Use"
                         + " repair_structure for a saved build. Entity-blocked placement waits and retries;"
                         + " after waiting, this operation may attempt one nonlethal bare-handed nudge of a"
                         + " blocking mob. It never attacks players, uses a weapon, or repeats the nudge.",
-                new Arg<>(String.class, "what", "", 0, false));
+                new Arg<>(Integer.class, "x"),
+                new Arg<>(Integer.class, "y"),
+                new Arg<>(Integer.class, "z"),
+                new Arg<>(String.class, "facing"),
+                new Arg<>(String.class, "what"));
     }
 
     @Override
@@ -135,11 +141,29 @@ public final class SchematicBuildCommand extends Command {
             return;
         }
 
-        String request = joinedRequest(parser);
         SchematicLookupEpisode episode = ConversationManager.getOrCreateEventQueueData(mod)
                 .schematicLookupEpisode();
-        SchematicLookupEpisode.Attempt attempt = episode.begin(request);
+        final BuildRequest buildRequest;
+        try {
+            buildRequest = parseBuildRequest(parser);
+        } catch (CommandException invalid) {
+            SchematicLookupEpisode.Attempt attempt = episode.begin(null, null);
+            fail(mod, "command.playerengine.build.invalid_arguments",
+                    attempt.totalAttemptCapReached() ? lookupExhaustionModelFeedback(attempt)
+                            : lookupRetryGuidance(attempt)
+                            + "; required: integer x y z, cardinal facing, quoted what; no build started");
+            return;
+        }
+        String request = buildRequest.what();
+        SchematicLookupEpisode.Attempt attempt = episode.begin(request, buildRequest.target());
         switch (attempt.decision()) {
+            case TARGET_CHANGED -> {
+                fail(mod, "command.playerengine.build.target_changed",
+                        lookupRetryGuidance(attempt)
+                                + "; target changed during catalog retry; no build started; automatic attempt "
+                                + attempt.totalAttemptsUsed() + "/" + SchematicLookupEpisode.MAX_TOTAL_ATTEMPTS);
+                return;
+            }
             case INVALID_REQUEST -> {
                 fail(mod, "command.playerengine.build.invalid_request",
                         invalidLookupModelFeedback(attempt));
@@ -182,7 +206,7 @@ public final class SchematicBuildCommand extends Command {
             return;
         }
 
-        // A unique catalog match ends lookup immediately.  Site selection and durable admission are
+        // A unique catalog match ends lookup immediately. Exact-site proof and durable admission are
         // downstream failures of this build, not lookup misses that should consume another retry.
         episode.reset();
         SchematicCatalogEntry entry = matched.entry();
@@ -190,8 +214,10 @@ public final class SchematicBuildCommand extends Command {
         EllieGPSAccess access = resolveAccess(mod, level);
         if (access == null) return;
 
-        SchematicBuildSiteSelector.Selection site = SchematicBuildSiteSelector.select(
-                level, access, entry, mod.getEntity().blockPosition(), mod.getEntity().getDirection());
+        SchematicLookupEpisode.BuildTarget target = buildRequest.target();
+        SchematicBuildSiteSelector.Selection site = SchematicBuildSiteSelector.inspectBuildCandidate(
+                level, access, entry, new BlockPos(target.x(), target.y(), target.z()),
+                SchematicBuildSiteSelector.rotationForFacing(target.facing()));
         if (!site.selected()) {
             mod.reportAgenticProgress(SchematicFeedback.siteRejectedBuildPlayer(entry, site), true);
             finishWithError(SchematicFeedback.siteRejectedModel(site, false));
@@ -286,14 +312,14 @@ public final class SchematicBuildCommand extends Command {
     }
 
     static String invalidLookupModelFeedback(SchematicLookupEpisode.Attempt attempt) {
-        return LOOKUP_RETRY_GUIDANCE
-                + "; invalid @build description; retry @build now without asking the player; automatic attempt "
+        return lookupRetryGuidance(attempt)
+                + "; invalid description; automatic attempt "
                 + attempt.totalAttemptsUsed() + " of " + SchematicLookupEpisode.MAX_TOTAL_ATTEMPTS + " used";
     }
 
     static String nonMaterialLookupModelFeedback(SchematicLookupEpisode.Attempt attempt) {
-        return LOOKUP_RETRY_GUIDANCE
-                + "; non-material repeat; retry @build; no material retry consumed; "
+        return lookupRetryGuidance(attempt)
+                + "; non-material repeat; no material retry consumed; "
                 + "automatic attempt " + attempt.totalAttemptsUsed() + " of "
                 + SchematicLookupEpisode.MAX_TOTAL_ATTEMPTS + " used; " + attempt.retriesLeft()
                 + " material retries remain";
@@ -304,10 +330,16 @@ public final class SchematicBuildCommand extends Command {
         String result = kind == SchematicCatalogService.MatchKind.AMBIGUOUS
                 ? "more than one reviewed schematic matched"
                 : "no reviewed schematic uniquely matched";
-        return LOOKUP_RETRY_GUIDANCE + "; " + result
-                + "; retry @build now without asking the player; " + attempt.retriesUsed()
+        return lookupRetryGuidance(attempt) + "; " + result
+                + "; " + attempt.retriesUsed()
                 + "/3 retries used; " + attempt.retriesLeft() + " remain; automatic attempt "
                 + attempt.totalAttemptsUsed() + "/" + SchematicLookupEpisode.MAX_TOTAL_ATTEMPTS;
+    }
+
+    public static String lookupRetryGuidance(SchematicLookupEpisode.Attempt attempt) {
+        String prefix = attempt.target() == null ? "@build <x> <y> <z> <facing>"
+                : attempt.target().commandPrefix();
+        return "retry " + prefix + " \"<what>\" without asking the player; " + LOOKUP_RETRY_GUIDANCE;
     }
 
     static boolean validRequest(String request) {
@@ -317,6 +349,30 @@ public final class SchematicBuildCommand extends Command {
                 <= SchematicLookupEpisode.MAX_QUERY_UTF8_BYTES;
     }
 
+    record BuildRequest(SchematicLookupEpisode.BuildTarget target, String what) {}
+
+    static BuildRequest parseBuildRequest(ArgParser parser) throws CommandException {
+        try {
+            if (parser.getArgUnits().length != 5) {
+                throw new IllegalArgumentException("five explicit arguments required");
+            }
+            int x = parser.get(Integer.class);
+            int y = parser.get(Integer.class);
+            int z = parser.get(Integer.class);
+            String facing = parser.get(String.class);
+            String what = parser.get(String.class);
+            String rawWhat = parser.getArgUnits()[4];
+            if (rawWhat.length() < 2 || !rawWhat.startsWith("\"") || !rawWhat.endsWith("\"")) {
+                throw new IllegalArgumentException("quoted description required");
+            }
+            return new BuildRequest(new SchematicLookupEpisode.BuildTarget(x, y, z, facing), what);
+        } catch (CommandException | IllegalArgumentException invalid) {
+            // Parser failures can contain the raw argument; never forward that text to either audience.
+            throw new CommandException("invalid explicit build arguments");
+        }
+    }
+
+    /** Keeps the unchanged repair_structure command's free-form description parser available. */
     static String joinedRequest(ArgParser parser) {
         String[] units = parser.getArgUnits();
         return units.length == 0 ? "" : String.join(" ", units).trim();

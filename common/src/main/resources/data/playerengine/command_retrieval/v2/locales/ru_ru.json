@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "ru_ru",
-  "resourceVersion": "1.5.0",
+  "resourceVersion": "2.0.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -2581,8 +2581,8 @@
     },
     {
       "commandId": "build",
-      "sourceIntentRevision": 3,
-      "canonicalContractHash": "8513e9e1cedfa723d54c417ac1e4fedb55df19cbc81d50642691c44e176150ff",
+      "sourceIntentRevision": 4,
+      "canonicalContractHash": "58577bf403cc6d3514ae3e66f9d8c7701cd76f74591a861aac914bef882b7d53",
       "aliases": [
         {
           "text": "построй по моему описанию одно подходящее строение из проверенного каталога",
@@ -2599,7 +2599,7 @@
           ]
         },
         {
-          "text": "подбери по моему описанию одно строение из каталога и сооруди его на безопасном участке",
+          "text": "подбери по моему описанию одно строение из каталога и сооруди его на указанном участке",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2620,7 +2620,7 @@
           ]
         },
         {
-          "text": "возведи на безопасном месте одно строение из проверенного каталога, подходящее под моё описание",
+          "text": "возведи на указанном месте одно строение из проверенного каталога, подходящее под моё описание",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2629,14 +2629,14 @@
       ],
       "glosses": [
         {
-          "text": "однозначно выбрать по описанию одну проверенную постройку из каталога и возвести её на безопасном месте",
+          "text": "однозначно выбрать по описанию одну проверенную постройку из каталога и возвести её на указанном месте",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
         },
         {
-          "text": "подобрать по описанию один шаблон из проверенного каталога и соорудить новую постройку на безопасном участке",
+          "text": "подобрать по описанию один шаблон из проверенного каталога и соорудить новую постройку на указанном участке",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2651,6 +2651,20 @@
         },
         {
           "text": "Строительство: после ожидания можно один раз за операцию попытаться несмертельно ударить мешающего моба пустой рукой, затем повторить установку блока",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "строить точно по координатам и с ориентацией, выбранными ИИ, не перенося постройку на другое место",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "убирать разрушаемые блоки в нужной области, даже тысячи; при возобновлении сохранять место строительства",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2690,14 +2704,62 @@
               ]
             }
           ]
+        },
+        {
+          "slotId": "x",
+          "terms": [
+            {
+              "text": "абсолютная мировая координата X нулевой точки схемы (целое число)",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "y",
+          "terms": [
+            {
+              "text": "абсолютная мировая координата Y нулевой точки схемы (целое число)",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "z",
+          "terms": [
+            {
+              "text": "абсолютная мировая координата Z нулевой точки схемы (целое число)",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "facing",
+          "terms": [
+            {
+              "text": "ориентация схемы: север, восток, юг или запад",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
         }
       ],
-      "reviewVersion": 5,
+      "reviewVersion": 6,
       "provenance": {
-        "authoringId": "ru_ru/build-nudge-20260908-author.json",
-        "fluentReviewId": "ru_ru/build-nudge-20260908-fluent.json",
-        "adjudicationId": "ru_ru/build-nudge-20260908-adjudication.json",
-        "blindBacktranslationId": "ru_ru/opaque-nudge-1-20260908-blind.json"
+        "authoringId": "ru_ru/build-exact-origin-20260911-author.json",
+        "fluentReviewId": "ru_ru/build-exact-origin-20260911-fluent.json",
+        "adjudicationId": "ru_ru/build-exact-origin-20260911-adjudication.json",
+        "blindBacktranslationId": "ru_ru/opaque-site-4-20260911-blind.json"
       }
     },
     {

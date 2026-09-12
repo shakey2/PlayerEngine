@@ -29,17 +29,20 @@ public final class SchematicBuildSiteSelectorSelfTest {
     private SchematicBuildSiteSelectorSelfTest() {}
 
     public static void runAll() {
-        cardinalFrontIsFrozenFromBotFacing();
-        candidateEnumerationIsBoundedAndStable();
+        explicitCompassHeadingRotatesCatalogFront();
+        explicitOriginAndRotationAreFrozen();
+        dirtyExactTargetWinsOverClearNeighbor();
+        unsafeExactTargetDoesNotFallBack();
+        thousandsOfBreakableConflictsAreTerrainWork();
         diagnosticSummaryIsBoundedAndStable();
-        companionElevationPinsInteriorOrigin();
+        explicitElevationPinsInteriorOrigin();
         airWithSolidSupportSelects();
         scaffoldNeededSelectsWithStablePlan();
         multiLayerPlannedSupportSelects();
         resolverSupportCandidatesCoverSideCeilingAndMultipart();
         breakableTerrainProducesExactClearPlan();
-        unbreakableTerrainRejectsEveryCandidate();
-        hardProtectedCellsRejectEveryCandidate();
+        unbreakableTerrainRejectsExactTarget();
+        hardProtectedCellsRejectExactTarget();
         scaffoldSafetyMatrixRejectsProtectedUnloadedBoundsAndNoPath();
         breakableScaffoldObstructionsAreCleared();
         exactBlockEntityPayloadIsCredited();
@@ -53,26 +56,106 @@ public final class SchematicBuildSiteSelectorSelfTest {
         SchematicBuildSiteAuthorityStoreSelfTest.runAll();
     }
 
-    private static void cardinalFrontIsFrozenFromBotFacing() {
-        require("NORTH".equals(SchematicBuildSiteSelector.rotationForFacing(Direction.SOUTH)),
-                "canonical +Z front must remain unrotated when the bot faces south");
-        require("EAST".equals(SchematicBuildSiteSelector.rotationForFacing(Direction.WEST)),
-                "west-facing bot must freeze the clockwise rotation");
-        require("SOUTH".equals(SchematicBuildSiteSelector.rotationForFacing(Direction.NORTH)),
-                "north-facing bot must freeze the half-turn");
-        require("WEST".equals(SchematicBuildSiteSelector.rotationForFacing(Direction.EAST)),
-                "east-facing bot must freeze the counter-clockwise rotation");
+    private static void explicitCompassHeadingRotatesCatalogFront() {
+        Map<String, BlockPos> fronts = Map.of(
+                "north", new BlockPos(0, 0, -1), "east", new BlockPos(1, 0, 0),
+                "south", new BlockPos(0, 0, 1), "west", new BlockPos(-1, 0, 0));
+        BlockPos origin = new BlockPos(-31, -24, 47);
+        for (Map.Entry<String, BlockPos> heading : fronts.entrySet()) {
+            String rotation = SchematicBuildSiteSelector.rotationForFacing(heading.getKey());
+            require(SchematicBuildTask.rotate(new BlockPos(0, 0, 1), rotation).equals(heading.getValue()),
+                    "canonical +Z front must face the explicitly requested world compass heading");
+            SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
+                    new FakeWorld(false, false), entry(), origin, rotation);
+            require(selected.selected() && selected.origin().equals(origin)
+                            && selected.rotationToken().equals(rotation),
+                    "admission must retain exact origin and the heading's internal rotation");
+        }
     }
 
-    private static void candidateEnumerationIsBoundedAndStable() {
-        List<SchematicBuildSiteSelector.Offset> first = SchematicBuildSiteSelector.candidateOffsets();
-        List<SchematicBuildSiteSelector.Offset> second = SchematicBuildSiteSelector.candidateOffsets();
-        require(first.equals(second), "candidate order must be deterministic");
-        require(!first.isEmpty() && first.size() <= SchematicBuildSiteSelector.MAX_CANDIDATES,
-                "candidate enumeration must be nonempty and bounded");
-        require(first.stream().allMatch(offset -> offset.radius() >= SchematicBuildSiteSelector.MIN_RADIUS
-                        && offset.radius() <= SchematicBuildSiteSelector.MAX_RADIUS),
-                "candidate offsets must remain inside the frozen annulus");
+    private static void explicitOriginAndRotationAreFrozen() {
+        BlockPos origin = new BlockPos(-31, -24, 47);
+        for (String rotation : List.of("NORTH", "EAST", "SOUTH", "WEST")) {
+            SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
+                    new FakeWorld(false, false), entry(), origin, rotation);
+            require(selected.selected() && origin.equals(selected.origin())
+                            && rotation.equals(selected.rotationToken()) && selected.candidatesInspected() == 1,
+                    "explicit x/y/z and blueprint rotation must survive exact-site proof: " + rotation);
+        }
+        require(SchematicBuildSiteSelector.inspectBuildCandidate(
+                        new FakeWorld(false, false), entry(), origin, "UP").status()
+                        == SchematicBuildSiteSelector.Status.UNSUPPORTED_ROTATION,
+                "invalid facing must reject without a default orientation");
+    }
+
+    private static void dirtyExactTargetWinsOverClearNeighbor() {
+        BlockPos origin = new BlockPos(-11, 64, 29);
+        SchematicBuildSiteSelector.WorldView world = dirtyExactWorld(origin, false);
+        require(SchematicBuildSiteSelector.inspectBuildCandidate(
+                        world, entry(), origin.offset(4, 0, 0), "NORTH").selected(),
+                "the neighboring-site fixture must offer a clear valid alternative");
+        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
+                world, entry(), origin, "NORTH");
+        require(selected.selected() && origin.equals(selected.origin()) && selected.candidatesInspected() == 1
+                        && selected.prestateClearPlan().entries().size() == 2,
+                "dirty model target must become clear work without selecting the clear neighbor");
+    }
+
+    private static void unsafeExactTargetDoesNotFallBack() {
+        BlockPos origin = new BlockPos(-11, 64, 29);
+        SchematicBuildSiteSelector.WorldView world = dirtyExactWorld(origin, true);
+        require(SchematicBuildSiteSelector.inspectBuildCandidate(
+                        world, entry(), origin.offset(4, 0, 0), "NORTH").selected(),
+                "the invalid-target fixture must still offer a clear valid neighbor");
+        SchematicBuildSiteSelector.Selection rejected = SchematicBuildSiteSelector.inspectBuildCandidate(
+                world, entry(), origin, "NORTH");
+        require(!rejected.selected() && rejected.origin() == null && rejected.candidatesInspected() == 1
+                        && rejected.prestateClearPlan().isEmpty(),
+                "unbreakable explicit target must fail without any nearby fallback authority");
+    }
+
+    private static SchematicBuildSiteSelector.WorldView dirtyExactWorld(BlockPos origin, boolean unbreakable) {
+        return new SchematicBuildSiteSelector.WorldView() {
+            @Override public void assertServerThread() {}
+            @Override public boolean contextAvailable() { return true; }
+            @Override public SchematicBuildSiteSelector.CellObservation observe(BlockPos position) {
+                boolean ground = position.getY() < origin.getY();
+                boolean exact = position.equals(origin) || position.equals(origin.offset(1, 0, 0));
+                BlockState state = ground ? Blocks.STONE.defaultBlockState()
+                        : exact ? (unbreakable ? Blocks.BEDROCK : Blocks.GRASS).defaultBlockState()
+                        : Blocks.AIR.defaultBlockState();
+                return new SchematicBuildSiteSelector.CellObservation(true, true, true, state, null,
+                        false, ground, ground ? java.util.Set.of(Direction.UP) : java.util.Set.of(),
+                        exact && unbreakable ? -1.0F : state.isAir() ? 0.0F : 1.0F);
+            }
+        };
+    }
+
+    private static void thousandsOfBreakableConflictsAreTerrainWork() {
+        java.util.ArrayList<SchematicBlueprint.Point> air = new java.util.ArrayList<>();
+        java.util.ArrayList<SchematicBlueprint.Point> clearance = new java.util.ArrayList<>();
+        for (int x = 0; x < 40; x++) {
+            for (int z = 0; z < 40; z++) {
+                if (!(x == 0 && z == 0) && !(x == 39 && z == 39)) {
+                    air.add(new SchematicBlueprint.Point(x, 0, z));
+                }
+                clearance.add(new SchematicBlueprint.Point(x, 1, z));
+            }
+        }
+        SchematicBlueprint.Point anchor = new SchematicBlueprint.Point(1, 0, 0);
+        clearance.add(anchor);
+        List<SchematicBlueprint.Cell> cells = List.of(
+                entry().blueprint().cells().get(0),
+                new SchematicBlueprint.Cell(new SchematicBlueprint.Point(39, 0, 39),
+                        "minecraft:bookshelf", Map.of(), "playerengine:schematic/minecraft/bookshelf", null));
+        SchematicBlueprint blueprint = new SchematicBlueprint(new SchematicBlueprint.Dimensions(40, 1, 40),
+                anchor, cells, air, clearance);
+        BlockPos origin = new BlockPos(17, 64, -23);
+        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
+                new FakeWorld(true, false), catalogEntry(blueprint), origin, "WEST");
+        require(selected.selected() && origin.equals(selected.origin()) && "WEST".equals(selected.rotationToken())
+                        && selected.prestateClearPlan().entries().size() == 3_200,
+                "3,200 ordinary conflicts in valid bounded geometry must all become exact clear work");
     }
 
     private static void diagnosticSummaryIsBoundedAndStable() {
@@ -115,23 +198,23 @@ public final class SchematicBuildSiteSelectorSelfTest {
                 "bounded selector diagnostics must remain deterministic");
     }
 
-    private static void companionElevationPinsInteriorOrigin() {
+    private static void explicitElevationPinsInteriorOrigin() {
         int interiorY = -24;
-        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
+        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
                 new FakeWorld(false, false), entry(),
-                new BlockPos(0, interiorY, 0), Direction.SOUTH);
+                new BlockPos(0, interiorY, 0), "NORTH");
         require(selected.selected(),
-                "ordinary interior terrain must be accepted as clear work at companion elevation");
+                "ordinary interior terrain must be accepted as clear work at the explicit elevation");
         require(selected.origin() != null && selected.origin().getY() == interiorY,
                 "site selection must not replace an underground/interior origin with heightmap Y");
     }
 
     private static void airWithSolidSupportSelects() {
-        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
-                new FakeWorld(false, false), entry(), new BlockPos(0, 64, 0), Direction.SOUTH);
+        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
+                new FakeWorld(false, false), entry(), new BlockPos(0, 64, 0), "NORTH");
         require(selected.selected(), "air final cells with solid support must select a site");
         require(selected.origin() != null && selected.candidatesInspected() == 1,
-                "the nearest valid candidate must be selected without scanning farther sites");
+                "only the explicitly requested site may be inspected");
         require(selected.scaffoldPlan().status() == SchematicScaffoldFeasibility.Status.NOT_NEEDED
                         && selected.scaffoldPlan().positions().isEmpty(),
                 "existing sturdy support must not authorize a scaffold footprint");
@@ -139,8 +222,8 @@ public final class SchematicBuildSiteSelectorSelfTest {
 
     private static void scaffoldNeededSelectsWithStablePlan() {
         FakeWorld world = new FakeWorld(false, false, ScaffoldMode.NEEDED);
-        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
-                world, entry(), new BlockPos(0, 64, 0), Direction.SOUTH);
+        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
+                world, entry(), new BlockPos(0, 64, 0), "NORTH");
         require(selected.selected(), "a legal dirt support proof must admit a scaffold-needed site");
         require(selected.scaffoldPlan().status() == SchematicScaffoldFeasibility.Status.FEASIBLE,
                 "scaffold-needed selection must retain a feasible plan");
@@ -176,9 +259,9 @@ public final class SchematicBuildSiteSelectorSelfTest {
                         new SchematicBlueprint.Point(0, 1, -1),
                         new SchematicBlueprint.Point(0, 1, 1)),
                 List.of(navigation));
-        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
+        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
                 new LayeredAirWorld(), catalogEntry(blueprint),
-                new BlockPos(0, 64, 0), Direction.SOUTH);
+                new BlockPos(0, 64, 0), "NORTH");
         require(selected.selected(),
                 "a lower final block must be usable as support for a later upper action");
         BlockPos lowerTarget = selected.origin();
@@ -243,11 +326,11 @@ public final class SchematicBuildSiteSelectorSelfTest {
     }
 
     private static void breakableTerrainProducesExactClearPlan() {
-        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
-                new FakeWorld(true, false), entry(), new BlockPos(0, 64, 0), Direction.SOUTH);
+        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
+                new FakeWorld(true, false), entry(), new BlockPos(0, 64, 0), "NORTH");
         require(selected.selected(), "breakable foreign terrain must no longer veto a new build");
         require(selected.candidatesInspected() == 1,
-                "the nearest breakable site must be selected without farm-style resiting");
+                "the breakable exact site must be selected without resiting");
         require(selected.prestateClearPlan().entries().size() == 2,
                 "the final conflict and shared required-air/clearance cell must be frozen once each");
         require(selected.prestateClearPlan().entries().stream().allMatch(entry ->
@@ -256,19 +339,19 @@ public final class SchematicBuildSiteSelectorSelfTest {
                 "every clear row must retain its exact live state and matching tool requirement");
     }
 
-    private static void unbreakableTerrainRejectsEveryCandidate() {
-        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
+    private static void unbreakableTerrainRejectsExactTarget() {
+        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
                 new FakeWorld(true, false, ScaffoldMode.NONE, true),
-                entry(), new BlockPos(0, 64, 0), Direction.SOUTH);
+                entry(), new BlockPos(0, 64, 0), "NORTH");
         require(selected.status() == SchematicBuildSiteSelector.Status.NO_SAFE_SITE,
                 "negative-destroy-speed terrain must still reject admission");
-        require(selected.candidatesInspected() == SchematicBuildSiteSelector.MAX_CANDIDATES,
+        require(selected.candidatesInspected() == 1,
                 "unbreakable terrain rejection must remain bounded");
     }
 
-    private static void hardProtectedCellsRejectEveryCandidate() {
-        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
-                new FakeWorld(false, true), entry(), new BlockPos(0, 64, 0), Direction.SOUTH);
+    private static void hardProtectedCellsRejectExactTarget() {
+        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
+                new FakeWorld(false, true), entry(), new BlockPos(0, 64, 0), "NORTH");
         require(selected.status() == SchematicBuildSiteSelector.Status.NO_SAFE_SITE,
                 "hard-protected cells must reject a new candidate");
     }
@@ -279,19 +362,19 @@ public final class SchematicBuildSiteSelectorSelfTest {
                 ScaffoldMode.UNLOADED,
                 ScaffoldMode.OUT_OF_BOUNDS,
                 ScaffoldMode.NO_SAFE_PATH)) {
-            SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
+            SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
                     new FakeWorld(false, false, mode),
-                    entry(), new BlockPos(0, 64, 0), Direction.SOUTH);
+                    entry(), new BlockPos(0, 64, 0), "NORTH");
             require(selected.status() == SchematicBuildSiteSelector.Status.NO_SAFE_SITE,
-                    "unsafe scaffold mode must reject every candidate: " + mode);
+                    "unsafe scaffold mode must reject the exact target: " + mode);
         }
     }
 
     private static void breakableScaffoldObstructionsAreCleared() {
         for (ScaffoldMode mode : List.of(ScaffoldMode.VEGETATION, ScaffoldMode.SNOW)) {
-            SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
+            SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
                     new FakeWorld(false, false, mode),
-                    entry(), new BlockPos(0, 64, 0), Direction.SOUTH);
+                    entry(), new BlockPos(0, 64, 0), "NORTH");
             require(selected.selected(),
                     "breakable scaffold-path terrain must be cleared rather than vetoing the site: " + mode);
             require(selected.prestateClearPlan().entries().stream().anyMatch(entry ->
@@ -302,9 +385,9 @@ public final class SchematicBuildSiteSelectorSelfTest {
     }
 
     private static void exactBlockEntityPayloadIsCredited() {
-        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
+        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
                 new PayloadWorld(PayloadMode.EXACT), payloadEntry(emptyPayload()),
-                new BlockPos(0, 64, 0), Direction.SOUTH);
+                new BlockPos(0, 64, 0), "NORTH");
         require(selected.selected(),
                 "an exact live block entity and reviewed safe payload must be credited as already built");
     }
@@ -363,8 +446,8 @@ public final class SchematicBuildSiteSelectorSelfTest {
 
     private static void payloadlessDefaultVerificationRemainsFailClosed() {
         BlockPos origin = new BlockPos(0, 64, 0);
-        SchematicBuildSiteSelector.Selection credited = SchematicBuildSiteSelector.select(
-                new PayloadWorld(PayloadMode.EXACT), payloadEntry(null), origin, Direction.SOUTH);
+        SchematicBuildSiteSelector.Selection credited = SchematicBuildSiteSelector.inspectBuildCandidate(
+                new PayloadWorld(PayloadMode.EXACT), payloadEntry(null), origin, "NORTH");
         require(credited.selected() && credited.prestateClearPlan().isEmpty(),
                 "a new-build scan must also credit a verified default table without clearing it");
         require(SchematicBuildSiteSelector.inspectFixed(
@@ -442,9 +525,9 @@ public final class SchematicBuildSiteSelectorSelfTest {
                 PayloadMode.MISMATCHED,
                 PayloadMode.FOREIGN,
                 PayloadMode.UNVERIFIABLE)) {
-            SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.select(
+            SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
                     new PayloadWorld(mode), payloadEntry(emptyPayload()),
-                    new BlockPos(0, 64, 0), Direction.SOUTH);
+                    new BlockPos(0, 64, 0), "NORTH");
             require(selected.selected(),
                     "missing, foreign, or unverifiable prestate must be admitted for exact rebuild: " + mode);
             require(mode == PayloadMode.MISSING
@@ -470,13 +553,13 @@ public final class SchematicBuildSiteSelectorSelfTest {
 
     private static void frozenSelectionDoesNotAutoResite() {
         FakeWorld world = new FakeWorld(false, false);
-        SchematicBuildSiteSelector.Selection frozen = SchematicBuildSiteSelector.select(
-                world, entry(), new BlockPos(0, 64, 0), Direction.SOUTH);
+        SchematicBuildSiteSelector.Selection frozen = SchematicBuildSiteSelector.inspectBuildCandidate(
+                world, entry(), new BlockPos(0, 64, 0), "NORTH");
         require(frozen.selected(), "the fixture must first freeze a selected site");
         BlockPos frozenOrigin = frozen.origin();
         world.rejectAll = true;
-        SchematicBuildSiteSelector.Selection rescan = SchematicBuildSiteSelector.select(
-                world, entry(), new BlockPos(0, 64, 0), Direction.SOUTH);
+        SchematicBuildSiteSelector.Selection rescan = SchematicBuildSiteSelector.inspectBuildCandidate(
+                world, entry(), new BlockPos(0, 64, 0), "NORTH");
         require(!rescan.selected(), "a post-freeze rescan must not replace the frozen site");
         require(frozen.selected() && frozen.origin().equals(frozenOrigin),
                 "changing live facts after selection must not auto-resite the frozen selection");

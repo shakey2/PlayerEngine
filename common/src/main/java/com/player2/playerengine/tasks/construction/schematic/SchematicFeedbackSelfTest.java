@@ -39,14 +39,16 @@ public final class SchematicFeedbackSelfTest {
                                 "private-position-detail"),
                         SchematicBuildSiteSelector.NextAction.REVIEW_WORLD_PHYSICS));
         String rejectedBuild = SchematicFeedback.siteRejectedModel(rejected, false);
-        require(rejectedBuild.contains("dominant rejection=removal_closure_unsafe")
+        require(rejectedBuild.contains("exact requested site")
+                        && rejectedBuild.contains("no relocation was attempted")
+                        && rejectedBuild.contains("dominant rejection=removal_closure_unsafe")
                         && rejectedBuild.contains("rejection histogram=removal_closure_unsafe:3")
                         && rejectedBuild.contains("allowed next action=review_world_physics")
                         && rejectedBuild.contains("repairEligible=false"),
                 "new-build rejection lost typed category, histogram, action, or repair eligibility");
         require(!rejectedBuild.contains("private-position-detail")
                         && SchematicFeedback.siteRejectedBuildPlayer(entry, rejected).toString()
-                        .contains("command.playerengine.build.site_unavailable_typed"),
+                        .contains("command.playerengine.build.exact_site_unavailable_typed"),
                 "selector details escaped or player rejection is not keyed");
         String rejectedRepair = SchematicFeedback.siteRejectedModel(rejected, true);
         require(rejectedRepair.contains("saved repair target")

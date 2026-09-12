@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "es_es",
-  "resourceVersion": "1.4.0",
+  "resourceVersion": "2.0.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -2581,8 +2581,8 @@
     },
     {
       "commandId": "build",
-      "sourceIntentRevision": 3,
-      "canonicalContractHash": "8513e9e1cedfa723d54c417ac1e4fedb55df19cbc81d50642691c44e176150ff",
+      "sourceIntentRevision": 4,
+      "canonicalContractHash": "58577bf403cc6d3514ae3e66f9d8c7701cd76f74591a861aac914bef882b7d53",
       "aliases": [
         {
           "text": "construye la estructura cuyo plano aprobado sea el único del catálogo que coincida con mi descripción",
@@ -2613,6 +2613,20 @@
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
           ]
+        },
+        {
+          "text": "construir exactamente en las coordenadas y con la orientación elegidas por la IA, sin trasladar la obra a otro lugar",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "retirar los bloques rompibles del espacio necesario, aunque sean miles; conservar la ubicación al reanudar",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
         }
       ],
       "slots": [
@@ -2627,14 +2641,62 @@
               ]
             }
           ]
+        },
+        {
+          "slotId": "x",
+          "terms": [
+            {
+              "text": "coordenada X global y absoluta del origen del plano (número entero)",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "y",
+          "terms": [
+            {
+              "text": "coordenada Y global y absoluta del origen del plano (número entero)",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "z",
+          "terms": [
+            {
+              "text": "coordenada Z global y absoluta del origen del plano (número entero)",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "facing",
+          "terms": [
+            {
+              "text": "orientación del plano: norte, este, sur u oeste",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
         }
       ],
-      "reviewVersion": 7,
+      "reviewVersion": 8,
       "provenance": {
-        "authoringId": "es_es/build-nudge-20260908-author.json",
-        "fluentReviewId": "es_es/build-nudge-20260908-fluent.json",
-        "adjudicationId": "es_es/build-nudge-20260908-adjudication.json",
-        "blindBacktranslationId": "es_es/opaque-nudge-1-20260908-blind.json"
+        "authoringId": "es_es/build-exact-origin-20260911-author.json",
+        "fluentReviewId": "es_es/build-exact-origin-20260911-fluent.json",
+        "adjudicationId": "es_es/build-exact-origin-20260911-adjudication.json",
+        "blindBacktranslationId": "es_es/opaque-site-2-20260911-blind.json"
       }
     },
     {
