@@ -105,7 +105,8 @@ public abstract class CustomBaritoneGoalTask extends Task implements ITaskRequir
       }
    }
 
-   private Task getFenceUnstuckTask() {
+   /** May return null when a mutation-owning task must forbid the manual attack fallback. */
+   protected Task getFenceUnstuckTask() {
       return new SafeRandomShimmyTask();
    }
 
