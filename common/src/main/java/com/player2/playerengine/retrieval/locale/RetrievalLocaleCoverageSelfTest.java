@@ -28,7 +28,7 @@ public final class RetrievalLocaleCoverageSelfTest {
 
         require(retrievable.size() == 48, "canonical retrievable count changed");
         require(CanonicalCommandContracts.canonicalCommandSetHash()
-                        .equals("73c1697a7d3d0763bfac472a12dc903b2161a9d8d966285372f5eaa1e67717d9"),
+                        .equals("fc2994bd0bf2965d54e162e7c0f9c3af7b4caacb66e811cb623f0bb4388416d2"),
                 "canonical command-set hash changed");
         require(registeredNonRetrievable.equals(Set.of("enchant_choose")),
                 "registered-non-retrievable set changed");
@@ -80,12 +80,12 @@ public final class RetrievalLocaleCoverageSelfTest {
 
     private static void assertSchematicContracts() {
         CanonicalCommandContracts.Intent build = CanonicalCommandContracts.require("build");
-        require(build.sourceIntentRevision() == 3
+        require(build.sourceIntentRevision() == 4
                         && build.registrationClass().equals("SchematicBuildCommand")
-                        && build.canonicalSlots().equals(List.of("what"))
+                        && build.canonicalSlots().equals(List.of("facing", "what", "x", "y", "z"))
                         && build.canonicalContractHash().equals(
-                                "8513e9e1cedfa723d54c417ac1e4fedb55df19cbc81d50642691c44e176150ff"),
-                "build revision-3 contract changed");
+                                "58577bf403cc6d3514ae3e66f9d8c7701cd76f74591a861aac914bef882b7d53"),
+                "build revision-4 exact-origin contract changed");
 
         CanonicalCommandContracts.Intent repair = CanonicalCommandContracts.require("repair_structure");
         require(repair.sourceIntentRevision() == 2

@@ -3,40 +3,221 @@
   "schemaVersion": 2,
   "normalizationVersion": 1,
   "cases": [
-    {"activeLocale":"fr_fr","inactiveLocale":"es_es","query":"consigue este objeto","forbiddenCommandId":"get"},
-    {"activeLocale":"fr_fr","inactiveLocale":"de_de","query":"besorge diesen Gegenstand","forbiddenCommandId":"get"},
-    {"activeLocale":"fr_fr","inactiveLocale":"ru_ru","query":"получи этот предмет","forbiddenCommandId":"get"},
-    {"activeLocale":"fr_fr","inactiveLocale":"zh_cn","query":"获取这个物品","forbiddenCommandId":"get"},
-    {"activeLocale":"fr_fr","inactiveLocale":"ar_sa","query":"احصل على هذا العنصر","forbiddenCommandId":"get"},
-
-    {"activeLocale":"es_es","inactiveLocale":"fr_fr","query":"obtiens cet objet","forbiddenCommandId":"get"},
-    {"activeLocale":"es_es","inactiveLocale":"de_de","query":"besorge diesen Gegenstand","forbiddenCommandId":"get"},
-    {"activeLocale":"es_es","inactiveLocale":"ru_ru","query":"получи этот предмет","forbiddenCommandId":"get"},
-    {"activeLocale":"es_es","inactiveLocale":"zh_cn","query":"获取这个物品","forbiddenCommandId":"get"},
-    {"activeLocale":"es_es","inactiveLocale":"ar_sa","query":"احصل على هذا العنصر","forbiddenCommandId":"get"},
-
-    {"activeLocale":"de_de","inactiveLocale":"fr_fr","query":"obtiens cet objet","forbiddenCommandId":"get"},
-    {"activeLocale":"de_de","inactiveLocale":"es_es","query":"consigue este objeto","forbiddenCommandId":"get"},
-    {"activeLocale":"de_de","inactiveLocale":"ru_ru","query":"получи этот предмет","forbiddenCommandId":"get"},
-    {"activeLocale":"de_de","inactiveLocale":"zh_cn","query":"获取这个物品","forbiddenCommandId":"get"},
-    {"activeLocale":"de_de","inactiveLocale":"ar_sa","query":"احصل على هذا العنصر","forbiddenCommandId":"get"},
-
-    {"activeLocale":"ru_ru","inactiveLocale":"fr_fr","query":"obtiens cet objet","forbiddenCommandId":"get"},
-    {"activeLocale":"ru_ru","inactiveLocale":"es_es","query":"consigue este objeto","forbiddenCommandId":"get"},
-    {"activeLocale":"ru_ru","inactiveLocale":"de_de","query":"besorge diesen Gegenstand","forbiddenCommandId":"get"},
-    {"activeLocale":"ru_ru","inactiveLocale":"zh_cn","query":"获取这个物品","forbiddenCommandId":"get"},
-    {"activeLocale":"ru_ru","inactiveLocale":"ar_sa","query":"احصل على هذا العنصر","forbiddenCommandId":"get"},
-
-    {"activeLocale":"zh_cn","inactiveLocale":"fr_fr","query":"obtiens cet objet","forbiddenCommandId":"get"},
-    {"activeLocale":"zh_cn","inactiveLocale":"es_es","query":"consigue este objeto","forbiddenCommandId":"get"},
-    {"activeLocale":"zh_cn","inactiveLocale":"de_de","query":"besorge diesen Gegenstand","forbiddenCommandId":"get"},
-    {"activeLocale":"zh_cn","inactiveLocale":"ru_ru","query":"получи этот предмет","forbiddenCommandId":"get"},
-    {"activeLocale":"zh_cn","inactiveLocale":"ar_sa","query":"احصل على هذا العنصر","forbiddenCommandId":"get"},
-
-    {"activeLocale":"ar_sa","inactiveLocale":"fr_fr","query":"obtiens cet objet","forbiddenCommandId":"get"},
-    {"activeLocale":"ar_sa","inactiveLocale":"es_es","query":"consigue este objeto","forbiddenCommandId":"get"},
-    {"activeLocale":"ar_sa","inactiveLocale":"de_de","query":"besorge diesen Gegenstand","forbiddenCommandId":"get"},
-    {"activeLocale":"ar_sa","inactiveLocale":"ru_ru","query":"получи этот предмет","forbiddenCommandId":"get"},
-    {"activeLocale":"ar_sa","inactiveLocale":"zh_cn","query":"获取这个物品","forbiddenCommandId":"get"}
+    {
+      "activeLocale": "fr_fr",
+      "inactiveLocale": "es_es",
+      "query": "consigue este objeto",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "fr_fr",
+      "inactiveLocale": "de_de",
+      "query": "besorge diesen Gegenstand",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "fr_fr",
+      "inactiveLocale": "ru_ru",
+      "query": "получи этот предмет",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "fr_fr",
+      "inactiveLocale": "zh_cn",
+      "query": "获取这个物品",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "fr_fr",
+      "inactiveLocale": "ar_sa",
+      "query": "احصل على هذا العنصر",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "es_es",
+      "inactiveLocale": "fr_fr",
+      "query": "obtiens cet objet",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "es_es",
+      "inactiveLocale": "de_de",
+      "query": "besorge diesen Gegenstand",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "es_es",
+      "inactiveLocale": "ru_ru",
+      "query": "получи этот предмет",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "es_es",
+      "inactiveLocale": "zh_cn",
+      "query": "获取这个物品",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "es_es",
+      "inactiveLocale": "ar_sa",
+      "query": "احصل على هذا العنصر",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "de_de",
+      "inactiveLocale": "fr_fr",
+      "query": "obtiens cet objet",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "de_de",
+      "inactiveLocale": "es_es",
+      "query": "consigue este objeto",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "de_de",
+      "inactiveLocale": "ru_ru",
+      "query": "получи этот предмет",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "de_de",
+      "inactiveLocale": "zh_cn",
+      "query": "获取这个物品",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "de_de",
+      "inactiveLocale": "ar_sa",
+      "query": "احصل على هذا العنصر",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "ru_ru",
+      "inactiveLocale": "fr_fr",
+      "query": "obtiens cet objet",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "ru_ru",
+      "inactiveLocale": "es_es",
+      "query": "consigue este objeto",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "ru_ru",
+      "inactiveLocale": "de_de",
+      "query": "besorge diesen Gegenstand",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "ru_ru",
+      "inactiveLocale": "zh_cn",
+      "query": "获取这个物品",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "ru_ru",
+      "inactiveLocale": "ar_sa",
+      "query": "احصل على هذا العنصر",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "zh_cn",
+      "inactiveLocale": "fr_fr",
+      "query": "obtiens cet objet",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "zh_cn",
+      "inactiveLocale": "es_es",
+      "query": "consigue este objeto",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "zh_cn",
+      "inactiveLocale": "de_de",
+      "query": "besorge diesen Gegenstand",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "zh_cn",
+      "inactiveLocale": "ru_ru",
+      "query": "получи этот предмет",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "zh_cn",
+      "inactiveLocale": "ar_sa",
+      "query": "احصل على هذا العنصر",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "ar_sa",
+      "inactiveLocale": "fr_fr",
+      "query": "obtiens cet objet",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "ar_sa",
+      "inactiveLocale": "es_es",
+      "query": "consigue este objeto",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "ar_sa",
+      "inactiveLocale": "de_de",
+      "query": "besorge diesen Gegenstand",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "ar_sa",
+      "inactiveLocale": "ru_ru",
+      "query": "получи этот предмет",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "ar_sa",
+      "inactiveLocale": "zh_cn",
+      "query": "获取这个物品",
+      "forbiddenCommandId": "get"
+    },
+    {
+      "activeLocale": "es_es",
+      "inactiveLocale": "fr_fr",
+      "query": "construire exactement aux coordonnées et selon l’orientation choisies par l’IA, sans déplacement vers un autre emplacement",
+      "forbiddenCommandId": "build"
+    },
+    {
+      "activeLocale": "de_de",
+      "inactiveLocale": "es_es",
+      "query": "construir exactamente en las coordenadas y con la orientación elegidas por la IA, sin trasladar la obra a otro lugar",
+      "forbiddenCommandId": "build"
+    },
+    {
+      "activeLocale": "ru_ru",
+      "inactiveLocale": "de_de",
+      "query": "exakt an den von der KI gewählten Koordinaten und in ihrer gewählten Ausrichtung bauen, ohne den Bauplatz zu verschieben",
+      "forbiddenCommandId": "build"
+    },
+    {
+      "activeLocale": "zh_cn",
+      "inactiveLocale": "ru_ru",
+      "query": "строить точно по координатам и с ориентацией, выбранными ИИ, не перенося постройку на другое место",
+      "forbiddenCommandId": "build"
+    },
+    {
+      "activeLocale": "ar_sa",
+      "inactiveLocale": "zh_cn",
+      "query": "严格按AI选定的整数坐标和朝向建造，不另选附近地点，也不移动建筑位置",
+      "forbiddenCommandId": "build"
+    },
+    {
+      "activeLocale": "fr_fr",
+      "inactiveLocale": "ar_sa",
+      "query": "البناء بدقة عند الإحداثيات وبالاتجاه اللذين يختارهما الذكاء الاصطناعي، دون نقل موقع البناء",
+      "forbiddenCommandId": "build"
+    }
   ]
 }

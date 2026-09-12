@@ -604,7 +604,7 @@ public final class ConversationHistoryRetentionSelfTest {
         SchematicLookupEpisode episode = new SchematicLookupEpisode();
         episode.begin("oak cottage");
         require(!AgentConversationData.resetSchematicLookupAfterResolvedCommand(
-                        episode, "build \"oak cottage\"", "build"),
+                        episode, "build 12 64 -3 north \"oak cottage\"", "build"),
                 "automatic build retry must preserve the lookup episode");
         require(episode.hasPendingEpisode(), "pending lookup must survive an automatic build retry");
         require(AgentConversationData.resetSchematicLookupAfterResolvedCommand(

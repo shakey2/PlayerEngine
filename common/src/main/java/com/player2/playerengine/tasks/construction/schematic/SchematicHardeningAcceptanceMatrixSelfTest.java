@@ -89,9 +89,9 @@ public final class SchematicHardeningAcceptanceMatrixSelfTest {
     }
 
     private static void selectionAt(int y, BlockState surface, boolean selectedExpected) {
-        SchematicBuildSiteSelector.Selection selection = SchematicBuildSiteSelector.select(
+        SchematicBuildSiteSelector.Selection selection = SchematicBuildSiteSelector.inspectBuildCandidate(
                 layeredWorld(y, surface), SchematicBuildSiteSelectorSelfTest.entry(),
-                new BlockPos(0, y, 0), Direction.SOUTH);
+                new BlockPos(0, y, 0), "NORTH");
         require(selection.selected() == selectedExpected, "selector result did not match contract");
         if (!surface.isAir()) {
             require(!selection.prestateClearPlan().isEmpty(),
@@ -165,9 +165,9 @@ public final class SchematicHardeningAcceptanceMatrixSelfTest {
 
     private static void intendedElevation() {
         int y = -24;
-        SchematicBuildSiteSelector.Selection selection = SchematicBuildSiteSelector.select(
+        SchematicBuildSiteSelector.Selection selection = SchematicBuildSiteSelector.inspectBuildCandidate(
                 layeredWorld(y, Blocks.AIR.defaultBlockState()),
-                SchematicBuildSiteSelectorSelfTest.entry(), new BlockPos(0, y, 0), Direction.SOUTH);
+                SchematicBuildSiteSelectorSelfTest.entry(), new BlockPos(0, y, 0), "NORTH");
         require(selection.selected() && selection.origin().getY() == y,
                 "selector replaced intended elevation with a heightmap value");
     }
@@ -461,10 +461,10 @@ public final class SchematicHardeningAcceptanceMatrixSelfTest {
     }
 
     private static void noSafeSite() {
-        SchematicBuildSiteSelector.Selection selection = SchematicBuildSiteSelector.select(
+        SchematicBuildSiteSelector.Selection selection = SchematicBuildSiteSelector.inspectBuildCandidate(
                 layeredWorld(64, Blocks.BEDROCK.defaultBlockState()),
                 SchematicBuildSiteSelectorSelfTest.entry(),
-                new BlockPos(0, 64, 0), Direction.SOUTH);
+                new BlockPos(0, 64, 0), "NORTH");
         require(selection.status() == SchematicBuildSiteSelector.Status.NO_SAFE_SITE
                         && selection.origin() == null
                         && selection.prestateClearPlan().isEmpty()

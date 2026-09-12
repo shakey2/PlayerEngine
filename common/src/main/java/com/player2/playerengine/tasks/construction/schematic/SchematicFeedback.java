@@ -75,14 +75,14 @@ public final class SchematicFeedback {
                 + " for bounded inspection; no repair or completion has been claimed yet");
     }
 
-    /** Keyed, detail-free rejection feedback for an ordinary new-build site search. */
+    /** Keyed, detail-free rejection feedback for the exact requested new-build site. */
     public static Component siteRejectedBuildPlayer(
             SchematicCatalogEntry entry, SchematicBuildSiteSelector.Selection selection) {
         if (selection == null || selection.dominantRejectionCategory() == null) {
-            return Component.translatable("command.playerengine.build.site_unavailable", name(entry));
+            return Component.translatable("command.playerengine.build.exact_site_unavailable", name(entry));
         }
         return Component.translatable(
-                "command.playerengine.build.site_unavailable_typed",
+                "command.playerengine.build.exact_site_unavailable_typed",
                 name(entry),
                 rejectionComponent(selection.dominantRejectionCategory()),
                 actionComponent(selection.allowedNextAction(), false));
@@ -108,13 +108,12 @@ public final class SchematicFeedback {
         if (selection == null) {
             return savedRepairTarget
                     ? "the saved repair target could not be safely re-proved; no repair was started; repairEligible=true"
-                    : "no safe bounded site was found; no build was started; repairEligible=false";
+                    : "the exact requested site could not be safely proved; no relocation was attempted; no build was started; repairEligible=false";
         }
         SchematicBuildSiteSelector.RejectionReason dominant = selection.dominantRejectionCategory();
         SchematicBuildSiteSelector.NextAction action = selection.allowedNextAction();
-        String actionToken = savedRepairTarget
-                && action == SchematicBuildSiteSelector.NextAction.RETRY_DIFFERENT_SITE
-                ? "review_fixed_site"
+        String actionToken = action == SchematicBuildSiteSelector.NextAction.RETRY_DIFFERENT_SITE
+                ? savedRepairTarget ? "review_fixed_site" : "choose_explicit_site"
                 : enumToken(action);
         StringJoiner histogram = new StringJoiner(",");
         Map<SchematicBuildSiteSelector.RejectionReason, Integer> counts = selection.rejectionHistogram();
@@ -126,7 +125,7 @@ public final class SchematicFeedback {
         String operation = savedRepairTarget ? "repair" : "build";
         return bound((savedRepairTarget
                 ? "the saved repair target could not be safely re-proved"
-                : "no safe bounded site was found")
+                : "the exact requested site could not be safely proved; no relocation was attempted")
                 + "; no " + operation + " was started; status=" + enumToken(selection.status())
                 + "; dominant rejection=" + (dominant == null ? "unknown" : enumToken(dominant))
                 + "; rejection histogram=" + (histogram.length() == 0 ? "none" : histogram)
@@ -534,9 +533,8 @@ public final class SchematicFeedback {
             SchematicBuildSiteSelector.NextAction action, boolean fixedRepairTarget) {
         SchematicBuildSiteSelector.NextAction safe = action == null
                 ? SchematicBuildSiteSelector.NextAction.NONE : action;
-        String suffix = fixedRepairTarget
-                && safe == SchematicBuildSiteSelector.NextAction.RETRY_DIFFERENT_SITE
-                ? "review_fixed_site"
+        String suffix = safe == SchematicBuildSiteSelector.NextAction.RETRY_DIFFERENT_SITE
+                ? fixedRepairTarget ? "review_fixed_site" : "choose_explicit_site"
                 : enumToken(safe);
         return Component.translatable("command.playerengine.schematic.action." + suffix);
     }

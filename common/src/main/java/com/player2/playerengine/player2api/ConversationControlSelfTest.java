@@ -433,7 +433,8 @@ public final class ConversationControlSelfTest {
 
     private static void schematicAutomaticNoCommandRecoveryContracts() {
         SchematicLookupEpisode episode = new SchematicLookupEpisode();
-        SchematicLookupEpisode.Attempt first = episode.begin("enchant station");
+        SchematicLookupEpisode.BuildTarget target = new SchematicLookupEpisode.BuildTarget(-71, -24, 39, "east");
+        SchematicLookupEpisode.Attempt first = episode.begin("enchant station", target);
         require(!AgentConversationData.resetSchematicLookupAfterResolvedCommand(
                         episode, "", null, true) && episode.hasPendingEpisode(),
                 "a blank automatic recovery response must preserve the pending lookup");
@@ -445,9 +446,10 @@ public final class ConversationControlSelfTest {
                 "blank recovery charges only the shared total-attempt budget");
         require(correction.startsWith("Command feedback:")
                         && correction.contains("@build")
-                        && correction.contains("exact structure noun/type unchanged")
-                        && correction.contains("room, alcove, design, layout")
-                        && correction.contains("dimensions cannot replace")
+                        && correction.contains("exact structure noun/type")
+                        && correction.contains("never replace the noun")
+                        && correction.contains("exact x/y/z/facing")
+                        && correction.contains(target.commandPrefix() + " \"<what>\"")
                         && correction.length() <= RepeatedCommandFailureGuard.MAX_MODEL_FAILURE_REASON_CHARS
                         && !correction.contains("enchant station"),
                 "the corrective retry must be dispatchable, bounded, and query-free");

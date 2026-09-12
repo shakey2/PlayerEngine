@@ -6,7 +6,6 @@ import com.player2.playerengine.schematics.SchematicCatalogEntry;
 import com.player2.playerengine.structureprotection.PlayerPlacedBlockStore;
 import com.player2.playerengine.tasks.farming.FarmBreakToolRequirement;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.EnumSet;
@@ -35,10 +34,9 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 
-/** Bounded, deterministic preflight selector for a new reviewed build. */
+/** Bounded safety preflight for one explicit new-build or saved-repair site. */
 public final class SchematicBuildSiteSelector {
-    public static final int MIN_RADIUS = 2;
-    public static final int MAX_RADIUS = 8;
+    /** Retained for decoding diagnostics from earlier bounded-search operation records. */
     public static final int MAX_CANDIDATES = 256;
     static final int MAX_DIAGNOSTIC_DETAIL_CHARS = 128;
     static final int MAX_DIAGNOSTIC_SUMMARY_CHARS = 2048;
@@ -355,72 +353,16 @@ public final class SchematicBuildSiteSelector {
         }
     }
 
-    public static Selection select(
+    /** Proves exactly the model-selected site while retaining production waypoint context. */
+    public static Selection inspectBuildCandidate(
             ServerLevel level,
             EllieGPSAccess waypointAccess,
             SchematicCatalogEntry entry,
-            BlockPos botPosition,
-            Direction botFacing) {
-        if (level == null) {
-            return new Selection(Status.CONTEXT_UNAVAILABLE, null, "NORTH", null, 0);
-        }
-        return select(new LiveWorldView(
+            BlockPos origin,
+            String rotationToken) {
+        return inspectCandidate(level == null ? null : new LiveWorldView(
                         level, waypointAccess, PlayerPlacedBlockStore.get(), true, true),
-                entry, botPosition, botFacing);
-    }
-
-    public static Selection select(
-            WorldView world,
-            SchematicCatalogEntry entry,
-            BlockPos botPosition,
-            Direction botFacing) {
-        if (world == null || entry == null || botPosition == null || botFacing == null) {
-            return new Selection(Status.CONTEXT_UNAVAILABLE, null, "NORTH", null, 0);
-        }
-        world.assertServerThread();
-        String rotation = rotationForFacing(botFacing);
-        if (!entry.allowedRotations().contains(cardinalRotation(rotation))) {
-            return new Selection(Status.UNSUPPORTED_ROTATION, null, rotation, null, 0);
-        }
-        if (!world.contextAvailable()) {
-            return new Selection(Status.CONTEXT_UNAVAILABLE, null, rotation, null, 0);
-        }
-
-        int inspected = 0;
-        EnumMap<RejectionReason, Integer> rejectionCounts = new EnumMap<>(RejectionReason.class);
-        EnumMap<RejectionReason, String> representatives = new EnumMap<>(RejectionReason.class);
-        for (Offset offset : candidateOffsets()) {
-            if (inspected >= MAX_CANDIDATES) break;
-            int x = botPosition.getX() + offset.x();
-            int z = botPosition.getZ() + offset.z();
-            // The build request owns the decision to remodel this environment. Keep the bounded
-            // horizontal search, but never replace an underground/interior intent with heightmap Y.
-            BlockPos origin = new BlockPos(x, botPosition.getY(), z);
-            inspected++;
-            Candidate candidate;
-            try {
-                candidate = inspect(world, entry, origin, rotation, false);
-            } catch (RuntimeException unavailable) {
-                return new Selection(Status.CONTEXT_UNAVAILABLE, null, rotation, null, inspected);
-            }
-            if (!candidate.safe() && candidate.rejectionReason() != null) {
-                rejectionCounts.merge(candidate.rejectionReason(), 1, Integer::sum);
-                String representative = "candidate=" + offset.x() + "/0/" + offset.z();
-                if (!candidate.rejectionDetail().isEmpty()) {
-                    representative += ";" + candidate.rejectionDetail();
-                }
-                representatives.putIfAbsent(candidate.rejectionReason(),
-                        bounded(representative, MAX_DIAGNOSTIC_DETAIL_CHARS));
-            }
-            if (candidate.safe()) {
-                return new Selection(Status.SELECTED, origin, rotation, null, inspected,
-                        candidate.scaffoldPlan(), candidate.prestateClearPlan(),
-                        diagnostics(rejectionCounts, representatives));
-            }
-        }
-        return new Selection(Status.NO_SAFE_SITE, null, rotation, null, inspected,
-                SchematicScaffoldFeasibility.Plan.none(),
-                SchematicPrestateClearPlan.none(), diagnostics(rejectionCounts, representatives));
+                entry, origin, rotationToken, false);
     }
 
     private static SelectionDiagnostics diagnostics(
@@ -491,6 +433,11 @@ public final class SchematicBuildSiteSelector {
         return inspectCandidate(world, entry, origin, rotationToken, true);
     }
 
+    static Selection inspectBuildCandidate(
+            WorldView world, SchematicCatalogEntry entry, BlockPos origin, String rotationToken) {
+        return inspectCandidate(world, entry, origin, rotationToken, false);
+    }
+
     private static Selection inspectCandidate(
             WorldView world, SchematicCatalogEntry entry, BlockPos origin,
             String rotationToken, boolean allowReplacement) {
@@ -532,31 +479,15 @@ public final class SchematicBuildSiteSelector {
         }
     }
 
-    public static String rotationForFacing(Direction facing) {
-        return switch (Objects.requireNonNull(facing, "facing")) {
-            case SOUTH -> "NORTH";
-            case WEST -> "EAST";
-            case NORTH -> "SOUTH";
-            case EAST -> "WEST";
-            case UP, DOWN -> "NORTH";
+    /** Converts the explicitly requested compass heading for the catalog's canonical +Z front. */
+    public static String rotationForFacing(String facing) {
+        return switch (Objects.requireNonNull(facing, "facing").toLowerCase(Locale.ROOT)) {
+            case "south" -> "NORTH";
+            case "west" -> "EAST";
+            case "north" -> "SOUTH";
+            case "east" -> "WEST";
+            default -> throw new IllegalArgumentException("cardinal facing required");
         };
-    }
-
-    static List<Offset> candidateOffsets() {
-        ArrayList<Offset> offsets = new ArrayList<>();
-        for (int x = -MAX_RADIUS; x <= MAX_RADIUS; x++) {
-            for (int z = -MAX_RADIUS; z <= MAX_RADIUS; z++) {
-                int radius = Math.max(Math.abs(x), Math.abs(z));
-                if (radius >= MIN_RADIUS && radius <= MAX_RADIUS) {
-                    offsets.add(new Offset(x, z));
-                }
-            }
-        }
-        offsets.sort(Comparator.comparingInt(Offset::distanceSquared)
-                .thenComparingInt(Offset::radius)
-                .thenComparingInt(Offset::x)
-                .thenComparingInt(Offset::z));
-        return List.copyOf(offsets.subList(0, Math.min(offsets.size(), MAX_CANDIDATES)));
     }
 
     private static Candidate inspect(
@@ -1127,12 +1058,6 @@ public final class SchematicBuildSiteSelector {
         Optional<?> parsed = property.getValue(value);
         if (parsed.isEmpty()) throw new IllegalArgumentException("invalid reviewed property value");
         return state.setValue((Property) property, (Comparable) parsed.get());
-    }
-
-    public record Offset(int x, int z) {
-        int distanceSquared() { return x * x + z * z; }
-
-        int radius() { return Math.max(Math.abs(x), Math.abs(z)); }
     }
 
     private record PlannedCell(

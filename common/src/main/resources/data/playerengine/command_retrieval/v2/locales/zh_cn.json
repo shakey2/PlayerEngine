@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "zh_cn",
-  "resourceVersion": "1.4.0",
+  "resourceVersion": "2.0.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -204,8 +204,8 @@
     },
     {
       "commandId": "build",
-      "sourceIntentRevision": 3,
-      "canonicalContractHash": "8513e9e1cedfa723d54c417ac1e4fedb55df19cbc81d50642691c44e176150ff",
+      "sourceIntentRevision": 4,
+      "canonicalContractHash": "58577bf403cc6d3514ae3e66f9d8c7701cd76f74591a861aac914bef882b7d53",
       "aliases": [
         {
           "text": "根据建筑风格、材料和布局描述，从已收录结构中选出唯一匹配项并建造",
@@ -244,6 +244,18 @@
           "matchForms": [
             "PRIMARY"
           ]
+        },
+        {
+          "text": "严格按AI选定的整数坐标和朝向建造，不另选附近地点，也不移动建筑位置",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "清除所需范围内可破坏的方块，即使有数千个；恢复建造时保持原定位置",
+          "matchForms": [
+            "PRIMARY"
+          ]
         }
       ],
       "slots": [
@@ -269,14 +281,58 @@
               ]
             }
           ]
+        },
+        {
+          "slotId": "x",
+          "terms": [
+            {
+              "text": "蓝图原点在世界中的绝对X坐标（整数）",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "y",
+          "terms": [
+            {
+              "text": "蓝图原点在世界中的绝对Y坐标（整数）",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "z",
+          "terms": [
+            {
+              "text": "蓝图原点在世界中的绝对Z坐标（整数）",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "facing",
+          "terms": [
+            {
+              "text": "蓝图朝向：北、东、南或西",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
         }
       ],
-      "reviewVersion": 4,
+      "reviewVersion": 5,
       "provenance": {
-        "authoringId": "zh_cn/build-nudge-20260908-author.json",
-        "fluentReviewId": "zh_cn/build-nudge-20260908-fluent.json",
-        "adjudicationId": "zh_cn/build-nudge-20260908-adjudication.json",
-        "blindBacktranslationId": "zh_cn/opaque-nudge-1-20260908-blind.json"
+        "authoringId": "zh_cn/build-exact-origin-20260911-author.json",
+        "fluentReviewId": "zh_cn/build-exact-origin-20260911-fluent.json",
+        "adjudicationId": "zh_cn/build-exact-origin-20260911-adjudication.json",
+        "blindBacktranslationId": "zh_cn/opaque-site-5-20260911-blind.json"
       }
     },
     {

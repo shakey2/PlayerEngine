@@ -244,7 +244,8 @@ public final class LocalizedToolRetrieverSelfTest {
                 if (!active.equals(inactive)) expected.add(active + ">" + inactive);
             }
         }
-        if (cases.size() != 30 || !pairs.equals(expected)) {
+        // Supplemental command cases may reuse a pair; every directed pair remains mandatory.
+        if (!pairs.equals(expected)) {
             throw new AssertionError("wrong-locale fixture must contain all 30 directed pairs");
         }
     }

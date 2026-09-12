@@ -11,6 +11,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 
 /** Bounded, query-free state for one lookup episode with four material searches. */
@@ -32,7 +33,22 @@ public final class SchematicLookupEpisode {
         SEARCH,
         NON_MATERIAL_REWORD,
         EXHAUSTED,
-        INVALID_REQUEST
+        INVALID_REQUEST,
+        TARGET_CHANGED
+    }
+
+    /** The model's exact placement choice; only bounded typed values enter retry feedback. */
+    public record BuildTarget(int x, int y, int z, String facing) {
+        public BuildTarget {
+            facing = Objects.requireNonNull(facing, "facing").toLowerCase(Locale.ROOT);
+            if (!Set.of("north", "east", "south", "west").contains(facing)) {
+                throw new IllegalArgumentException("invalid cardinal facing");
+            }
+        }
+
+        public String commandPrefix() {
+            return "@build " + x + " " + y + " " + z + " " + facing;
+        }
     }
 
     /** All fields are bounded metadata; no raw or normalized request text is retained. */
@@ -44,7 +60,8 @@ public final class SchematicLookupEpisode {
             int retriesUsed,
             int retriesLeft,
             int totalAttemptsUsed,
-            int totalAttemptsLeft) {
+            int totalAttemptsLeft,
+            BuildTarget target) {
 
         public boolean searchAllowed() {
             return decision == Decision.SEARCH;
@@ -64,13 +81,23 @@ public final class SchematicLookupEpisode {
     private int totalAttemptsUsed;
     /** Last bounded result used to privately separate active lookup failures. */
     private Attempt lastAttempt;
+    private BuildTarget target;
 
     public synchronized Attempt begin(String query) {
+        return begin(query, null);
+    }
+
+    public synchronized Attempt begin(String query, BuildTarget requestedTarget) {
         if (searchedSignatures.size() >= MAX_SEARCHES
                 || totalAttemptsUsed >= MAX_TOTAL_ATTEMPTS) {
             return outcome(Decision.EXHAUSTED, null, 0, 0);
         }
         totalAttemptsUsed++;
+        if (target == null) target = requestedTarget;
+        if (target != null && !target.equals(requestedTarget)) {
+            return outcome(totalAttemptsUsed >= MAX_TOTAL_ATTEMPTS
+                    ? Decision.EXHAUSTED : Decision.TARGET_CHANGED, null, 0, 0);
+        }
         Signature signature = signature(query);
         if (signature == null) {
             return totalAttemptsUsed >= MAX_TOTAL_ATTEMPTS
@@ -112,6 +139,7 @@ public final class SchematicLookupEpisode {
         searchedSignatures.clear();
         totalAttemptsUsed = 0;
         lastAttempt = null;
+        target = null;
     }
 
     public synchronized int searchesUsed() {
@@ -147,6 +175,7 @@ public final class SchematicLookupEpisode {
         return switch (lastAttempt.decision()) {
             case SEARCH, NON_MATERIAL_REWORD -> "query:" + lastAttempt.signatureSha256();
             case INVALID_REQUEST -> "invalid_request";
+            case TARGET_CHANGED -> "target_changed";
             case EXHAUSTED -> "exhausted";
         };
     }
@@ -158,7 +187,7 @@ public final class SchematicLookupEpisode {
         int retriesLeft = Math.max(0, MAX_RETRIES - retriesUsed);
         int totalAttemptsLeft = Math.max(0, MAX_TOTAL_ATTEMPTS - totalAttemptsUsed);
         Attempt result = new Attempt(decision, hash, tokenCount, searchNumber, retriesUsed,
-                retriesLeft, totalAttemptsUsed, totalAttemptsLeft);
+                retriesLeft, totalAttemptsUsed, totalAttemptsLeft, target);
         lastAttempt = result;
         return result;
     }

@@ -5,6 +5,9 @@ import com.player2.playerengine.agentic.resume.ResourceClaim;
 import com.player2.playerengine.agentic.resume.ResourceKey;
 import com.player2.playerengine.agentic.resume.SchematicBuildRecoveryContract;
 import com.player2.playerengine.agentic.resume.protocol.InventoryCustodyRecoveryProtocol;
+import com.player2.playerengine.commands.base.ArgParser;
+import com.player2.playerengine.commands.base.Command;
+import com.player2.playerengine.commands.base.CommandException;
 import com.player2.playerengine.schematics.SchematicCatalogService;
 import com.player2.playerengine.schematics.SchematicLookupEpisode;
 import com.player2.playerengine.structureprotection.PlayerPlacedBlockStore;
@@ -26,6 +29,8 @@ public final class SchematicBuildCommandSelfTest {
         SchematicBuildCommand command;
         try {
             command = new SchematicBuildCommand();
+            require("build [x] [y] [z] [facing] [what]".equals(command.getHelpRepresentation()),
+                    "all exact build arguments must be registered without defaults");
             require("@build".equals(command.feedbackLabel("build private design text\nmore text")),
                     "build feedback label must never retain the natural-language slot");
             require(command.getDescription().contains("thing the player asked")
@@ -56,8 +61,8 @@ public final class SchematicBuildCommandSelfTest {
         require(SchematicBuildCommand.LOOKUP_RETRY_GUIDANCE.contains("structure noun/type")
                         && SchematicBuildCommand.LOOKUP_RETRY_GUIDANCE.contains("stated constraints")
                         && SchematicBuildCommand.LOOKUP_RETRY_GUIDANCE.contains("non-noun catalog terms")
-                        && SchematicBuildCommand.LOOKUP_RETRY_GUIDANCE.contains("room, alcove, design, layout")
-                        && SchematicBuildCommand.LOOKUP_RETRY_GUIDANCE.contains("dimensions cannot replace"),
+                        && SchematicBuildCommand.LOOKUP_RETRY_GUIDANCE.contains("never replace the noun")
+                        && SchematicBuildCommand.LOOKUP_RETRY_GUIDANCE.contains("exact x/y/z/facing"),
                 "model-only retry guidance must preserve structure identity and explicit constraints");
         require(!SchematicBuildCommand.LOOKUP_RETRY_GUIDANCE.contains("private design text"),
                 "model-only retry guidance must remain fixed and query-free");
@@ -99,6 +104,58 @@ public final class SchematicBuildCommandSelfTest {
                 "typed schematic admission feedback was not truthful and bounded");
         terminalFailureUsesTypedOutcome();
         productionClaimsUseLiveInventoryCustodyProtocol();
+        exactArgumentsUseTheRegisteredParser();
+        retryFeedbackRetainsExactTarget();
+    }
+
+    private static void exactArgumentsUseTheRegisteredParser() {
+        try {
+            SchematicBuildCommand command = new SchematicBuildCommand();
+            // Exercise the command's registered argument types and defaults, not a parallel parser fixture.
+            java.lang.reflect.Field field = Command.class.getDeclaredField("parser");
+            field.setAccessible(true);
+            ArgParser parser = (ArgParser) field.get(command);
+            for (String facing : List.of("north", "east", "south", "west")) {
+                parser.loadArgs("build -71 -24 39 " + facing + " \"compact enchanting station\"", true);
+                SchematicBuildCommand.BuildRequest request = SchematicBuildCommand.parseBuildRequest(parser);
+                require(request.target().equals(new SchematicLookupEpisode.BuildTarget(-71, -24, 39, facing))
+                                && "compact enchanting station".equals(request.what()),
+                        "registered parser must retain exact signed coordinates, rotation, and unquoted what");
+            }
+            for (String malformed : List.of(
+                    "build \"enchanting station\"", "build 1 2 3 north", "build 1 2 3 \"station\"",
+                    "build ~1 2 3 north \"station\"", "build 1 ~ 3 north \"station\"",
+                    "build 1 2 ^ north \"station\"", "build 1.5 2 3 north \"station\"",
+                    "build 2147483648 2 3 north \"station\"", "build 1 2 3 up \"station\"",
+                    "build 1 2 3 north station", "build 1 2 3 north \"unterminated",
+                    "build 1 2 3 north \"station\" extra")) {
+                parser.loadArgs(malformed, true);
+                boolean rejected = false;
+                try {
+                    SchematicBuildCommand.parseBuildRequest(parser);
+                } catch (CommandException expected) {
+                    rejected = "invalid explicit build arguments".equals(expected.getMessage());
+                }
+                require(rejected, "malformed or missing exact arguments must reject without raw argument feedback");
+            }
+        } catch (Exception failure) {
+            throw new AssertionError("exact build argument regression", failure);
+        }
+    }
+
+    private static void retryFeedbackRetainsExactTarget() {
+        SchematicLookupEpisode episode = new SchematicLookupEpisode();
+        SchematicLookupEpisode.BuildTarget target = new SchematicLookupEpisode.BuildTarget(
+                Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE, "north");
+        SchematicLookupEpisode.Attempt first = episode.begin("enchanting station", target);
+        String feedback = SchematicBuildCommand.noMatchLookupModelFeedback(
+                SchematicCatalogService.MatchKind.NO_MATCH, first);
+        requireLookupFeedback(feedback, target.commandPrefix(), "\"<what>\"");
+        require(!feedback.contains("enchanting station"), "retry feedback must never retain the raw query");
+        SchematicLookupEpisode.Attempt repeat = episode.begin("enchanting station!!!", target);
+        requireLookupFeedback(SchematicBuildCommand.nonMaterialLookupModelFeedback(repeat), target.commandPrefix());
+        requireLookupFeedback(SchematicBuildCommand.invalidLookupModelFeedback(episode.begin("", target)),
+                target.commandPrefix());
     }
 
     private static void terminalFailureUsesTypedOutcome() {
@@ -143,7 +200,8 @@ public final class SchematicBuildCommandSelfTest {
                 "composed lookup feedback must fit the repeated-failure model cap");
         require(feedback.contains(SchematicBuildCommand.LOOKUP_RETRY_GUIDANCE),
                 "composed lookup feedback must retain the critical reword guidance");
-        require(feedback.contains("@build what") && feedback.contains("automatic attempt")
+        require(feedback.contains("@build ") && feedback.contains("\"<what>\"")
+                        && feedback.contains("automatic attempt")
                         && feedback.contains("catalog ID"),
                 "composed lookup feedback must retain the exact-slot guidance and bounded attempt count");
         for (String phrase : requiredPhrases) {

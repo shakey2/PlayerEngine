@@ -13,11 +13,48 @@ public final class SchematicLookupEpisodeSelfTest {
         lifecycleStateChecks();
         failureDiscriminatorLifecycle();
         inputCaps();
+        exactTargetSurvivesEveryCatalogRetry();
     }
 
     public static void main(String[] args) {
         run();
         System.out.println("SchematicLookupEpisodeSelfTest: all checks passed");
+    }
+
+    private static void exactTargetSurvivesEveryCatalogRetry() {
+        SchematicLookupEpisode episode = new SchematicLookupEpisode();
+        SchematicLookupEpisode.BuildTarget target = new SchematicLookupEpisode.BuildTarget(-71, -24, 39, "EAST");
+        check("east".equals(target.facing()), "cardinal token must normalize without bot-facing conversion");
+        check(episode.begin("enchanting station", target).target().equals(target), "first explicit target must pin");
+        check(episode.begin("compact enchanting station", target).searchAllowed(),
+                "material reword at the identical exact target must remain eligible");
+        check(episode.begin("compact enchanting station!!!", target).target().equals(target),
+                "non-material reword must retain the exact target");
+        check(episode.recordAutomaticNoCommand().target().equals(target),
+                "automatic no-command correction must retain the exact target");
+        for (SchematicLookupEpisode.BuildTarget changed : java.util.List.of(
+                new SchematicLookupEpisode.BuildTarget(-70, -24, 39, "east"),
+                new SchematicLookupEpisode.BuildTarget(-71, -23, 39, "east"),
+                new SchematicLookupEpisode.BuildTarget(-71, -24, 40, "east"))) {
+            SchematicLookupEpisode.Attempt rejected = episode.begin("oak enchanting station", changed);
+            check(rejected.decision() == SchematicLookupEpisode.Decision.TARGET_CHANGED
+                            && rejected.target().equals(target) && episode.searchesUsed() == 2,
+                    "a changed coordinate must not search, consume material retries, or replace the target");
+        }
+        check(episode.begin("oak enchanting station", new SchematicLookupEpisode.BuildTarget(-71, -24, 39, "west"))
+                        .decision() == SchematicLookupEpisode.Decision.EXHAUSTED,
+                "target-changing attempts must share the automatic cap");
+        episode.reset();
+        SchematicLookupEpisode.BuildTarget replacement = new SchematicLookupEpisode.BuildTarget(9, 70, -12, "south");
+        check(episode.begin("stone house", replacement).target().equals(replacement),
+                "an explicit episode reset must release the old target");
+        SchematicLookupEpisode.Attempt rotated = episode.begin("wood house",
+                new SchematicLookupEpisode.BuildTarget(9, 70, -12, "north"));
+        check(rotated.decision() == SchematicLookupEpisode.Decision.TARGET_CHANGED
+                        && rotated.target().equals(replacement),
+                "rotation changes must reject just like coordinate changes");
+        check(episode.begin(null, null).target().equals(replacement),
+                "malformed retry arguments must not erase a pinned target");
     }
 
     private static void materialAndNonMaterialRewords() {

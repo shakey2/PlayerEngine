@@ -152,6 +152,48 @@
       "query": "ما السجلات المحفوظة التي يتذكرها المساعد في هذا البعد؟",
       "expectedCommandId": "locate_waypoints",
       "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "Bâtis le modèle validé du catalogue exactement à l’origine choisie par l’IA : X -12, Y 64, Z 8, vers l’est, sans changer d’emplacement.",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "Levanta el edificio del catálogo en el origen exacto elegido por la IA: X -12, Y 64, Z 8, orientado al este, sin cambiarlo de sitio.",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "Baue das freigegebene Bauwerk aus dem Katalog genau am von der KI gewählten Ursprung X -12, Y 64, Z 8, nach Osten ausgerichtet, ohne den Bauplatz zu verlegen.",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "Построй строение из каталога точно по выбранным ИИ мировым координатам начала схемы X -12, Y 64, Z 8, с ориентацией на восток, не сдвигая его.",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "按AI选定的蓝图原点世界坐标X=-12、Y=64、Z=8，朝东建造目录里唯一匹配的建筑，不要换地方。",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "شيّد المبنى المطابق من الكتالوج عند أصل المخطط الذي اختاره الذكاء الاصطناعي، بإحداثيات X -12 وY 64 وZ 8 وباتجاه الشرق، من دون تغيير الموقع.",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "ابنِ المبنى وفق المخطط المعتمد الوحيد الموافق لوصفي في الكتالوج، عند أصل المخطط الذي اختاره الذكاء الاصطناعي: X=-12 Y=64 Z=8، باتجاه الشرق، دون تغيير الموقع.",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
     }
   ]
 }

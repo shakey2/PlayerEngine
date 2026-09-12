@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "ar_sa",
-  "resourceVersion": "1.5.0",
+  "resourceVersion": "2.0.1",
   "commands": [
     {
       "commandId": "agentic",
@@ -2581,8 +2581,8 @@
     },
     {
       "commandId": "build",
-      "sourceIntentRevision": 3,
-      "canonicalContractHash": "8513e9e1cedfa723d54c417ac1e4fedb55df19cbc81d50642691c44e176150ff",
+      "sourceIntentRevision": 4,
+      "canonicalContractHash": "58577bf403cc6d3514ae3e66f9d8c7701cd76f74591a861aac914bef882b7d53",
       "aliases": [
         {
           "text": "ابدأ تشييد المبنى وأكمله وفق المخطط المعتمد المطابق للوصف دون غيره في الكتالوج المحلي النشط",
@@ -2593,6 +2593,13 @@
         },
         {
           "text": "اختر المخطط المعتمد الوحيد المطابق لوصف المبنى من الكتالوج المحلي النشط، ثم أزل الكتل القابلة للكسر من المساحة اللازمة ونفذه",
+          "matchForms": [
+            "PRIMARY",
+            "ARABIC_ORNAMENTAL_FOLD"
+          ]
+        },
+        {
+          "text": "شيّد المبنى حسب المخطط المعتمد المطابق للوصف في الكتالوج",
           "matchForms": [
             "PRIMARY",
             "ARABIC_ORNAMENTAL_FOLD"
@@ -2613,6 +2620,20 @@
             "PRIMARY",
             "ARABIC_ORNAMENTAL_FOLD"
           ]
+        },
+        {
+          "text": "البناء بدقة عند الإحداثيات وبالاتجاه اللذين يختارهما الذكاء الاصطناعي، دون نقل موقع البناء",
+          "matchForms": [
+            "PRIMARY",
+            "ARABIC_ORNAMENTAL_FOLD"
+          ]
+        },
+        {
+          "text": "إزالة الكتل القابلة للكسر ضمن المساحة اللازمة ولو كانت بالآلاف؛ يبقى موقع البناء نفسه عند الاستئناف",
+          "matchForms": [
+            "PRIMARY",
+            "ARABIC_ORNAMENTAL_FOLD"
+          ]
         }
       ],
       "slots": [
@@ -2627,14 +2648,62 @@
               ]
             }
           ]
+        },
+        {
+          "slotId": "x",
+          "terms": [
+            {
+              "text": "إحداثي X المطلق لنقطة أصل المخطط في العالم (عدد صحيح)",
+              "matchForms": [
+                "PRIMARY",
+                "ARABIC_ORNAMENTAL_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "y",
+          "terms": [
+            {
+              "text": "إحداثي Y المطلق لنقطة أصل المخطط في العالم (عدد صحيح)",
+              "matchForms": [
+                "PRIMARY",
+                "ARABIC_ORNAMENTAL_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "z",
+          "terms": [
+            {
+              "text": "إحداثي Z المطلق لنقطة أصل المخطط في العالم (عدد صحيح)",
+              "matchForms": [
+                "PRIMARY",
+                "ARABIC_ORNAMENTAL_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "facing",
+          "terms": [
+            {
+              "text": "اتجاه المخطط: شمال أو شرق أو جنوب أو غرب",
+              "matchForms": [
+                "PRIMARY",
+                "ARABIC_ORNAMENTAL_FOLD"
+              ]
+            }
+          ]
         }
       ],
-      "reviewVersion": 12,
+      "reviewVersion": 14,
       "provenance": {
-        "authoringId": "ar_sa/build-nudge-20260908-author.json",
-        "fluentReviewId": "ar_sa/build-nudge-20260908-fluent.json",
-        "adjudicationId": "ar_sa/build-nudge-20260908-adjudication.json",
-        "blindBacktranslationId": "ar_sa/opaque-nudge-1-20260908-blind.json"
+        "authoringId": "ar_sa/build-exact-origin-alias-20260911-author.json",
+        "fluentReviewId": "ar_sa/build-exact-origin-alias-20260911-fluent.json",
+        "adjudicationId": "ar_sa/build-exact-origin-alias-20260911-adjudication.json",
+        "blindBacktranslationId": "ar_sa/opaque-site-alias-20260911-blind.json"
       }
     },
     {

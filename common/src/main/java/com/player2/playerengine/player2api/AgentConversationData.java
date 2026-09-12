@@ -1736,8 +1736,8 @@ public class AgentConversationData {
             SchematicLookupEpisode.Attempt attempt) {
         Objects.requireNonNull(attempt, "attempt");
         return "Command feedback: @build was not issued; "
-                + SchematicBuildCommand.LOOKUP_RETRY_GUIDANCE
-                + "; retry @build now without asking the player; automatic attempt "
+                + SchematicBuildCommand.lookupRetryGuidance(attempt)
+                + "; automatic attempt "
                 + attempt.totalAttemptsUsed() + " of " + SchematicLookupEpisode.MAX_TOTAL_ATTEMPTS
                 + " used.";
     }

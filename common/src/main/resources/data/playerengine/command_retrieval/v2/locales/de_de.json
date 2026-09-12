@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "de_de",
-  "resourceVersion": "1.6.0",
+  "resourceVersion": "2.0.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -238,8 +238,8 @@
     },
     {
       "commandId": "build",
-      "sourceIntentRevision": 3,
-      "canonicalContractHash": "8513e9e1cedfa723d54c417ac1e4fedb55df19cbc81d50642691c44e176150ff",
+      "sourceIntentRevision": 4,
+      "canonicalContractHash": "58577bf403cc6d3514ae3e66f9d8c7701cd76f74591a861aac914bef882b7d53",
       "aliases": [
         {
           "text": "errichte das Bauwerk nach dem freigegebenen Bauplan, der als einziger im Katalog zur Beschreibung passt",
@@ -274,6 +274,22 @@
             "LATIN_DIACRITIC_FOLD",
             "GERMAN_ASCII_EQUIVALENT"
           ]
+        },
+        {
+          "text": "exakt an den von der KI gewählten Koordinaten und in ihrer gewählten Ausrichtung bauen, ohne den Bauplatz zu verschieben",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "abbaubare Blöcke im nötigen Bereich entfernen, auch Tausende; beim Fortsetzen am selben Bauplatz bleiben",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
         }
       ],
       "slots": [
@@ -289,14 +305,66 @@
               ]
             }
           ]
+        },
+        {
+          "slotId": "x",
+          "terms": [
+            {
+              "text": "absolute X-Koordinate des Bauplanursprungs in der Welt (Ganzzahl)",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD",
+                "GERMAN_ASCII_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "y",
+          "terms": [
+            {
+              "text": "absolute Y-Koordinate des Bauplanursprungs in der Welt (Ganzzahl)",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD",
+                "GERMAN_ASCII_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "z",
+          "terms": [
+            {
+              "text": "absolute Z-Koordinate des Bauplanursprungs in der Welt (Ganzzahl)",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD",
+                "GERMAN_ASCII_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "facing",
+          "terms": [
+            {
+              "text": "Ausrichtung des Bauplans: Norden, Osten, Süden oder Westen",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD",
+                "GERMAN_ASCII_EQUIVALENT"
+              ]
+            }
+          ]
         }
       ],
-      "reviewVersion": 5,
+      "reviewVersion": 6,
       "provenance": {
-        "authoringId": "de_de/build-nudge-20260908-author.json",
-        "fluentReviewId": "de_de/build-nudge-20260908-fluent.json",
-        "adjudicationId": "de_de/build-nudge-20260908-adjudication.json",
-        "blindBacktranslationId": "de_de/opaque-nudge-1-20260908-blind.json"
+        "authoringId": "de_de/build-exact-origin-20260911-author.json",
+        "fluentReviewId": "de_de/build-exact-origin-20260911-fluent.json",
+        "adjudicationId": "de_de/build-exact-origin-20260911-adjudication.json",
+        "blindBacktranslationId": "de_de/opaque-site-3-20260911-blind.json"
       }
     },
     {

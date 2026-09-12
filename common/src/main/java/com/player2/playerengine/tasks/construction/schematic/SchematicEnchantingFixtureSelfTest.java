@@ -59,9 +59,9 @@ public final class SchematicEnchantingFixtureSelfTest {
         require(blueprint.canonicalCells().get(0).position().y() == 0,
                 "decoded fixture order is not bottom-up");
         SchematicBuildSiteSelector.Selection layeredAirSelection =
-                SchematicBuildSiteSelector.select(
+                SchematicBuildSiteSelector.inspectBuildCandidate(
                         new SchematicBuildSiteSelectorSelfTest.LayeredAirWorld(),
-                        packaged, new BlockPos(0, 64, 0), Direction.SOUTH);
+                        packaged, new BlockPos(0, 64, 0), "NORTH");
         require(layeredAirSelection.selected()
                         && layeredAirSelection.scaffoldPlan().actionPlans().size() == 16,
                 "the packaged two-tier station must admit above ordinary ground with live air between layers");
