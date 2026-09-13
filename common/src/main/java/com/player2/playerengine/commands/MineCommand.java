@@ -41,7 +41,12 @@ public class MineCommand extends Command {
                         + " companion deterministically picks and acquires the right pickaxe tier if it"
                         + " lacks one, breaks the block(s), and collects the drops. Count is a number of"
                         + " BLOCKS to break (a block may drop multiple items or, with too-weak a tool,"
-                        + " none) and defaults to 1. Examples: `mine iron_ore 8`, `mine cobblestone 32`,"
+                        + " none) and defaults to 1. When a complete feasible path needs more support"
+                        + " blocks than usable carried stock, mining pauses on the same target and"
+                        + " gathers exactly the missing route supports plus ten reserve, preferring"
+                        + " dirt and other safe soft blocks that need no tool. Incidental excavation"
+                        + " does not count toward the requested blocks; sufficient stock skips gathering."
+                        + " Then mining resumes that target. Route/source failures are bounded. Examples: `mine iron_ore 8`, `mine cobblestone 32`,"
                         + " `mine minecraft:deepslate`.",
                 new Arg<>(String.class, "block"),
                 new Arg<>(Integer.class, "count", 1, 1));
@@ -101,26 +106,35 @@ public class MineCommand extends Command {
         }
         Component playerLine = playerLine(o, count);
         mod.reportAgenticProgress(playerLine, true);
+        String materialNote = o.pathExcavated() > 0
+                ? "; incidentally excavated " + o.pathExcavated() + " extra path-material blocks and collected "
+                        + o.pathAcquired() + " usable support blocks (excluded from the requested count)"
+                : "";
+        if (o.pathFailure() != null) materialNote += "; support resupply incomplete: "
+                + MineBlockTask.pathFailureForModel(o.pathFailure());
         switch (o.kind()) {
             case CLEAN_SUCCESS ->
-                    this.finishWithInfo("mined " + o.mined() + " " + o.blockId());
+                    this.finishWithInfo("mined " + o.mined() + " " + o.blockId() + materialNote);
             case PARTIAL_NO_DROPS ->
                     this.finishWithNote("partial: mined " + o.mined() + " " + o.blockId() + "; "
-                            + o.noDrops() + " gave no drops (tool too weak)");
+                            + o.noDrops() + " gave no drops (tool too weak)" + materialNote);
             case PARTIAL_TIMEOUT ->
                     this.finishWithNote("partial: mined " + o.mined() + " of " + count + " "
                             + o.blockId() + "; timed out before finishing (more may remain — "
-                            + "retrying can continue)");
+                            + "retrying can continue)" + materialNote);
             case PARTIAL_RANGE_EXHAUSTED ->
                     this.finishWithNote("partial: mined " + o.mined() + " "
                             + o.blockId() + "; no more " + o.blockId() + " within range "
-                            + "(relocate to mine more)");
+                            + "(relocate to mine more)" + materialNote);
             case PARTIAL_DROPS_LOST ->
                     this.finishWithNote("partial: mined " + o.mined() + " " + o.blockId() + "; "
-                            + o.lostDrops() + " drop(s) fell into water/void and could not be collected");
+                            + o.lostDrops() + " drop(s) fell into water/void and could not be collected" + materialNote);
+            case PARTIAL_PATH_MATERIAL ->
+                    this.finishWithNote("partial: mined " + o.mined() + " " + o.blockId()
+                            + "; " + MineBlockTask.pathFailureForModel(o.reasonToken()) + materialNote);
             case FAILED ->
                     this.finishWithError("could not mine " + o.blockId() + ": "
-                            + readable(o.reasonToken()));
+                            + readable(o.reasonToken()) + materialNote);
         }
     }
 
@@ -138,8 +152,13 @@ public class MineCommand extends Command {
                     "message.playerengine.mine.partial_range_exhausted", o.mined(), block);
             case PARTIAL_DROPS_LOST -> Component.translatable(
                     "message.playerengine.mine.partial_drops_lost", o.mined(), block, o.lostDrops());
+            case PARTIAL_PATH_MATERIAL -> Component.translatable(
+                    "message.playerengine.mine.partial_path_material", o.mined(), block,
+                    MineBlockTask.pathFailureForPlayer(o.reasonToken()));
             case FAILED -> Component.translatable(
-                    "message.playerengine.mine.failed", block, readable(o.reasonToken()));
+                    "message.playerengine.mine.failed", block,
+                    o.reasonToken() != null && o.reasonToken().startsWith("path_material_")
+                            ? MineBlockTask.pathFailureForPlayer(o.reasonToken()) : readable(o.reasonToken()));
         };
     }
 
@@ -174,6 +193,7 @@ public class MineCommand extends Command {
             return "unknown reason";
         }
         String t = token.trim();
+        if (t.startsWith("path_material_")) return MineBlockTask.pathFailureForModel(t);
         if (t.startsWith("could_not_acquire_tool:")) {
             String tier = t.substring("could_not_acquire_tool:".length());
             return "couldn't get a " + tier + " pickaxe";

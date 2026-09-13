@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "ru_ru",
-  "resourceVersion": "2.0.0",
+  "resourceVersion": "2.1.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -1473,8 +1473,8 @@
     },
     {
       "commandId": "mine",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "4251cea41ceddec492d9599be0d2d7c2fe3f399a9d16dbe3ca64ceb639bd75d6",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "a49fb28e0f15d537dd47fcf9e42851059084919316cdfff25c080cc61c9953b6",
       "aliases": [
         {
           "text": "добудь этот блок",
@@ -1493,7 +1493,7 @@
       ],
       "glosses": [
         {
-          "text": "добыть и собрать подходящие блоки",
+          "text": "добыть и собрать подходящие блоки, при необходимости пополняя запас блоков для опоры на пути",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1526,12 +1526,12 @@
           ]
         }
       ],
-      "reviewVersion": 1,
+      "reviewVersion": 2,
       "provenance": {
-        "authoringId": "ru_ru/mine-author.json",
-        "fluentReviewId": "ru_ru/mine-fluent-review.json",
-        "blindBacktranslationId": "ru_ru/opaque-mine-blind-backtranslation.json",
-        "adjudicationId": "ru_ru/mine-adjudication.json"
+        "authoringId": "ru_ru/mine-path-resupply-20260912-author.json",
+        "fluentReviewId": "ru_ru/mine-path-resupply-20260912-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/opaque-pm-20260912-blind.json",
+        "adjudicationId": "ru_ru/mine-path-resupply-20260912-adjudication.json"
       }
     },
     {

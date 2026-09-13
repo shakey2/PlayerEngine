@@ -91,6 +91,82 @@ public class LivingEntityInteractionManager {
    private int blockBreakingProgress = -1;
    private boolean brokeBlock;
 
+   private Object blockBreakWitnessOwner;
+   private BlockBreakWitness blockBreakWitness;
+
+   /** Owner-scoped evidence around this entity's real break; no world or inventory simulation. */
+   public static final class BlockBreakWitness {
+      private final BlockPos position;
+      private final java.util.function.BooleanSupplier guard;
+      private final java.util.function.Consumer<java.util.List<net.minecraft.world.entity.item.ItemEntity>> drops;
+      private java.util.Set<java.util.UUID> before = java.util.Set.of();
+      private boolean removed;
+      private boolean uncertain;
+
+      private BlockBreakWitness(BlockPos position, java.util.function.BooleanSupplier guard,
+            java.util.function.Consumer<java.util.List<net.minecraft.world.entity.item.ItemEntity>> drops) {
+         this.position = position.immutable();
+         this.guard = java.util.Objects.requireNonNull(guard);
+         this.drops = java.util.Objects.requireNonNull(drops);
+      }
+      private boolean begin(Level world, BlockPos requested) {
+         if (!position.equals(requested) || removed || uncertain) return false;
+         try {
+            return guard.getAsBoolean();
+         } catch (RuntimeException unavailable) {
+            uncertain = true; // Owning task reports this typed uncertainty before another mutation.
+            return false;
+         }
+      }
+      private void beforeDrops(Level world) {
+         try {
+            var existing = world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                  new net.minecraft.world.phys.AABB(position).inflate(1.5));
+            if (existing.size() > 64) { uncertain = true; return; }
+            before = existing.stream().map(net.minecraft.world.entity.item.ItemEntity::getUUID)
+                  .collect(java.util.stream.Collectors.toUnmodifiableSet());
+         } catch (RuntimeException unavailable) {
+            uncertain = true;
+         }
+      }
+      private void afterDrops(Level world, boolean normalReturn) {
+         uncertain |= !normalReturn;
+         if (!removed || uncertain) return;
+         try {
+            var created = world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                  new net.minecraft.world.phys.AABB(position).inflate(1.5),
+                  entity -> !entity.isRemoved() && !before.contains(entity.getUUID()));
+            if (created.size() > 64) { uncertain = true; return; }
+            drops.accept(java.util.List.copyOf(created));
+         } catch (RuntimeException unavailable) {
+            uncertain = true; // Preserve the original break result/exception; never credit this receipt.
+         }
+      }
+      public boolean removed() { return removed; }
+      public boolean uncertain() { return uncertain; }
+   }
+
+   public BlockBreakWitness watchBlockBreak(Object owner, BlockPos position,
+         java.util.function.BooleanSupplier guard,
+         java.util.function.Consumer<java.util.List<net.minecraft.world.entity.item.ItemEntity>> drops) {
+      if (blockBreakWitnessOwner != null && blockBreakWitnessOwner != owner) {
+         throw new IllegalStateException("block break witness already owned");
+      }
+      java.util.Objects.requireNonNull(owner);
+      BlockBreakWitness prepared = new BlockBreakWitness(position, guard, drops);
+      blockBreakWitnessOwner = owner;
+      blockBreakWitness = prepared;
+      return blockBreakWitness;
+   }
+
+   public void clearBlockBreakWitness(Object owner) {
+      if (blockBreakWitnessOwner == owner) {
+         blockBreakWitnessOwner = null;
+         blockBreakWitness = null;
+         resetMiningState(); // Deferred STOP_DESTROY_BLOCK work must not finish after owner detach.
+      }
+   }
+
    public LivingEntityInteractionManager(LivingEntity livingEntity) {
       this.livingEntity = livingEntity;
       this.world = livingEntity.level();
@@ -279,6 +355,21 @@ public class LivingEntityInteractionManager {
    }
 
    public boolean tryBreakBlock(BlockPos pos) {
+      BlockBreakWitness witness = this.blockBreakWitness;
+      if (witness == null) return tryBreakBlockUnobserved(pos, null);
+      if (!witness.begin(this.world, pos)) return false;
+      boolean normalReturn = false;
+      try {
+         boolean result = tryBreakBlockUnobserved(pos, witness);
+         normalReturn = true;
+         return result;
+      } finally {
+         // Captures drop identity before AutomatoneEntity's subsequent passive pickup can consume it.
+         witness.uncertain |= !normalReturn;
+      }
+   }
+
+   private boolean tryBreakBlockUnobserved(BlockPos pos, @Nullable BlockBreakWitness witness) {
       BlockState blockState = this.world.getBlockState(pos);
       BlockEntity blockEntity = this.world.getBlockEntity(pos);
       Block block = blockState.getBlock();
@@ -289,6 +380,7 @@ public class LivingEntityInteractionManager {
          this.world.gameEvent(GameEvent.BLOCK_DESTROY, pos, Context.of(this.livingEntity, blockState));
          boolean bl = this.world.removeBlock(pos, false);
          if (bl) {
+            if (witness != null) witness.removed = true;
             block.destroy(this.world, pos, blockState);
             CompanionBlockObservationBridge.exactSuccess(this.livingEntity, pos);
          }
@@ -314,13 +406,13 @@ public class LivingEntityInteractionManager {
                Optional<CompanionExperienceRewardPort> rewardPort = controller == null
                      ? Optional.empty() : controller.companionExperienceRewardPort();
                if (rewardPort.isEmpty() || !(this.world instanceof ServerLevel serverLevel)) {
-                  Block.dropResources(blockState, this.world, pos, blockEntity, this.livingEntity, itemStack2);
+                  this.dropResourcesObserved(blockState, pos, blockEntity, itemStack2, witness);
                } else {
                   Vec3 center = Vec3.atCenterOf(pos);
                   VanillaExperienceCapture.Scope capture = VanillaExperienceCapture.open(
                         serverLevel, center, CompanionExperienceRewardRequest.Source.MINING);
                   try (capture) {
-                     Block.dropResources(blockState, this.world, pos, blockEntity, this.livingEntity, itemStack2);
+                     this.dropResourcesObserved(blockState, pos, blockEntity, itemStack2, witness);
                   }
                   CompanionExperienceRewardDispatcher.dispatch(
                         controller, rewardPort.get(), capture, serverLevel, center,
@@ -330,6 +422,19 @@ public class LivingEntityInteractionManager {
 
             return true;
          }
+      }
+   }
+
+   private void dropResourcesObserved(BlockState state, BlockPos pos, @Nullable BlockEntity blockEntity,
+         ItemStack tool, @Nullable BlockBreakWitness witness) {
+      if (witness != null) witness.beforeDrops(this.world);
+      boolean normalReturn = false;
+      try {
+         Block.dropResources(state, this.world, pos, blockEntity, this.livingEntity, tool);
+         normalReturn = true;
+      } finally {
+         // Only entities created by the actual loot call are eligible; earlier game-event drops are excluded.
+         if (witness != null) witness.afterDrops(this.world, normalReturn);
       }
    }
 

@@ -20,12 +20,38 @@ public final class RecoveryPilotAdapterSelfTest {
         recipeFingerprintIsCanonicalAndBounded();
         gatherCheckpointContainsNoEphemeralIdentity();
         mineReconcilesHarvestAndPickupSeparately();
+        mineSupplementalReceiptsStaySeparate();
         mineTagAttributionPreservesSelectorAndConcreteTarget();
         smeltFreezesStationRecipeAndDebitCreditPhase();
         farmFreezesCenterAndVerifiesTypedReceipts();
         farmSequentialSameCoordinateReceiptsUseFinalState();
         farmReceiptDimensionsAreMandatory();
         missingReceiptsRequireOperationSpecificAttribution();
+    }
+
+    private static void mineSupplementalReceiptsStaySeparate() {
+        UUID operation = UUID.fromString("00000000-0000-0000-0000-000000000812");
+        var primary = new TypedValue.CoordinateValue("minecraft:overworld", 4, 70, 8);
+        var origin = new TypedValue.CoordinateValue("minecraft:overworld", 4, 64, 8);
+        var source = new MineBlockRecoveryAdapter.SourceReceipt(
+                new TypedValue.CoordinateValue("minecraft:overworld", 5, 63, 8),
+                "minecraft:dirt", "minecraft:dirt", 2, false, 50_000L);
+        var material = new MineBlockRecoveryAdapter.MaterialAcquisition(
+                17, 15, 0, 0, 1, 1_000L, false, source).recordBroken().credit();
+        var path = new MineBlockRecoveryAdapter.PathCheckpoint(
+                primary, "minecraft:iron_ore", origin, 1, 1, 0, 0, material);
+        var checkpoint = new MineBlockRecoveryAdapter.Checkpoint(
+                MineBlockRecoveryAdapter.CHECKPOINT_VERSION, operation, "minecraft:iron_ore",
+                3, 32_000L, 120_000L, 8, 6, "acquiring_path_material",
+                0, 0L, List.of(), 100_000L, 500L, path);
+        var reconstructed = MineBlockRecoveryAdapter.reconstruct(checkpoint);
+        require(reconstructed.remainingBlocks() == 3 && reconstructed.priorCreditedUnits() == 0L
+                        && checkpoint.harvestReceipts().isEmpty()
+                        && reconstructed.pathMaterials().acquisition().acquired() == 1,
+                "supplemental dirt must never count as primary mining or promised output");
+        require(reconstructed.hardDeadlineEpochMs() == 100_000L
+                        && reconstructed.remainingActiveTickBudget() == 500L,
+                "supplemental resume must retain the original operation budgets");
     }
 
     private static void recipeFingerprintIsCanonicalAndBounded() {

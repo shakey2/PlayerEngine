@@ -218,6 +218,186 @@
       "inactiveLocale": "ar_sa",
       "query": "البناء بدقة عند الإحداثيات وبالاتجاه اللذين يختارهما الذكاء الاصطناعي، دون نقل موقع البناء",
       "forbiddenCommandId": "build"
+    },
+    {
+      "activeLocale": "es_es",
+      "inactiveLocale": "fr_fr",
+      "query": "extrais les blocs demandés",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "de_de",
+      "inactiveLocale": "fr_fr",
+      "query": "extrais les blocs demandés",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "ru_ru",
+      "inactiveLocale": "fr_fr",
+      "query": "extrais les blocs demandés",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "zh_cn",
+      "inactiveLocale": "fr_fr",
+      "query": "extrais les blocs demandés",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "ar_sa",
+      "inactiveLocale": "fr_fr",
+      "query": "extrais les blocs demandés",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "fr_fr",
+      "inactiveLocale": "es_es",
+      "query": "extrae los bloques solicitados",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "de_de",
+      "inactiveLocale": "es_es",
+      "query": "extrae los bloques solicitados",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "ru_ru",
+      "inactiveLocale": "es_es",
+      "query": "extrae los bloques solicitados",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "zh_cn",
+      "inactiveLocale": "es_es",
+      "query": "extrae los bloques solicitados",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "ar_sa",
+      "inactiveLocale": "es_es",
+      "query": "extrae los bloques solicitados",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "fr_fr",
+      "inactiveLocale": "de_de",
+      "query": "baue die gewünschten Blöcke ab",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "es_es",
+      "inactiveLocale": "de_de",
+      "query": "baue die gewünschten Blöcke ab",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "ru_ru",
+      "inactiveLocale": "de_de",
+      "query": "baue die gewünschten Blöcke ab",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "zh_cn",
+      "inactiveLocale": "de_de",
+      "query": "baue die gewünschten Blöcke ab",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "ar_sa",
+      "inactiveLocale": "de_de",
+      "query": "baue die gewünschten Blöcke ab",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "fr_fr",
+      "inactiveLocale": "ru_ru",
+      "query": "выкопай нужные блоки",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "es_es",
+      "inactiveLocale": "ru_ru",
+      "query": "выкопай нужные блоки",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "de_de",
+      "inactiveLocale": "ru_ru",
+      "query": "выкопай нужные блоки",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "zh_cn",
+      "inactiveLocale": "ru_ru",
+      "query": "выкопай нужные блоки",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "ar_sa",
+      "inactiveLocale": "ru_ru",
+      "query": "выкопай нужные блоки",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "fr_fr",
+      "inactiveLocale": "zh_cn",
+      "query": "挖掘指定数量的方块",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "es_es",
+      "inactiveLocale": "zh_cn",
+      "query": "挖掘指定数量的方块",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "de_de",
+      "inactiveLocale": "zh_cn",
+      "query": "挖掘指定数量的方块",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "ru_ru",
+      "inactiveLocale": "zh_cn",
+      "query": "挖掘指定数量的方块",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "ar_sa",
+      "inactiveLocale": "zh_cn",
+      "query": "挖掘指定数量的方块",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "fr_fr",
+      "inactiveLocale": "ar_sa",
+      "query": "استخرج الكتل المطلوبة",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "es_es",
+      "inactiveLocale": "ar_sa",
+      "query": "استخرج الكتل المطلوبة",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "de_de",
+      "inactiveLocale": "ar_sa",
+      "query": "استخرج الكتل المطلوبة",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "ru_ru",
+      "inactiveLocale": "ar_sa",
+      "query": "استخرج الكتل المطلوبة",
+      "forbiddenCommandId": "mine"
+    },
+    {
+      "activeLocale": "zh_cn",
+      "inactiveLocale": "ar_sa",
+      "query": "استخرج الكتل المطلوبة",
+      "forbiddenCommandId": "mine"
     }
   ]
 }

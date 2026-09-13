@@ -35,6 +35,7 @@ public final class MaterialReservationServiceSelfTest {
 
     public static void runAll() {
         compatibilityMatrixPreservesLegacyAndScopesDurableInventory();
+        liveInventoryReadsPreserveReservationAuthority();
         typedDurableReadsFailClosed();
         promotionKeepsOneFacadeAndTerminalReleaseReturnsToLegacy();
         selectingAnotherOperationIsRejected();
@@ -127,6 +128,46 @@ public final class MaterialReservationServiceSelfTest {
                 "durable legacy mutations must not detach or alter claims");
     }
 
+    private static void liveInventoryReadsPreserveReservationAuthority() {
+        Item dirt = Items.DIRT;
+        MaterialReservationService legacy = new MaterialReservationService();
+        require(legacy.reserveWithHeld(dirt, 2, 4) == 2, "fixture must reserve two carried blocks");
+        MaterialReservationService.ReadResult before = legacy.readInventoryWithLiveHeld(dirt, 4);
+        MaterialReservationService.ReadResult after = legacy.readInventoryWithLiveHeld(dirt, 5);
+        require(before.status() == MaterialReservationService.ReadStatus.LEGACY_AVAILABLE
+                        && before.freeUnits() == 2 && after.freeUnits() == 3
+                        && legacy.readWithHeld(dirt, MaterialReservationService.ReadScope.INVENTORY_ONLY, 4)
+                                .freeUnits() == 2,
+                "an insertion callback must see fresh stock without releasing existing reservations");
+        try {
+            legacy.readInventoryWithLiveHeld(dirt, -1);
+            throw new AssertionError("negative live stock must be rejected");
+        } catch (IllegalArgumentException expected) {
+            // A bad observation must not become reservation authority.
+        }
+
+        ResourceKey key = ResourceKey.simple("minecraft:item", "minecraft:dirt");
+        CustodyContract contract = new CustodyContract(
+                "playerengine:inventory", CustodyContract.Scope.OWNER_INVENTORY,
+                CustodyContract.Ownership.CONSUMED, false);
+        CustodyIdentity custody = CustodyIdentity.of(contract, "live-inventory-owner");
+        DesiredClaim claim = consumptiveClaim(
+                "live-inventory-demand", key, 2L, contract, custody, "build_schematic", 0);
+        AtomicInteger observed = new AtomicInteger(5);
+        MaterialReservationService durable = durableLedger(
+                id("live-inventory-operation"), List.of(claim),
+                request -> availableObservation(custody, key, observed.get()).observe(request),
+                ClaimMutationSink.detachedFixture(new StoredSink()), "live-inventory-attempt");
+        MaterialReservationService.ReadResult first = durable.readInventoryWithLiveHeld(dirt, 999);
+        observed.set(6);
+        MaterialReservationService.ReadResult second = durable.readInventoryWithLiveHeld(dirt, 0);
+        require(first.status() == MaterialReservationService.ReadStatus.DURABLE_AVAILABLE
+                        && first.freeUnits() == 3
+                        && second.status() == MaterialReservationService.ReadStatus.DURABLE_AVAILABLE
+                        && second.freeUnits() == 4,
+                "durable live reads must recount authoritative custody and subtract claims, ignoring caller totals");
+    }
+
     private static void typedDurableReadsFailClosed() {
         Item coal = Items.COAL;
         ResourceKey key = ResourceKey.simple("minecraft:item", "minecraft:coal");
@@ -150,6 +191,10 @@ public final class MaterialReservationServiceSelfTest {
         require(pendingRead.status() == MaterialReservationService.ReadStatus.DURABLE_PENDING
                         && pendingRead.freeUnits() == 0,
                 "an unacknowledged durable recount must expose typed pending with zero units");
+        MaterialReservationService.ReadResult pendingLive = pending.readInventoryWithLiveHeld(coal, 999);
+        require(pendingLive.status() == MaterialReservationService.ReadStatus.DURABLE_PENDING
+                        && pendingLive.freeUnits() == 0,
+                "a live caller count must not bypass a pending durable recount");
         pendingSink.recount.complete(new ClaimMutationSink.WriteResult(
                 ClaimMutationSink.WriteStatus.REJECTED, "write_timeout"));
         MaterialReservationService.ReadResult timedOut = pending.readWithHeld(
@@ -165,6 +210,10 @@ public final class MaterialReservationServiceSelfTest {
                         && "write_timeout".equals(latched.reasonToken())
                         && pendingSink.reconciliationWrites == 1,
                 "a rejected recount must remain latched instead of retrying into fresh authority");
+        MaterialReservationService.ReadResult rejectedLive = pending.readInventoryWithLiveHeld(coal, 999);
+        require(rejectedLive.status() == MaterialReservationService.ReadStatus.DURABLE_UNAVAILABLE
+                        && rejectedLive.freeUnits() == 0 && pendingSink.reconciliationWrites == 1,
+                "a live caller count must not retry or bypass a rejected durable recount");
 
         CustodyIdentity deficitCustody = CustodyIdentity.of(contract, "deficit-owner");
         DesiredClaim deficitClaim = consumptiveClaim(
@@ -181,6 +230,10 @@ public final class MaterialReservationServiceSelfTest {
         require(deficitRead.status() == MaterialReservationService.ReadStatus.DURABLE_DEFICIT
                         && deficitRead.freeUnits() == 0 && deficitRead.deficits().size() == 1,
                 "a current owner-inventory deficit must expose typed deficit with zero units");
+        MaterialReservationService.ReadResult deficitLive = deficit.readInventoryWithLiveHeld(coal, 999);
+        require(deficitLive.status() == MaterialReservationService.ReadStatus.DURABLE_DEFICIT
+                        && deficitLive.freeUnits() == 0,
+                "a live caller count must not bypass a durable deficit");
 
         CustodyIdentity unavailableCustody = CustodyIdentity.of(contract, "unavailable-owner");
         DesiredClaim unavailableClaim = consumptiveClaim(
@@ -197,6 +250,10 @@ public final class MaterialReservationServiceSelfTest {
         require(unavailableRead.status() == MaterialReservationService.ReadStatus.DURABLE_UNAVAILABLE
                         && unavailableRead.freeUnits() == 0,
                 "an unavailable durable observation must fail closed with zero units");
+        MaterialReservationService.ReadResult unavailableLive = unavailable.readInventoryWithLiveHeld(coal, 999);
+        require(unavailableLive.status() == MaterialReservationService.ReadStatus.DURABLE_UNAVAILABLE
+                        && unavailableLive.freeUnits() == 0,
+                "a live caller count must not bypass an unavailable durable observer");
     }
 
     private static DesiredClaim consumptiveClaim(

@@ -28,7 +28,7 @@ public final class RetrievalLocaleCoverageSelfTest {
 
         require(retrievable.size() == 48, "canonical retrievable count changed");
         require(CanonicalCommandContracts.canonicalCommandSetHash()
-                        .equals("fc2994bd0bf2965d54e162e7c0f9c3af7b4caacb66e811cb623f0bb4388416d2"),
+                        .equals("71b7847dba18aa261f2a395056278b5768cda0f90d201d35deedbeddf566255a"),
                 "canonical command-set hash changed");
         require(registeredNonRetrievable.equals(Set.of("enchant_choose")),
                 "registered-non-retrievable set changed");

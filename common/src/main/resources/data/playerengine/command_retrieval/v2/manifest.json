@@ -1,53 +1,53 @@
 {
   "schemaVersion": 2,
   "normalizationVersion": 1,
-  "canonicalCommandSetHash": "fc2994bd0bf2965d54e162e7c0f9c3af7b4caacb66e811cb623f0bb4388416d2",
+  "canonicalCommandSetHash": "71b7847dba18aa261f2a395056278b5768cda0f90d201d35deedbeddf566255a",
   "packs": [
     {
       "locale": "fr_fr",
       "path": "locales/fr_fr.json",
-      "resourceVersion": "2.0.0",
-      "sha256": "8a37275d216aaa7aabf573b8c7f6d02dbf9b4d6614ee686265330ce5c1a47809",
+      "resourceVersion": "2.1.0",
+      "sha256": "efaee784ade9b5ec1bc86c02b5765756e30d88650048f1279527d072cc737d59",
       "reviewBundleId": "fr_fr/review-bundle.json",
       "normalizationProfileId": "fr_fr.v1"
     },
     {
       "locale": "es_es",
       "path": "locales/es_es.json",
-      "resourceVersion": "2.0.0",
-      "sha256": "f0083736c1956ad38e5df265c4e6ab88150fbdefe0a9c3db5b3b2d0534fd9fc5",
+      "resourceVersion": "2.1.0",
+      "sha256": "8dee8d11d07b1b3389dfa3cfa5e5388058f9e7b2a718553db3552deeb43bcb8f",
       "reviewBundleId": "es_es/review-bundle.json",
       "normalizationProfileId": "es_es.v1"
     },
     {
       "locale": "de_de",
       "path": "locales/de_de.json",
-      "resourceVersion": "2.0.0",
-      "sha256": "7cbd86d1ada570f6e214fbb73a88990fdb2bed881eb718bdd9de055af1e0ee72",
+      "resourceVersion": "2.1.0",
+      "sha256": "dd3ce7627b45c3cedf78ae3314211de72f83603eeecf9eb1e50f0ac294c57700",
       "reviewBundleId": "de_de/review-bundle.json",
       "normalizationProfileId": "de_de.v1"
     },
     {
       "locale": "ru_ru",
       "path": "locales/ru_ru.json",
-      "resourceVersion": "2.0.0",
-      "sha256": "3a8273a70d9fb7fab20b8009af86b354ea69c4537e93e65bf20783f826461af8",
+      "resourceVersion": "2.1.0",
+      "sha256": "9e131c9022784075da2c86fe14f504e2a7bc346c1b3105da8420fb23796a36df",
       "reviewBundleId": "ru_ru/review-bundle.json",
       "normalizationProfileId": "ru_ru.v1"
     },
     {
       "locale": "zh_cn",
       "path": "locales/zh_cn.json",
-      "resourceVersion": "2.0.0",
-      "sha256": "9e4ba47964229d3f436a00eab8b70e6d1f69132ca6e7aee01266c96d8408b95f",
+      "resourceVersion": "2.1.0",
+      "sha256": "e972a47cd9b14986a0a0e276bdfc6bbaefa7ae327570b8884e909e2b7c2169b1",
       "reviewBundleId": "zh_cn/review-bundle.json",
       "normalizationProfileId": "zh_cn.v1"
     },
     {
       "locale": "ar_sa",
       "path": "locales/ar_sa.json",
-      "resourceVersion": "2.0.1",
-      "sha256": "07721e38f77f7b22ece286ae1d8a361fc0c55e5f28008c71f7fd28e58a3589a6",
+      "resourceVersion": "2.1.0",
+      "sha256": "729da002f8319aacabc54744e91cbd928e4189e403520f3fe674bf89c1a2dafe",
       "reviewBundleId": "ar_sa/review-bundle.json",
       "normalizationProfileId": "ar_sa.v1"
     }

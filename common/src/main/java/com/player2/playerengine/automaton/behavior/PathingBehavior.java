@@ -61,6 +61,31 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior 
    private final Object pathPlanLock = new Object();
    private BetterBlockPos expectedSegmentStart;
    private final LinkedBlockingQueue<PathEvent> toDispatch = new LinkedBlockingQueue<>();
+   private Object pathAdmissionOwner;
+   private java.util.function.Predicate<IPath> pathAdmission;
+
+   /** Checked on the server thread before every path execution tick, including replans/splices. */
+   public void setPathAdmission(Object owner, java.util.function.Predicate<IPath> admission) {
+      if (pathAdmissionOwner != null && pathAdmissionOwner != owner) {
+         throw new IllegalStateException("path admission already owned");
+      }
+      pathAdmissionOwner = Objects.requireNonNull(owner);
+      pathAdmission = Objects.requireNonNull(admission);
+   }
+
+   public void clearPathAdmission(Object owner) {
+      if (pathAdmissionOwner == owner) {
+         pathAdmissionOwner = null;
+         pathAdmission = null;
+      }
+   }
+
+   private boolean admitCurrentPath() {
+      if (pathAdmission == null || pathAdmission.test(current.getPath())) return true;
+      this.forceCancel();
+      this.baritone.getInputOverrideHandler().clearAllKeys();
+      return false;
+   }
 
    public PathingBehavior(Baritone baritone) {
       super(baritone);
@@ -131,6 +156,7 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior 
             }
 
             if (this.current != null) {
+               if (!this.admitCurrentPath()) return;
                this.safeToCancel = this.current.onTick();
                if (this.current.failed() || this.current.finished()) {
                   this.current = null;
@@ -148,6 +174,7 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior 
                         this.queuePathEvent(PathEvent.CONTINUING_ONTO_PLANNED_NEXT);
                         this.current = this.next;
                         this.next = null;
+                        if (!this.admitCurrentPath()) return;
                         this.current.onTick();
                      } else {
                         synchronized (this.pathCalcLock) {
@@ -173,6 +200,7 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior 
                   this.queuePathEvent(PathEvent.SPLICING_ONTO_NEXT_EARLY);
                   this.current = this.next;
                   this.next = null;
+                  if (!this.admitCurrentPath()) return;
                   this.current.onTick();
                } else {
                   if (this.baritone.settings().splicePath.get()) {

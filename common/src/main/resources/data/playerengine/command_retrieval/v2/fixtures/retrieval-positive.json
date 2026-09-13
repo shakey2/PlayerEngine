@@ -194,6 +194,42 @@
       "query": "ابنِ المبنى وفق المخطط المعتمد الوحيد الموافق لوصفي في الكتالوج، عند أصل المخطط الذي اختاره الذكاء الاصطناعي: X=-12 Y=64 Z=8، باتجاه الشرق، دون تغيير الموقع.",
       "expectedCommandId": "build",
       "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "s’il te plaît, mine ce bloc",
+      "expectedCommandId": "mine",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "por favor, mina este bloque",
+      "expectedCommandId": "mine",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "bitte baue diesen Block ab",
+      "expectedCommandId": "mine",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "пожалуйста, добудь этот блок",
+      "expectedCommandId": "mine",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "请帮我挖掘这个方块",
+      "expectedCommandId": "mine",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "استخرج  هذه الكتلة",
+      "expectedCommandId": "mine",
+      "minimumEvidence": "CURATED_ALIAS"
     }
   ]
 }

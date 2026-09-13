@@ -12,7 +12,87 @@ import java.util.UUID;
 /** Durable harvest/pickup receipts and live reconciliation for {@code mine_block}. */
 public final class MineBlockRecoveryAdapter {
 
-    public static final int CHECKPOINT_VERSION = 1;
+    public static final int CHECKPOINT_VERSION = 2;
+    public static final int MAX_PATH_MATERIAL_MUTATIONS = 512;
+    public static final int MAX_PATH_MATERIAL_EXCURSIONS = 8;
+    public static final java.util.Set<String> PATH_MATERIAL_SOURCE_IDS = java.util.Set.of(
+            "minecraft:dirt", "minecraft:grass_block", "minecraft:coarse_dirt", "minecraft:rooted_dirt",
+            "minecraft:mud", "minecraft:moss_block");
+
+    /** Exact ordinary loot contract; grass drops itself only with Silk Touch, which is not accepted. */
+    public static String pathMaterialYield(String sourceId) {
+        if (!PATH_MATERIAL_SOURCE_IDS.contains(sourceId)) return null;
+        return "minecraft:grass_block".equals(sourceId) ? "minecraft:dirt" : sourceId;
+    }
+
+    /** Supplemental effects are never harvested_items or downstream inventory credits. */
+    public record SourceReceipt(TypedValue.CoordinateValue position, String blockId,
+            String itemId, int inventoryBefore, boolean broken, long deadlineEpochMs) {
+        public SourceReceipt {
+            Objects.requireNonNull(position);
+            blockId = RecoverySchema.requireNamespacedId(blockId, "support source block");
+            itemId = RecoverySchema.requireNamespacedId(itemId, "support source item");
+            if (!Objects.equals(pathMaterialYield(blockId), itemId)) {
+                throw new IllegalArgumentException("unproven support source yield");
+            }
+            if (inventoryBefore < 0 || deadlineEpochMs <= 0L) {
+                throw new IllegalArgumentException("invalid support source receipt");
+            }
+        }
+    }
+
+    public record MaterialAcquisition(int targetStock, int quota, int acquired, int excavated,
+            int candidates, long startedEpochMs, boolean returning, SourceReceipt pending) {
+        public MaterialAcquisition {
+            if (targetStock < 1 || targetStock > 266 || quota < 1 || quota > targetStock
+                    || acquired < 0 || acquired > quota || excavated < acquired
+                    || excavated > MAX_PATH_MATERIAL_MUTATIONS || candidates < 0
+                    || candidates > MAX_PATH_MATERIAL_MUTATIONS || startedEpochMs <= 0L) {
+                throw new IllegalArgumentException("invalid support acquisition checkpoint");
+            }
+            if (returning && pending != null) throw new IllegalArgumentException("pending support on return");
+            if (pending != null && acquired >= quota) throw new IllegalArgumentException("support quota already credited");
+            if (excavated != acquired + (pending != null && pending.broken() ? 1 : 0)) {
+                throw new IllegalArgumentException("support mutation/credit receipt mismatch");
+            }
+        }
+        public MaterialAcquisition recordBroken() {
+            if (pending == null || pending.broken()) throw new IllegalStateException("support break already recorded");
+            return new MaterialAcquisition(targetStock, quota, acquired, excavated + 1, candidates,
+                    startedEpochMs, false, new SourceReceipt(pending.position(), pending.blockId(),
+                            pending.itemId(), pending.inventoryBefore(), true, pending.deadlineEpochMs()));
+        }
+
+        public MaterialAcquisition credit() {
+            if (pending == null || !pending.broken()) throw new IllegalStateException("support output not pending");
+            return new MaterialAcquisition(targetStock, quota, acquired + 1, excavated,
+                    candidates, startedEpochMs, false, null);
+        }
+    }
+
+    public record PathCheckpoint(TypedValue.CoordinateValue primary, String primaryBlockId,
+            TypedValue.CoordinateValue origin, int generation, int excursions,
+            int acquired, int excavated, MaterialAcquisition acquisition) {
+        public PathCheckpoint {
+            if ((primary == null) != (primaryBlockId == null) || (primary == null) != (origin == null)) {
+                throw new IllegalArgumentException("incomplete frozen mine target");
+            }
+            if (primaryBlockId != null) primaryBlockId = RecoverySchema.requireNamespacedId(primaryBlockId, "frozen mine block");
+            if (primary != null && !primary.dimensionId().equals(origin.dimensionId())) {
+                throw new IllegalArgumentException("mine origin dimension drift");
+            }
+            if (generation < 0 || excursions < 0 || excursions > MAX_PATH_MATERIAL_EXCURSIONS
+                    || acquired < 0 || excavated < acquired || excavated > MAX_PATH_MATERIAL_MUTATIONS
+                    || acquisition != null && (primary == null
+                        || excavated + acquisition.excavated() > MAX_PATH_MATERIAL_MUTATIONS)) {
+                throw new IllegalArgumentException("invalid mine path checkpoint");
+            }
+            if (acquisition != null && acquisition.pending() != null
+                    && !primary.dimensionId().equals(acquisition.pending().position().dimensionId())) {
+                throw new IllegalArgumentException("support source dimension drift");
+            }
+        }
+    }
 
     private MineBlockRecoveryAdapter() {}
 
@@ -76,10 +156,22 @@ public final class MineBlockRecoveryAdapter {
             long priorCreditedUnits,
             List<HarvestReceipt> harvestReceipts,
             long hardDeadlineEpochMs,
-            long remainingActiveTickBudget
+            long remainingActiveTickBudget,
+            PathCheckpoint pathMaterials
     ) {
+        public Checkpoint(int checkpointVersion, UUID operationId, String targetBlockToken,
+                int maximumBlocks, long radiusMilliBlocks, long timeoutMillis,
+                int toolAcquireMaximumContainers, int toolAcquireClimbBudget, String phaseToken,
+                int priorMutatedBlocks, long priorCreditedUnits, List<HarvestReceipt> harvestReceipts,
+                long hardDeadlineEpochMs, long remainingActiveTickBudget) {
+            this(checkpointVersion, operationId, targetBlockToken, maximumBlocks, radiusMilliBlocks,
+                    timeoutMillis, toolAcquireMaximumContainers, toolAcquireClimbBudget, phaseToken,
+                    priorMutatedBlocks, priorCreditedUnits, harvestReceipts, hardDeadlineEpochMs,
+                    remainingActiveTickBudget, null);
+        }
         public Checkpoint {
-            if (checkpointVersion != CHECKPOINT_VERSION) {
+            if (checkpointVersion < 1 || checkpointVersion > CHECKPOINT_VERSION
+                    || checkpointVersion == 1 && pathMaterials != null) {
                 throw new IllegalArgumentException("unsupported mine checkpoint version");
             }
             operationId = RecoveryIds.require(operationId, "operationId");
@@ -119,8 +211,19 @@ public final class MineBlockRecoveryAdapter {
             long hardDeadlineEpochMs,
             long remainingActiveTickBudget,
             long priorCreditedUnits,
-            HarvestReceipt pendingHarvest
-    ) {}
+            HarvestReceipt pendingHarvest,
+            PathCheckpoint pathMaterials,
+            boolean pathMaterialsAuthorized
+    ) {
+        public RestartSpec(String targetBlockToken, int maximumBlocks, int remainingBlocks,
+                double radius, double timeoutSeconds, int toolAcquireMaximumContainers,
+                int toolAcquireClimbBudget, long hardDeadlineEpochMs, long remainingActiveTickBudget,
+                long priorCreditedUnits, HarvestReceipt pendingHarvest) {
+            this(targetBlockToken, maximumBlocks, remainingBlocks, radius, timeoutSeconds,
+                    toolAcquireMaximumContainers, toolAcquireClimbBudget, hardDeadlineEpochMs,
+                    remainingActiveTickBudget, priorCreditedUnits, pendingHarvest, null, false);
+        }
+    }
 
     /** Observation for the single in-flight receipt, if any. */
     public record LiveObservation(
@@ -235,7 +338,7 @@ public final class MineBlockRecoveryAdapter {
                 checkpoint.hardDeadlineEpochMs(),
                 checkpoint.remainingActiveTickBudget(),
                 credited,
-                pending);
+                pending, checkpoint.pathMaterials(), checkpoint.checkpointVersion() >= 2);
     }
 
     public static RecoveryOverlay.ActionOutcome reconcile(
