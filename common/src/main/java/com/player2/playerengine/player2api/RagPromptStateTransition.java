@@ -3,8 +3,9 @@ package com.player2.playerengine.player2api;
 import com.player2.playerengine.retrieval.RagPromptBuilder;
 import com.player2.playerengine.retrieval.RetrievalHit;
 import com.player2.playerengine.retrieval.RetrievalResult;
+import com.player2.playerengine.retrieval.ToolMetadataRegistry;
+import com.player2.playerengine.commands.base.CommandExecutor;
 
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -12,7 +13,7 @@ import java.util.Set;
  * Pure per-turn RAG prompt/cache state transition used by {@link AgentConversationData}.
  *
  * <p>The transition is deliberately independent of the model and Minecraft runtime. It makes the
- * full-list safety decision and carries the exact active/cache/pending state that the conversation
+ * bounded-list decision and carries the exact active/cache/pending state that the conversation
  * object installs, so deterministic tests exercise the production state path rather than a parallel
  * test-only policy.
  */
@@ -28,6 +29,7 @@ record RagPromptStateTransition(
 ) {
 
     static final String FALLBACK_FULL_PROMPT_SOURCE = "fallback_full_prompt";
+    static final String REQUEST_BUDGET_FAILURE_SOURCE = "request_budget_failure";
 
     enum Mode {
         FULL_LIST,
@@ -51,22 +53,15 @@ record RagPromptStateTransition(
         List<RetrievalHit> hits = activeResult == null || activeResult.hits() == null
                 ? List.of()
                 : activeResult.hits();
-        boolean useFullFallback = activeResult != null
-                && activeResult.confidence() != null
-                && activeResult.confidence().shouldFallbackToFullList(fallbackToFullList);
-        if (useFullFallback) {
-            return fullList(FALLBACK_FULL_PROMPT_SOURCE, fullCommandIds);
-        }
+        // Retain the legacy parameters for callers, but never expand an active RAG turn to all tools.
         if (hits.isEmpty()) {
-            return fallbackToFullList
-                    ? fullList(source, fullCommandIds)
-                    : alwaysIncludeOnly(source);
+            return alwaysIncludeOnly(source);
         }
         return new RagPromptStateTransition(
                 Mode.REDUCED_SUBSET,
                 source,
                 hits,
-                reducedToolIds,
+                Set.of(),
                 hits,
                 0,
                 null,
@@ -81,34 +76,32 @@ record RagPromptStateTransition(
             Set<String> fullCommandIds,
             String source) {
         if (cachedHits == null || cachedHits.isEmpty() || cachedBlock == null) {
-            return fallbackToFullList
-                    ? fullList(FALLBACK_FULL_PROMPT_SOURCE, fullCommandIds)
-                    : alwaysIncludeOnly(source);
+            return alwaysIncludeOnly(source);
         }
         return new RagPromptStateTransition(
                 Mode.REDUCED_SUBSET,
                 source,
                 cachedHits,
-                toolIdsFromHits(cachedHits),
+                Set.of(),
                 cachedHits,
                 cachedPromptIdHash,
                 cachedBlock,
                 cachedBlock);
     }
 
-    RagPromptStateTransition withReducedPromptBlock(int promptIdHash, String block) {
-        if (mode != Mode.REDUCED_SUBSET) {
-            return this;
-        }
+    /** Render before publishing authority. Cache reuses candidates, never stale text or guessed IDs. */
+    RagPromptStateTransition render(ToolMetadataRegistry registry, CommandExecutor executor) {
+        RagPromptBuilder.RenderedPrompt rendered = RagPromptBuilder.renderValidCommands(
+                registry, activeRetrievalHits, executor, RagPromptBuilder.ALWAYS_INCLUDE_IDS);
         return new RagPromptStateTransition(
-                mode,
+                rendered.hits().isEmpty() ? Mode.ALWAYS_INCLUDE_ONLY : Mode.REDUCED_SUBSET,
                 source,
-                activeRetrievalHits,
-                activePromptToolIds,
-                cachedRetrievalHits,
-                promptIdHash,
-                block,
-                block);
+                rendered.hits(),
+                rendered.toolIds(),
+                rendered.hits(),
+                rendered.toolIds().hashCode(),
+                rendered.block(),
+                rendered.block());
     }
 
     static boolean commandNeedsPostDecisionRetry(Set<String> activeToolIds, String commandId) {
@@ -117,16 +110,8 @@ record RagPromptStateTransition(
                 && (activeToolIds == null || !activeToolIds.contains(commandId));
     }
 
-    private static RagPromptStateTransition fullList(String source, Set<String> fullCommandIds) {
-        return new RagPromptStateTransition(
-                Mode.FULL_LIST,
-                source,
-                List.of(),
-                fullCommandIds,
-                List.of(),
-                0,
-                null,
-                null);
+    static RagPromptStateTransition requestBudgetFailure() {
+        return alwaysIncludeOnly(REQUEST_BUDGET_FAILURE_SOURCE);
     }
 
     private static RagPromptStateTransition alwaysIncludeOnly(String source) {
@@ -141,12 +126,4 @@ record RagPromptStateTransition(
                 null);
     }
 
-    private static Set<String> toolIdsFromHits(List<RetrievalHit> hits) {
-        Set<String> ids = new HashSet<>();
-        for (RetrievalHit hit : hits) {
-            ids.add(hit.toolId());
-        }
-        ids.addAll(RagPromptBuilder.ALWAYS_INCLUDE_IDS);
-        return ids;
-    }
 }

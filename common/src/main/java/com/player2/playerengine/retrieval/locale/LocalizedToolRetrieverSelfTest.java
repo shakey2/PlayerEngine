@@ -54,6 +54,7 @@ public final class LocalizedToolRetrieverSelfTest {
         englishDelegationIsByteStable();
         englishSchematicResumeRoutesDeterministically();
         englishLearningIsPreservedAndFallbackIsFenced();
+        admittedAliasCoverageUsesAnalyzedEvidence();
         allAuthoredAndHeldOutPositives();
         arabicPoliteMiningRemainsConservative();
         pairwiseInactiveLocaleIsolation();
@@ -220,17 +221,18 @@ public final class LocalizedToolRetrieverSelfTest {
         }
     }
 
-    /** A polite prefix remains a candidate, but must not acquire exact or confident execution authority. */
+    /** A polite mining request may support a shortlist candidate, but never acquires exact authority. */
     public static void arabicPoliteMiningRemainsConservative() {
         String locale = "ar_sa";
         RetrievalResult result = service(locale, owner("arabic-polite-mining"),
                 loaded.index(locale), null, 0).retrieveWithConfidence(
                 "من فضلك استخرج هذه الكتلة", 5, null, RetrievalConfidenceThresholds.defaults());
         RetrievalHit top = requireTop(result, "mine", "Arabic polite mining candidate");
-        if (result.confidence().empty() || !result.confidence().weak()
-                || !"small_gap".equals(result.confidence().reason())
+        if (result.confidence().empty() || result.confidence().weak()
+                || !RetrievalConfidence.REASON_STRONG.equals(result.confidence().reason())
+                || top.exactAuthority()
                 || top.evidenceKind() == RetrievalEvidenceKind.CURATED_EXACT) {
-            throw new AssertionError("Arabic polite mining query acquired unsupported strong authority");
+            throw new AssertionError("Arabic polite mining lost supported sparse confidence or gained exact authority");
         }
     }
 
@@ -283,6 +285,73 @@ public final class LocalizedToolRetrieverSelfTest {
                 "deposit", "German warm-cache authority");
     }
 
+    public static void admittedAliasCoverageUsesAnalyzedEvidence() {
+        LocalizedAliasIndex french = loaded.index("fr_fr");
+        for (String query : List.of("récupère des bûches", "recupere des buches")) {
+            LocalizedAliasIndex.PreparedQuery prepared = french.prepareQuery(query);
+            if (!french.rankedAliases(prepared, 5).contains("get")) {
+                throw new AssertionError("reviewed primary/derived action form lost alias admission");
+            }
+            assertNear(1.0, french.admittedAliasTokenCoverage(prepared, "get"),
+                    "distinctive action support must survive generic filler and an unseen item noun");
+            assertNear(0.0, french.admittedAliasTokenCoverage(prepared, "deposit"),
+                    "another command's generic vocabulary cannot provide support");
+        }
+        LocalizedAliasIndex split = LocalizedAliasIndex.build(syntheticCatalog("fr_fr", Map.of(
+                "get", new SyntheticRow(List.of("zalpha getword"), List.of("zglossonly"),
+                        Map.of("item", List.of("zslotonly"))),
+                "deposit", new SyntheticRow(List.of("zbeta depositword"), List.of("zothergloss"), Map.of()))));
+        LocalizedAliasIndex.PreparedQuery twoActions = split.prepareQuery("zalpha zbeta");
+        assertNear(0.5, split.admittedAliasTokenCoverage(twoActions, "get"),
+                "candidate coverage counted another command's action token");
+        assertNear(0.5, split.admittedAliasTokenCoverage(twoActions, "deposit"),
+                "candidate coverage counted another command's action token");
+        for (String indirect : List.of("zglossonly", "zslotonly")) {
+            assertNear(0.0, split.admittedAliasTokenCoverage(split.prepareQuery(indirect), "get"),
+                    "gloss/slot evidence cannot independently become alias confidence");
+        }
+
+        SyntheticRow contextRow = new SyntheticRow(List.of("zintent zcontextone zcontexttwo zcontextthree"),
+                List.of("zglossaction zcontextone zcontexttwo zcontextthree"),
+                Map.of("item", List.of("zcontextone zcontexttwo zcontextthree")));
+        LocalizedAliasIndex sharedContext = LocalizedAliasIndex.build(syntheticCatalog("fr_fr", Map.of(
+                "get", contextRow,
+                "deposit", new SyntheticRow(List.of("zotherintent zcontextone zcontexttwo zcontextthree"),
+                        List.of("zothergloss zcontextone zcontexttwo zcontextthree"), Map.of()))));
+        ComposedToolRetriever sharedService = service("fr_fr", owner("shared-parameter-context"),
+                sharedContext, null, 0);
+        String contextQuery = "zcontextone zcontexttwo zcontextthree";
+        LocalizedAliasIndex.PreparedQuery prepared = sharedContext.prepareQuery(contextQuery);
+        if (!sharedContext.rankedAliases(prepared, 5).containsAll(List.of("get", "deposit"))) {
+            throw new AssertionError("shared context candidates were removed instead of kept for clarification");
+        }
+        assertNear(0.0, sharedContext.admittedAliasTokenCoverage(prepared, "get"),
+                "shared parameters defeated the competing alias's independent support");
+        assertNear(1.0, sharedContext.admittedAliasTokenCoverage(prepared, "deposit"),
+                "independent competing alias support was lost");
+        RetrievalResult ambiguous = sharedService.retrieveWithConfidence(
+                contextQuery, 5, null, RetrievalConfidenceThresholds.defaults());
+        RetrievalHit top = requireTop(ambiguous, "get", "shared context shortlist candidate");
+        if (!ambiguous.confidence().weak() || top.exactAuthority()
+                || ambiguous.hits().stream().noneMatch(hit -> "deposit".equals(hit.toolId()))) {
+            throw new AssertionError("parameter-lane bonus promoted context over competing intent support");
+        }
+        RetrievalResult supported = sharedService.retrieveWithConfidence(
+                "zintent zcontextone zcontexttwo zcontextthree zunknown", 5, null,
+                RetrievalConfidenceThresholds.defaults());
+        RetrievalHit supportedTop = requireTop(supported, "get", "independent alias with parameter context");
+        if (supported.confidence().weak() || supportedTop.exactAuthority()) {
+            throw new AssertionError("independent sparse alias support was lost or acquired exact authority");
+        }
+        LocalizedAliasIndex shorthand = LocalizedAliasIndex.build(syntheticCatalog("fr_fr", Map.of("get", contextRow)));
+        RetrievalResult unopposed = service("fr_fr", owner("reviewed-shorthand"), shorthand, null, 0)
+                .retrieveWithConfidence(contextQuery, 5, null, RetrievalConfidenceThresholds.defaults());
+        RetrievalHit unopposedTop = requireTop(unopposed, "get", "reviewed shorthand without competing intent");
+        if (unopposed.confidence().weak() || unopposedTop.exactAuthority()) {
+            throw new AssertionError("shared slot vocabulary alone rejected a supported reviewed shorthand");
+        }
+    }
+
     public static void normativeFusionVectors() {
         LocalizedAliasIndex exactIndex = LocalizedAliasIndex.build(syntheticCatalog("fr_fr", Map.of(
                 "get", new SyntheticRow(List.of("récupère les bûches"),
@@ -326,14 +395,14 @@ public final class LocalizedToolRetrieverSelfTest {
                 "zglossonly", 3, null, RetrievalConfidenceThresholds.defaults());
         requireTop(defaultWeak, "get", "gloss-only weak vector");
         if (!defaultWeak.confidence().weak()
-                || !RetrievalConfidence.REASON_LOW_SCORE.equals(defaultWeak.confidence().reason())) {
-            throw new AssertionError("default low-score threshold changed");
+                || !RetrievalConfidence.REASON_INDIRECT_ONLY.equals(defaultWeak.confidence().reason())) {
+            throw new AssertionError("gloss-only evidence lost its conservative source boundary");
         }
         RetrievalResult permissive = glossService.retrieveWithConfidence(
                 "zglossonly", 3, null, new RetrievalConfidenceThresholds(0, 0, 0, true));
-        if (permissive.confidence().weak()
-                || !RetrievalConfidence.REASON_STRONG.equals(permissive.confidence().reason())) {
-            throw new AssertionError("explicit confidence thresholds were ignored");
+        if (!permissive.confidence().weak()
+                || !RetrievalConfidence.REASON_INDIRECT_ONLY.equals(permissive.confidence().reason())) {
+            throw new AssertionError("retired rank thresholds promoted indirect evidence");
         }
 
         assertDeterministicFusionTie();
@@ -403,8 +472,10 @@ public final class LocalizedToolRetrieverSelfTest {
                 .map(RetrievalHit::toolId).toList();
         List<String> sorted = tiedIds.stream().sorted().toList();
         if (!tiedIds.equals(sorted)
-                || !RetrievalConfidence.REASON_SMALL_GAP.equals(tied.confidence().reason())) {
-            throw new AssertionError("fusion tie ordering/confidence changed");
+                || tied.confidence().weak()
+                || !RetrievalConfidence.REASON_STRONG.equals(tied.confidence().reason())
+                || tied.hits().stream().anyMatch(RetrievalHit::exactAuthority)) {
+            throw new AssertionError("supported fusion tie lost alternatives or gained exact authority");
         }
     }
 
@@ -448,6 +519,7 @@ public final class LocalizedToolRetrieverSelfTest {
 
     public static void productionAmbiguityCannotPromoteForbiddenIntent() {
         JsonArray cases = fixture("retrieval-ambiguity.json").getAsJsonArray("cases");
+        List<String> failures = new ArrayList<>();
         int caseNumber = 0;
         for (var element : cases) {
             caseNumber++;
@@ -462,9 +534,15 @@ public final class LocalizedToolRetrieverSelfTest {
                     RetrievalConfidenceThresholds.defaults());
             RetrievalHit top = result.hits().isEmpty() ? null : result.hits().get(0);
             if (top != null && forbiddenId.equals(top.toolId()) && !result.confidence().weak()) {
-                throw new AssertionError("production ambiguity promoted forbidden intent for "
-                        + locale + ": " + forbiddenId);
+                failures.add("case=" + caseNumber + " locale=" + locale + " forbidden=" + forbiddenId
+                        + " query=" + value.get("query").getAsString()
+                        + " evidence=" + top.evidenceKind() + " exact=" + top.exactAuthority()
+                        + " confidence=" + result.confidence());
             }
+        }
+        if (!failures.isEmpty()) {
+            throw new AssertionError("production ambiguity promoted forbidden intent in " + failures.size()
+                    + " cases: " + String.join(" | ", failures.stream().limit(8).toList()));
         }
     }
 

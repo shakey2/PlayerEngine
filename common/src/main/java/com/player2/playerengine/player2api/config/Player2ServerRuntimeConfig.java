@@ -48,8 +48,6 @@ public class Player2ServerRuntimeConfig implements BudgetThresholds {
 
     /** Max tools injected into the NPC system prompt per turn (clamped 1–50 on read). */
     private int ragTopK = 12;
-    /** When retrieval fails, fall back to the full command list instead of always-include only. */
-    private boolean ragFallbackToFullList = true;
     /** When false, NPC prompts use the full command list (pre-B3 behavior). */
     private boolean ragLiveEnabled = true;
     /** Operator rollback: new turns use canonical English while preferences/data remain intact. */
@@ -65,6 +63,7 @@ public class Player2ServerRuntimeConfig implements BudgetThresholds {
     private int deepCheckMaxAttemptsPerTurn = 2;
     private int deepCheckCallsPerWindow = 3;
     private int deepCheckWindowMinutes = 10;
+    /** Legacy calibration values retained for saved-config compatibility and offline experiments. */
     private double deepCheckWeakBelowScore = 0.015;
     private double deepCheckWeakGapRatio = 0.15;
     private double deepCheckWeakTokenCoverage = 0.35;
@@ -323,11 +322,13 @@ public class Player2ServerRuntimeConfig implements BudgetThresholds {
         return k;
     }
 
-    public boolean isRagFallbackToFullList() { return ragFallbackToFullList; }
+    /** Legacy API retained for callers; normal retrieval always uses bounded command prompts. */
+    @Deprecated
+    public boolean isRagFallbackToFullList() { return false; }
 
-    public void setRagFallbackToFullList(boolean ragFallbackToFullList) {
-        this.ragFallbackToFullList = ragFallbackToFullList;
-    }
+    /** Legacy saved settings and callers cannot re-enable automatic full-list expansion. */
+    @Deprecated
+    public void setRagFallbackToFullList(boolean ignored) {}
 
     public boolean isRagLiveEnabled() { return ragLiveEnabled; }
 

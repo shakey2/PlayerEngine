@@ -92,9 +92,9 @@ public final class Player2ServerConfigHolder {
                 cached.isCallByNameChat(), cached.getMaxSpawnedCompanionsPerPlayer(), cached.getMaxStoredCharacterIdsPerPlayer());
         LOGGER.info("Player2 chat completion cap: maxOutputTokens={}",
                 cached.getChatCompletionMaxOutputTokensClamped());
-        LOGGER.info("Player2 RAG config: ragLiveEnabled={} localizedCommandAliasesEnabled={} ragTopK={} ragFallbackToFullList={} ragMinGoalChars={}",
+        LOGGER.info("Player2 RAG config: ragLiveEnabled={} localizedCommandAliasesEnabled={} ragTopK={} automaticFallback=bounded ragMinGoalChars={}",
                 cached.isRagLiveEnabled(), cached.isLocalizedCommandAliasesEnabled(),
-                cached.getRagTopKClamped(), cached.isRagFallbackToFullList(),
+                cached.getRagTopKClamped(),
                 cached.getRagMinGoalCharsClamped());
         LOGGER.info("Player2 TTS pacing config: botTtsPlaybackAckEnabled={} bodylangMarkerPauseMs={} bodylangGaplessPrefetch={}",
                 cached.isBotTtsPlaybackAckEnabled(), cached.getBodylangMarkerPauseMs(), cached.isBodylangGaplessPrefetch());

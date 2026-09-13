@@ -164,6 +164,7 @@
   "message.playerengine.rag.reload_complete": "RAG reload complete. Global index: %d docs",
   "message.playerengine.rag.reload_failed": "RAG reload complete. Global index: FAILED",
   "message.playerengine.rag.not_initialized": "RAG index not initialized.",
+  "message.playerengine.rag.prompt_budget_failed": "I couldn't fit the required command instructions into this request. No action was taken; please try a shorter request.",
   "message.playerengine.rag.inspect_tool_not_found": "No tool found with id '%s'.",
   "message.playerengine.rag.audit_no_rows": "(no rows)",
   "message.playerengine.rag.reset_learned_console_error": "Console must use reset_learned --all-owners or specify owner context via player.",

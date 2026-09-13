@@ -69,15 +69,12 @@ public final class Player2ServerConfigAdminService {
         fields.put("maxStoredCharacterIdsPerPlayer", integer(cfg.getMaxStoredCharacterIdsPerPlayer()));
         fields.put("chatCompletionMaxOutputTokens", integer(cfg.getChatCompletionMaxOutputTokensClamped()));
 
-        fields.put("ragFallbackToFullList", bool(cfg.isRagFallbackToFullList()));
         fields.put("ragLiveEnabled", bool(cfg.isRagLiveEnabled()));
         fields.put("localizedCommandAliasesEnabled", bool(cfg.isLocalizedCommandAliasesEnabled()));
         fields.put("ragMinGoalChars", integer(cfg.getRagMinGoalCharsClamped()));
         fields.put("deepCheckMaxAttemptsPerTurn", integer(cfg.getDeepCheckMaxAttemptsPerTurnClamped()));
         fields.put("deepCheckCallsPerWindow", integer(cfg.getDeepCheckCallsPerWindowClamped()));
         fields.put("deepCheckWindowMinutes", integer(cfg.getDeepCheckWindowMinutesClamped()));
-        fields.put("deepCheckWeakBelowScore", percent(cfg.getDeepCheckWeakBelowScoreClamped(), 0.015));
-        fields.put("deepCheckWeakGapRatio", percent(cfg.getDeepCheckWeakGapRatioClamped(), 0.15));
         fields.put("deepCheckWeakTokenCoverage", percent(cfg.getDeepCheckWeakTokenCoverageClamped(), 0.35));
         fields.put("forceDeepCheckOnEmpty", bool(cfg.isForceDeepCheckOnEmpty()));
 
@@ -220,7 +217,6 @@ public final class Player2ServerConfigAdminService {
             case "chatCompletionMaxOutputTokens" -> setInteger(value, 1, 100_000,
                     cfg::setChatCompletionMaxOutputTokens);
 
-            case "ragFallbackToFullList" -> setBoolean(value, cfg::setRagFallbackToFullList);
             case "ragLiveEnabled" -> setBoolean(value, cfg::setRagLiveEnabled);
             case "localizedCommandAliasesEnabled" -> setBoolean(value, cfg::setLocalizedCommandAliasesEnabled);
             case "ragMinGoalChars" -> setInteger(value, 1, 16, cfg::setRagMinGoalChars);
@@ -230,8 +226,6 @@ public final class Player2ServerConfigAdminService {
                     cfg::setDeepCheckCallsPerWindow);
             case "deepCheckWindowMinutes" -> setInteger(value, 1, 1_440,
                     cfg::setDeepCheckWindowMinutes);
-            case "deepCheckWeakBelowScore" -> setPercent(value, cfg::setDeepCheckWeakBelowScore);
-            case "deepCheckWeakGapRatio" -> setPercent(value, cfg::setDeepCheckWeakGapRatio);
             case "deepCheckWeakTokenCoverage" -> setPercent(value, cfg::setDeepCheckWeakTokenCoverage);
             case "forceDeepCheckOnEmpty" -> setBoolean(value, cfg::setForceDeepCheckOnEmpty);
 

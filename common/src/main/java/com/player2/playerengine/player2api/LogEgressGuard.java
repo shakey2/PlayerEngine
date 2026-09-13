@@ -3,6 +3,7 @@ package com.player2.playerengine.player2api;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -23,8 +24,83 @@ public final class LogEgressGuard {
    private static final int MIN_PARTIAL_MESSAGE_CHARS = 1024;
    private static final int OMISSION_NOTICE_RESERVE_CHARS = 160;
    private static final int TRUNCATION_MARKER_RESERVE_CHARS = 256;
+   private static final String SHORTENED_CONTEXT = " [context shortened]";
+   private static final String STATUS_BUDGET_NOTICE =
+         "Some context fields were shortened to preserve complete command instructions. "
+         + "Do not infer missing details; ask for clarification when needed.";
 
    private LogEgressGuard() {
+   }
+
+   /**
+    * Budgets a code-owned status envelope before it reaches the generic egress backstop. The complete
+    * command field is indivisible; every size check includes JSON escaping. A null result means even
+    * the required field and bounded recovery notice cannot fit, so the caller must not dispatch it.
+    */
+   static String cappedStatusEnvelope(String statusJson, String systemPrompt) {
+      JsonObject source = JsonParser.parseString(statusJson).getAsJsonObject();
+      int systemChars = capForModel(systemPrompt, "system").length();
+      int reservedSystem = Math.min(systemChars,
+            MAX_CHAT_COMPLETION_CONTENT_CHARS - MIN_PARTIAL_MESSAGE_CHARS - OMISSION_NOTICE_RESERVE_CHARS);
+      int budget = MAX_CHAT_COMPLETION_CONTENT_CHARS - reservedSystem - OMISSION_NOTICE_RESERVE_CHARS;
+      if (statusJson.length() <= budget) return statusJson;
+
+      // Binary search a common ceiling for contextual fields. This retains some of each field rather
+      // than allowing a large user/status field to starve the remaining context or executable syntax.
+      String minimum = shortenedStatusEnvelope(source, 0);
+      if (minimum.length() > budget) return null;
+      String best = minimum;
+      int low = 1;
+      int high = budget;
+      while (low <= high) {
+         int ceiling = low + (high - low) / 2;
+         String candidate = shortenedStatusEnvelope(source, ceiling);
+         if (candidate.length() <= budget) {
+            best = candidate;
+            low = ceiling + 1;
+         } else {
+            high = ceiling - 1;
+         }
+      }
+      return best;
+   }
+
+   private static String shortenedStatusEnvelope(JsonObject source, int ceiling) {
+      JsonObject bounded = new JsonObject();
+      for (Map.Entry<String, JsonElement> field : source.entrySet()) {
+         JsonElement value = field.getValue();
+         if ("validCommands".equals(field.getKey()) || value.isJsonNull()) {
+            bounded.add(field.getKey(), value);
+         } else {
+            String text = value.getAsString();
+            if (text.length() > ceiling) {
+               int cut = ceiling;
+               if (cut > 0 && java.lang.Character.isHighSurrogate(text.charAt(cut - 1))) cut--;
+               text = text.substring(0, cut) + SHORTENED_CONTEXT;
+            }
+            bounded.addProperty(field.getKey(), text);
+         }
+      }
+      bounded.addProperty("contextNotice", STATUS_BUDGET_NOTICE);
+      return bounded.toString();
+   }
+
+   /** Verify the actual final request, never a pre-wrapper character estimate or a text prefix. */
+   static boolean retainsCommandBlock(JsonArray messages, String expectedBlock) {
+      if (messages == null || messages.size() == 0 || expectedBlock == null || expectedBlock.isBlank()) {
+         return false;
+      }
+      JsonObject latest = messages.get(messages.size() - 1).getAsJsonObject();
+      if (!isRole(latest, "user")) return false;
+      try {
+         JsonElement parsed = JsonParser.parseString(latest.get("content").getAsString());
+         if (!parsed.isJsonObject()) return false;
+         JsonElement commands = parsed.getAsJsonObject().get("validCommands");
+         return commands != null && commands.isJsonPrimitive()
+               && commands.getAsJsonPrimitive().isString() && expectedBlock.equals(commands.getAsString());
+      } catch (RuntimeException invalidEnvelope) {
+         return false;
+      }
    }
 
    public static String capForModel(String content, String role) {
