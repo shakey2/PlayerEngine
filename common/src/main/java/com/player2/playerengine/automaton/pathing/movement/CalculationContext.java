@@ -50,6 +50,9 @@ public class CalculationContext {
    protected static final double MIN_PROTECT_PENALTY = 2.0;
    protected static final double MAX_PROTECT_PENALTY = 999999.0;
    public final boolean safeForThreadedUse;
+   /** Nonzero only for a bounded, read-only task probe; ordinary pathfinding is unchanged. */
+   public final int searchNodeLimit;
+   public final long searchTimeLimitMillis;
    public final IBaritone baritone;
    public final Level world;
    public final WorldData worldData;
@@ -96,6 +99,16 @@ public class CalculationContext {
    }
 
    public CalculationContext(IBaritone baritone, boolean forUseOnAnotherThread) {
+      this(baritone, forUseOnAnotherThread, null, 0, 0L);
+   }
+
+   public CalculationContext(IBaritone baritone, boolean forUseOnAnotherThread,
+         @Nullable Boolean throwawayAvailable, int searchNodeLimit, long searchTimeLimitMillis) {
+      if (searchNodeLimit < 0 || searchTimeLimitMillis < 0L) {
+         throw new IllegalArgumentException("negative path probe budget");
+      }
+      this.searchNodeLimit = searchNodeLimit;
+      this.searchTimeLimitMillis = searchTimeLimitMillis;
       this.safeForThreadedUse = forUseOnAnotherThread;
       this.baritone = baritone;
       LivingEntity entity = baritone.getEntityContext().entity();
@@ -105,7 +118,9 @@ public class CalculationContext {
       this.worldData = (WorldData)baritone.getWorldProvider().getCurrentWorld();
       this.bsi = new BlockStateInterface(this.world);
       this.toolSet = this.player == null ? null : new ToolSet(entity);
-      this.hasThrowaway = baritone.settings().allowPlace.get() && ((Baritone)baritone).getInventoryBehavior().hasGenericThrowaway();
+      this.hasThrowaway = baritone.settings().allowPlace.get()
+         && (throwawayAvailable != null ? throwawayAvailable
+             : ((Baritone)baritone).getInventoryBehavior().hasGenericThrowaway());
       this.hasWaterBucket = this.player != null
          && baritone.settings().allowWaterBucketFall.get()
          && LivingEntityInventory.isValidHotbarIndex(InventoryBehavior.getSlotWithStack(this.player.getLivingInventory(), PlayerEngine.WATER_BUCKETS))
@@ -162,6 +177,11 @@ public class CalculationContext {
 
    public boolean isLoaded(int x, int z) {
       return this.bsi.isLoaded(x, z);
+   }
+
+   /** Task probes may restrict their search without changing operator settings. */
+   public boolean maySearchAt(int x, int y, int z) {
+      return true;
    }
 
    public BlockState get(BlockPos pos) {

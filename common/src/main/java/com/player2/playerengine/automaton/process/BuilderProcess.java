@@ -706,7 +706,12 @@ public final class BuilderProcess extends BaritoneProcessHelper implements IBuil
    }
 
    private Goal breakGoal(BlockPos pos, BuilderProcess.BuilderCalculationContext bcc) {
-      return (Goal)(this.baritone.settings().goalBreakFromAbove.get()
+      return singleBlockBreakGoal(pos, bcc);
+   }
+
+   /** The same side-effect-free break goal used by the builder and the mining route probe. */
+   public static Goal singleBlockBreakGoal(BlockPos pos, CalculationContext bcc) {
+      return (Goal)(bcc.baritone.settings().goalBreakFromAbove.get()
             && bcc.bsi.get0(pos.above()).getBlock() instanceof AirBlock
             && bcc.bsi.get0(pos.above(2)).getBlock() instanceof AirBlock
          ? new BuilderProcess.JankyGoalComposite(new BuilderProcess.GoalBreak(pos), new GoalGetToBlock(pos.above()) {
@@ -797,6 +802,7 @@ public final class BuilderProcess extends BaritoneProcessHelper implements IBuil
 
    public class BuilderCalculationContext extends CalculationContext {
       private final List<BlockState> placeable = BuilderProcess.this.approxPlaceable(9);
+      private final boolean scopedThrowaway = BuilderProcess.this.baritone.getInventoryBehavior().hasThrowawayPolicy();
       private final ISchematic schematic;
       private final int originX;
       private final int originY;
@@ -830,6 +836,10 @@ public final class BuilderProcess extends BaritoneProcessHelper implements IBuil
 
       @Override
       public double costOfPlacingAt(int x, int y, int z, BlockState current) {
+         if (com.player2.playerengine.automaton.behavior.InventoryBehavior
+               .placementBlockedByPolicy(this.scopedThrowaway, this.hasThrowaway)) {
+            return 1000000.0;
+         }
          if (this.isProtected(x, y, z)) {
             // Protected (and not a schematic-air target) -> strong-but-FINITE place cost; mirrors the base class
             // (clamped so the product stays below the impossible gate) so a builder bot never freezes.

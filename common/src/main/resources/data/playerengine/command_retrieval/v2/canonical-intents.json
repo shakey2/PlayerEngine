@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "normalizationVersion": 1,
-  "canonicalCommandSetHash": "fc2994bd0bf2965d54e162e7c0f9c3af7b4caacb66e811cb623f0bb4388416d2",
+  "canonicalCommandSetHash": "71b7847dba18aa261f2a395056278b5768cda0f90d201d35deedbeddf566255a",
   "commands": [
     {
       "commandId": "agentic",
@@ -675,12 +675,15 @@
     {
       "commandId": "mine",
       "registrationClass": "MineCommand",
-      "sourceIntentRevision": 1,
+      "sourceIntentRevision": 2,
       "canonicalAction": "mine_and_collect_matching_blocks",
-      "scope": "loaded world blocks, pickaxe acquisition, and bot inventory",
+      "scope": "loaded world blocks, tool acquisition, bounded incidental excavation and placement of path-support blocks, and bot inventory",
       "nonIntents": [
         "does not craft an arbitrary item",
-        "does not merely locate blocks"
+        "does not merely locate blocks",
+        "does not count path-material excavation toward the requested mining count",
+        "does not auto-store mined products",
+        "does not gather more path material while usable carried stock already covers the selected route"
       ],
       "confusableIds": [
         "get",
@@ -692,9 +695,11 @@
       ],
       "contractSources": [
         "common/src/main/java/com/player2/playerengine/commands/MineCommand.java",
-        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java",
+        "common/src/main/java/com/player2/playerengine/tasks/agentic/MineBlockTask.java",
+        "common/src/main/java/com/player2/playerengine/tasks/agentic/MinePathMaterialTask.java"
       ],
-      "canonicalContractHash": "4251cea41ceddec492d9599be0d2d7c2fe3f399a9d16dbe3ca64ceb639bd75d6"
+      "canonicalContractHash": "a49fb28e0f15d537dd47fcf9e42851059084919316cdfff25c080cc61c9953b6"
     },
     {
       "commandId": "pickup_drops",

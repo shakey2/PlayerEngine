@@ -751,5 +751,22 @@
   "command.playerengine.schematic.reason.cancelled": "the operation was cancelled",
   "command.playerengine.schematic.reason.persistence_failure": "the durable checkpoint or structure record could not be saved",
   "command.playerengine.schematic.reason.unsupported": "this game version does not support part of the reviewed design",
-  "command.playerengine.schematic.reason.internal_failure": "an internal safety check failed"
+  "command.playerengine.schematic.reason.internal_failure": "an internal safety check failed",
+  "message.playerengine.mine.path_material_pause": "I need %1$s more support blocks for this path (%2$s placements plus ten in reserve). I'll gather safe soft blocks, then resume this target.",
+  "message.playerengine.mine.path_material_resume": "I've collected %s support blocks for the path and am resuming the same mining target.",
+  "message.playerengine.mine.path_material_effects": "I excavated %1$s extra blocks for the path and collected %2$s support blocks. These are separate from the requested mining count.",
+  "message.playerengine.mine.path_material_failed": "I couldn't finish the path-material work: %s.",
+  "message.playerengine.mine.partial_path_material": "Mined %1$s %2$s, then stopped: %3$s.",
+  "message.playerengine.mine.path_material_reason.inventory_full": "not enough accessible inventory room for the complete support top-up",
+  "message.playerengine.mine.path_material_reason.stock_short": "the support quota was used up, or usable stock fell short on the return path",
+  "message.playerengine.mine.path_material_reason.reservation_unavailable": "support blocks are reserved, or their availability cannot be verified",
+  "message.playerengine.mine.path_material_reason.timeout": "the time limit for gathering support blocks expired",
+  "message.playerengine.mine.path_material_reason.source_exhausted": "no more safe, reachable blocks can be gathered without a tool",
+  "message.playerengine.mine.path_material_reason.target_changed": "the selected block changed during the support-material work",
+  "message.playerengine.mine.path_material_reason.pickup_unverified": "I could not verify which support drops were collected, so I stopped",
+  "message.playerengine.mine.path_material_reason.return_blocked": "the return path became blocked",
+  "message.playerengine.mine.path_material_reason.chunk_unavailable": "a required part of the world is not loaded",
+  "message.playerengine.mine.path_material_reason.limit": "the limit for support-material work was reached",
+  "message.playerengine.mine.path_material_reason.legacy_contract": "this saved mining task does not authorize gathering extra support blocks",
+  "message.playerengine.mine.path_material_reason.route_unknown": "I could not verify a complete path to the selected mining block"
 }

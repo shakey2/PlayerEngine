@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "ar_sa",
-  "resourceVersion": "2.0.1",
+  "resourceVersion": "2.1.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -1473,8 +1473,8 @@
     },
     {
       "commandId": "mine",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "4251cea41ceddec492d9599be0d2d7c2fe3f399a9d16dbe3ca64ceb639bd75d6",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "a49fb28e0f15d537dd47fcf9e42851059084919316cdfff25c080cc61c9953b6",
       "aliases": [
         {
           "text": "استخرج هذه الكتلة",
@@ -1493,7 +1493,7 @@
       ],
       "glosses": [
         {
-          "text": "استخراج وجمع الكتل المطابقة",
+          "text": "استخراج وجمع الكتل المطابقة، مع توفير كتل دعم للمسار عند الحاجة",
           "matchForms": [
             "PRIMARY",
             "ARABIC_ORNAMENTAL_FOLD"
@@ -1517,7 +1517,7 @@
           "slotId": "count",
           "terms": [
             {
-              "text": "عدد الكتل المستخرجة",
+              "text": "عدد الكتل المطلوب استخراجها",
               "matchForms": [
                 "PRIMARY",
                 "ARABIC_ORNAMENTAL_FOLD"
@@ -1526,12 +1526,12 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "ar_sa/mine-author.json",
-        "fluentReviewId": "ar_sa/mine-fluent-review.json",
-        "blindBacktranslationId": "ar_sa/opaque-mine-blind-backtranslation.json",
-        "adjudicationId": "ar_sa/mine-adjudication.json"
+        "authoringId": "ar_sa/mine-path-resupply-20260912-r3-author.json",
+        "fluentReviewId": "ar_sa/mine-path-resupply-20260912-r3-fluent-review.json",
+        "blindBacktranslationId": "ar_sa/opaque-pm-20260912-blind.json",
+        "adjudicationId": "ar_sa/mine-path-resupply-20260912-r3-adjudication.json"
       }
     },
     {

@@ -68,11 +68,207 @@ public final class LiveTaskRecoveryBridgeSelfTest {
         worldRecoverySemanticsWithoutBootstrap();
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();
+        minePathMaterialCheckpointRoundTrip();
+        mineMaximumCheckpointFitsFieldBudget();
         gatherMidStepCaptureReconstructReconcile();
         mineMidStepCaptureReconstructReconcile();
         farmMidStepCaptureReconstructReconcile();
         everyFarmFaultBoundaryIsTypedAndOneShot();
         registryRejectsDuplicateKinds();
+    }
+
+    private static void minePathMaterialCheckpointRoundTrip() {
+        var primary = new TypedValue.CoordinateValue("minecraft:overworld", 4, 70, 8);
+        var origin = new TypedValue.CoordinateValue("minecraft:overworld", 4, 64, 8);
+        var source = new MineBlockRecoveryAdapter.SourceReceipt(
+                new TypedValue.CoordinateValue("minecraft:overworld", 5, 63, 8),
+                "minecraft:dirt", "minecraft:dirt", 2, false, 50_000L);
+        var acquisition = new MineBlockRecoveryAdapter.MaterialAcquisition(
+                17, 15, 0, 0, 1, 1_000L, false, source);
+        var path = new MineBlockRecoveryAdapter.PathCheckpoint(
+                primary, "minecraft:iron_ore", origin, 3, 1, 0, 0, acquisition);
+        Map<String, TypedValue> fields = new LinkedHashMap<>();
+        MineBlockLiveTaskRecoveryBridge.encodePathState(fields, path);
+        require(path.equals(MineBlockLiveTaskRecoveryBridge.decodePathState(fields, true)),
+                "mine support checkpoint lost frozen identities, quota, or pending source");
+        require(MineBlockLiveTaskRecoveryBridge.decodePathState(Map.of(), false) == null,
+                "v1 checkpoint without incidental authority must normalize to empty support state");
+        boolean rejected = false;
+        try { MineBlockLiveTaskRecoveryBridge.decodePathState(fields, false); }
+        catch (IllegalArgumentException expected) { rejected = true; }
+        require(rejected, "old contract must not authorize new incidental excavation");
+
+        var future = new LinkedHashMap<>(fields);
+        future.put("mine_checkpoint_version", new TypedValue.CountValue(3));
+        rejected = false;
+        try { MineBlockLiveTaskRecoveryBridge.decodePathState(future, true); }
+        catch (IllegalArgumentException expected) { rejected = true; }
+        require(rejected, "future mine checkpoint must fail closed");
+
+        var partial = new LinkedHashMap<>(fields);
+        partial.remove("material_source");
+        rejected = false;
+        try { MineBlockLiveTaskRecoveryBridge.decodePathState(partial, true); }
+        catch (IllegalArgumentException expected) { rejected = true; }
+        require(rejected, "orphan source fields must not be silently discarded");
+
+        MineBlockTask resumed = new MineBlockTask(
+                new MineBlockParams("minecraft:iron_ore", 3, 32.0, 120.0, 8, 6), null, null)
+                .restorePathMaterials(path, true);
+        var repeated = resumed.durableRecoveryCheckpoint(
+                java.util.UUID.fromString("00000000-0000-0000-0000-000000000811"), 100_000L, 500L);
+        require(path.equals(repeated.pathMaterials()) && repeated.maximumBlocks() == 3
+                        && repeated.remainingActiveTickBudget() == 500L,
+                "fresh root reconstruction changed primary target, quota, or active budget");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void mineMaximumCheckpointFitsFieldBudget() throws Exception {
+        var legacyContract = outputContract("mine_capacity", AgenticSchemas.STEP_MINE_BLOCK,
+                ResourceKey.simple("minecraft:item", "minecraft:cobblestone"));
+        var contract = new StepRecoveryContract(legacyContract.stepId(), legacyContract.order(),
+                legacyContract.kind(), 2, Map.of(
+                        "path_material_policy", new TypedValue.TokenValue("soft_support_v1"),
+                        "path_material_mutation_limit", new TypedValue.CountValue(512)),
+                legacyContract.inputs(), legacyContract.outputs(), legacyContract.worldEffects(),
+                legacyContract.replayClass(), legacyContract.retry(),
+                legacyContract.checkpointCodecId(), legacyContract.reconcilerId());
+        var frozen = new AgenticStepSpec("mine_capacity", AgenticSchemas.STEP_MINE_BLOCK,
+                Map.of("blockId", "minecraft:stone"), null);
+        var primary = new TypedValue.CoordinateValue("minecraft:overworld", 7, 68, 8);
+        var origin = new TypedValue.CoordinateValue("minecraft:overworld", 3, 64, 8);
+        var pending = new MineBlockRecoveryAdapter.HarvestReceipt(0, primary, "minecraft:stone",
+                MineBlockRecoveryAdapter.HarvestStatus.OUTPUT_OBSERVED, "minecraft:cobblestone", 1L);
+        var path = new MineBlockRecoveryAdapter.PathCheckpoint(primary, "minecraft:stone", origin,
+                1_000_000_000, 8, 512, 512, null);
+        var primaryTask = new MineBlockTask(
+                new MineBlockParams("minecraft:stone", 1, 32.0, 120.0, 8, 6), null, null)
+                .restorePathMaterials(path, true);
+        ((List<MineBlockRecoveryAdapter.HarvestReceipt>) field(primaryTask, "harvestReceipts")).add(pending);
+        var bridge = new MineBlockLiveTaskRecoveryBridge();
+        var primaryCapture = bridge.capture(primaryTask, request(contract));
+        require(primaryCapture.succeeded()
+                        && primaryCapture.checkpoint().state().size() == RecoverySchema.MAX_TYPED_ARGS_PER_STEP,
+                "fully populated primary receipt and frozen path must fit the real checkpoint constructor");
+        var primaryRestart = MineBlockLiveTaskRecoveryBridge.decode(frozen, contract, primaryCapture.checkpoint());
+        require(pending.equals(primaryRestart.pendingHarvest()) && path.equals(primaryRestart.pathMaterials())
+                        && primaryRestart.maximumBlocks() == 1 && primaryRestart.remainingBlocks() == 1
+                        && primaryRestart.radius() == 32.0 && primaryRestart.timeoutSeconds() == 120.0
+                        && primaryRestart.toolAcquireMaximumContainers() == 8
+                        && primaryRestart.toolAcquireClimbBudget() == 6
+                        && primaryRestart.hardDeadlineEpochMs() == DEADLINE
+                        && primaryRestart.remainingActiveTickBudget() == TICKS,
+                "compact primary capture lost identities, parameters, receipt, or budgets");
+
+        var source = new MineBlockRecoveryAdapter.SourceReceipt(
+                new TypedValue.CoordinateValue("minecraft:overworld", 4, 63, 8),
+                "minecraft:grass_block", "minecraft:dirt", 1_000_000_000, true, Long.MAX_VALUE);
+        var material = new MineBlockRecoveryAdapter.MaterialAcquisition(
+                266, 266, 265, 266, 512, Long.MAX_VALUE, false, source);
+        var materialPath = new MineBlockRecoveryAdapter.PathCheckpoint(primary, "minecraft:stone", origin,
+                1_000_000_000, 8, 246, 246, material);
+        var materialTask = new MineBlockTask(
+                new MineBlockParams("minecraft:stone", 1, 32.0, 120.0, 8, 6), null, null)
+                .restorePathMaterials(materialPath, true);
+        var materialCapture = bridge.capture(materialTask, request(contract));
+        require(materialCapture.succeeded() && materialCapture.checkpoint().state().size() == 13,
+                "fully populated bounded material source receipt must fit the field budget");
+        var materialRestart = MineBlockLiveTaskRecoveryBridge.decode(frozen, contract, materialCapture.checkpoint());
+        require(materialPath.equals(materialRestart.pathMaterials()) && materialRestart.pendingHarvest() == null
+                        && materialRestart.priorCreditedUnits() == 0L
+                        && materialRestart.hardDeadlineEpochMs() == DEADLINE
+                        && materialRestart.remainingActiveTickBudget() == TICKS,
+                "compact source capture lost source identity, exact counters, epochs, or primary separation");
+
+        var unbrokenSource = new MineBlockRecoveryAdapter.SourceReceipt(source.position(), source.blockId(),
+                source.itemId(), 1_000_000_000, false, Long.MAX_VALUE);
+        var widestMaterial = new MineBlockRecoveryAdapter.MaterialAcquisition(
+                266, 266, 265, 265, 512, Long.MAX_VALUE, false, unbrokenSource);
+        var widestPath = new MineBlockRecoveryAdapter.PathCheckpoint(primary, "minecraft:stone", origin,
+                1_000_000_000, 8, 247, 247, widestMaterial);
+        Map<String, TypedValue> widestFields = new LinkedHashMap<>();
+        MineBlockLiveTaskRecoveryBridge.encodePathState(widestFields, widestPath);
+        require(LiveTaskRecoverySupport.token(widestFields, "path_counts").length() == 103
+                        && widestPath.equals(MineBlockLiveTaskRecoveryBridge.decodePathState(widestFields, true)),
+                "maximum legal counter widths and epochs must round-trip within the 128-byte token cap");
+
+        // Original v1 primary capture remains exactly 16 fields and carries no support authority.
+        var legacy = new LinkedHashMap<>(primaryCapture.checkpoint().state());
+        legacy.remove("mine_parameters");
+        legacy.keySet().removeIf(key -> key.equals("mine_checkpoint_version") || key.startsWith("path_"));
+        legacy.put("maximum_blocks", new TypedValue.CountValue(1));
+        legacy.put("radius_milli", new TypedValue.CountValue(32_000));
+        legacy.put("timeout_millis", new TypedValue.CountValue(120_000));
+        legacy.put("tool_containers", new TypedValue.CountValue(8));
+        legacy.put("tool_climb", new TypedValue.CountValue(6));
+        legacy.put("local_phase", new TypedValue.TokenValue("collecting"));
+        var legacyCheckpoint = checkpointWithState(checkpoint(legacyContract), RecoveryCheckpoint.Phase.MUTATING, legacy);
+        var legacyRestart = MineBlockLiveTaskRecoveryBridge.decode(frozen, legacyContract, legacyCheckpoint);
+        require(legacyCheckpoint.state().size() == 16 && pending.equals(legacyRestart.pendingHarvest())
+                        && legacyRestart.pathMaterials() == null && !legacyRestart.pathMaterialsAuthorized(),
+                "version-one primary receipt compatibility or authority changed");
+
+        // Earlier expanded v2 captures without an active target were valid at the old 15-field size.
+        var oldV2 = new LinkedHashMap<>(legacy);
+        oldV2.keySet().removeIf(key -> key.startsWith("active_"));
+        oldV2.put("mine_checkpoint_version", new TypedValue.CountValue(2));
+        oldV2.put("path_generation", new TypedValue.CountValue(3));
+        oldV2.put("path_excursions", new TypedValue.CountValue(1));
+        oldV2.put("path_acquired", new TypedValue.CountValue(2));
+        oldV2.put("path_excavated", new TypedValue.CountValue(2));
+        var oldRestart = MineBlockLiveTaskRecoveryBridge.decode(frozen, contract,
+                checkpointWithState(primaryCapture.checkpoint(), RecoveryCheckpoint.Phase.VERIFYING, oldV2));
+        require(oldRestart.pathMaterials().generation() == 3 && oldRestart.pathMaterials().acquired() == 2
+                        && oldRestart.pendingHarvest() == null,
+                "previously valid expanded version-two checkpoint no longer decodes");
+
+        Map<String, TypedValue> compact = materialCapture.checkpoint().state();
+        for (String invalidCounters : List.of("1,0,0", "01,0,0,0", "1000000001,0,0,0",
+                "1,1,0,0,17,17,0,1,1,1000,false,0,1,50000")) {
+            var invalid = new LinkedHashMap<>(compact);
+            invalid.put("path_counts", new TypedValue.TokenValue(invalidCounters));
+            require(mineDecodeRejected(frozen, contract, materialCapture.checkpoint(), invalid),
+                    "truncated, noncanonical, overflowing or nonboolean compact counters accepted");
+        }
+        var mixed = new LinkedHashMap<>(compact);
+        mixed.put("path_generation", new TypedValue.CountValue(0));
+        require(mineDecodeRejected(frozen, contract, materialCapture.checkpoint(), mixed),
+                "mixed compact/expanded counters accepted");
+        mixed = new LinkedHashMap<>(compact);
+        mixed.put("maximum_blocks", new TypedValue.CountValue(1));
+        require(mineDecodeRejected(frozen, contract, materialCapture.checkpoint(), mixed),
+                "mixed compact/expanded parameters accepted");
+        var badParameters = new LinkedHashMap<>(compact);
+        badParameters.put("mine_parameters", new TypedValue.TokenValue("1,32000,120000,8,6"));
+        require(mineDecodeRejected(frozen, contract, materialCapture.checkpoint(), badParameters),
+                "truncated compact parameters accepted");
+        for (int wrongVersion : List.of(1, 3)) {
+            var wrong = new LinkedHashMap<>(compact);
+            wrong.put("mine_checkpoint_version", new TypedValue.CountValue(wrongVersion));
+            require(mineDecodeRejected(frozen, contract, materialCapture.checkpoint(), wrong),
+                    "compact state accepted under legacy or future version");
+        }
+        var orphan = new LinkedHashMap<>(compact);
+        orphan.remove("material_source");
+        require(mineDecodeRejected(frozen, contract, materialCapture.checkpoint(), orphan),
+                "compact counters silently discarded an orphan source receipt");
+
+        ((List<MineBlockRecoveryAdapter.HarvestReceipt>) field(materialTask, "harvestReceipts")).add(pending);
+        var impossible = bridge.capture(materialTask, request(contract));
+        require(!impossible.succeeded()
+                        && "mine_primary_source_receipt_phase_mismatch".equals(impossible.reasonToken()),
+                "simultaneous primary/source receipt must fail visibly before field-count validation");
+    }
+
+    private static boolean mineDecodeRejected(AgenticStepSpec frozen, StepRecoveryContract contract,
+            RecoveryCheckpoint original, Map<String, TypedValue> state) {
+        try {
+            MineBlockLiveTaskRecoveryBridge.decode(frozen, contract,
+                    checkpointWithState(original, original.phase(), state));
+            return false;
+        } catch (IllegalArgumentException | ArithmeticException expected) {
+            return true;
+        }
     }
 
     /** Focused recovery semantics that do not require Minecraft registry bootstrap. */

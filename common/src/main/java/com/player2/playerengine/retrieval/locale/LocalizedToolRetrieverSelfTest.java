@@ -55,6 +55,7 @@ public final class LocalizedToolRetrieverSelfTest {
         englishSchematicResumeRoutesDeterministically();
         englishLearningIsPreservedAndFallbackIsFenced();
         allAuthoredAndHeldOutPositives();
+        arabicPoliteMiningRemainsConservative();
         pairwiseInactiveLocaleIsolation();
         sameKeyDifferentLocaleAuthority();
         genericTokenOwnerCutoffIsDeterministic();
@@ -216,6 +217,20 @@ public final class LocalizedToolRetrieverSelfTest {
         }
         if (!covered.equals(SupportedCommandLocales.nonEnglish())) {
             throw new AssertionError("held-out locale coverage mismatch: " + covered);
+        }
+    }
+
+    /** A polite prefix remains a candidate, but must not acquire exact or confident execution authority. */
+    public static void arabicPoliteMiningRemainsConservative() {
+        String locale = "ar_sa";
+        RetrievalResult result = service(locale, owner("arabic-polite-mining"),
+                loaded.index(locale), null, 0).retrieveWithConfidence(
+                "من فضلك استخرج هذه الكتلة", 5, null, RetrievalConfidenceThresholds.defaults());
+        RetrievalHit top = requireTop(result, "mine", "Arabic polite mining candidate");
+        if (result.confidence().empty() || !result.confidence().weak()
+                || !"small_gap".equals(result.confidence().reason())
+                || top.evidenceKind() == RetrievalEvidenceKind.CURATED_EXACT) {
+            throw new AssertionError("Arabic polite mining query acquired unsupported strong authority");
         }
     }
 

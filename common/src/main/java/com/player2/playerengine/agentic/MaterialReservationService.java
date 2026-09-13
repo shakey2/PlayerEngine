@@ -384,6 +384,15 @@ public final class MaterialReservationService {
                 .freeUnits();
     }
 
+    /**
+     * Reads inventory-only authority against a trusted caller's direct, current main/offhand count.
+     * Mutation callbacks must not use a per-tick tracker count. Durable mode retains its own recount.
+     */
+    public ReadResult readInventoryWithLiveHeld(Item item, int held) {
+        if (held < 0) throw new IllegalArgumentException("negative live inventory count");
+        return readWithHeld(item, ReadScope.INVENTORY_ONLY, held);
+    }
+
     /** Package-private count seam keeps typed compatibility coverage independent of a live controller. */
     ReadResult readWithHeld(Item item, ReadScope scope, int held) {
         Objects.requireNonNull(item, "item");

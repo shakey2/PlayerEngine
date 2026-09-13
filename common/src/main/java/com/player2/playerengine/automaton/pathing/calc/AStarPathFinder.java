@@ -59,7 +59,10 @@ public final class AStarPathFinder extends AbstractNodeCostSearch {
       BetterWorldBorder worldBorder = new BetterWorldBorder(this.calcContext.world.getWorldBorder());
       long startTime = System.currentTimeMillis();
       Settings settings = this.calcContext.getBaritone().settings();
-      boolean slowPath = settings.slowPath.get();
+      boolean boundedProbe = this.calcContext.searchNodeLimit > 0
+         || this.calcContext.searchTimeLimitMillis > 0L;
+      boolean slowPath = !boundedProbe && settings.slowPath.get();
+      long probeStarted = System.nanoTime();
       if (slowPath) {
          this.calcContext
             .baritone
@@ -79,6 +82,10 @@ public final class AStarPathFinder extends AbstractNodeCostSearch {
       Moves[] allMoves = Moves.values();
 
       while (!openSet.isEmpty() && numEmptyChunk < pathingMaxChunkBorderFetch && !this.cancelRequested) {
+         if (boundedProbe && (numNodes >= this.calcContext.searchNodeLimit
+               || System.nanoTime() - probeStarted >= this.calcContext.searchTimeLimitMillis * 1_000_000L)) {
+            break;
+         }
          if ((numNodes & timeCheckInterval - 1) == 0) {
             long now = System.currentTimeMillis();
             if (now - failureTimeoutTime >= 0L || !failing && now - primaryTimeoutTime >= 0L) {
@@ -104,6 +111,10 @@ public final class AStarPathFinder extends AbstractNodeCostSearch {
          for (Moves moves : allMoves) {
             int newX = currentNode.x + moves.xOffset;
             int newZ = currentNode.z + moves.zOffset;
+            if (!moves.dynamicXZ && !moves.dynamicY
+                  && !this.calcContext.maySearchAt(newX, currentNode.y + moves.yOffset, newZ)) {
+               continue;
+            }
             if ((newX >> 4 != currentNode.x >> 4 || newZ >> 4 != currentNode.z >> 4) && !this.calcContext.isLoaded(newX, newZ)) {
                if (!moves.dynamicXZ) {
                   numEmptyChunk++;
@@ -115,6 +126,9 @@ public final class AStarPathFinder extends AbstractNodeCostSearch {
                moves.apply(this.calcContext, currentNode.x, currentNode.y, currentNode.z, res);
                numMovementsConsidered++;
                double actionCost = res.cost;
+               if (!this.calcContext.maySearchAt(res.x, res.y, res.z)) {
+                  continue;
+               }
                if (!(actionCost >= 1000000.0) && !(res.oxygenCost + currentNode.oxygenCost >= this.calcContext.breathTime)) {
                   if (actionCost <= 0.0 || Double.isNaN(actionCost)) {
                      throw new IllegalStateException(moves + " calculated implausible cost " + actionCost);

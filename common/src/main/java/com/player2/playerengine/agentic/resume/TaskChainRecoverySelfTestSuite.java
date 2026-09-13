@@ -70,6 +70,7 @@ public final class TaskChainRecoverySelfTestSuite {
         ExactCustodyTransferSelfTest.runAll();
         FrozenFurnaceCustodyGateSelfTest.runAll();
         LiveTaskRecoveryBridgeSelfTest.runAll();
+        com.player2.playerengine.tasks.agentic.MinePathMaterialSelfTest.runAll();
         MinecraftDurableReservationFactorySelfTest.runAll();
         MinecraftChainResumeRuntimePortActiveTickSelfTest.runAll();
         MinecraftChainResumeRuntimePortDebitAttachmentSelfTest.runAll();

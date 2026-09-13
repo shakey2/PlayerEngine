@@ -59,6 +59,73 @@ public class LivingEntityInventory implements Container, Nameable {
    public LivingEntity player;
    private int changeCount;
 
+   private Object insertionWitnessOwner;
+   private InsertionWitness insertionWitness;
+
+   /** Passive, exact-stack evidence; it never changes insertion, slots, or return values. */
+   public static final class InsertionWitness {
+      private final ItemStack expected;
+      private final java.util.function.IntSupplier freeUnits;
+      private int attempts;
+      private int incomingUnits;
+      private int insertedUnits;
+      private int beforeFree = -1;
+      private int afterFree = -1;
+      private boolean uncertain;
+      private boolean completed;
+
+      private InsertionWitness(ItemStack expected, java.util.function.IntSupplier freeUnits) {
+         this.expected = java.util.Objects.requireNonNull(expected);
+         this.freeUnits = java.util.Objects.requireNonNull(freeUnits);
+      }
+      private int snapshot() {
+         try { return freeUnits.getAsInt(); }
+         catch (RuntimeException unavailable) {
+            uncertain = true; // Reported as an unverified receipt by the owning task.
+            return -1;
+         }
+      }
+      private void before(ItemStack incoming) {
+         attempts++;
+         incomingUnits = incoming.getCount();
+         beforeFree = snapshot();
+      }
+      private void after(ItemStack incoming, boolean normalReturn) {
+         insertedUnits = incomingUnits - incoming.getCount();
+         afterFree = snapshot();
+         completed = normalReturn;
+         uncertain |= !normalReturn || beforeFree < 0 || afterFree < 0;
+      }
+      public int attempts() { return attempts; }
+      public int incomingUnits() { return incomingUnits; }
+      public int insertedUnits() { return insertedUnits; }
+      public int beforeFree() { return beforeFree; }
+      public int afterFree() { return afterFree; }
+      public boolean verifiedUnit() {
+         return completed && !uncertain && attempts == 1 && incomingUnits == 1
+               && insertedUnits == 1 && afterFree == beforeFree + 1;
+      }
+   }
+
+   public InsertionWitness watchInsertion(Object owner, ItemStack expected,
+         java.util.function.IntSupplier freeUnits) {
+      if (insertionWitnessOwner != null && insertionWitnessOwner != owner) {
+         throw new IllegalStateException("inventory insertion witness already owned");
+      }
+      java.util.Objects.requireNonNull(owner);
+      InsertionWitness prepared = new InsertionWitness(expected, freeUnits);
+      insertionWitnessOwner = owner;
+      insertionWitness = prepared;
+      return insertionWitness;
+   }
+
+   public void clearInsertionWitness(Object owner) {
+      if (insertionWitnessOwner == owner) {
+         insertionWitnessOwner = null;
+         insertionWitness = null;
+      }
+   }
+
    public LivingEntityInventory(LivingEntity player) {
       this.player = player;
    }
@@ -267,6 +334,21 @@ public class LivingEntityInventory implements Container, Nameable {
    }
 
    public boolean insertStack(int slot, ItemStack stack) {
+      InsertionWitness witness = this.insertionWitness;
+      if (witness == null || witness.expected != stack) return insertStackUnobserved(slot, stack);
+      witness.before(stack);
+      boolean normalReturn = false;
+      try {
+         boolean result = insertStackUnobserved(slot, stack);
+         normalReturn = true;
+         return result;
+      } finally {
+         // The normal NPC pickup caller restores the entity stack count after this method returns.
+         witness.after(stack, normalReturn);
+      }
+   }
+
+   private boolean insertStackUnobserved(int slot, ItemStack stack) {
       if (stack.isEmpty()) {
          return false;
       } else {

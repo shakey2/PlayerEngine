@@ -44,7 +44,7 @@ public final class PilotRecoveryStepContracts {
     public static StepRecoveryContractRegistry create(RecoveryStepContractEnvironment environment) {
         Objects.requireNonNull(environment, "environment");
         return StepRecoveryContractRegistry.builder()
-                .register(AgenticSchemas.STEP_MINE_BLOCK, 1,
+                .register(AgenticSchemas.STEP_MINE_BLOCK, 2,
                         (step, context) -> compileMine(step, context, environment))
                 .register(AgenticSchemas.STEP_SMELT_ITEMS, 1,
                         (step, context) -> compileSmelt(step, context, environment))
@@ -83,6 +83,9 @@ public final class PilotRecoveryStepContracts {
         Map<String, TypedValue> canonical = new LinkedHashMap<>();
         canonical.put("block", new TypedValue.TokenValue(block));
         canonical.put("max_blocks", new TypedValue.CountValue(maxBlocks));
+        canonical.put("path_material_policy", new TypedValue.TokenValue("soft_support_v1"));
+        canonical.put("path_material_mutation_limit",
+                new TypedValue.CountValue(MineBlockRecoveryAdapter.MAX_PATH_MATERIAL_MUTATIONS));
         copyDecimal(args, canonical, "radius", "radius", "32.0");
         copyDecimal(args, canonical, "timeoutseconds", "timeout_seconds", "120.0");
         return draft(context, canonical, List.of(), List.of(output), List.of(),

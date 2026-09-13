@@ -45,6 +45,35 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 public final class InventoryBehavior extends Behavior {
+   private Object throwawayPolicyOwner;
+   private Predicate<ItemStack> throwawayPolicy;
+
+   /** A task-local fence, applied both when exposing inventory and when selecting a placement. */
+   public void setThrowawayPolicy(Object owner, Predicate<ItemStack> policy) {
+      if (throwawayPolicyOwner != null && throwawayPolicyOwner != owner) {
+         throw new IllegalStateException("throwaway policy already owned");
+      }
+      throwawayPolicyOwner = java.util.Objects.requireNonNull(owner);
+      throwawayPolicy = java.util.Objects.requireNonNull(policy);
+   }
+
+   public void clearThrowawayPolicy(Object owner) {
+      if (throwawayPolicyOwner == owner) {
+         throwawayPolicyOwner = null;
+         throwawayPolicy = null;
+      }
+   }
+
+   public boolean hasThrowawayPolicy() { return throwawayPolicyOwner != null; }
+
+   /** Mine admission must not suppress an ordinary schematic's exact non-throwaway material. */
+   public static boolean placementBlockedByPolicy(boolean policyActive, boolean hasThrowaway) {
+      return policyActive && !hasThrowaway;
+   }
+
+   private boolean permittedThrowaway(ItemStack stack) {
+      return !stack.isEmpty() && (throwawayPolicy == null || throwawayPolicy.test(stack));
+   }
    public InventoryBehavior(Baritone baritone) {
       super(baritone);
    }
@@ -112,7 +141,8 @@ public final class InventoryBehavior extends Behavior {
       NonNullList<ItemStack> invy = inventory.main;
 
       for (int i = 0; i < invy.size(); i++) {
-         if (this.baritone.settings().acceptableThrowawayItems.get().contains(((ItemStack)invy.get(i)).getItem())) {
+         if (this.permittedThrowaway(invy.get(i))
+               && this.baritone.settings().acceptableThrowawayItems.get().contains(invy.get(i).getItem())) {
             return i;
          }
       }
@@ -196,7 +226,7 @@ public final class InventoryBehavior extends Behavior {
 
          for (int i = 0; i < 9; i++) {
             ItemStack item = (ItemStack)var7.get(i);
-            if (desired.test(item)) {
+            if (this.permittedThrowaway(item) && desired.test(item)) {
                if (select) {
                   p.getLivingInventory().selectedSlot = i;
                }
@@ -205,7 +235,8 @@ public final class InventoryBehavior extends Behavior {
             }
          }
 
-         if (desired.test((ItemStack)p.getLivingInventory().offHand.get(0))) {
+         if (this.permittedThrowaway(p.getLivingInventory().offHand.get(0))
+               && desired.test(p.getLivingInventory().offHand.get(0))) {
             for (int ix = 0; ix < 9; ix++) {
                ItemStack item = (ItemStack)var7.get(ix);
                if (item.isEmpty() || item.getItem() instanceof PickaxeItem) {
@@ -215,6 +246,31 @@ public final class InventoryBehavior extends Behavior {
 
                   return true;
                }
+            }
+         }
+
+         // The scoped count includes main inventory only when ordinary inventory movement is enabled.
+         // Expose exactly the same eligible stack here; never fall back to a protected hotbar stack.
+         if (throwawayPolicy != null && this.baritone.settings().allowInventory.get()) {
+            LivingEntityInventory inventory = p.getLivingInventory();
+            for (int i = 9; i < inventory.main.size(); i++) {
+               ItemStack stack = inventory.main.get(i);
+               if (permittedThrowaway(stack) && desired.test(stack)) {
+                  if (select) {
+                     swapWithHotBar(i, 8, inventory);
+                     inventory.selectedSlot = 8;
+                  }
+                  return true;
+               }
+            }
+            ItemStack offhand = inventory.offHand.get(0);
+            if (permittedThrowaway(offhand) && desired.test(offhand)) {
+               if (select) {
+                  inventory.offHand.set(0, inventory.main.get(8));
+                  inventory.main.set(8, offhand);
+                  inventory.selectedSlot = 8;
+               }
+               return true;
             }
          }
 

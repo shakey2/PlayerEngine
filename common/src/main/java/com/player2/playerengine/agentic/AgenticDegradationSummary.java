@@ -112,6 +112,9 @@ public final class AgenticDegradationSummary {
             }
         }
 
+        String supportClause = minePathMaterialClause(s.getMineProgress());
+        if (supportClause != null) clauses.add(supportClause);
+
         // --- Farming (finite setup_farm / harvest_farm tasks) ---
         if (s.getFarmDegradation() != DegradationLevel.CLEAN) {
             clauses.add(farmClause(s.getFarmDegradationReason(), s.getFarmProgress()));
@@ -470,7 +473,24 @@ public final class AgenticDegradationSummary {
      * target) do NOT pass through here — they surface via {@code progressForKind("mine_block")}.
      * Defensive: unknown tokens fall through to a generic, reason-preserving form.
      */
+    static String minePathMaterialClause(String progress) {
+        int excavated = parseToken(progress, "pathExcavated=");
+        int acquired = parseToken(progress, "pathAcquired=");
+        String failure = parseStringToken(progress, "pathFailure=");
+        String facts = excavated > 0 ? "incidentally excavated " + excavated
+                + " extra path-material blocks and collected " + Math.max(0, acquired)
+                + " support blocks; these do not count as requested mined blocks" : "";
+        if (failure != null && failure.startsWith("path_material_")) {
+            String reason = com.player2.playerengine.tasks.agentic.MineBlockTask.pathFailureForModel(failure);
+            return (facts.isEmpty() ? "" : facts + "; ") + "support resupply incomplete: " + reason;
+        }
+        return facts.isEmpty() ? null : facts;
+    }
+
     private static String mineClause(String reason, String progress) {
+        if (reason != null && reason.startsWith("path_material_")) {
+            return "mine partial: " + com.player2.playerengine.tasks.agentic.MineBlockTask.pathFailureForModel(reason);
+        }
         if (reason == null) {
             reason = "";
         }

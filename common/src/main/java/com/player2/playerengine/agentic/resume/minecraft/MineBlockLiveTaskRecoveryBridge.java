@@ -62,24 +62,29 @@ public final class MineBlockLiveTaskRecoveryBridge implements LiveTaskRecoveryBr
                     Integer.toString(harvest.sequence())));
         }
         Map<String, TypedValue> state = new LinkedHashMap<>();
+        encodePathState(state, local.pathMaterials());
         state.put("identity", new TypedValue.DigestValue("sha256", identity));
         state.put("target", new TypedValue.TokenValue(local.targetBlockToken()));
-        state.put("maximum_blocks", new TypedValue.CountValue(local.maximumBlocks()));
-        state.put("radius_milli", new TypedValue.CountValue(local.radiusMilliBlocks()));
-        state.put("timeout_millis", new TypedValue.CountValue(local.timeoutMillis()));
-        state.put("tool_containers", new TypedValue.CountValue(
-                local.toolAcquireMaximumContainers()));
-        state.put("tool_climb", new TypedValue.CountValue(local.toolAcquireClimbBudget()));
+        state.put("mine_parameters", new TypedValue.TokenValue(String.join(",",
+                countToken(local.maximumBlocks()), countToken(local.radiusMilliBlocks()),
+                countToken(local.timeoutMillis()), countToken(local.toolAcquireMaximumContainers()),
+                countToken(local.toolAcquireClimbBudget()), local.phaseToken())));
         long settledMutations = local.harvestReceipts().stream()
                 .filter(MineBlockLiveTaskRecoveryBridge::isSettledMutation).count();
         state.put("mutated_blocks", new TypedValue.CountValue(
                 local.priorMutatedBlocks() + settledMutations));
         state.put("credited_units", new TypedValue.CountValue(credited));
-        state.put("local_phase", new TypedValue.TokenValue(local.phaseToken()));
         HarvestReceipt inFlight = local.harvestReceipts().stream()
                 .filter(receipt -> receipt.status() == HarvestStatus.BROKEN_PENDING_CREDIT
                         || receipt.status() == HarvestStatus.OUTPUT_OBSERVED)
                 .findFirst().orElse(null);
+        if (inFlight != null && local.pathMaterials() != null
+                && (local.pathMaterials().acquisition() != null
+                    || local.pathMaterials().primary() != null
+                        && (!local.pathMaterials().primary().equals(inFlight.position())
+                            || !local.pathMaterials().primaryBlockId().equals(inFlight.blockId())))) {
+            return CaptureResult.failed("mine_primary_source_receipt_phase_mismatch");
+        }
         if (inFlight != null) {
             state.put("active_sequence", new TypedValue.CountValue(inFlight.sequence()));
             state.put("active_position", inFlight.position());
@@ -96,6 +101,8 @@ public final class MineBlockLiveTaskRecoveryBridge implements LiveTaskRecoveryBr
         RecoveryCheckpoint.Phase phase = "terminal_completion".equals(request.causeToken())
                 ? RecoveryCheckpoint.Phase.COMPLETE
                 : local.harvestReceipts().isEmpty()
+                    && (local.pathMaterials() == null || local.pathMaterials().excavated() == 0
+                        && local.pathMaterials().acquisition() == null)
                 ? RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS
                 : inFlight == null
                 ? RecoveryCheckpoint.Phase.VERIFYING
@@ -145,7 +152,7 @@ public final class MineBlockLiveTaskRecoveryBridge implements LiveTaskRecoveryBr
         String invalid = LiveTaskRecoverySupport.validateReconstruction(
                 AgenticSchemas.STEP_MINE_BLOCK, frozenStep, contract, checkpoint);
         if (invalid != null) throw new IllegalArgumentException(invalid);
-        Map<String, TypedValue> state = checkpoint.state();
+        Map<String, TypedValue> state = expandParameters(checkpoint.state());
         String target = LiveTaskRecoverySupport.token(state, "target");
         Map<String, String> args = LiveTaskRecoverySupport.normalizedArgs(frozenStep);
         String frozenTarget = args.get("blockid");
@@ -197,10 +204,17 @@ public final class MineBlockLiveTaskRecoveryBridge implements LiveTaskRecoveryBr
                     LiveTaskRecoverySupport.coordinate(state, "active_position"),
                     block.value().resourceId(), status, outputItem, outputUnits);
         }
+        var pathState = decodePathState(state, supportsAuthorized(contract));
+        if (pending != null && pathState != null && (pathState.acquisition() != null
+                || pathState.primary() != null && (!pathState.primary().equals(pending.position())
+                    || !pathState.primaryBlockId().equals(pending.blockId())))) {
+            throw new IllegalArgumentException("mine primary/source receipt phase mismatch");
+        }
         return new MineBlockRecoveryAdapter.RestartSpec(
                 target, maximum, maximum - mutated, radius / 1000.0, timeout / 1000.0,
                 containers, climb, checkpoint.hardDeadlineEpochMs(),
-                checkpoint.remainingActiveTickBudget(), credited, pending);
+                checkpoint.remainingActiveTickBudget(), credited, pending,
+                pathState, supportsAuthorized(contract));
     }
 
     private static MineBlockTask task(
@@ -219,7 +233,191 @@ public final class MineBlockLiveTaskRecoveryBridge implements LiveTaskRecoveryBr
                 spec.priorCreditedUnits(),
                 spec.pendingHarvest(),
                 spec.hardDeadlineEpochMs(),
-                spec.remainingActiveTickBudget());
+                spec.remainingActiveTickBudget()).restorePathMaterials(
+                        spec.pathMaterials(), spec.pathMaterialsAuthorized());
+    }
+
+    static void encodePathState(Map<String, TypedValue> values,
+            MineBlockRecoveryAdapter.PathCheckpoint path) {
+        values.put("mine_checkpoint_version", new TypedValue.CountValue(MineBlockRecoveryAdapter.CHECKPOINT_VERSION));
+        if (path == null) path = new MineBlockRecoveryAdapter.PathCheckpoint(null, null, null, 0, 0, 0, 0, null);
+        List<String> counters = new ArrayList<>(List.of(countToken(path.generation()), countToken(path.excursions()),
+                countToken(path.acquired()), countToken(path.excavated())));
+        if (path.primary() != null) {
+            values.put("path_primary", path.primary());
+            values.put("path_primary_block", new TypedValue.TokenValue(path.primaryBlockId()));
+            values.put("path_origin", path.origin());
+        }
+        var material = path.acquisition();
+        if (material != null) {
+            counters.addAll(List.of(countToken(material.targetStock()), countToken(material.quota()),
+                    countToken(material.acquired()), countToken(material.excavated()),
+                    countToken(material.candidates()), Long.toString(material.startedEpochMs()),
+                    Boolean.toString(material.returning())));
+            var source = material.pending();
+            if (source != null) {
+                values.put("material_source", source.position());
+                values.put("material_source_block", new TypedValue.TokenValue(source.blockId()));
+                values.put("material_source_item", new TypedValue.TokenValue(source.itemId()));
+                counters.addAll(List.of(countToken(source.inventoryBefore()), Boolean.toString(source.broken()),
+                        Long.toString(source.deadlineEpochMs())));
+            }
+        }
+        // At most 14 bounded scalars (103 ASCII bytes at current domain caps); identities stay typed.
+        values.put("path_counts", new TypedValue.TokenValue(String.join(",", counters)));
+    }
+
+    private static final List<String> PARAMETER_COUNTS = List.of(
+            "maximum_blocks", "radius_milli", "timeout_millis", "tool_containers", "tool_climb");
+    private static final List<String> PATH_COUNTS = List.of(
+            "path_generation", "path_excursions", "path_acquired", "path_excavated");
+    private static final List<String> MATERIAL_COUNTS = List.of(
+            "material_target", "material_quota", "material_acquired", "material_excavated", "material_candidates");
+
+    private static String countToken(long value) {
+        return Long.toString(new TypedValue.CountValue(value).value());
+    }
+
+    private static long canonicalLong(String value) {
+        long parsed = Long.parseLong(value);
+        if (!Long.toString(parsed).equals(value)) throw new IllegalArgumentException("noncanonical mine number");
+        return parsed;
+    }
+
+    private static TypedValue.BooleanValue canonicalBoolean(String value) {
+        if (!"true".equals(value) && !"false".equals(value)) {
+            throw new IllegalArgumentException("invalid compact mine boolean");
+        }
+        return new TypedValue.BooleanValue(Boolean.parseBoolean(value));
+    }
+
+    private static void requireCompactVersion(Map<String, TypedValue> state) {
+        if (!new TypedValue.CountValue(MineBlockRecoveryAdapter.CHECKPOINT_VERSION)
+                .equals(state.get("mine_checkpoint_version"))) {
+            throw new IllegalArgumentException("compact mine state requires version two");
+        }
+    }
+
+    private static Map<String, TypedValue> expandParameters(Map<String, TypedValue> original) {
+        if (!original.containsKey("mine_parameters")) return original; // Version 1 and earlier expanded v2.
+        requireCompactVersion(original);
+        if (PARAMETER_COUNTS.stream().anyMatch(original::containsKey) || original.containsKey("local_phase")) {
+            throw new IllegalArgumentException("mixed compact and expanded mine parameters");
+        }
+        String[] fields = LiveTaskRecoverySupport.token(original, "mine_parameters").split(",", -1);
+        if (fields.length != 6) throw new IllegalArgumentException("partial compact mine parameters");
+        Map<String, TypedValue> expanded = new LinkedHashMap<>(original);
+        expanded.remove("mine_parameters");
+        for (int i = 0; i < PARAMETER_COUNTS.size(); i++) {
+            expanded.put(PARAMETER_COUNTS.get(i), new TypedValue.CountValue(canonicalLong(fields[i])));
+        }
+        expanded.put("local_phase", new TypedValue.TokenValue(
+                com.player2.playerengine.agentic.resume.RecoverySchema.requireToken(fields[5], "mine phase")));
+        return expanded;
+    }
+
+    private static Map<String, TypedValue> expandPathCounts(Map<String, TypedValue> original) {
+        if (!original.containsKey("path_counts")) return original; // Preserve readable old-v2 checkpoints.
+        requireCompactVersion(original);
+        List<String> expandedOnly = new ArrayList<>(PATH_COUNTS);
+        expandedOnly.addAll(MATERIAL_COUNTS);
+        expandedOnly.addAll(List.of("material_started", "material_returning",
+                "material_source_inventory", "material_source_broken", "material_source_deadline"));
+        if (expandedOnly.stream().anyMatch(original::containsKey)) {
+            throw new IllegalArgumentException("mixed compact and expanded mine counters");
+        }
+        String[] fields = LiveTaskRecoverySupport.token(original, "path_counts").split(",", -1);
+        if (fields.length != 4 && fields.length != 11 && fields.length != 14) {
+            throw new IllegalArgumentException("partial compact mine counters");
+        }
+        Map<String, TypedValue> expanded = new LinkedHashMap<>(original);
+        expanded.remove("path_counts");
+        for (int i = 0; i < PATH_COUNTS.size(); i++) {
+            expanded.put(PATH_COUNTS.get(i), new TypedValue.CountValue(canonicalLong(fields[i])));
+        }
+        if (fields.length >= 11) {
+            for (int i = 0; i < MATERIAL_COUNTS.size(); i++) {
+                expanded.put(MATERIAL_COUNTS.get(i), new TypedValue.CountValue(canonicalLong(fields[4 + i])));
+            }
+            expanded.put("material_started", new TypedValue.TokenValue(Long.toString(canonicalLong(fields[9]))));
+            expanded.put("material_returning", canonicalBoolean(fields[10]));
+        }
+        if (fields.length == 14) {
+            expanded.put("material_source_inventory", new TypedValue.CountValue(canonicalLong(fields[11])));
+            expanded.put("material_source_broken", canonicalBoolean(fields[12]));
+            expanded.put("material_source_deadline", new TypedValue.TokenValue(Long.toString(canonicalLong(fields[13]))));
+        }
+        return expanded;
+    }
+
+    static MineBlockRecoveryAdapter.PathCheckpoint decodePathState(Map<String, TypedValue> saved,
+            boolean authorized) {
+        Map<String, TypedValue> state = expandPathCounts(saved);
+        int version = state.containsKey("mine_checkpoint_version")
+                ? Math.toIntExact(LiveTaskRecoverySupport.count(state, "mine_checkpoint_version")) : 1;
+        if (version < 1 || version > MineBlockRecoveryAdapter.CHECKPOINT_VERSION) {
+            throw new IllegalArgumentException("unsupported mine checkpoint version");
+        }
+        if (version == 1) {
+            if (state.keySet().stream().anyMatch(key -> key.startsWith("path_") || key.startsWith("material_"))) {
+                throw new IllegalArgumentException("legacy mine carries unknown support state");
+            }
+            return null;
+        }
+        MineBlockRecoveryAdapter.MaterialAcquisition material = null;
+        if (state.containsKey("material_target")) {
+            if (!authorized) throw new IllegalArgumentException("mine path material contract not authorized");
+            MineBlockRecoveryAdapter.SourceReceipt source = null;
+            if (!state.containsKey("material_source") && state.keySet().stream()
+                    .anyMatch(key -> key.startsWith("material_source_"))) {
+                throw new IllegalArgumentException("partial support source receipt");
+            }
+            if (state.containsKey("material_source")) {
+                source = new MineBlockRecoveryAdapter.SourceReceipt(
+                        LiveTaskRecoverySupport.coordinate(state, "material_source"),
+                        LiveTaskRecoverySupport.token(state, "material_source_block"),
+                        LiveTaskRecoverySupport.token(state, "material_source_item"),
+                        Math.toIntExact(LiveTaskRecoverySupport.count(state, "material_source_inventory")),
+                        booleanValue(state, "material_source_broken"),
+                        Long.parseLong(LiveTaskRecoverySupport.token(state, "material_source_deadline")));
+            }
+            material = new MineBlockRecoveryAdapter.MaterialAcquisition(
+                    Math.toIntExact(LiveTaskRecoverySupport.count(state, "material_target")),
+                    Math.toIntExact(LiveTaskRecoverySupport.count(state, "material_quota")),
+                    Math.toIntExact(LiveTaskRecoverySupport.count(state, "material_acquired")),
+                    Math.toIntExact(LiveTaskRecoverySupport.count(state, "material_excavated")),
+                    Math.toIntExact(LiveTaskRecoverySupport.count(state, "material_candidates")),
+                    Long.parseLong(LiveTaskRecoverySupport.token(state, "material_started")),
+                    booleanValue(state, "material_returning"), source);
+        } else if (state.keySet().stream().anyMatch(key -> key.startsWith("material_"))) {
+            throw new IllegalArgumentException("partial support acquisition state");
+        }
+        boolean frozen = state.containsKey("path_primary");
+        if (!frozen && (state.containsKey("path_primary_block") || state.containsKey("path_origin"))) {
+            throw new IllegalArgumentException("partial frozen mine target");
+        }
+        return new MineBlockRecoveryAdapter.PathCheckpoint(
+                frozen ? LiveTaskRecoverySupport.coordinate(state, "path_primary") : null,
+                frozen ? LiveTaskRecoverySupport.token(state, "path_primary_block") : null,
+                frozen ? LiveTaskRecoverySupport.coordinate(state, "path_origin") : null,
+                Math.toIntExact(LiveTaskRecoverySupport.count(state, "path_generation")),
+                Math.toIntExact(LiveTaskRecoverySupport.count(state, "path_excursions")),
+                Math.toIntExact(LiveTaskRecoverySupport.count(state, "path_acquired")),
+                Math.toIntExact(LiveTaskRecoverySupport.count(state, "path_excavated")), material);
+    }
+
+    private static boolean booleanValue(Map<String, TypedValue> state, String key) {
+        if (!(state.get(key) instanceof TypedValue.BooleanValue value)) {
+            throw new IllegalArgumentException("missing typed support boolean");
+        }
+        return value.value();
+    }
+
+    static boolean supportsAuthorized(StepRecoveryContract contract) {
+        return contract.codecVersion() == 2
+                && new TypedValue.TokenValue("soft_support_v1").equals(contract.canonicalArgs().get("path_material_policy"))
+                && new TypedValue.CountValue(MineBlockRecoveryAdapter.MAX_PATH_MATERIAL_MUTATIONS)
+                        .equals(contract.canonicalArgs().get("path_material_mutation_limit"));
     }
 
     private static String identity(MineBlockRecoveryAdapter.Checkpoint checkpoint) {
