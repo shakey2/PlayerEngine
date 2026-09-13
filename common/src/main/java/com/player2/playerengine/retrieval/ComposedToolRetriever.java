@@ -31,7 +31,6 @@ public final class ComposedToolRetriever implements ToolRetrievalService {
     private final LocalizedAliasIndex curated;
     private final LearnedAliasIndex learned;
     private final RetrievalTurnCoordinator turn;
-    private final Set<String> curatedCoverageTokens;
     private volatile RetrievalTurnSnapshot snapshot;
 
     public ComposedToolRetriever(ToolRetriever english, LocalizedAliasIndex curated,
@@ -47,7 +46,6 @@ public final class ComposedToolRetriever implements ToolRetrievalService {
         this.curated = curated;
         this.learned = learned;
         this.turn = turn;
-        this.curatedCoverageTokens = curated == null ? Set.of() : curated.coverageTokens();
         this.snapshot = snapshot;
         if (curated != null && snapshot != null && !curated.locale().equals(snapshot.activeRetrievalLocale())) {
             throw new IllegalArgumentException("curated locale does not match turn snapshot");
@@ -203,7 +201,7 @@ public final class ComposedToolRetriever implements ToolRetrievalService {
         int limit = Math.min(topK, ordered.size());
         ArrayList<RetrievalHit> hits = new ArrayList<>(limit);
         for (int i = 0; i < limit; i++) hits.add(ordered.get(i).toHit());
-        RetrievalConfidence confidence = confidence(goal, hits, thresholds);
+        RetrievalConfidence confidence = confidence(goal, hits, thresholds, curatedQuery);
         return new RetrievalResult(List.copyOf(hits), confidence);
     }
 
@@ -236,7 +234,7 @@ public final class ComposedToolRetriever implements ToolRetrievalService {
         int limit = Math.min(topK, ordered.size());
         ArrayList<RetrievalHit> hits = new ArrayList<>(limit);
         for (int i = 0; i < limit; i++) hits.add(ordered.get(i).toHit());
-        return new RetrievalResult(List.copyOf(hits), confidence(goal, hits, thresholds));
+        return new RetrievalResult(List.copyOf(hits), confidence(goal, hits, thresholds, null));
     }
 
     private void admitLane(Map<String, Candidate> candidates, List<String> ids,
@@ -278,7 +276,8 @@ public final class ComposedToolRetriever implements ToolRetrievalService {
     }
 
     private RetrievalConfidence confidence(String goal, List<RetrievalHit> hits,
-                                           RetrievalConfidenceThresholds thresholds) {
+                                           RetrievalConfidenceThresholds thresholds,
+                                           LocalizedAliasIndex.PreparedQuery curatedQuery) {
         if (hits.isEmpty()) return emptyConfidence(thresholds);
         RetrievalHit top = hits.get(0);
         double second = hits.size() > 1 ? hits.get(1).score() : 0.0;
@@ -288,32 +287,23 @@ public final class ComposedToolRetriever implements ToolRetrievalService {
                     ? RetrievalConfidence.REASON_CANONICAL_EXACT : RetrievalConfidence.REASON_CURATED_EXACT;
             return new RetrievalConfidence(top.score(), second, gap, 1.0, false, false, reason);
         }
-        double coverage = coverage(goal, top.toolId());
+        double coverage = canonicalCoverage(goal, top.toolId());
+        if (curatedQuery != null && top.rank(1) != Integer.MAX_VALUE) {
+            // Measure the exact analyzed evidence that admitted this alias candidate, not a second
+            // surface-token pass that mistakes filler/unseen slot values for missing intent support.
+            coverage = Math.max(coverage, curated.admittedAliasTokenCoverage(curatedQuery, top.toolId()));
+        }
         boolean learnedOnly = top.evidenceKind() == RetrievalEvidenceKind.LEARNED;
-        boolean weak = learnedOnly || top.score() < thresholds.weakBelowScore()
-                || (hits.size() > 1 && gap < thresholds.weakGapRatio())
-                || coverage < thresholds.weakTokenCoverage();
-        String reason = learnedOnly ? RetrievalConfidence.REASON_LEARNED_ONLY : weak
-                ? (top.score() < thresholds.weakBelowScore() ? RetrievalConfidence.REASON_LOW_SCORE
-                : (hits.size() > 1 && gap < thresholds.weakGapRatio()
-                ? RetrievalConfidence.REASON_SMALL_GAP : RetrievalConfidence.REASON_LOW_COVERAGE))
+        boolean indirectOnly = top.evidenceKind() == RetrievalEvidenceKind.CURATED_GLOSS
+                || top.evidenceKind() == RetrievalEvidenceKind.CURATED_SLOT;
+        // Fused scores/gaps are ranking diagnostics. Sparse support never grants exact authority,
+        // and learned-only evidence still cannot suppress a weak-evidence retry.
+        boolean weak = learnedOnly || indirectOnly || coverage < thresholds.weakTokenCoverage();
+        String reason = learnedOnly ? RetrievalConfidence.REASON_LEARNED_ONLY
+                : indirectOnly ? RetrievalConfidence.REASON_INDIRECT_ONLY : weak
+                ? RetrievalConfidence.REASON_LOW_COVERAGE
                 : RetrievalConfidence.REASON_STRONG;
         return new RetrievalConfidence(top.score(), second, gap, coverage, false, weak, reason);
-    }
-
-    private double coverage(String goal, String id) {
-        CommandLocaleNormalizationProfiles.Profile profile = profile();
-        Set<String> query = new LinkedHashSet<>(profile.tokenize(goal));
-        if (query.isEmpty()) return 1.0;
-        int queryCount = query.size();
-        Set<String> searchable = new LinkedHashSet<>();
-        ToolDocument doc = english.getRegistry().getDocument(id);
-        if (doc != null) searchable.addAll(profile.tokenize(doc.indexedText()));
-        int covered = 0;
-        for (String token : query) {
-            if (searchable.contains(token) || curatedCoverageTokens.contains(token)) covered++;
-        }
-        return (double) covered / queryCount;
     }
 
     private double canonicalCoverage(String goal, String id) {

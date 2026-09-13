@@ -20,13 +20,13 @@ public record RetrievalConfidence(
     public static final String REASON_CANONICAL_EXACT = "canonical_exact";
     public static final String REASON_CURATED_EXACT = "curated_exact";
     public static final String REASON_LEARNED_ONLY = "learned_only";
+    public static final String REASON_INDIRECT_ONLY = "indirect_only";
 
     /**
-     * Returns whether this result must use the deterministic full-command-list prompt fallback.
-     * The caller still owns the fallback configuration flag; a weak result is allowed to remain a
-     * reduced subset when that flag is disabled.
+     * Compatibility accessor for the retired automatic full-list fallback. Weak evidence may request
+     * a bounded retry; only explicitly disabling RAG may select an unrestricted command prompt.
      */
     public boolean shouldFallbackToFullList(boolean fallbackToFullList) {
-        return fallbackToFullList && weak;
+        return false;
     }
 }

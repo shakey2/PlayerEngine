@@ -18,6 +18,7 @@ public final class Player2ServerConfigAdminServiceSelfTest {
 
     public static void run() {
         defaultAndAccessorContract();
+        retiredRetrievalControlsContract();
         snapshotAndApplyContract();
         genericCopyAndJsonRoundTrip();
         withIsolatedPlayerEngineRoot(Player2ServerConfigAdminServiceSelfTest::productionHolderAdminRoundTrip);
@@ -39,6 +40,26 @@ public final class Player2ServerConfigAdminServiceSelfTest {
         check(!config.isCompanionSpawnAtLastDisconnectLocation(), "setter disables the setting");
         config.setCompanionSpawnAtLastDisconnectLocation(true);
         check(config.isCompanionSpawnAtLastDisconnectLocation(), "setter restores the setting");
+    }
+
+    private static void retiredRetrievalControlsContract() {
+        Gson gson = new Gson();
+        Player2ServerRuntimeConfig config = gson.fromJson(
+                "{\"ragFallbackToFullList\":true,\"deepCheckWeakBelowScore\":1.0,\"deepCheckWeakGapRatio\":1.0}",
+                Player2ServerRuntimeConfig.class);
+        check(!config.isRagFallbackToFullList(), "legacy saved fallback cannot expand prompts");
+        config.setRagFallbackToFullList(true);
+        check(!config.isRagFallbackToFullList(), "legacy setter cannot expand prompts");
+        check(!gson.toJson(config).contains("ragFallbackToFullList"), "retired fallback is not persisted again");
+        Player2ServerRuntimeConfig copied = ConfigHelper.copyConfig(config, Player2ServerRuntimeConfig.class);
+        check(!copied.isRagFallbackToFullList(), "generic copy preserves bounded fallback policy");
+        for (String key : new String[]{"ragFallbackToFullList", "deepCheckWeakBelowScore", "deepCheckWeakGapRatio"}) {
+            check(!Player2ServerConfigAdminService.snapshotOf(config).containsKey(key),
+                    "retired retrieval control is absent from admin snapshot: " + key);
+            check(Player2ServerConfigAdminService.apply(config, key, "true")
+                            == Player2ServerConfigAdminService.UpdateResult.UNSUPPORTED_SETTING,
+                    "retired retrieval control cannot be re-enabled: " + key);
+        }
     }
 
     private static void snapshotAndApplyContract() {

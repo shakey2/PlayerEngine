@@ -1155,6 +1155,23 @@ public class AgentConversationData {
             releaseProcessing(turnTicket);
             return false;
         }
+        if (pendingValidCommandsBlock != null && !LogEgressGuard.retainsCommandBlock(
+                LogEgressGuard.cappedMessages(history.getListJSON(), "RAG command preflight"),
+                pendingValidCommandsBlock)) {
+            applyRagPromptState(RagPromptStateTransition.requestBudgetFailure());
+            retrievalPromptCache.invalidate();
+            pendingLearnSuggestion = Optional.empty();
+            deferInfo(new InfoMessage(
+                    "The command request was not sent because its required instructions exceeded the request limit. "
+                    + "No action was taken. Ask for a shorter request before trying again."));
+            MinecraftServer server = mod.getPlayer().getServer();
+            if (server != null) {
+                server.execute(() -> mod.reportAgenticProgress(Component.translatable(
+                        "message.playerengine.rag.prompt_budget_failed"), true));
+            }
+            releaseProcessing(turnTicket);
+            return false;
+        }
         if (retrievalTurn != null) {
             retrievalTurn.seal();
         }
@@ -1246,8 +1263,8 @@ public class AgentConversationData {
      *
      * <p>Skips retrieval on greeting turns and when the goal text is too short.
      * Reuses cached hits when the batch contains only InfoMessage events.
-     * Falls back to the full command list when the RAG index is not initialised,
-     * controlled by {@code ragFallbackToFullList}.
+     * Uses bounded core controls when retrieval is unavailable; only an explicit live RAG disable
+     * restores the full command list.
      */
     private void maybeUpdateRagSystemPrompt(Event.UserMessage lastUserMsgForRag) {
         Player2ServerRuntimeConfig config = Player2ServerConfigHolder.get();
@@ -1320,16 +1337,10 @@ public class AgentConversationData {
         if (retriever == null) {
             if (!ragFallbackWarnedOnce) {
                 LOGGER.warn("[RAG] retriever null for bot={} owner={}; set ragLiveEnabled=false to silence. "
-                        + "Falling back to full command list.", getName(), ownerUuid);
+                        + "Using bounded core controls.", getName(), ownerUuid);
                 ragFallbackWarnedOnce = true;
             }
-            if (config.isRagFallbackToFullList()) {
-                activePromptToolIds = allCommandIds();
-                mod.getAIPersistantData().updateSystemPrompt();
-            } else {
-                activePromptToolIds = Set.of();
-                updateSystemPromptAlwaysIncludeOnly();
-            }
+            updateSystemPromptAlwaysIncludeOnly();
             return;
         }
 
@@ -1360,90 +1371,21 @@ public class AgentConversationData {
             lastDeepCheckTriggerReason = "heuristic_weak";
         }
         RetrievalResult activeResult = merged.activeResult();
-        List<RetrievalHit> activeHits = activeResult == null || activeResult.hits() == null
-                ? List.of()
-                : activeResult.hits();
         RagPromptStateTransition transition = RagPromptStateTransition.fromActiveResult(
                 activeResult,
                 config.isRagFallbackToFullList(),
-                allCommandIds(),
-                toolIdsFromHits(activeHits),
-                merged.promptSource());
-
-        // Install active/source state through the production transition seam. Reduced-cache fields remain
-        // untouched until the churn gate below has decided whether to reuse or rebuild their block.
-        if (transition.mode() == RagPromptStateTransition.Mode.REDUCED_SUBSET) {
-            applyRagActiveState(transition);
-        } else {
-            applyRagPromptState(transition);
-        }
-
-        if (transition.mode() == RagPromptStateTransition.Mode.FULL_LIST) {
-            retrievalPromptCache.invalidate();
-            pendingLearnSuggestion = Optional.empty();
-            if (activeHits.isEmpty()) {
-                LOGGER.debug("[RAG] empty retrieval bot={} source={}",
-                        getName(), lastRagPromptSource);
-            } else {
-                LOGGER.debug("[RAG] weak active retrieval; using full command prompt bot={} source={}",
-                        getName(), lastRagPromptSource);
-            }
-            mod.getAIPersistantData().updateSystemPrompt();
-            return;
-        }
-
-        pendingLearnSuggestion = merged.learnSuggestion();
-        if (transition.mode() == RagPromptStateTransition.Mode.ALWAYS_INCLUDE_ONLY) {
-            retrievalPromptCache.invalidate();
-            LOGGER.debug("[RAG] empty retrieval bot={} source={}",
-                    getName(), lastRagPromptSource);
-            updateSystemPromptAlwaysIncludeOnly();
-            return;
-        }
-
-        List<RetrievalHit> hits = transition.activeRetrievalHits();
-
-        int newHash = RagPromptBuilder.toolIdSetHash(RagPromptBuilder.ALWAYS_INCLUDE_IDS, hits);
-        if (newHash == cachedPromptIdHash && cachedValidCommandsBlock != null) {
-            // Churn-gate hit: same tool set as last build AND we hold the cached block string. The block is
-            // NOT rebuilt here, so reuse the cached block and route it to the user tail (the system message
-            // stays the byte-stable base). Without this the model would get an empty command set on a
-            // same-set turn.
-            // Guard: cachedPromptIdHash starts at 0 and toolIdSetHash returns Set.hashCode(), which is 0 for
-            // an empty set (and in principle could be 0 for a non-empty set). If that collided on the FIRST
-            // build of a session, cachedValidCommandsBlock would still be null here and reusing it would
-            // strand the model with an empty validCommands tail even though activePromptToolIds (set above)
-            // holds real ids. Requiring a non-null cached block forces fall-through to the build path in
-            // that window, so the block is actually built before being cached/routed.
-            LOGGER.debug("[RAG] same tool set (hash={}), reusing cached block for bot={}", newHash, getName());
-            pendingValidCommandsBlock = cachedValidCommandsBlock;
-            mod.getAIPersistantData().updateSystemPromptStatic();
-            return;
-        }
-
-        String block = RagPromptBuilder.buildValidCommandsBlock(
-                retriever.getRegistry(), hits, mod.getCommandExecutor(), RagPromptBuilder.ALWAYS_INCLUDE_IDS);
+                Set.of(),
+                Set.of(),
+                merged.promptSource()).render(retriever.getRegistry(), mod.getCommandExecutor());
+        pendingLearnSuggestion = merged.learnSuggestion()
+                .filter(suggestion -> transition.activePromptToolIds().contains(suggestion.toolId()));
+        // Re-render this small bounded set even when IDs repeat: metadata/config changes and budget
+        // omissions must be reflected in both the model's text and retry/cache authority.
+        applyRagPromptState(transition);
         LOGGER.debug("[RAG] injecting {} hits into user-tail validCommands bot={} source={}",
-                hits.size(), getName(), lastRagPromptSource);
-        // Relocate the per-turn block to the user tail; keep message 0 byte-stable.
-        applyRagCacheState(transition.withReducedPromptBlock(newHash, block));
-        retrievalPromptCache.put(snapshot, hits, block);
+                activeRetrievalHits.size(), getName(), lastRagPromptSource);
+        retrievalPromptCache.put(snapshot, cachedRetrievalHits, cachedValidCommandsBlock);
         mod.getAIPersistantData().updateSystemPromptStatic();
-    }
-
-    private static Set<String> toolIdsFromHits(List<RetrievalHit> hits) {
-        Set<String> ids = new HashSet<>();
-        for (RetrievalHit h : hits) {
-            ids.add(h.toolId());
-        }
-        ids.addAll(RagPromptBuilder.ALWAYS_INCLUDE_IDS);
-        return ids;
-    }
-
-    private Set<String> allCommandIds() {
-        Set<String> ids = new HashSet<>();
-        mod.getCommandExecutor().allCommands().forEach(command -> ids.add(command.getName()));
-        return ids;
     }
 
     private void applyRagPromptState(RagPromptStateTransition transition) {
@@ -1454,21 +1396,6 @@ public class AgentConversationData {
         cachedValidCommandsBlock = transition.cachedValidCommandsBlock();
         pendingValidCommandsBlock = transition.pendingValidCommandsBlock();
         lastRagPromptSource = transition.source();
-    }
-
-    /** Apply only the active/source portion while preserving the prior cache for the churn gate. */
-    private void applyRagActiveState(RagPromptStateTransition transition) {
-        activeRetrievalHits = transition.activeRetrievalHits();
-        activePromptToolIds = transition.activePromptToolIds();
-        lastRagPromptSource = transition.source();
-    }
-
-    /** Commit the newly built reduced block after the existing churn gate has been evaluated. */
-    private void applyRagCacheState(RagPromptStateTransition transition) {
-        cachedRetrievalHits = transition.cachedRetrievalHits();
-        cachedPromptIdHash = transition.cachedPromptIdHash();
-        cachedValidCommandsBlock = transition.cachedValidCommandsBlock();
-        pendingValidCommandsBlock = transition.pendingValidCommandsBlock();
     }
 
     private void handleLlmResponse(
@@ -1860,23 +1787,15 @@ public class AgentConversationData {
 
     private void applyRetrievalToPrompt(ToolRetrievalService retriever, RetrievalTurnSnapshot snapshot,
                                         RagDeepCheckPipeline.ApplyResult applied) {
-        activeRetrievalHits = applied.activeResult().hits();
-        activePromptToolIds = toolIdsFromHits(applied.activeResult().hits());
-        pendingLearnSuggestion = applied.learnSuggestion();
-        String block = RagPromptBuilder.buildValidCommandsBlock(
-                retriever.getRegistry(),
-                applied.activeResult().hits(),
-                mod.getCommandExecutor(),
-                RagPromptBuilder.ALWAYS_INCLUDE_IDS);
+        applyRagPromptState(RagPromptStateTransition.fromActiveResult(
+                applied.activeResult(), false, Set.of(), Set.of(), applied.promptSource())
+                .render(retriever.getRegistry(), mod.getCommandExecutor()));
+        pendingLearnSuggestion = applied.learnSuggestion()
+                .filter(suggestion -> activePromptToolIds.contains(suggestion.toolId()));
         // Prefix-cache restructure: do NOT mutate message 0 mid-turn (it would re-bust the cache and
         // would not reach the already-built wrapped copy anyway). Stage the block; the follow-up call
         // sites rebuild the wrapped copy carrying this block in the user tail.
-        cachedValidCommandsBlock = block;
-        pendingValidCommandsBlock = block;
-        cachedRetrievalHits = applied.activeResult().hits();
-        cachedPromptIdHash = RagPromptBuilder.toolIdSetHash(
-                RagPromptBuilder.ALWAYS_INCLUDE_IDS, applied.activeResult().hits());
-        retrievalPromptCache.put(snapshot, applied.activeResult().hits(), block);
+        retrievalPromptCache.put(snapshot, cachedRetrievalHits, cachedValidCommandsBlock);
     }
 
     /**
@@ -2091,47 +2010,32 @@ public class AgentConversationData {
     }
 
     private void applyRagPromptFromCache(Player2ServerRuntimeConfig config) {
-        // The transition keeps non-empty cached blocks in the user tail, while cache-empty turns remain on
-        // the configured session-stable full/always-only path. A malformed non-empty cache is degraded to
-        // that same path instead of routing an absent validCommands block.
-        if (!cachedRetrievalHits.isEmpty() && cachedValidCommandsBlock == null) {
-            LOGGER.warn("[RAG] applyRagPromptFromCache: non-empty cachedRetrievalHits but cachedValidCommandsBlock "
-                    + "is null for bot={} — falling back to system-message list", getName());
-            // The transition below clears the malformed reduced cache and chooses the configured
-            // session-stable prompt path.
-        }
         RagPromptStateTransition transition = RagPromptStateTransition.fromCache(
                 cachedRetrievalHits,
                 cachedValidCommandsBlock,
                 cachedPromptIdHash,
                 config.isRagFallbackToFullList(),
-                allCommandIds(),
-                lastRagPromptSource);
+                Set.of(),
+                lastRagPromptSource).render(
+                        retrievalService == null ? null : retrievalService.getRegistry(), mod.getCommandExecutor());
         applyRagPromptState(transition);
-        if (transition.mode() == RagPromptStateTransition.Mode.FULL_LIST) {
-            mod.getAIPersistantData().updateSystemPrompt();
-        } else if (transition.mode() == RagPromptStateTransition.Mode.ALWAYS_INCLUDE_ONLY) {
-            updateSystemPromptAlwaysIncludeOnly();
-        } else {
-            mod.getAIPersistantData().updateSystemPromptStatic();
+        RetrievalTurnSnapshot snapshot = retrievalTurn == null ? null : retrievalTurn.snapshot();
+        if (snapshot != null) {
+            retrievalPromptCache.put(snapshot, cachedRetrievalHits, cachedValidCommandsBlock);
         }
+        mod.getAIPersistantData().updateSystemPromptStatic();
     }
 
     private void updateSystemPromptAlwaysIncludeOnly() {
         ToolRetrievalService global = retrievalTurn == null
                 ? RagIndex.getGlobal()
                 : RagIndex.getGlobalService(retrievalTurn);
-        if (global == null) {
-            mod.getAIPersistantData().updateSystemPrompt();
-            return;
-        }
-        String block = RagPromptBuilder.buildValidCommandsBlock(
-                global.getRegistry(), List.of(), mod.getCommandExecutor(), RagPromptBuilder.ALWAYS_INCLUDE_IDS);
-        if (block.isBlank()) {
-            mod.getAIPersistantData().updateSystemPrompt();
-            return;
-        }
-        mod.getAIPersistantData().updateSystemPromptWithBlock(block);
+        applyRagPromptState(RagPromptStateTransition.fromActiveResult(
+                null, false, Set.of(), Set.of(), "core_controls")
+                .render(global == null ? null : global.getRegistry(), mod.getCommandExecutor()));
+        retrievalPromptCache.invalidate();
+        pendingLearnSuggestion = Optional.empty();
+        mod.getAIPersistantData().updateSystemPromptStatic();
     }
 
     // --- end B3 ---

@@ -213,7 +213,22 @@ public final class LocalizedAliasIndex {
         return new PreparedQuery(this, normalized, queryTokens, distinctiveTokens, scoringTokens,
                 rankingFilterIds, aliasEvidenceIds,
                 glossEvidenceIds(queryTokens.size(), exactGlossIds, aliasEvidenceIds,
-                        aliasMatches, glossMatches, slotMatches));
+                        aliasMatches, glossMatches, slotMatches), aliasMatches, glossMatches, slotMatches);
+    }
+
+    /**
+     * Candidate-owned support over the same analyzed intent tokens used by alias admission/ranking.
+     * Generic filler and unseen item nouns do not dilute a distinctive action match. Shared parameter
+     * vocabulary may support reviewed shorthand, but cannot defeat an admitted alias that owns at
+     * least the same alias support plus independent support outside its parameters. Reviewed derived
+     * forms use their indexed tokens.
+     */
+    public double admittedAliasTokenCoverage(PreparedQuery query, String commandId) {
+        if (query.owner != this) throw new IllegalArgumentException("prepared query belongs to another index");
+        if (query.scoringTokens.isEmpty()
+                || (!query.rankingFilterIds.isEmpty() && !query.rankingFilterIds.contains(commandId))) return 0.0;
+        return (double) query.admittedAliasSupport.getOrDefault(commandId, Set.of()).size()
+                / query.scoringTokens.size();
     }
 
     public List<String> rankedAliases(String query, int limit) {
@@ -434,11 +449,13 @@ public final class LocalizedAliasIndex {
         private final Set<String> rankingFilterIds;
         private final Set<String> aliasEvidenceIds;
         private final Set<String> glossEvidenceIds;
+        private final Map<String, Set<String>> admittedAliasSupport;
 
         private PreparedQuery(LocalizedAliasIndex owner, String normalized, Set<String> queryTokens,
                                Set<String> distinctiveTokens, Set<String> scoringTokens,
                               Set<String> rankingFilterIds, Set<String> aliasEvidenceIds,
-                              Set<String> glossEvidenceIds) {
+                              Set<String> glossEvidenceIds, Map<String, Set<String>> aliasMatches,
+                              Map<String, Set<String>> glossMatches, Map<String, Set<String>> slotMatches) {
             this.owner = owner;
             this.normalized = normalized;
             this.queryTokens = Set.copyOf(queryTokens);
@@ -449,6 +466,26 @@ public final class LocalizedAliasIndex {
             this.rankingFilterIds = Set.copyOf(rankingFilterIds);
             this.aliasEvidenceIds = Set.copyOf(aliasEvidenceIds);
             this.glossEvidenceIds = Set.copyOf(glossEvidenceIds);
+            LinkedHashSet<String> independentAliasIds = new LinkedHashSet<>();
+            for (String id : aliasEvidenceIds) {
+                if (!rankingFilterIds.isEmpty() && !rankingFilterIds.contains(id)) continue;
+                LinkedHashSet<String> independent = new LinkedHashSet<>(aliasMatches.getOrDefault(id, Set.of()));
+                independent.removeAll(slotMatches.getOrDefault(id, Set.of()));
+                if (!independent.isEmpty()) independentAliasIds.add(id);
+            }
+            Map<String, Set<String>> support = new LinkedHashMap<>();
+            for (String id : aliasEvidenceIds) {
+                LinkedHashSet<String> matched = new LinkedHashSet<>(aliasMatches.getOrDefault(id, Set.of()));
+                // Keep the shortlist unchanged. A parameter-lane bonus cannot make shared context
+                // confident against an admitted alias with at least the same matches and independent support.
+                // Neither gloss-only nor learned evidence can originate that competing alias.
+                if (!matched.isEmpty() && !independentAliasIds.contains(id)
+                        && independentAliasIds.stream().anyMatch(other ->
+                        aliasMatches.getOrDefault(other, Set.of()).containsAll(matched))) continue;
+                matched.addAll(glossMatches.getOrDefault(id, Set.of()));
+                support.put(id, Set.copyOf(matched));
+            }
+            this.admittedAliasSupport = Map.copyOf(support);
         }
     }
 

@@ -977,7 +977,17 @@ public class ConversationHistory {
             additionalPromptBlock
                   .filter(s -> !s.isBlank())
                   .ifPresent(block -> msgObj.add("additionalPrompt", block));
-            last.addProperty("content", msgObj.toString());
+            String envelope = msgObj.toString();
+            if (validCommandsBlock.filter(block -> !block.isBlank()).isPresent()) {
+               envelope = LogEgressGuard.cappedStatusEnvelope(envelope,
+                     copy.conversationHistory.get(0).get("content").getAsString());
+               if (envelope == null) {
+                  // The dispatch seam detects the absent command field and clears its authority.
+                  // This bounded envelope is never substituted for a partially exposed command list.
+                  envelope = "{\"contextNotice\":\"Required command instructions did not fit the request limit.\"}";
+               }
+            }
+            last.addProperty("content", envelope);
          }
 
          copy.addHistory(last, false, player2apiService);

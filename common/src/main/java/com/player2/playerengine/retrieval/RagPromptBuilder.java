@@ -7,10 +7,11 @@ import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -25,7 +26,25 @@ public final class RagPromptBuilder {
     public static final Set<String> ALWAYS_INCLUDE_IDS = Collections.unmodifiableSet(
             new LinkedHashSet<>(List.of("set_default_state", "idle", "stop", "bodylang")));
 
-    private static final int MAX_INJECTED_COMMANDS = 25;
+    public static final int MAX_INJECTED_COMMANDS = 25;
+    /** Bounds the complete per-turn validCommands block, including controls, syntax and recovery. */
+    public static final int MAX_VALID_COMMANDS_CHARS = 12_000;
+    private static final String RECOVERY_NOTICE =
+            "Use only the listed commands. This shortlist does not guarantee a suitable action. "
+            + "If none fits, ask for clarification; do not invent a command or claim completion.\n";
+    private static final String BUDGET_NOTICE =
+            "Some candidates or optional details were omitted to fit the command prompt budget.\n";
+    private static final String CORE_ONLY_NOTICE =
+            "No task command is exposed for this turn; the list contains core controls only.\n";
+
+    /** The rendered command set is the authority used by active state, retry checks and caching. */
+    public record RenderedPrompt(String block, List<RetrievalHit> hits, Set<String> toolIds,
+                                 boolean budgetLimited) {
+        public RenderedPrompt {
+            hits = List.copyOf(hits);
+            toolIds = Set.copyOf(toolIds);
+        }
+    }
 
     private static final Set<String> WARNED_MISSING_COMMANDS = new LinkedHashSet<>();
 
@@ -44,9 +63,14 @@ public final class RagPromptBuilder {
             List<RetrievalHit> hits,
             CommandExecutor executor,
             Set<String> alwaysIncludeIds) {
-        if (registry == null || executor == null) {
-            return "";
-        }
+        return renderValidCommands(registry, hits, executor, alwaysIncludeIds).block();
+    }
+
+    public static RenderedPrompt renderValidCommands(
+            ToolMetadataRegistry registry,
+            List<RetrievalHit> hits,
+            CommandExecutor executor,
+            Set<String> alwaysIncludeIds) {
 
         LinkedHashSet<String> orderedIds = new LinkedHashSet<>();
         if (alwaysIncludeIds != null) {
@@ -64,22 +88,57 @@ public final class RagPromptBuilder {
             }
         }
 
-        List<String> limited = new ArrayList<>();
+        StringBuilder footer = new StringBuilder();
+        boolean includeDeepSearch = Player2ServerConfigHolder.get().isEnableDeepCheckRephrase();
+        if (includeDeepSearch) {
+            RagDeepSearchCommands.appendPromptFooter(footer);
+        }
+        int worldCommandLimit = MAX_INJECTED_COMMANDS - (includeDeepSearch ? 1 : 0);
+        footer.append(RECOVERY_NOTICE);
+        int remaining = MAX_VALID_COMMANDS_CHARS - footer.length()
+                - BUDGET_NOTICE.length() - CORE_ONLY_NOTICE.length();
+        Map<String, String> essentialBlocks = new LinkedHashMap<>();
+        boolean limited = false;
         for (String id : orderedIds) {
-            if (limited.size() >= MAX_INJECTED_COMMANDS) {
-                break;
+            Command command = executor == null ? null : executor.get(id);
+            if (command == null) {
+                warnMissingCommandOnce(id);
+                continue;
             }
-            limited.add(id);
+            StringBuilder essential = new StringBuilder();
+            appendLegacyLine(essential, command);
+            essential.append("  syntax: ").append(command.getHelpRepresentation()).append('\n');
+            appendPromptDetails(essential, command);
+            if (essentialBlocks.size() >= worldCommandLimit || essential.length() > remaining) {
+                limited = true;
+                continue;
+            }
+            essentialBlocks.put(id, essential.toString());
+            remaining -= essential.length();
         }
 
+        // Reserve every selected command's executable syntax before spending space on retrieval
+        // metadata. An oversized optional block is dropped whole, never cut through syntax/text.
         StringBuilder out = new StringBuilder();
-        for (String toolId : limited) {
-            appendToolBlock(out, toolId, registry, executor);
+        for (Map.Entry<String, String> entry : essentialBlocks.entrySet()) {
+            out.append(entry.getValue());
+            ToolDocument doc = registry == null ? null : registry.getDocument(entry.getKey());
+            String optional = metadataBlock(doc);
+            if (optional.length() <= remaining) {
+                out.append(optional);
+                remaining -= optional.length();
+            } else {
+                limited = true;
+            }
         }
-        if (Player2ServerConfigHolder.get().isEnableDeepCheckRephrase()) {
-            RagDeepSearchCommands.appendPromptFooter(out);
+        List<RetrievalHit> renderedHits = hits == null ? List.of() : hits.stream()
+                .filter(hit -> hit != null && essentialBlocks.containsKey(hit.toolId())).distinct().toList();
+        if (essentialBlocks.keySet().stream().allMatch(ALWAYS_INCLUDE_IDS::contains)) {
+            out.append(CORE_ONLY_NOTICE);
         }
-        return out.toString();
+        if (limited) out.append(BUDGET_NOTICE);
+        out.append(footer);
+        return new RenderedPrompt(out.toString(), renderedHits, essentialBlocks.keySet(), limited);
     }
 
     /**
@@ -108,29 +167,13 @@ public final class RagPromptBuilder {
         if (text == null || text.isBlank()) {
             return false;
         }
-        String normalized = text.toLowerCase().replaceAll("[^a-z0-9]+", "");
-        return normalized.length() >= Math.max(1, minAlphanumericChars);
+        int minimum = Math.max(1, minAlphanumericChars);
+        return text.codePoints().filter(Character::isLetterOrDigit).limit(minimum).count() >= minimum;
     }
 
-    private static void appendToolBlock(
-            StringBuilder out,
-            String toolId,
-            ToolMetadataRegistry registry,
-            CommandExecutor executor) {
-        Command cmd = executor.get(toolId);
-        ToolDocument doc = registry.getDocument(toolId);
-        if (cmd == null) {
-            warnMissingCommandOnce(toolId);
-            return;
-        }
-        if (doc == null) {
-            appendLegacyLine(out, cmd);
-            appendPromptDetails(out, cmd);
-            return;
-        }
-
-        out.append(cmd.getName()).append(": ").append(cmd.getDescription()).append('\n');
-        appendPromptDetails(out, cmd);
+    private static String metadataBlock(ToolDocument doc) {
+        if (doc == null) return "";
+        StringBuilder out = new StringBuilder();
         if (!doc.whenToUse().isBlank()) {
             out.append("  whenToUse: ").append(doc.whenToUse()).append('\n');
         }
@@ -143,6 +186,7 @@ public final class RagPromptBuilder {
         if (!Prompts.isCompactAiNpcPromptEnabled()) {
             out.append('\n');
         }
+        return out.toString();
     }
 
     private static void appendLegacyLine(StringBuilder out, Command cmd) {

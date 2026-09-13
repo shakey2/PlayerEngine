@@ -28,7 +28,8 @@ public final class RetrievalConfidenceSelfTest {
         }
 
         RetrievalResult strong = retriever.retrieveWithConfidence("get wood logs", 5, null, thresholds);
-        if (strong.confidence().empty() || strong.hits().isEmpty()) {
+        if (strong.confidence().empty() || strong.hits().isEmpty() || strong.confidence().weak()
+                || !"get".equals(strong.hits().get(0).toolId())) {
             return false;
         }
 
@@ -54,7 +55,7 @@ public final class RetrievalConfidenceSelfTest {
         if (french.hits().isEmpty()
                 || !french.confidence().weak()
                 || french.confidence().queryTokenCoverage() >= thresholds.weakTokenCoverage()
-                || !french.confidence().shouldFallbackToFullList(true)
+                || french.confidence().shouldFallbackToFullList(true)
                 || french.confidence().shouldFallbackToFullList(false)) {
             return false;
         }
@@ -66,9 +67,17 @@ public final class RetrievalConfidenceSelfTest {
             return false;
         }
 
-        RetrievalConfidenceThresholds strict = new RetrievalConfidenceThresholds(1.0, 1.0, 1.0, true);
-        RetrievalResult lowScore = retriever.retrieveWithConfidence("get wood", 5, null, strict);
-        if (!lowScore.confidence().weak()) {
+        // Saved score/gap knobs cannot reinstate the rank-confidence defect. Coverage still gates
+        // unsupported words; scores are neither confidence probabilities nor BM25 thresholds.
+        RetrievalConfidenceThresholds retiredKnobs = new RetrievalConfidenceThresholds(1.0, 1.0, 0.35, true);
+        RetrievalResult supported = retriever.retrieveWithConfidence("get wood", 5, null, retiredKnobs);
+        if (supported.confidence().weak()) {
+            return false;
+        }
+        RetrievalConfidenceThresholds strictCoverage = new RetrievalConfidenceThresholds(0, 0, 1.0, true);
+        RetrievalResult unsupported = retriever.retrieveWithConfidence("get wood zqxv", 5, null, strictCoverage);
+        if (!unsupported.confidence().weak()
+                || !RetrievalConfidence.REASON_LOW_COVERAGE.equals(unsupported.confidence().reason())) {
             return false;
         }
 

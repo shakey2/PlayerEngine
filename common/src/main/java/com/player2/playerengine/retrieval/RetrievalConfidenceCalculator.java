@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Computes {@link RetrievalConfidence} from fused hits and query text.
+ * Assesses lexical support for the leading candidate. RRF scores describe rank, not relevance.
  */
 final class RetrievalConfidenceCalculator {
 
@@ -32,13 +32,9 @@ final class RetrievalConfidenceCalculator {
         String reason = RetrievalConfidence.REASON_STRONG;
         boolean weak = false;
 
-        if (topScore < thresholds.weakBelowScore()) {
-            weak = true;
-            reason = RetrievalConfidence.REASON_LOW_SCORE;
-        } else if (hits.size() > 1 && gapRatio < thresholds.weakGapRatio()) {
-            weak = true;
-            reason = RetrievalConfidence.REASON_SMALL_GAP;
-        } else if (coverage < thresholds.weakTokenCoverage()) {
+        // A BM25-only RRF top-two gap is always 1/62, regardless of the query's support.
+        // Keep fused scores for diagnostics only; ambiguity does not invalidate the shortlist.
+        if (coverage < thresholds.weakTokenCoverage()) {
             weak = true;
             reason = RetrievalConfidence.REASON_LOW_COVERAGE;
         }
