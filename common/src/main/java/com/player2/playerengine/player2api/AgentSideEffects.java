@@ -4,6 +4,7 @@ package com.player2.playerengine.player2api;
 import java.util.function.Consumer;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.executor.StopReason;
 import com.player2.playerengine.agentic.AgenticSchemas;
 import com.player2.playerengine.commands.base.CommandExecutor;
 import com.player2.playerengine.commands.base.UnknownCommandException;
@@ -43,7 +44,10 @@ public class AgentSideEffects {
             CommandExecutionStopReason.DurablyReported {
         String commandName();
 
-        record Cancelled(String commandName) implements CommandExecutionStopReason {
+        record Cancelled(String commandName, StopReason reason) implements CommandExecutionStopReason {
+            public Cancelled(String commandName) {
+                this(commandName, StopReason.CANCELLED_OPERATOR);
+            }
         }
 
         record Finished(String commandName, String note) implements CommandExecutionStopReason {
@@ -306,6 +310,12 @@ public class AgentSideEffects {
                                      releaseModelClaim.run();
                                      onStop.accept(new CommandExecutionStopReason.DurablyReported(
                                              feedbackLabel, successful));
+                                },
+                                (cancellationReason) -> {
+                                    clearStagedAgenticSnapshot.run();
+                                    releaseModelClaim.run();
+                                    onStop.accept(new CommandExecutionStopReason.Cancelled(
+                                            feedbackLabel, cancellationReason));
                                 },
                                  (err) -> {
                                      clearStagedAgenticSnapshot.run();

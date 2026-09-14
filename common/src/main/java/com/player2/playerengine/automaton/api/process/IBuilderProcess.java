@@ -21,6 +21,7 @@ import com.player2.playerengine.automaton.api.schematic.ISchematic;
 import com.player2.playerengine.automaton.utils.DirUtil;
 import java.io.File;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.world.level.block.state.BlockState;
@@ -44,6 +45,9 @@ public interface IBuilderProcess extends IBaritoneProcess {
    void resume();
 
    void clearArea(BlockPos var1, BlockPos var2);
+
+   /** Task-owned failure policy; returning true cancels this clear operation after a failed search. */
+   void clearArea(BlockPos corner1, BlockPos corner2, BooleanSupplier stopAfterPathFailure);
 
    List<BlockState> getApproxPlaceable();
 }

@@ -1,6 +1,8 @@
 package com.player2.playerengine.commands.base;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.chains.UserTaskChain;
+import com.player2.playerengine.executor.StopReason;
 import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.util.helpers.FuzzySearchHelper;
 import java.util.Collection;
@@ -52,15 +54,33 @@ public class CommandExecutor {
       return line.startsWith(this.getCommandPrefix());
    }
 
+   protected UserTaskChain.CompletionContext currentCompletionContext() {
+      return this.mod == null ? null : this.mod.getUserTaskChain().currentCompletionContext();
+   }
+
+   private StopReason cancellationSince(UserTaskChain.CompletionContext dispatchContext) {
+      UserTaskChain.CompletionContext completion = currentCompletionContext();
+      return completion != null && completion != dispatchContext ? completion.cancellationReason() : null;
+   }
+
    private void executeRecursive(
          Command[] commands,
          String[] parts,
          int index,
+         UserTaskChain.CompletionContext dispatchContext,
          String accumulatedNote,
          Runnable onFinish,
          Consumer<String> onFinishWithNote,
          Consumer<Boolean> onDurablyReported,
+         Consumer<StopReason> onCancelled,
          Consumer<CommandException> getException) {
+      StopReason cancellation = cancellationSince(dispatchContext);
+      if (index > 0 && cancellation != null) {
+         // Stop the old command sequence before another part can run asynchronously. A fresh
+         // command dispatched inside this callback captured this same context and remains valid.
+         onCancelled.accept(cancellation);
+         return;
+      }
       if (index >= commands.length) {
          // Deliver the accumulated success note only once the whole chain has completed. A
          // degraded-but-successful part advances the chain exactly like a clean success (it must NOT
@@ -78,8 +98,8 @@ public class CommandExecutor {
          try {
             if (command == null) {
                getException.accept(new CommandException("Invalid command:" + part));
-               this.executeRecursive(commands, parts, index + 1, accumulatedNote, onFinish,
-                     onFinishWithNote, onDurablyReported, getException);
+               this.executeRecursive(commands, parts, index + 1, dispatchContext, accumulatedNote, onFinish,
+                     onFinishWithNote, onDurablyReported, onCancelled, getException);
             } else {
                // Pass the executor's error route to the command so a command that ends via
                // finishWithError(..) reaches CommandExecutionStopReason.Error (the only supported way
@@ -90,12 +110,19 @@ public class CommandExecutor {
                command.run(
                   this.mod,
                   part,
-                   () -> this.executeRecursive(commands, parts, index + 1, accumulatedNote, onFinish,
-                         onFinishWithNote, onDurablyReported, getException),
-                  getException,
+                   () -> this.executeRecursive(commands, parts, index + 1, dispatchContext, accumulatedNote, onFinish,
+                         onFinishWithNote, onDurablyReported, onCancelled, getException),
+                  error -> {
+                     StopReason cancelled = cancellationSince(dispatchContext);
+                     if (cancelled != null) {
+                        onCancelled.accept(cancelled);
+                     } else {
+                        getException.accept(error);
+                     }
+                  },
                   (note) -> this.executeRecursive(
-                        commands, parts, index + 1, joinNotes(accumulatedNote, note), onFinish,
-                        onFinishWithNote, onDurablyReported, getException),
+                        commands, parts, index + 1, dispatchContext, joinNotes(accumulatedNote, note), onFinish,
+                        onFinishWithNote, onDurablyReported, onCancelled, getException),
                   onDurablyReported);
             }
          } catch (CommandException var9) {
@@ -158,6 +185,18 @@ public class CommandExecutor {
          Consumer<String> onFinishWithNote,
          Consumer<Boolean> onDurablyReported,
          Consumer<CommandException> getException) {
+      this.execute(line, onAccepted, onFinish, onFinishWithNote, onDurablyReported,
+            reason -> onFinish.run(), getException);
+   }
+
+   public void execute(
+         String line,
+         Runnable onAccepted,
+         Runnable onFinish,
+         Consumer<String> onFinishWithNote,
+         Consumer<Boolean> onDurablyReported,
+         Consumer<StopReason> onCancelled,
+         Consumer<CommandException> getException) {
       if (!this.isClientCommand(line)) {
          return;
       }
@@ -177,8 +216,8 @@ public class CommandExecutor {
       if (onAccepted != null) {
          onAccepted.run();
       }
-      this.executeRecursive(commands, parts, 0, null, onFinish, onFinishWithNote,
-            onDurablyReported, getException);
+      this.executeRecursive(commands, parts, 0, currentCompletionContext(), null, onFinish,
+            onFinishWithNote, onDurablyReported, onCancelled, getException);
    }
 
    public void execute(String line, Consumer<CommandException> getException) {

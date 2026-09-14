@@ -2221,7 +2221,11 @@ public class AgentConversationData {
                     durable.commandName(), durable.successful());
             return;
         } else if (stopReason instanceof CommandExecutionStopReason.Finished) {
-            repeatedCommandFailureGuard.reset();
+            // Cosmetic/non-task finishes are not progress on the failed request. In particular,
+            // an interleaved gesture must not erase the repeated-failure circuit breaker.
+            if (!isNonTaskCommandForFinishPrompt(stopReason.commandName())) {
+                repeatedCommandFailureGuard.reset();
+            }
             LOGGER.info("on command={} finish case", stopReason.commandName());
             if (shouldIgnoreGreetingDance && stopReason.commandName().contains("bodylang greeting")) {
                 LOGGER.info("Skipping on command finish because should ignore greeting dance");

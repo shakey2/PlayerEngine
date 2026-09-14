@@ -17,6 +17,7 @@ import com.player2.playerengine.tasks.ResourceTask;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.crafting.CraftMacroResourceTask;
 import com.player2.playerengine.tasks.crafting.CraftMacroTasks;
+import com.player2.playerengine.tasks.resources.MineAndCollectTask;
 import com.player2.playerengine.tasks.smithing.resolver.SmithingRecipeAccess;
 import com.player2.playerengine.tasks.smithing.resolver.SmithingRecipeAccessImpl;
 import com.player2.playerengine.util.ItemTarget;
@@ -74,6 +75,11 @@ public class GetCommand extends Command {
                e.getState() == StepState.FAILED && e.getLastLogEntry().contains(StopReason.FATAL.name())
          ).orElse(false);
       }
+      this.completeGet(mod, trackedTask, genuineFailure);
+   }
+
+   /** Outcome dispatch separated from the live adapter lookup for deterministic callback regression coverage. */
+   void completeGet(PlayerEngineController mod, Task trackedTask, boolean genuineFailure) {
       // Creation-time degradation note (e.g. the explicit-sign species substitution): the player got
       // the chat line at task creation; HERE is where the model learns of it, merged ahead of any
       // termination reason in every outcome path so the AI can answer truthfully about what was
@@ -91,13 +97,16 @@ public class GetCommand extends Command {
          // This is the only model-side channel for the legacy smelt path (DESIGN.md §3 dual-audience).
          terminationReason = rt.getAggregatedFailureReason().map(GetCommand::blankToNull).orElse(null);
       }
-      if (genuineFailure) {
+      boolean miningFailure = MineAndCollectTask.NO_PROGRESS_REASON.equals(terminationReason);
+      if (genuineFailure || miningFailure) {
          // Player channel: deliver the failure reason as a milestone chat line BEFORE routing
          // the model channel, so neither audience misses the cause (DESIGN.md §3 / AGENTS.md
          // dual-audience requirement). reportAgenticProgress(milestone=true) bypasses the
          // interval throttle so this line is never swallowed by the rate limit.
          String failureMsg = joinNotes(creationNote, getFailureReason(trackedTask));
-         mod.reportAgenticProgress(failureMsg, true);
+         // The mining leaf already delivered its keyed player message. Its machine reason must not
+         // be echoed as raw player text, and a wrapper must not downgrade it to success-with-note.
+         if (!miningFailure) mod.reportAgenticProgress(failureMsg, true);
          this.finishWithError(failureMsg);
       } else if (terminationReason != null || creationNote != null) {
          // Non-FATAL termination/degradation of a craft macro (e.g. under-gathered, unobtainable

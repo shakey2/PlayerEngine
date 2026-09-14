@@ -2,6 +2,7 @@ package com.player2.playerengine.chains;
 
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.agentic.resume.OperationGatedTask;
+import com.player2.playerengine.executor.StopReason;
 import com.player2.playerengine.player2api.AgentSideEffects;
 import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.tasks.ResourceTask;
@@ -28,6 +29,9 @@ public class UserTaskChain extends SingleTaskChain {
    private final Stopwatch taskStopwatch = new Stopwatch();
    private final RuntimeMode runtimeMode;
    private Runnable currentOnFinish = null;
+   /** Identity and typed cause of the callback currently being drained; null outside a callback. */
+   public record CompletionContext(StopReason cancellationReason) { }
+   private CompletionContext currentCompletionContext;
 
    /**
     * A user task suspended by a TRANSIENT body-language gesture (e.g. an inline {@code [bl:nod_head]}
@@ -113,22 +117,65 @@ public class UserTaskChain extends SingleTaskChain {
 
    /** Terminalizes and resolves a detached submission without letting callback re-entry orphan work. */
    private void abandonAndFinishSuspended(Task task, Runnable onFinish) {
-      if (task != null && !task.stopped()) {
-         if (task.isTransientlySuspended()) {
-            task.abandonTransientResume();
-         } else {
-            task.stop(null);
+      abandonAndFinishSuspended(task, onFinish, StopReason.CANCELLED_SUPERSEDED);
+   }
+
+   private void abandonAndFinishSuspended(Task task, Runnable onFinish, StopReason cancellationReason) {
+      OperationGatedTask capturedGate = this.durablePhysicalRoot == task ? this.durableGate : null;
+      CompletionContext previous = this.currentCompletionContext;
+      this.currentCompletionContext = new CompletionContext(cancellationReason);
+      try {
+         drainTerminalActions(() -> stopDetachedTask(task),
+               () -> finishReplacedCallback(onFinish, cancellationReason));
+      } finally {
+         if (capturedGate != null) clearDurableRoot(capturedGate, task);
+         this.currentCompletionContext = previous;
+      }
+   }
+
+   private static void stopDetachedTask(Task task) {
+      if (task == null || task.stopped()) return;
+      if (task.isTransientlySuspended()) task.abandonTransientResume();
+      else task.stop(null);
+   }
+
+   /** Each cleanup owns a separate attempt; a failing hook cannot prevent a later callback. */
+   private static void drainTerminalActions(Runnable... actions) {
+      Throwable firstFailure = null;
+      for (Runnable action : actions) {
+         try {
+            if (action != null) action.run();
+         } catch (RuntimeException | Error failure) {
+            if (firstFailure == null) firstFailure = failure;
+            else if (failure != firstFailure) firstFailure.addSuppressed(failure);
          }
       }
-      if (onFinish == null) {
-         return;
-      }
+      if (firstFailure instanceof RuntimeException failure) throw failure;
+      if (firstFailure instanceof Error failure) throw failure;
+   }
+
+   private void finishReplacedCallback(Runnable onFinish, StopReason cancellationReason) {
       boolean alreadyFiring = this.firingReplacedTerminal;
       this.firingReplacedTerminal = true;
       try {
-         onFinish.run();
+         finishCallback(onFinish, cancellationReason);
       } finally {
          this.firingReplacedTerminal = alreadyFiring;
+      }
+   }
+
+   public CompletionContext currentCompletionContext() {
+      return this.currentCompletionContext;
+   }
+
+   private void finishCallback(Runnable onFinish, StopReason cancellationReason) {
+      if (onFinish == null) return;
+      CompletionContext previous = this.currentCompletionContext;
+      this.currentCompletionContext = new CompletionContext(cancellationReason);
+      try {
+         onFinish.run();
+      } finally {
+         this.currentCompletionContext = previous;
       }
    }
 
@@ -156,7 +203,7 @@ public class UserTaskChain extends SingleTaskChain {
          boolean alreadyFiring = this.firingReplacedTerminal;
          this.firingReplacedTerminal = true;
          try {
-            skippedGestureOnFinish.run();
+            finishCallback(skippedGestureOnFinish, null);
          } finally {
             this.firingReplacedTerminal = alreadyFiring;
          }
@@ -343,18 +390,39 @@ public class UserTaskChain extends SingleTaskChain {
    }
 
    public void cancel(PlayerEngineController mod) {
+      cancel(mod, StopReason.CANCELLED_OPERATOR);
+   }
+
+   public void cancel(PlayerEngineController mod, StopReason cancellationReason) {
+      java.util.Objects.requireNonNull(cancellationReason, "cancellationReason");
+      Task cancelledTask = this.mainTask;
+      Runnable cancelledOnFinish = this.currentOnFinish;
       Task abandonedTask = this.suspendedTask;
       Runnable abandonedOnFinish = this.suspendedOnFinish;
-      // An explicit cancel is a genuine stop of the user task — drop any task suspended for a
-      // transient gesture so it is not silently resumed after the user cancelled everything.
+      OperationGatedTask capturedGate = this.durableGate;
+      Task capturedDurableRoot = this.durablePhysicalRoot;
+      // Detach every old owner before hooks or callbacks can throw or install fresh work.
+      this.mainTask = null;
+      this.currentOnFinish = null;
       this.suspendedTask = null;
       this.suspendedOnFinish = null;
       this.suspendedTaskResumePrepared = false;
-      if (this.mainTask != null) {
-         this.stop();
-         this.onTaskFinish(mod);
+      this.getTasks().clear();
+      CompletionContext previous = this.currentCompletionContext;
+      this.currentCompletionContext = new CompletionContext(cancellationReason);
+      try {
+         // Quiesce both old physical roots before either callback may install a replacement.
+         drainTerminalActions(
+               () -> stopDetachedTask(cancelledTask),
+               () -> stopDetachedTask(abandonedTask),
+               () -> { if (this.runtimeMode == RuntimeMode.LIVE) mod.getBaritone().getPathingBehavior().forceCancel(); },
+               () -> { if (this.runtimeMode == RuntimeMode.LIVE) mod.getBaritone().getInputOverrideHandler().clearAllKeys(); },
+               () -> finishCallback(cancelledOnFinish, cancellationReason),
+               () -> finishReplacedCallback(abandonedOnFinish, cancellationReason));
+      } finally {
+         if (capturedGate != null) clearDurableRoot(capturedGate, capturedDurableRoot);
+         this.currentCompletionContext = previous;
       }
-      this.abandonAndFinishSuspended(abandonedTask, abandonedOnFinish);
    }
 
    @Override
@@ -401,7 +469,7 @@ public class UserTaskChain extends SingleTaskChain {
          task.stop(null);
          Runnable rejectedOnFinish = once(onFinish);
          if (rejectedOnFinish != null) {
-            rejectedOnFinish.run();
+            finishCallback(rejectedOnFinish, StopReason.CANCELLED_SUPERSEDED);
          }
          return;
       }
@@ -586,7 +654,7 @@ public class UserTaskChain extends SingleTaskChain {
                task.toString(), existingTask.toString());
          this.firingReplacedTerminal = true;
          try {
-            replacedActiveOnFinish.run();
+            finishCallback(replacedActiveOnFinish, StopReason.CANCELLED_SUPERSEDED);
          } finally {
             this.firingReplacedTerminal = false;
          }
@@ -594,7 +662,7 @@ public class UserTaskChain extends SingleTaskChain {
       if (finishedExistingOnFinish != null) {
          LOGGER.info("[FollowDiag] ACTIVE-FINISH-DURING-INSTALL: task '{}' reached terminal state before chain reap; firing its onFinish exactly once after installing '{}'",
                finishedExistingTask.toString(), task.toString());
-         this.abandonAndFinishSuspended(finishedExistingTask, finishedExistingOnFinish);
+         this.abandonAndFinishSuspended(finishedExistingTask, finishedExistingOnFinish, null);
       }
       if (replacedGestureOnFinish != null) {
          LOGGER.info("[FollowDiag] GESTURE-REPLACE-FINISH: gesture '{}' replaced by '{}'; firing the old gesture callback exactly once",
@@ -609,25 +677,23 @@ public class UserTaskChain extends SingleTaskChain {
       // its own task/callback ownership.
       double seconds = this.taskStopwatch.time();
       Task oldTask = this.mainTask;
-      boolean durableCompletion = oldTask != null && oldTask == this.durablePhysicalRoot
-            && this.durableGate != null;
+      Runnable onFinish = this.currentOnFinish;
+      OperationGatedTask capturedGate = oldTask != null && oldTask == this.durablePhysicalRoot
+            ? this.durableGate : null;
 
       // Snapshot transient-overlay resume intent before callbacks can clear or replace it.
       // nulls suspendedTask/suspendedOnFinish — so we must capture both here, up front, while they
-      Task resumeTask = null;
-      Runnable resumeOnFinish = null;
-      boolean resumePrepared = false;
-      if (oldTask instanceof BodyLanguageTask && this.suspendedTask != null
-            && !this.resumingSuspended) {
-         resumeTask = this.suspendedTask;
-         resumeOnFinish = this.suspendedOnFinish;
-         resumePrepared = this.suspendedTaskResumePrepared;
-      }
+      boolean resumeOverlay = oldTask instanceof BodyLanguageTask && !this.resumingSuspended;
+      Task resumeTask = resumeOverlay ? this.suspendedTask : null;
+      Runnable resumeOnFinish = resumeOverlay ? this.suspendedOnFinish : null;
+      boolean resumePrepared = resumeOverlay && this.suspendedTaskResumePrepared;
       // Keep protected ownership visible after the suspended fields are cleared below so stale
       // callback submissions cannot terminalize the still-authoritative tracked execution.
       boolean previousPendingGestureResumeOwnership = this.pendingGestureResumeOwnership;
       this.pendingGestureResumeOwnership = previousPendingGestureResumeOwnership
             || resumeTask != null;
+      this.mainTask = null;
+      this.currentOnFinish = null;
       try {
       this.suspendedTask = null;
       this.suspendedOnFinish = null;
@@ -640,19 +706,24 @@ public class UserTaskChain extends SingleTaskChain {
          LOGGER.info("[FollowDiag] FOLLOW-FINISH: FollowPlayerTask ended after {}s; task.isFinished={} task.stopped={}",
                String.format("%.1f", seconds), oldTask.isFinished(), oldTask.stopped());
       }
-      this.mainTask = null;
-      if (this.runtimeMode == RuntimeMode.LIVE) {
-         mod.getBaritone().getPathingBehavior().forceCancel();
-         mod.getBaritone().getInputOverrideHandler().clearAllKeys();
+      drainTerminalActions(
+            () -> { if (this.runtimeMode == RuntimeMode.LIVE) mod.getBaritone().getPathingBehavior().forceCancel(); },
+            () -> { if (this.runtimeMode == RuntimeMode.LIVE) mod.getBaritone().getInputOverrideHandler().clearAllKeys(); },
+            () -> finishCallback(onFinish, null),
+            () -> resumeAfterGesture(mod, resumeTask, resumeOnFinish, resumePrepared));
+      } finally {
+         if (capturedGate != null) clearDurableRoot(capturedGate, oldTask);
+         this.pendingGestureResumeOwnership = previousPendingGestureResumeOwnership;
       }
 
-      if (this.currentOnFinish != null) {
-         this.currentOnFinish.run();
+      boolean actuallyDone = this.mainTask == null;
+      if (actuallyDone) {
+         Debug.logMessage("User task FINISHED. Took %s seconds.", prettyPrintTimeDuration(seconds));
       }
-      if (durableCompletion) {
-         clearDurableRoot(this.durableGate, oldTask);
-      }
+   }
 
+   private void resumeAfterGesture(PlayerEngineController mod, Task resumeTask,
+         Runnable resumeOnFinish, boolean resumePrepared) {
       // Transient-overlay finish: a body-language gesture just finished and a non-gesture task was
       // stashed for it. The onFinish callback above (the gesture's finish()) has already run its
       // executor cleanup. Genuine foreground work installed by that callback wins.
@@ -700,14 +771,6 @@ public class UserTaskChain extends SingleTaskChain {
          LOGGER.info("[FollowDiag] TASK-SUSPEND-CLEAR: task installed during gesture completion; suspended task '{}' discarded",
                resumeTask.toString());
          this.abandonAndFinishSuspended(resumeTask, resumeOnFinish);
-      }
-      } finally {
-         this.pendingGestureResumeOwnership = previousPendingGestureResumeOwnership;
-      }
-
-      boolean actuallyDone = this.mainTask == null;
-      if (actuallyDone) {
-         Debug.logMessage("User task FINISHED. Took %s seconds.", prettyPrintTimeDuration(seconds));
       }
    }
 

@@ -40,6 +40,7 @@ public final class ConversationControlSelfTest {
         retiredWorkerQuarantineIsBounded();
         queuedCancellationCannotStartDuringShutdown();
         identicalCommandFailuresStopAfterTwo();
+        nonTaskFinishesPreserveFailureHistory();
         schematicFailureDiscriminatorsRemainPrivate();
         schematicAutomaticNoCommandRecoveryContracts();
         modelCommandReceiptLedgerAndPromptContracts();
@@ -374,6 +375,44 @@ public final class ConversationControlSelfTest {
         require(bounded.length() <= RepeatedCommandFailureGuard.MAX_MODEL_FAILURE_REASON_CHARS,
                 "model-facing command failure must stay bounded");
         require(!bounded.contains("\n"), "model-facing command failure must be single-line curated text");
+    }
+
+    private static void nonTaskFinishesPreserveFailureHistory() {
+        for (String nonTask : List.of("@bodylang nod_head", "@bodylang greeting", "@idle",
+                "@place_sign", "@read_signs")) {
+            AgentConversationData data = detachedCallbackFixture();
+            data.schematicLookupEpisode().begin("spruce cabin");
+            data.onCommandFinish(new AgentSideEffects.CommandExecutionStopReason.Error(
+                    "@build", "no reviewed schematic matched"));
+            data.onCommandFinish(new AgentSideEffects.CommandExecutionStopReason.Finished(nonTask, null));
+            require(failureGuard(data).record("@build", "no reviewed schematic matched",
+                            data.schematicLookupEpisode().failureDiscriminator())
+                            == RepeatedCommandFailureGuard.Decision.HALT_AUTOMATIC_RETRY,
+                    "non-task finish erased the first failed build: " + nonTask);
+            require(dispatchableEventCount(data) == 1,
+                    "non-task finish must retain its existing finish-prompt exclusion");
+        }
+
+        AgentConversationData data = detachedCallbackFixture();
+        data.onCommandFinish(new AgentSideEffects.CommandExecutionStopReason.Error("@get logs 4", "unreachable"));
+        data.onCommandFinish(new AgentSideEffects.CommandExecutionStopReason.Finished("@equip axe", null));
+        require(failureGuard(data).record("@get logs 4", "unreachable")
+                        == RepeatedCommandFailureGuard.Decision.REPORT_AND_REPROMPT,
+                "real work success must reset failures even while another feedback event is queued");
+        data.onEvent(new Event.UserMessage("try again", "owner"));
+        require(failureGuard(data).record("@get logs 4", "unreachable")
+                        == RepeatedCommandFailureGuard.Decision.REPORT_AND_REPROMPT,
+                "an explicit user turn must reset the failure history");
+    }
+
+    private static RepeatedCommandFailureGuard failureGuard(AgentConversationData data) {
+        try {
+            Field field = AgentConversationData.class.getDeclaredField("repeatedCommandFailureGuard");
+            field.setAccessible(true);
+            return (RepeatedCommandFailureGuard) field.get(data);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("unable to inspect repeated-failure history", failure);
+        }
     }
 
     private static void schematicFailureDiscriminatorsRemainPrivate() {
