@@ -82,6 +82,13 @@ public abstract class ResourceTask extends Task implements ITaskCanForce {
    @Override
    protected Task onTick() {
       PlayerEngineController mod = this.controller;
+      // Consume this terminal child receipt before a wrapper can replace the stopped gather and
+      // silently grant a fresh search budget. Other resource failure policies remain unchanged.
+      if (this.getAggregatedFailureReason().filter(MineAndCollectTask.NO_PROGRESS_REASON::equals).isPresent()) {
+         this.recordFailureReason(MineAndCollectTask.NO_PROGRESS_REASON);
+         this.stop();
+         return null;
+      }
       if (this.isFinished()) {
          return null;
       } else {

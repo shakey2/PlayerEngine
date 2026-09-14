@@ -232,6 +232,12 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
 
    @Override
    protected void onResourceStart(PlayerEngineController mod) {
+      // A transient restart of COLLECT must keep its logical gather and absolute dispatch pin.
+      // Returning through PLAN would detach that child before COLLECT, silently refilling its budget.
+      // tickCollectMissingMaterials still re-resolves requirements against live inventory every tick.
+      if (this.phase == CraftMacroPhase.COLLECT_MISSING_MATERIALS && this.getSub() instanceof ResourceTask) {
+         return;
+      }
       this.phase = CraftMacroPhase.PLAN;
       this.tableApproachStallTicks = 0;
       this.adoptedForeignTable = false;
@@ -564,15 +570,15 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
       List<ItemTarget> externals = this.resolvedExternals();
 
       // WS3 model channel: the gather subtree (MineAndCollectTask) breaks tool-requiring blocks and owns the
-      // bounded tool-acquisition guard + the player chat line. But the ONLY channel @get's onGetComplete
+      // bounded tool-acquisition/no-progress guards + the player chat line. But the ONLY channel @get's onGetComplete
       // reads for the MODEL is this macro's failureReason. So when the live gather has latched a terminal
       // tool-acquisition failure (it cannot make the required pickaxe), propagate its machine reason into
       // failureReason via the existing terminateMacro path, so the model is told truthfully instead of
       // getting the generic "materials unreachable" stall reason (DESIGN.md §3 dual-audience). The running
       // gather is this macro's sub (kept by the framework across ticks); walk the sub-chain to find it.
-      String toolReason = this.dispatchedGatherToolFailureReason();
-      if (toolReason != null) {
-         this.terminateMacro(toolReason);
+      String gatherReason = this.dispatchedGatherFailureReason();
+      if (gatherReason != null) {
+         this.terminateMacro(gatherReason);
          return null;
       }
 
@@ -684,7 +690,7 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
          // Copy ctor preserves catalogueName + matches, so TaskCatalogue routing stays named (F1).
          ItemTarget absoluteTarget = new ItemTarget(target, this.dispatchPinAbsolute);
          this.setDebugState("Collecting " + absoluteTarget);
-         ResourceTask gather = TaskCatalogue.getItemTask(absoluteTarget);
+         ResourceTask gather = this.retainGather(TaskCatalogue.getItemTask(absoluteTarget));
          if (gather == null) {
             return this.advanceAfterCollectFail(target);
          }
@@ -709,6 +715,10 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
       this.phase = CraftMacroPhase.CRAFT_2X2_INTERMEDIATES;
       this.inventoryStepIndex = this.findFirstOpenInventoryStep(mod);
       return null;
+   }
+
+   private ResourceTask retainGather(ResourceTask candidate) {
+      return this.getSub() instanceof ResourceTask current && current.equals(candidate) ? current : candidate;
    }
 
    /**
@@ -802,6 +812,7 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
     */
    private void terminateMacro(String reason) {
       this.failureReason = reason;
+      if (MineAndCollectTask.NO_PROGRESS_REASON.equals(reason)) this.recordFailureReason(reason);
       this.setDebugState(reason);
       this.phase = CraftMacroPhase.DONE;
       this.stop();
@@ -1551,9 +1562,14 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
     * channel. Walks the {@link Task#thisOrChildSatisfies} sub-chain (the framework keeps the running gather
     * as this macro's sub across ticks).
     */
-   private String dispatchedGatherToolFailureReason() {
+   private String dispatchedGatherFailureReason() {
       String[] holder = new String[1];
       this.thisOrChildSatisfies(t -> {
+         if (t instanceof MineAndCollectTask gather
+               && MineAndCollectTask.NO_PROGRESS_REASON.equals(gather.controlledReason())) {
+            holder[0] = MineAndCollectTask.NO_PROGRESS_REASON;
+            return true;
+         }
          if (t instanceof MineAndCollectTask gather && gather.toolAcquisitionFailed()) {
             holder[0] = gather.toolAcquisitionMachineReason()
                .orElse("could_not_acquire_tool");
@@ -1594,7 +1610,7 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
 
    /** Terminal failure reason recorded by {@link #terminateMacro}, or {@code null} if none. */
    public String getFailureReason() {
-      return this.failureReason;
+      return this.failureReason != null ? this.failureReason : super.failureReason;
    }
 
    /**

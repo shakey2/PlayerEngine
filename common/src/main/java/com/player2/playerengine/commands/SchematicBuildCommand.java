@@ -143,17 +143,11 @@ public final class SchematicBuildCommand extends Command {
 
         SchematicLookupEpisode episode = ConversationManager.getOrCreateEventQueueData(mod)
                 .schematicLookupEpisode();
-        final BuildRequest buildRequest;
-        try {
-            buildRequest = parseBuildRequest(parser);
-        } catch (CommandException invalid) {
-            SchematicLookupEpisode.Attempt attempt = episode.begin(null, null);
-            fail(mod, "command.playerengine.build.invalid_arguments",
-                    attempt.totalAttemptCapReached() ? lookupExhaustionModelFeedback(attempt)
-                            : lookupRetryGuidance(attempt)
-                            + "; required: integer x y z, cardinal facing, quoted what; no build started");
-            return;
-        }
+        BuildRequest buildRequest = parseBuildRequestOrReportFailure(parser, episode,
+                attempt -> failLookupExhausted(mod, attempt),
+                attempt -> fail(mod, "command.playerengine.build.invalid_arguments", lookupRetryGuidance(attempt)
+                        + "; required: integer x y z, cardinal facing, quoted what; no build started"));
+        if (buildRequest == null) return;
         String request = buildRequest.what();
         SchematicLookupEpisode.Attempt attempt = episode.begin(request, buildRequest.target());
         switch (attempt.decision()) {
@@ -176,8 +170,7 @@ public final class SchematicBuildCommand extends Command {
                 return;
             }
             case EXHAUSTED -> {
-                fail(mod, "command.playerengine.build.retries_exhausted",
-                        lookupExhaustionModelFeedback(attempt));
+                failLookupExhausted(mod, attempt);
                 return;
             }
             case SEARCH -> {
@@ -193,8 +186,7 @@ public final class SchematicBuildCommand extends Command {
         }
         if (!matched.matched()) {
             if (attempt.finalAllowedSearch()) {
-                fail(mod, "command.playerengine.build.retries_exhausted",
-                        lookupExhaustionModelFeedback(attempt));
+                failLookupExhausted(mod, attempt);
             } else {
                 String key = matched.kind() == SchematicCatalogService.MatchKind.AMBIGUOUS
                         ? "command.playerengine.build.ambiguous"
@@ -269,7 +261,19 @@ public final class SchematicBuildCommand extends Command {
         return "@build";
     }
 
-    private static String lookupExhaustionModelFeedback(SchematicLookupEpisode.Attempt attempt) {
+    private void failLookupExhausted(PlayerEngineController mod, SchematicLookupEpisode.Attempt attempt) {
+        mod.reportAgenticProgress(lookupExhaustionPlayerFeedback(attempt), true);
+        finishWithError(lookupExhaustionModelFeedback(attempt));
+    }
+
+    static Component lookupExhaustionPlayerFeedback(SchematicLookupEpisode.Attempt attempt) {
+        return attempt != null && attempt.totalAttemptCapReached()
+                ? Component.translatable("command.playerengine.build.automatic_attempts_exhausted",
+                        attempt.totalAttemptsUsed())
+                : Component.translatable("command.playerengine.build.retries_exhausted");
+    }
+
+    static String lookupExhaustionModelFeedback(SchematicLookupEpisode.Attempt attempt) {
         if (attempt != null && attempt.totalAttemptCapReached()) {
             return "the bounded automatic @build attempt cap was reached ("
                     + attempt.totalAttemptsUsed() + " of "
@@ -350,6 +354,23 @@ public final class SchematicBuildCommand extends Command {
     }
 
     record BuildRequest(SchematicLookupEpisode.BuildTarget target, String what) {}
+
+    static BuildRequest parseBuildRequestOrReportFailure(
+            ArgParser parser, SchematicLookupEpisode episode,
+            java.util.function.Consumer<SchematicLookupEpisode.Attempt> onExhausted,
+            java.util.function.Consumer<SchematicLookupEpisode.Attempt> onInvalidArguments) {
+        try {
+            return parseBuildRequest(parser);
+        } catch (CommandException invalid) {
+            SchematicLookupEpisode.Attempt attempt = episode.begin(null, null);
+            if (attempt.decision() == SchematicLookupEpisode.Decision.EXHAUSTED) {
+                onExhausted.accept(attempt);
+            } else {
+                onInvalidArguments.accept(attempt);
+            }
+            return null;
+        }
+    }
 
     static BuildRequest parseBuildRequest(ArgParser parser) throws CommandException {
         try {

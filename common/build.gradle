@@ -73,6 +73,24 @@ def playerEngineControllerSelfTest = tasks.register('playerEngineControllerSelfT
     enableAssertions = true
 }
 
+def miningProgressBudgetSelfTest = tasks.register('miningProgressBudgetSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic generic mining progress and failed-path budget checks.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.tasks.resources.MiningProgressBudgetSelfTest')
+    enableAssertions = true
+}
+
+def getCommandMiningFailureSelfTest = tasks.register('getCommandMiningFailureSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks mining failure propagation through resource wrappers and command callbacks.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.commands.GetCommandMiningFailureSelfTest')
+    enableAssertions = true
+}
+
 def commandLocaleSelfTest = tasks.register('commandLocaleSelfTest', JavaExec) {
     group = 'verification'
     description = 'Runs deterministic production command-locale retrieval and lifecycle checks.'
@@ -327,6 +345,8 @@ tasks.named('check') {
     dependsOn companionDefaultStateSelfTest
     dependsOn player2ServerConfigAdminSelfTest
     dependsOn playerEngineControllerSelfTest
+    dependsOn miningProgressBudgetSelfTest
+    dependsOn getCommandMiningFailureSelfTest
     dependsOn commandLocaleSelfTest
     dependsOn player2ResponseModelLoggerSelfTest
     dependsOn memoryRetrieverSelfTest

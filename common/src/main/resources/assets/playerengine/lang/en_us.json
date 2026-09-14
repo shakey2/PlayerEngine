@@ -769,5 +769,6 @@
   "message.playerengine.mine.path_material_reason.chunk_unavailable": "a required part of the world is not loaded",
   "message.playerengine.mine.path_material_reason.limit": "the limit for support-material work was reached",
   "message.playerengine.mine.path_material_reason.legacy_contract": "this saved mining task does not authorize gathering extra support blocks",
-  "message.playerengine.mine.path_material_reason.route_unknown": "I could not verify a complete path to the selected mining block"
+  "message.playerengine.mine.path_material_reason.route_unknown": "I could not verify a complete path to the selected mining block",
+  "task.playerengine.mining.no_progress": "I could not reach or collect any more of the requested resources. Gathering stopped before the requested amount was collected."
 }

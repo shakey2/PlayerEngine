@@ -2,23 +2,24 @@ package com.player2.playerengine.tasks.resources;
 
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.commands.BlockScanner;
-import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.multiversion.ToolMaterialVer;
 import com.player2.playerengine.multiversion.blockpos.BlockPosVer;
 import com.player2.playerengine.tasks.AbstractDoToClosestObjectTask;
 import com.player2.playerengine.tasks.ResourceTask;
 import com.player2.playerengine.automaton.api.process.IBuilderProcess;
+import com.player2.playerengine.automaton.api.entity.IInteractionManagerProvider;
+import com.player2.playerengine.automaton.api.entity.LivingEntityInteractionManager;
 import com.player2.playerengine.tasks.construction.DestroyBlockTask;
 import com.player2.playerengine.tasks.movement.PickupDroppedItemTask;
 import com.player2.playerengine.tasks.movement.TimeoutWanderTask;
 import com.player2.playerengine.tasks.base.Task;
+import com.player2.playerengine.tasks.base.TrackedTaskOutcomeProvider;
 import com.player2.playerengine.util.ItemTarget;
 import com.player2.playerengine.util.MiningRequirement;
 import com.player2.playerengine.util.helpers.AutomaticMiningSourcePolicy;
 import com.player2.playerengine.util.helpers.MaterialAvailability;
 import com.player2.playerengine.util.helpers.StorageHelper;
 import com.player2.playerengine.util.helpers.WorldHelper;
-import com.player2.playerengine.util.progresscheck.MovementProgressChecker;
 import com.player2.playerengine.util.slots.CursorSlot;
 import com.player2.playerengine.util.slots.PlayerSlot;
 import com.player2.playerengine.util.time.TimerGame;
@@ -28,6 +29,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.util.Tuple;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.DiggerItem;
@@ -37,7 +39,8 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.phys.Vec3;
 
-public class MineAndCollectTask extends ResourceTask {
+public class MineAndCollectTask extends ResourceTask implements TrackedTaskOutcomeProvider {
+   public static final String NO_PROGRESS_REASON = "mining_no_progress";
    private final Block[] blocksToMine;
    private final MiningRequirement requirement;
    private final TimerGame cursorStackTimer = new TimerGame(3.0);
@@ -102,6 +105,14 @@ public class MineAndCollectTask extends ResourceTask {
 
    @Override
    protected Task onResourceTick(PlayerEngineController mod) {
+      if (this.miningFailed() || this.subtask.progressBudget.failed()) {
+         if (!this.miningFailed()) {
+            this.recordFailureReason(NO_PROGRESS_REASON);
+            mod.reportAgenticProgress(Component.translatable("task.playerengine.mining.no_progress"), true);
+         }
+         this.stop();
+         return null;
+      }
       // MineAndCollect-LOCAL sufficiency gate (plan WS3, decision 10). Anti-over-mining: as soon as the
       // SUFFICIENCY axis (inventory + reachable nearby ground / just-mined drops) covers the targets, we
       // must STOP mining new blocks. But "sufficiency met" does NOT mean "done" while strict inventory is
@@ -143,7 +154,7 @@ public class MineAndCollectTask extends ResourceTask {
          // explicit stop() the gather would tick forever (active-but-paralyzed) and whatever SingleTaskChain
          // submitted it would never release it (invariant 8: visible degradation, never a silent spin). The
          // player line above is once-guarded and stop() is idempotent; the macro wrapper detects the failure
-         // via its own dispatchedGatherToolFailureReason -> terminateMacro -> stop() path independently, so
+         // via its own dispatchedGatherFailureReason -> terminateMacro -> stop() path independently, so
          // this does not double-stop the macro.
          this.stop();
          return null;
@@ -215,6 +226,26 @@ public class MineAndCollectTask extends ResourceTask {
    }
 
    @Override
+   public boolean isTerminal() {
+      return this.miningFailed() || this.toolAcquisitionFailed && this.stopped()
+            || this.controller != null && this.isFinished();
+   }
+
+   @Override
+   public boolean isSuccessful() {
+      return !this.miningFailed() && !this.toolAcquisitionFailed && this.controller != null && this.isFinished();
+   }
+
+   @Override
+   public String controlledReason() {
+      return this.miningFailed() ? NO_PROGRESS_REASON : this.toolAcquisitionMachineReason().orElse("");
+   }
+
+   private boolean miningFailed() {
+      return NO_PROGRESS_REASON.equals(this.failureReason);
+   }
+
+   @Override
    protected void onResourceStop(PlayerEngineController mod, Task interruptTask) {
       mod.getBehaviour().pop();
    }
@@ -259,9 +290,10 @@ public class MineAndCollectTask extends ResourceTask {
       private final Block[] blocks;
       private final ItemTarget[] targets;
       private final Set<BlockPos> blacklist = new HashSet<>();
-      private final MovementProgressChecker progressChecker = new MovementProgressChecker();
+      private final MiningProgressBudget<BlockPos> progressBudget = new MiningProgressBudget<>();
       private final Task pickupTask;
       private BlockPos miningPos;
+      private DestroyBlockTask miningTask;
       // Settle wait (plan WS3 item c): after a block is mined, give its drop time to settle before we
       // re-evaluate "still short" in getWanderTask, so a just-mined drop is credited toward the
       // sufficiency axis and the bot does not over-mine / wander in the intervening ticks. Interval is
@@ -315,7 +347,7 @@ public class MineAndCollectTask extends ResourceTask {
             return ((Optional)closestDrop.getB()).map(Object.class::cast);
          }
 
-         Tuple<Double, Optional<BlockPos>> closestBlock = getClosestBlock(mod, pos, this.blocks);
+         Tuple<Double, Optional<BlockPos>> closestBlock = getClosestBlock(mod, pos, this.blacklist, this.blocks);
          double blockSq = (Double)closestBlock.getA();
          double dropSq = (Double)closestDrop.getA();
          if (mod.getExtraBaritoneSettings().isInteractionPaused()) {
@@ -342,8 +374,13 @@ public class MineAndCollectTask extends ResourceTask {
       }
 
       public static Tuple<Double, Optional<BlockPos>> getClosestBlock(PlayerEngineController mod, Vec3 pos, Block... blocks) {
+         return getClosestBlock(mod, pos, Set.of(), blocks);
+      }
+
+      private static Tuple<Double, Optional<BlockPos>> getClosestBlock(PlayerEngineController mod, Vec3 pos, Set<BlockPos> rejected, Block... blocks) {
          Optional<BlockPos> closestBlock = mod.getBlockScanner()
-            .getNearestBlock(pos, check -> mod.getBlockScanner().isUnreachable(check) ? false : WorldHelper.canBreak(mod, check), blocks);
+            .getNearestBlock(pos, check -> !rejected.contains(check) && !mod.getBlockScanner().isUnreachable(check)
+                  && WorldHelper.canBreak(mod, check), blocks);
          return new Tuple(closestBlock.<Double>map(blockPos -> BlockPosVer.getSquaredDistance(blockPos, pos)).orElse(Double.POSITIVE_INFINITY), closestBlock);
       }
 
@@ -355,29 +392,55 @@ public class MineAndCollectTask extends ResourceTask {
       @Override
       protected Task onTick() {
          PlayerEngineController mod = this.controller;
-         if (mod.getBaritone().getPathingBehavior().isPathing()) {
-            this.progressChecker.reset();
+         if (!mod.getExtraBaritoneSettings().isInteractionPaused() && !mod.getFoodChain().needsToEat()) {
+            this.observeProgress(mod);
          }
-
-         if (this.miningPos != null && !this.progressChecker.check(mod)) {
+         if (this.progressBudget.failed()) {
             mod.getBaritone().getPathingBehavior().forceCancel();
-            Debug.logMessage("Failed to mine block. Suggesting it may be unreachable.");
+            return null;
+         }
+         if (this.miningPos != null && (this.miningTask != null && this.miningTask.pathFailed()
+               || this.progressBudget.targetStalled())) {
             mod.getBlockScanner().requestBlockUnreachable(this.miningPos, 2);
             this.blacklist.add(this.miningPos);
+            this.progressBudget.rejectTarget();
+            mod.getBaritone().getPathingBehavior().forceCancel();
             this.miningPos = null;
-            this.progressChecker.reset();
-         }
-
-         // FAULT-2: while actively mining (miningPos still set after the blacklist block), keep the LIVE
-         // adopted bounded wander's no-improvement clock fresh so standing still to mine a vein does not
-         // falsely trip the no-improvement give-up. Placed AFTER the blacklist clear so a genuinely-wedged
-         // target (miningPos just nulled) does NOT reset -> the no-improvement arm correctly resumes. The
-         // wall-clock deadline arm is never touched, so a truly stuck session still gives up.
-         if (this.miningPos != null && this.boundedWanderInstance != null && !this.boundedWanderInstance.isFinished()) {
-            this.boundedWanderInstance.resetNoImprovementClock();
+            this.miningTask = null;
+            this.resetSearch();
+            if (this.progressBudget.failed()) return null;
          }
 
          return super.onTick();
+      }
+
+      private void observeProgress(PlayerEngineController mod) {
+         int held = 0;
+         if (this.targets != null) {
+            for (ItemTarget target : this.targets) {
+               if (!ItemTarget.nullOrEmpty(target)) {
+                  held += Math.min(target.getTargetCount(), mod.getItemStorage().getItemCountInventoryOnly(target.getMatches()));
+               }
+            }
+         }
+         boolean completed = this.miningPos != null && mod.getWorld().hasChunkAt(this.miningPos)
+               && mod.getWorld().isEmptyBlock(this.miningPos);
+         BlockPos breakingBlock = null;
+         int breakStage = -1;
+         if (mod.getEntity() instanceof IInteractionManagerProvider provider) {
+            LivingEntityInteractionManager manager = provider.getInteractionManager();
+            if (manager != null && manager.isMining()) {
+               breakingBlock = manager.getMiningPos();
+               breakStage = manager.getBlockBreakingProgress();
+            }
+         }
+         this.progressBudget.observe(this.miningPos,
+               this.miningPos == null ? Double.POSITIVE_INFINITY : Math.sqrt(BlockPosVer.getSquaredDistance(this.miningPos, mod.getPlayer().position())),
+               breakingBlock, breakStage, held, completed);
+         if (completed) {
+            this.miningPos = null;
+            this.miningTask = null;
+         }
       }
 
       @Override
@@ -385,6 +448,7 @@ public class MineAndCollectTask extends ResourceTask {
          if (!(obj instanceof BlockPos newPos)) {
             if (obj instanceof ItemEntity) {
                this.miningPos = null;
+               this.miningTask = null;
                return this.pickupTask;
             } else {
                throw new UnsupportedOperationException(
@@ -392,22 +456,22 @@ public class MineAndCollectTask extends ResourceTask {
                );
             }
          } else {
-            if (this.miningPos == null || !this.miningPos.equals(newPos)) {
-               this.progressChecker.reset();
+            if (this.miningPos == null || !this.miningPos.equals(newPos) || this.miningTask == null || this.miningTask.stopped()) {
+               this.miningTask = new DestroyBlockTask(newPos, () -> this.progressBudget.pathFailed(newPos));
+               this.settleTimer.reset();
             }
 
             this.miningPos = newPos;
             // Block (re)targeted for mining: start the settle window so the resulting drop has time to
             // settle before the next getWanderTask "still short" re-check (plan WS3 item c).
-            this.settleTimer.reset();
-            return new DestroyBlockTask(this.miningPos);
+            return this.miningTask;
          }
       }
 
       @Override
       protected boolean isValid(PlayerEngineController mod, Object obj) {
          if (obj instanceof BlockPos b) {
-            return mod.getBlockScanner().isBlockAtPosition(b, this.blocks) && WorldHelper.canBreak(this.controller, b);
+            return !this.blacklist.contains(b) && mod.getBlockScanner().isBlockAtPosition(b, this.blocks) && WorldHelper.canBreak(this.controller, b);
          } else if (!(obj instanceof ItemEntity drop)) {
             return false;
          } else {
@@ -427,8 +491,8 @@ public class MineAndCollectTask extends ResourceTask {
       @Override
       protected void onStart() {
          this.endProspectEpisode(this.controller, ProspectEndReason.TASK_RESTART);
-         this.progressChecker.reset();
-         this.miningPos = null;
+         // Progress, rejected targets, and failed searches belong to this logical gather. A transient
+         // restart does not refill any budget; its unticked pause time does not consume one either.
          this.breakCancelFired = false;
          // FAULT-2: drop any stale started wander so a fresh episode adopts a clean instance.
          this.boundedWanderInstance = null;
@@ -507,7 +571,9 @@ public class MineAndCollectTask extends ResourceTask {
          // (b2) Reachable local mineable source can still cover the remainder: keep mining locally.
          // Skipped in collect-only mode: sufficiency is already covered via drops, so we must not start
          // mining a new local source (that would over-mine) -- we only collect the counted drops.
-         if (!this.collectOnly) {
+         // Once local candidates were rejected, do not wait on a source-count estimate which may
+         // still include them. The instance blacklist remains authoritative while we prospect elsewhere.
+         if (!this.collectOnly && this.blacklist.isEmpty()) {
          for (ItemTarget target : this.targets) {
             if (ItemTarget.nullOrEmpty(target)) {
                continue;
@@ -572,7 +638,7 @@ public class MineAndCollectTask extends ResourceTask {
             builder.onLostControl();
          }
          this.miningPos = null;
-         this.progressChecker.reset();
+         this.miningTask = null;
       }
 
       /** Re-arm the WS2 once-guard so a later requirement-unmet episode cancels its own first break. */

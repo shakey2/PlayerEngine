@@ -4,25 +4,38 @@ import com.player2.playerengine.tasks.base.ITaskRequiresGrounded;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.automaton.api.process.IBuilderProcess;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import net.minecraft.core.BlockPos;
 
 public class DestroyBlockTask extends Task implements ITaskRequiresGrounded {
    private final BlockPos pos;
    private boolean isClear;
+   private final BooleanSupplier stopAfterPathFailure;
+   private boolean pathFailed;
 
    public DestroyBlockTask(BlockPos pos) {
+      this(pos, null);
+   }
+
+   public DestroyBlockTask(BlockPos pos, BooleanSupplier stopAfterPathFailure) {
       this.pos = pos;
+      this.stopAfterPathFailure = stopAfterPathFailure;
    }
 
    @Override
    protected void onStart() {
       this.isClear = false;
       IBuilderProcess builder = this.controller.getBaritone().getBuilderProcess();
-      builder.clearArea(this.pos, this.pos);
+      if (this.stopAfterPathFailure == null) {
+         builder.clearArea(this.pos, this.pos);
+      } else if (!this.pathFailed) {
+         builder.clearArea(this.pos, this.pos, () -> this.pathFailed = this.stopAfterPathFailure.getAsBoolean());
+      }
    }
 
    @Override
    protected Task onTick() {
+      if (this.pathFailed) return null;
       IBuilderProcess builder = this.controller.getBaritone().getBuilderProcess();
       if (!builder.isActive()) {
          this.isClear = true;
@@ -43,12 +56,17 @@ public class DestroyBlockTask extends Task implements ITaskRequiresGrounded {
 
    @Override
    public boolean isFinished() {
-      return this.isClear || this.controller.getWorld().isEmptyBlock(this.pos);
+      return !this.pathFailed && (this.isClear || this.controller.getWorld().isEmptyBlock(this.pos));
+   }
+
+   public boolean pathFailed() {
+      return this.pathFailed;
    }
 
    @Override
    protected boolean isEqual(Task other) {
-      return other instanceof DestroyBlockTask task ? Objects.equals(task.pos, this.pos) : false;
+      return other instanceof DestroyBlockTask task && Objects.equals(task.pos, this.pos)
+            && (task.stopAfterPathFailure == null) == (this.stopAfterPathFailure == null);
    }
 
    @Override

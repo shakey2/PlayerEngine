@@ -733,7 +733,7 @@ public class PlayerEngineController {
       this.stepExecutorAdapter.armPendingChainCancel(trackedStepCancelReason);
       this.unbindDefaultState();
       clearAgenticRetrievalHandoff();
-      this.getUserTaskChain().cancel(this);
+      this.getUserTaskChain().cancel(this, trackedStepCancelReason);
       if (this.taskRunner.getCurrentTaskChain() != null) {
          this.taskRunner.getCurrentTaskChain().stop();
       }

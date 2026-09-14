@@ -17,6 +17,7 @@ import com.player2.playerengine.tasks.construction.schematic.SchematicScaffoldFe
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.contents.TranslatableContents;
 
 /** Query-bound and redaction fixtures for the reviewed build command. */
 public final class SchematicBuildCommandSelfTest {
@@ -106,6 +107,77 @@ public final class SchematicBuildCommandSelfTest {
         productionClaimsUseLiveInventoryCustodyProtocol();
         exactArgumentsUseTheRegisteredParser();
         retryFeedbackRetainsExactTarget();
+        exhaustionFeedbackNamesTheLimitReached();
+    }
+
+    private static void exhaustionFeedbackNamesTheLimitReached() {
+        SchematicLookupEpisode materialEpisode = new SchematicLookupEpisode();
+        SchematicLookupEpisode.Attempt material = null;
+        for (String request : List.of("spruce cabin", "stone cottage", "wooden hut", "small house")) {
+            material = materialEpisode.begin(request);
+        }
+        require(material != null && material.finalAllowedSearch() && !material.totalAttemptCapReached(),
+                "fixture must exhaust the material retries before the total attempt cap");
+        TranslatableContents materialText = (TranslatableContents)
+                SchematicBuildCommand.lookupExhaustionPlayerFeedback(material).getContents();
+        require(materialText.getKey().equals("command.playerengine.build.retries_exhausted")
+                        && materialText.getArgs().length == 0
+                        && SchematicBuildCommand.lookupExhaustionModelFeedback(material).contains("three material retries"),
+                "the fourth failed search must name the three material retries for both audiences");
+        malformedArgumentsAfterMaterialCapStayExhausted(materialEpisode);
+
+        SchematicLookupEpisode incompleteEpisode = new SchematicLookupEpisode();
+        for (int i = 1; i < SchematicLookupEpisode.MAX_TOTAL_ATTEMPTS; i++) {
+            incompleteEpisode.begin("");
+        }
+        SchematicLookupEpisode.Attempt finalSearch = incompleteEpisode.begin("spruce cabin");
+        require(finalSearch.finalAllowedSearch() && finalSearch.totalAttemptCapReached()
+                        && finalSearch.retriesUsed() == 0,
+                "fixture must reach the total cap with material retries still unused");
+        for (SchematicLookupEpisode.Attempt exhausted : List.of(
+                finalSearch, incompleteEpisode.begin("spruce cabin"))) {
+            TranslatableContents attemptText = (TranslatableContents)
+                    SchematicBuildCommand.lookupExhaustionPlayerFeedback(exhausted).getContents();
+            require(attemptText.getKey().equals("command.playerengine.build.automatic_attempts_exhausted")
+                            && java.util.Arrays.equals(attemptText.getArgs(), new Object[]{8})
+                            && SchematicBuildCommand.lookupExhaustionModelFeedback(exhausted).contains("8 of 8"),
+                    "both final-search and exhausted paths must name eight incomplete attempts");
+        }
+    }
+
+    private static void malformedArgumentsAfterMaterialCapStayExhausted(SchematicLookupEpisode episode) {
+        try {
+            SchematicBuildCommand command = new SchematicBuildCommand();
+            java.lang.reflect.Field field = Command.class.getDeclaredField("parser");
+            field.setAccessible(true);
+            ArgParser parser = (ArgParser) field.get(command);
+            parser.loadArgs("build 1 2 3 north", true);
+            java.util.concurrent.atomic.AtomicReference<SchematicLookupEpisode.Attempt> exhausted =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+            SchematicBuildCommand.BuildRequest parsed = SchematicBuildCommand.parseBuildRequestOrReportFailure(
+                    parser, episode, exhausted::set,
+                    invalid -> { throw new AssertionError("malformed retry reopened an exhausted material episode"); });
+            require(parsed == null && exhausted.get() != null
+                            && exhausted.get().decision() == SchematicLookupEpisode.Decision.EXHAUSTED
+                            && !exhausted.get().totalAttemptCapReached()
+                            && exhausted.get().totalAttemptsUsed() == 4,
+                    "the registered parser failure must retain material exhaustion at four attempts");
+            TranslatableContents playerText = (TranslatableContents)
+                    SchematicBuildCommand.lookupExhaustionPlayerFeedback(exhausted.get()).getContents();
+            require(playerText.getKey().equals("command.playerengine.build.retries_exhausted")
+                            && SchematicBuildCommand.lookupExhaustionModelFeedback(exhausted.get())
+                            .contains("stop issuing @build"),
+                    "malformed arguments after exhaustion must retain stop guidance for both audiences");
+
+            parser.loadArgs("build 1 2 3 north", true);
+            java.util.concurrent.atomic.AtomicInteger invalidReports = new java.util.concurrent.atomic.AtomicInteger();
+            require(SchematicBuildCommand.parseBuildRequestOrReportFailure(parser, new SchematicLookupEpisode(),
+                            attempt -> { throw new AssertionError("fresh malformed arguments prematurely exhausted lookup"); },
+                            invalid -> invalidReports.incrementAndGet()) == null && invalidReports.get() == 1,
+                    "malformed arguments before either cap must keep the ordinary invalid-arguments route");
+        } catch (Exception failure) {
+            throw new AssertionError("malformed-after-material-cap parser regression", failure);
+        }
     }
 
     private static void exactArgumentsUseTheRegisteredParser() {

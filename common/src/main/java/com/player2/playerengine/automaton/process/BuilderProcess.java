@@ -80,6 +80,7 @@ import net.minecraft.world.phys.HitResult.Type;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 public final class BuilderProcess extends BaritoneProcessHelper implements IBuilderProcess {
+   private java.util.function.BooleanSupplier stopAfterPathFailure;
    private HashSet<BetterBlockPos> incorrectPositions;
    private LongOpenHashSet observedCompleted;
    private String name;
@@ -98,6 +99,7 @@ public final class BuilderProcess extends BaritoneProcessHelper implements IBuil
 
    @Override
    public void build(String name, ISchematic schematic, Vec3i origin) {
+      this.stopAfterPathFailure = null;
       this.name = name;
       this.schematic = schematic;
       this.realSchematic = null;
@@ -175,6 +177,12 @@ public final class BuilderProcess extends BaritoneProcessHelper implements IBuil
       int heightY = Math.abs(corner1.getY() - corner2.getY()) + 1;
       int lengthZ = Math.abs(corner1.getZ() - corner2.getZ()) + 1;
       this.build("clear area", new FillSchematic(widthX, heightY, lengthZ, new BlockOptionalMeta(this.baritone.getEntityContext().world(), Blocks.AIR)), origin);
+   }
+
+   @Override
+   public void clearArea(BlockPos corner1, BlockPos corner2, java.util.function.BooleanSupplier stopAfterPathFailure) {
+      this.clearArea(corner1, corner2);
+      this.stopAfterPathFailure = stopAfterPathFailure;
    }
 
    @Override
@@ -358,6 +366,13 @@ public final class BuilderProcess extends BaritoneProcessHelper implements IBuil
 
    @Override
    public PathingCommand onTick(boolean calcFailed, boolean isSafeToCancel) {
+      // Consume the actual calculation result once, outside recursive layer/repeat re-evaluation.
+      // Ordinary schematic builders and unscoped clearArea callers keep their existing policy.
+      if (calcFailed && this.stopAfterPathFailure != null && this.stopAfterPathFailure.getAsBoolean()) {
+         this.onLostControl();
+         this.baritone.getInputOverrideHandler().clearAllKeys();
+         return new PathingCommand(null, PathingCommandType.CANCEL_AND_SET_GOAL);
+      }
       return this.onTick(calcFailed, isSafeToCancel, 0);
    }
 
@@ -725,6 +740,7 @@ public final class BuilderProcess extends BaritoneProcessHelper implements IBuil
 
    @Override
    public void onLostControl() {
+      this.stopAfterPathFailure = null;
       this.incorrectPositions = null;
       this.name = null;
       this.schematic = null;
