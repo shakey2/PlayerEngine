@@ -18,6 +18,7 @@
     "ClientConnectionAccessor",
     "EntityAccessor",
     "EntityAnimationSwungMixin",
+    "BlockItemPlacementAccessor",
     "LivingEntityMixin",
     "MixinAbstractFurnaceBlockEntity",
     "MixinBlockPlaceContext",

@@ -11,6 +11,7 @@ public abstract class Task {
    private String debugState = "";
    private Task sub = null;
    private boolean first = true;
+   private boolean started = false;
    private boolean stopped = false;
    private boolean active = false;
    /** Installed in a chain but not yet given its first tick. */
@@ -25,6 +26,7 @@ public abstract class Task {
          this.active = true;
          this.assigned = false;
          this.onStart();
+         this.started = true;
          this.first = false;
          this.stopped = false;
       }
@@ -64,6 +66,7 @@ public abstract class Task {
 
    public void reset() {
       this.first = true;
+      this.started = false;
       this.active = false;
       this.stopped = false;
       this.assigned = true;
@@ -217,6 +220,11 @@ public abstract class Task {
 
    public boolean isActive() {
       return this.active;
+   }
+
+   /** True after onStart completes, including after stop/suspension, until an explicit reset. */
+   public boolean hasStarted() {
+      return this.started;
    }
 
    /** True after chain installation and before the task's first tick. */

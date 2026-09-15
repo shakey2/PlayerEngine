@@ -1099,7 +1099,7 @@ public final class SchematicBuildTask extends Task
                 if (!persistCheckpoint()) return null;
                 return resumed;
             }
-            if (!activeChild.isFinished() && !activeChild.stopped()) {
+            if (childNeedsTick(activeChild)) {
                 Task admitted = keyedChildForScheduler();
                 if (admitted == null) return null;
                 checkpoint = checkpoint(false);
@@ -1262,12 +1262,23 @@ public final class SchematicBuildTask extends Task
                 ? placementObstructionMovement : keyedChildForScheduler();
     }
 
+    /** Shared by parent dispatch and scheduler admission so a cold child follows the same decision. */
+    private static boolean childNeedsTick(Task child) {
+        return child != null && !child.stopped() && !childFinished(child);
+    }
+
+    /** A selected or journal-authorized child may still be waiting for its first framework tick. */
+    private static boolean childFinished(Task child) {
+        return child != null && child.hasStarted() && child.isFinished();
+    }
+
     /**
      * Returns a physical child only after the authenticated root-owned begin CAS has completed.
      * A pending or already-settled marker never leaks a task into the scheduler.
      */
     private Task keyedChildForScheduler() {
-        if (activeChild == null) return null;
+        if (terminal || deferredTerminalStatus != null || deferredKeyedTerminalStatus != null
+                || !childNeedsTick(activeChild)) return null;
         if (activeChild instanceof PlaceSchematicUnitTask place) {
             place.bindObstructionRecovery(placementObstruction, this::persistPlacementObstruction,
                     this::placementEffectsPermitted);
@@ -1848,7 +1859,8 @@ public final class SchematicBuildTask extends Task
             state = keyedActiveChild.state();
         }
         if (state == SchematicBuildKeyedStepExecutor.State.AUTHORIZED) {
-            if (activeChild != null && !activeChild.stopped() && !activeChild.isFinished()) {
+            if (activeChild != null && activeChild.hasStarted()
+                    && !activeChild.stopped() && !childFinished(activeChild)) {
                 keyedChildPausedBeforeEffect = true;
                 return false;
             }
@@ -1856,7 +1868,8 @@ public final class SchematicBuildTask extends Task
             if (!keyedActiveChild.markEffectStarted()) return false;
             keyedActiveChild.markEffectQuiesced();
         } else if (state == SchematicBuildKeyedStepExecutor.State.IN_FLIGHT) {
-            if (activeChild != null && !activeChild.stopped() && !activeChild.isFinished()) {
+            if (activeChild != null && activeChild.hasStarted()
+                    && !activeChild.stopped() && !childFinished(activeChild)) {
                 keyedActiveChild.markEffectQuiesced();
                 return false;
             }
@@ -1865,8 +1878,11 @@ public final class SchematicBuildTask extends Task
         if (keyedActiveChild != null
                 && keyedActiveChild.state() != SchematicBuildKeyedStepExecutor.State.SETTLED) return false;
         if (activeChild != null) {
-            settleChild();
-            if (terminal) return true;
+            // An unstarted gather has no physical receipt to settle or resource result to report.
+            if (!(activeChild instanceof ResourceTask) || activeChild.hasStarted()) {
+                settleChild();
+                if (terminal) return true;
+            }
             clearKeyedChild();
             activeChild = null;
             activeCell = null;
@@ -5507,6 +5523,7 @@ public final class SchematicBuildTask extends Task
             return;
         }
         if (activeChild instanceof ResourceTask gather) {
+            boolean gatherFinished = childFinished(gather);
             MaterialLine line = activeMaterialLine;
             if (line == null) {
                 finish(SchematicBuildOutcome.Status.INTERNAL_FAILURE, "gather_material_identity_missing");
@@ -5515,7 +5532,7 @@ public final class SchematicBuildTask extends Task
             if (storageStage == StorageStage.GATHER_BOOTSTRAP) {
                 MaterialLine chest = activeMaterialLine;
                 long exactChestUnits = chest == null ? 0L : countExactInventory(chest.exactKey);
-                if (!gather.isFinished() || !exactAcquisitionSatisfied(exactChestUnits, storageChestUnits)) {
+                if (!gatherFinished || !exactAcquisitionSatisfied(exactChestUnits, storageChestUnits)) {
                     recordDeficit(Items.CHEST,
                             Math.max(1, (int) exactAcquisitionDeficit(storageChestUnits, exactChestUnits)),
                             "temporary_storage_bootstrap_deficit");
@@ -5535,11 +5552,11 @@ public final class SchematicBuildTask extends Task
             boolean exactSatisfied = exactAcquisitionSatisfied(exactUnits, line.remainingUnits());
             int exactDeficit = (int) exactAcquisitionDeficit(line.remainingUnits(), exactUnits);
             int deficit = Math.max(liveDeficit(line), exactDeficit);
-            if (gather.isFinished() && exactSatisfied && materialReadPending) {
+            if (gatherFinished && exactSatisfied && materialReadPending) {
                 phase = Phase.GATHER;
-            } else if (!gather.isFinished() || !exactSatisfied || deficit > 0) {
+            } else if (!gatherFinished || !exactSatisfied || deficit > 0) {
                 recordDeficit(line.item, Math.max(1, deficit),
-                        gather.isFinished() ? "gather_target_not_carried" : "gather_interrupted");
+                        gatherFinished ? "gather_target_not_carried" : "gather_interrupted");
                 noProgressRepeats++;
                 phase = Phase.DEFICIT;
             } else {
@@ -7519,7 +7536,8 @@ public final class SchematicBuildTask extends Task
             // decision; it cannot release the hard lease, claim-backed materials, custody, or the
             // callback while the durable ticket is still completing.
             terminalSettlementPending = true;
-        } else if (activeChild != null && !activeChild.isFinished() && !activeChild.stopped()) {
+        } else if (activeChild != null && activeChild.hasStarted()
+                && !activeChild.stopped() && !childFinished(activeChild)) {
             releaseLeaseWhenChildrenStop = true;
             releaseMaterialsWhenChildrenStop = true;
         } else {
@@ -7580,7 +7598,8 @@ public final class SchematicBuildTask extends Task
         if (keyedActiveChild.state() == SchematicBuildKeyedStepExecutor.State.IN_FLIGHT) {
             keyedActiveChild.markEffectQuiesced();
         } else if (keyedActiveChild.state() == SchematicBuildKeyedStepExecutor.State.AUTHORIZED
-                && (activeChild == null || activeChild.stopped() || activeChild.isFinished())) {
+                && (activeChild == null || !activeChild.hasStarted()
+                || activeChild.stopped() || childFinished(activeChild))) {
             keyedActiveChild.markEffectStarted();
             keyedActiveChild.markEffectQuiesced();
         }
@@ -7661,7 +7680,7 @@ public final class SchematicBuildTask extends Task
             activeScaffoldCleanupIdentity = null;
             activeChildKind = ChildKind.NONE;
         }
-        if (activeChild instanceof ResourceTask gather && !gather.isFinished()) {
+        if (activeChild instanceof ResourceTask gather && !childFinished(gather)) {
             // ResourceTask has no world/item receipt owned by this root.  Drop the disposable
             // gather child at the interruption fence and reconstruct its absolute target from the
             // frozen line plus live inventory on the next root tick.
@@ -7672,7 +7691,7 @@ public final class SchematicBuildTask extends Task
             activeStepId = "root";
             activeAttemptId = UUID.randomUUID();
         }
-        if (activeChild != null && activeChild.isFinished()) {
+        if (childFinished(activeChild)) {
             settleChild();
             if (terminal) return false;
             activeChild = null;

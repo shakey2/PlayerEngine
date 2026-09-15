@@ -1188,6 +1188,36 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                 "duplicate settlement callback invoked the journal twice");
     }
 
+    /** Registry-backed physical children; invoked by the bootstrapped schematic suite. */
+    public static void resourceDispatchWaitsForBegin() {
+        for (boolean cancelBeforeAck : new boolean[]{false, true}) {
+            Fixture fixture = new Fixture(false);
+            fixture.delayBegin = true;
+            fixture.delayReconcile = true;
+            fixture.observationKind = SchematicBuildKeyedStepExecutor.ObservationKind.EFFECT_NOT_APPLIED;
+            issueGrant(fixture, (issued, authority) -> {
+                var bound = SchematicBuildKeyedStepExecutor.serverOwned(issued.template()).bindServer(
+                        SchematicBuildKeyedStepExecutor.ServerBinding.afterCheckpointCas(
+                                issued.template(), issued.grant()));
+                SchematicBuildResumeSelfTest.resourceDispatchWaitsForBegin(bound, authority, () -> {
+                    require(fixture.delayedBegin != null && fixture.intents.size() == 1,
+                            "repeated root dispatch did not retain exactly one pending begin");
+                    fixture.delayedBegin.complete(SchematicBuildKeyedStepExecutor.JournalResult.acknowledge(
+                            fixture.delayedBeginIntent,
+                            SchematicBuildKeyedStepExecutor.Resolution.INTENT_ACKNOWLEDGED));
+                }, () -> {
+                    require(fixture.delayedReconcile != null && fixture.reconcileCalls == 1,
+                            "cold cancellation did not retain exactly one pending no-effect settlement");
+                    fixture.settled.add(fixture.delayedReconcileIntent.key());
+                    fixture.delayedReconcile.complete(SchematicBuildKeyedStepExecutor.JournalResult.acknowledge(
+                            fixture.delayedReconcileIntent, SchematicBuildKeyedStepExecutor.Resolution.SETTLED));
+                }, cancelBeforeAck);
+            });
+            require(fixture.reconcileCalls == 1 && fixture.settleCalls == 0 && fixture.settled.size() == 1,
+                    "cold cancellation skipped its journal fence or credited a physical gather receipt");
+        }
+    }
+
     private static void reconcileNotAppliedReauthorizesSameChild() {
         Fixture fixture = new Fixture(true);
         SchematicBuildKeyedStepExecutor.RootOwnedChild child = child(fixture);
@@ -1769,6 +1799,11 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
     }
 
     private static GrantBinding issueGrant(Fixture fixture) {
+        return issueGrant(fixture, null);
+    }
+
+    private static GrantBinding issueGrant(Fixture fixture,
+            BiConsumer<GrantBinding, SchematicBuildCheckpointAuthority.Bound> verifyWhileOpen) {
         Path root = null;
         try {
             root = Files.createTempDirectory("schematic-child-grant-");
@@ -1792,7 +1827,9 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                         .acknowledgeGrantAsync(request.checkpoint(), request.receipts(),
                                 request.frozenIdentityFingerprints(), request.nextRecovery())
                         .toCompletableFuture().join().orElseThrow();
-                return new GrantBinding(template, grant);
+                GrantBinding issued = new GrantBinding(template, grant);
+                if (verifyWhileOpen != null) verifyWhileOpen.accept(issued, authority.bound());
+                return issued;
             }
         } catch (Exception failure) {
             throw new AssertionError("could not issue a durable child grant", failure);
@@ -1937,6 +1974,12 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
         private boolean throwNextSettle;
         private boolean duplicateSettleCallbacks;
         private boolean delaySettle;
+        private boolean delayBegin;
+        private boolean delayReconcile;
+        private CompletableFuture<SchematicBuildKeyedStepExecutor.JournalResult> delayedReconcile;
+        private SchematicBuildKeyedStepExecutor.ChildIntent delayedReconcileIntent;
+        private CompletableFuture<SchematicBuildKeyedStepExecutor.JournalResult> delayedBegin;
+        private SchematicBuildKeyedStepExecutor.ChildIntent delayedBeginIntent;
         private boolean throwReceipt;
         private SchematicBuildKeyedStepExecutor.ChildIntent mismatchedIntent;
         private CompletableFuture<SchematicBuildKeyedStepExecutor.JournalResult> delayedSettle;
@@ -1966,6 +2009,11 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                 return CompletableFuture.completedFuture(
                         SchematicBuildKeyedStepExecutor.JournalResult.acknowledge(
                                 intent, SchematicBuildKeyedStepExecutor.Resolution.RECONCILE_REQUIRED));
+            }
+            if (delayBegin) {
+                delayedBeginIntent = intent;
+                delayedBegin = new CompletableFuture<>();
+                return delayedBegin;
             }
             return CompletableFuture.completedFuture(
                     SchematicBuildKeyedStepExecutor.JournalResult.acknowledge(
@@ -2009,6 +2057,11 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                         SchematicBuildKeyedStepExecutor.JournalResult.rejected(
                                 observation.intent(),
                                 SchematicBuildKeyedStepExecutor.Reason.STATE_CONFLICT));
+            }
+            if (delayReconcile) {
+                delayedReconcileIntent = observation.intent();
+                delayedReconcile = new CompletableFuture<>();
+                return delayedReconcile;
             }
             if (reconcileNotApplied) {
                 return CompletableFuture.completedFuture(
