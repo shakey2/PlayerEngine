@@ -4,6 +4,11 @@ import com.player2.playerengine.tasks.farming.FarmBreakToolRequirement;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.tasks.ResourceTask;
 import com.player2.playerengine.tasks.base.Task;
+import com.player2.playerengine.tasks.base.TaskChain;
+import com.player2.playerengine.tasks.base.TaskRunner;
+import com.player2.playerengine.tasks.base.TaskSuspensionCause;
+import com.player2.playerengine.tasks.base.TransientlyResumableTask;
+import java.util.concurrent.atomic.AtomicInteger;
 import com.player2.playerengine.agentic.resume.DebitResult;
 import com.player2.playerengine.agentic.resume.EffectIntent;
 import com.player2.playerengine.agentic.resume.SchematicBuildRecoveryAdapter;
@@ -16,6 +21,7 @@ import com.player2.playerengine.agentic.resume.SchematicBuildRecoveryContract;
 import com.player2.playerengine.agentic.resume.SchematicMaterialAuthorityView;
 import com.player2.playerengine.agentic.resume.TypedValue;
 import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildKeyedStepExecutor;
+import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildKeyedStepExecutorSelfTest;
 import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildRecoveryTask;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -40,6 +46,8 @@ public final class SchematicBuildResumeSelfTest {
         prestateRecoveryBindsExactBlockEntityEvidence();
         beforeReceiptPersistRetainsPrestateDigest();
         checkpointDoesNotProbeUnstartedResourceChild();
+        childStartupLifecycleAndCancellation();
+        SchematicBuildKeyedStepExecutorSelfTest.resourceDispatchWaitsForBegin();
         prestatePhaseSurvivesProcessRecovery();
         preClaimTransientProjectionDoesNotInventMutation();
         preflightFailureProjectionDoesNotInventClaims();
@@ -55,15 +63,7 @@ public final class SchematicBuildResumeSelfTest {
 
 
     private static void checkpointDoesNotProbeUnstartedResourceChild() {
-        // ResourceTask.isFinished requires a controller, which Task.tick has not assigned yet.
-        ResourceTask gather = new ResourceTask(Blocks.BOOKSHELF.asItem(), 1) {
-            @Override protected boolean shouldAvoidPickingUp(PlayerEngineController mod) { return false; }
-            @Override protected void onResourceStart(PlayerEngineController mod) { }
-            @Override protected Task onResourceTick(PlayerEngineController mod) { return null; }
-            @Override protected void onResourceStop(PlayerEngineController mod, Task task) { }
-            @Override protected boolean isEqualResource(ResourceTask task) { return task == this; }
-            @Override protected String toDebugStringName() { return "unstarted schematic material"; }
-        };
+        ResourceTask gather = unstartedResourceChild();
         require(!SchematicBuildTask.hasPendingMutationReceipt(gather)
                         && !SchematicBuildTask.hasPendingMutationReceipt(null),
                 "non-interaction children must not be probed for pending mutation receipts");
@@ -75,6 +75,214 @@ public final class SchematicBuildResumeSelfTest {
                         && SchematicBuildTask.hasPendingMutationReceipt(broken),
                 "unstarted placement and break children must still journal their pre-interaction receipt");
     }
+
+    private static ResourceTask unstartedResourceChild() {
+        return unstartedResourceChild(new AtomicInteger());
+    }
+
+    private static ResourceTask unstartedResourceChild(AtomicInteger completionProbes) {
+        // Count probes while retaining the real controller-dependent completion implementation.
+        return new ResourceTask(Blocks.BOOKSHELF.asItem(), 1) {
+            @Override public boolean isFinished() {
+                completionProbes.incrementAndGet();
+                return super.isFinished();
+            }
+            @Override protected boolean shouldAvoidPickingUp(PlayerEngineController mod) { return false; }
+            @Override protected void onResourceStart(PlayerEngineController mod) { }
+            @Override protected Task onResourceTick(PlayerEngineController mod) { return null; }
+            @Override protected void onResourceStop(PlayerEngineController mod, Task task) { }
+            @Override protected boolean isEqualResource(ResourceTask task) { return task == this; }
+            @Override protected String toDebugStringName() { return "unstarted schematic material"; }
+        };
+    }
+
+    private static void childStartupLifecycleAndCancellation() {
+        TaskChain chain = new TaskChain(new TaskRunner(null)) {
+            @Override protected void onStop() { }
+            @Override public void onInterrupt(TaskChain other) { }
+            @Override protected void onTick() { }
+            @Override public float getPriority() { return 0; }
+            @Override public boolean isActive() { return true; }
+            @Override public String getName() { return "schematic child lifecycle fixture"; }
+        };
+        StartupProbe child = new StartupProbe();
+        SchematicBuildTask root = rootWithChild(UUID.randomUUID(), child, new AtomicInteger());
+        require(root.placementChildForScheduler() == child && !child.hasStarted() && child.queries == 0,
+                "selecting a cold child probed completion or pretended to start it");
+        child.reset();
+        require(child.isAssigned() && !child.hasStarted(), "assignment counted as startup");
+        child.tick(chain);
+        require(child.hasStarted() && child.starts == 1
+                        && root.placementChildForScheduler() == child,
+                "the real first tick did not admit normal unfinished-child dispatch");
+        child.interrupt(null);
+        require(child.hasStarted() && child.isTransientlySuspended(),
+                "a transient checkpoint lost the child's completed-start evidence");
+        require(child.detachAfterDurableCheckpoint() && child.hasStarted() && child.stopped()
+                        && root.placementChildForScheduler() == null,
+                "a durable detach lost initialization evidence or restarted its stopped child");
+        child.reset();
+        require(!child.hasStarted() && root.placementChildForScheduler() == child,
+                "explicit reset retained startup evidence from the previous activation");
+        child.tick(chain);
+        child.finished = true;
+        require(root.placementChildForScheduler() == null,
+                "a started completed child was dispatched again");
+        child.stop();
+        require(child.hasStarted() && child.stopped()
+                        && Boolean.TRUE.equals(invoke(root, "childFinished", new Class<?>[]{Task.class}, child)),
+                "stopping a started child discarded its ordinary completion result");
+        child.reset();
+        child.stop();
+        require(!child.hasStarted() && child.stopped() && root.placementChildForScheduler() == null,
+                "an assigned child cancelled before its first tick was restarted");
+        child.reset();
+        require(child.discardAssignedBeforeFirstTick() && !child.hasStarted()
+                        && root.placementChildForScheduler() == null,
+                "callback-free pre-start discard became runnable");
+
+        ResourceTask gather = unstartedResourceChild();
+        AtomicInteger callbacks = new AtomicInteger();
+        SchematicBuildTask cancelled = rootWithChild(UUID.randomUUID(), gather, callbacks);
+        cancelled.reset();
+        cancelled.stop();
+        cancelled.onTransientResumeAbandoned();
+        require(cancelled.isFinished() && cancelled.outcome().orElseThrow().status()
+                        == SchematicBuildOutcome.Status.CANCELLED && callbacks.get() == 1
+                        && cancelled.placementChildForScheduler() == null && !gather.hasStarted(),
+                "cold-resource cancellation crashed, ran later, or delivered its callback twice");
+        var legacyPolicy = new SchematicBuildTask.BuildPolicy(false, false, true,
+                System.currentTimeMillis() + 60_000L, 1_000L, 1, 1,
+                ignored -> false, ignored -> false, SchematicBuildTask.CheckpointStore.NONE,
+                SchematicBuildTask.FinalizedProtection.NONE);
+        SchematicBuildTask paused = rootWithChild(
+                UUID.randomUUID(), unstartedResourceChild(), new AtomicInteger(), legacyPolicy);
+        require(paused.prepareForTransientResume(TaskSuspensionCause.HIGHER_PRIORITY_CHAIN)
+                        && paused.placementChildForScheduler() == null,
+                "quiescence probed or retained an unstarted resource child");
+    }
+
+    /** Shared with the authenticated journal fixture in SchematicBuildKeyedStepExecutorSelfTest. */
+    public static void resourceDispatchWaitsForBegin(
+            SchematicBuildKeyedStepExecutor.Bound bound,
+            com.player2.playerengine.agentic.resume.SchematicBuildCheckpointAuthority.Bound authority,
+            Runnable acknowledgeBegin, Runnable acknowledgeNoEffect, boolean cancelBeforeAck) {
+        AtomicInteger completionProbes = new AtomicInteger();
+        ResourceTask gather = unstartedResourceChild(completionProbes);
+        AtomicInteger callbacks = new AtomicInteger();
+        SchematicBuildTask root = rootWithChild(bound.operationId(), gather, callbacks);
+        root.bindSchematicCheckpointAuthority(authority);
+        root.bindSchematicKeyedStepExecutor(bound);
+        for (int attempt = 0; attempt < 4; attempt++) {
+            // Scheduler admission and the parent's active-child branch share childNeedsTick.
+            require(root.placementChildForScheduler() == null && completionProbes.get() == 0
+                            && !gather.hasStarted() && gather.controller == null && callbacks.get() == 0,
+                    "pending journal begin probed, dispatched, or completed the cold resource child");
+        }
+        if (cancelBeforeAck) {
+            root.onTransientResumeAbandoned();
+            for (int attempt = 0; attempt < 4; attempt++) root.onTick();
+            root.acknowledgeDurableTerminalSettlement();
+            require(!root.isFinished() && callbacks.get() == 0 && completionProbes.get() == 0,
+                    "cancellation bypassed pending begin admission or probed cold completion");
+        }
+        acknowledgeBegin.run();
+        if (cancelBeforeAck) {
+            require(root.placementChildForScheduler() == null,
+                    "a late begin acknowledgement restarted an operator-cancelled child");
+        } else {
+            require(root.placementChildForScheduler() == gather && !gather.hasStarted()
+                            && completionProbes.get() == 0 && callbacks.get() == 0,
+                    "begin acknowledgement did not admit the exact still-unstarted child");
+            root.onTransientResumeAbandoned();
+        }
+        var keyed = (SchematicBuildKeyedStepExecutor.RootOwnedChild) field(root, "keyedActiveChild");
+        for (int attempt = 0; attempt < 4; attempt++) root.onTick();
+        root.acknowledgeDurableTerminalSettlement();
+        root.onTransientResumeAbandoned();
+        require(!root.isFinished() && callbacks.get() == 0
+                        && keyed.state() == SchematicBuildKeyedStepExecutor.State.RECONCILE_PENDING
+                        && root.placementChildForScheduler() == null && completionProbes.get() == 0,
+                "cold cancellation bypassed its pending no-effect journal settlement");
+        acknowledgeNoEffect.run();
+        for (int attempt = 0; attempt < 4 && !root.isFinished(); attempt++) root.onTick();
+        require(root.isFinished() && root.outcome().orElseThrow().status()
+                        == SchematicBuildOutcome.Status.CANCELLED
+                        && keyed.state() == SchematicBuildKeyedStepExecutor.State.SETTLED
+                        && Boolean.TRUE.equals(field(root, "terminalSettlementPending"))
+                        && callbacks.get() == 0 && completionProbes.get() == 0
+                        && !gather.hasStarted() && gather.controller == null,
+                "child settlement released the callback before durable terminal acknowledgement");
+        root.onTransientResumeAbandoned();
+        root.afterChildrenStopped();
+        require(callbacks.get() == 0 && root.placementChildForScheduler() == null,
+                "duplicate cleanup bypassed the durable terminal acknowledgement fence");
+        // The manager owns this acknowledgement; exercise the real root release/callback hook.
+        root.acknowledgeDurableTerminalSettlement();
+        root.acknowledgeDurableTerminalSettlement();
+        root.onTransientResumeAbandoned();
+        root.afterChildrenStopped();
+        require(callbacks.get() == 1 && !Boolean.TRUE.equals(field(root, "terminalSettlementPending"))
+                        && root.placementChildForScheduler() == null && completionProbes.get() == 0
+                        && !gather.hasStarted(),
+                "durable terminal acknowledgement duplicated the callback or rescheduled the cold child");
+    }
+
+    private static SchematicBuildTask rootWithChild(UUID operation, Task child, AtomicInteger callbacks) {
+        return rootWithChild(operation, child, callbacks, SchematicBuildTask.BuildPolicy.survival());
+    }
+
+    private static SchematicBuildTask rootWithChild(UUID operation, Task child, AtomicInteger callbacks,
+                                                   SchematicBuildTask.BuildPolicy policy) {
+        SchematicBuildTask root = new SchematicBuildTask(null, SchematicBuildSiteSelectorSelfTest.entry(),
+                SchematicBuildTask.OperationMode.NEW_BUILD, BlockPos.ZERO, "NORTH",
+                policy, ignored -> callbacks.incrementAndGet(),
+                SchematicFaultPoint.Injector.NONE, null, operation, null);
+        field(root, "activeChild", child);
+        field(root, "activeStepId", "gather-startup-test");
+        field(root, "activeAttemptId", UUID.randomUUID());
+        return root;
+    }
+
+    private static Object field(SchematicBuildTask root, String name, Object... value) {
+        try {
+            var field = SchematicBuildTask.class.getDeclaredField(name);
+            field.setAccessible(true);
+            if (value.length != 0) field.set(root, value[0]);
+            return field.get(root);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("schematic child fixture field " + name, failure);
+        }
+    }
+
+    private static Object invoke(SchematicBuildTask root, String name, Class<?>[] signature, Object... args) {
+        try {
+            var method = SchematicBuildTask.class.getDeclaredMethod(name, signature);
+            method.setAccessible(true);
+            return method.invoke(root, args);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("schematic child fixture method " + name, failure);
+        }
+    }
+
+    private static final class StartupProbe extends Task implements TransientlyResumableTask {
+        private int starts;
+        private int queries;
+        private boolean finished;
+        @Override protected void onStart() { starts++; finished = false; }
+        @Override protected Task onTick() { return null; }
+        @Override protected void onStop(Task other) { }
+        @Override protected boolean isEqual(Task other) { return other == this; }
+        @Override protected String toDebugString() { return "schematic startup probe"; }
+        @Override public boolean isFinished() {
+            require(hasStarted(), "completion was probed before the real onStart");
+            queries++;
+            return finished;
+        }
+        @Override public boolean prepareForTransientResume(TaskSuspensionCause cause) { return true; }
+        @Override public void onTransientResumeAbandoned() { }
+    }
+
 
     private static void recoveryProjectionPreservesDurableReceipts() {
         UUID operation = UUID.randomUUID();
