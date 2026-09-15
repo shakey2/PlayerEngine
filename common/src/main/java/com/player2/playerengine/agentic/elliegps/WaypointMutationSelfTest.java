@@ -1,6 +1,7 @@
 package com.player2.playerengine.agentic.elliegps;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import com.player2.playerengine.retrieval.RetrievalHit;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -38,6 +39,8 @@ public final class WaypointMutationSelfTest {
         degradedSearchUsesFullStoreFallback();
         nearestUsesThreeDimensionsAndStableIdTieBreak();
         rankedNearestSearchUsesFullCorpusBeforeLimit();
+        exactStructureSelectionSurvivesLexicalOnlyRanking();
+        exactStructureSelectionPreservesAmbiguityAndFilters();
         searchFailsClosedAboveAuthoritativeCap();
         searchOrderContractsRejectInvalidOrigins();
         searchUnavailableAndCountErrorsAreExplicit();
@@ -791,6 +794,180 @@ public final class WaypointMutationSelfTest {
                 StructureWaypointSelector.evaluate(
                         ambiguityBehindDuplicate, new BlockPos(0, 64, 0)).status(),
                 "distinct ambiguity behind a duplicate rank did not fail closed");
+    }
+
+    private static void exactStructureSelectionSurvivesLexicalOnlyRanking() throws Exception {
+        Fixture fixture = fixture("search-exact-structure");
+        List<WaypointRecord> savedRecords = new ArrayList<>();
+        WaypointRecord near = null;
+        for (int i = 0; i < 19; i++) {
+            WaypointRecord record = savedStructure(i == 18 ? 9000 : 1000 + i * 30, i < 15);
+            savedRecords.add(record);
+            if (i == 18) near = record;
+        }
+        assertEquals(19L, savedRecords.stream().map(record -> record.id).distinct().count(),
+                "saved structure fixture addresses collided");
+        // These are historical completed/in-progress records, not new-build admissions.
+        Field publishedSnapshot = EllieGPSStore.class.getDeclaredField("publishedSnapshot");
+        publishedSnapshot.setAccessible(true);
+        publishedSnapshot.set(fixture.store, List.copyOf(savedRecords));
+        BlockPos origin = new BlockPos(8999, 64, 0);
+        String name = near.structureData().canonicalNameSnapshot();
+        String description = near.structureData().shortDescriptionSnapshot();
+        try (EllieGPSRuntimeState runtime = new EllieGPSRuntimeState(fixture.store.worldRoot(), fixture.store)) {
+            EllieGPSAccess access = new EllieGPSAccess(
+                    EllieGPSStorageScope.global(), fixture.store.location(), fixture.store, runtime);
+            for (boolean indexed : List.of(true, false)) {
+                fixture.index.healthy = indexed;
+                fixture.index.syncResult = indexed ? WaypointIndexUpdateStatus.INDEX_COMMITTED
+                        : WaypointIndexUpdateStatus.INDEX_FAILED;
+                for (String query : List.of(name, description, "unfinished enchanting station")) {
+                    // Use production ranking in both seams; the title has no MinHash evidence.
+                    fixture.index.queryHits = WaypointSearchService.rankInMemory(
+                            fixture.store.publishedRecords(), query);
+                    assertEquals(19, fixture.index.queryHits.size(), "real lexical corpus coverage");
+                    if (!query.equals(description)) {
+                        assertTrue(fixture.index.queryHits.stream().allMatch(hit ->
+                                        hit.bm25Rank() != Integer.MAX_VALUE
+                                                && hit.minHashRank() == Integer.MAX_VALUE
+                                                && hit.score() < StructureWaypointSelector.MIN_TOP_SCORE),
+                                "fixture no longer reproduces the lexical-only score-floor rejection");
+                    }
+                    WaypointRankedSearchResult approximate = WaypointSearchService.findRankedNearest(
+                            fixture.store, query, OVERWORLD, StructureWaypointSelector.allowedTypes(),
+                            true, origin, 2);
+                    assertEquals(indexed ? WaypointSearchStatus.INDEXED
+                                    : WaypointSearchStatus.FULL_STORE_FALLBACK,
+                            approximate.status(), "approximate fixture route");
+                    if (!query.equals(description)) {
+                        assertEquals(StructureWaypointSelector.Status.NO_MATCH,
+                                StructureWaypointSelector.evaluate(approximate, origin).status(),
+                                "approximate score floor was weakened");
+                    }
+
+                    int queriesBefore = fixture.index.queryCalls;
+                    int syncsBefore = fixture.index.syncCalls;
+                    StructureWaypointSelector.Selection selected = StructureWaypointSelector.select(
+                            access, query, OVERWORLD, origin);
+                    if (query.equals("unfinished enchanting station")) {
+                        assertEquals(StructureWaypointSelector.Status.NO_MATCH, selected.status(),
+                                "non-exact wording bypassed the approximate threshold");
+                    } else {
+                        assertEquals(WaypointSearchStatus.AUTHORITATIVE_EXACT, selected.searchStatus(),
+                                "exact selection misreported index/fallback evidence");
+                        assertEquals(0.0, selected.topScore(), "exact selection invented an RRF vote");
+                        assertEquals(queriesBefore, fixture.index.queryCalls, "exact lookup queried the index");
+                        assertEquals(syncsBefore, fixture.index.syncCalls, "exact lookup repaired the index");
+                        assertEquals(query.equals(name) ? StructureWaypointSelector.Status.AMBIGUOUS
+                                        : StructureWaypointSelector.Status.MATCH,
+                                selected.status(), "exact lookup ignored lifecycle cohort or proximity");
+                        if (query.equals(description)) {
+                            assertEquals(near.id, selected.record().id,
+                                    "full exact scan lost the nearby final record");
+                        }
+                    }
+                }
+            }
+            assertEquals(near.id, StructureWaypointSelector.select(
+                            access, "  " + description.toUpperCase(java.util.Locale.ROOT) + "  ",
+                            OVERWORLD, origin).record().id,
+                    "exact saved text did not tolerate case and surrounding whitespace");
+            assertEquals(StructureWaypointSelector.Status.AMBIGUOUS,
+                    StructureWaypointSelector.select(access, description, OVERWORLD).status(),
+                    "text-only exact lookup guessed among duplicate instances");
+            runtime.close();
+            assertEquals(StructureWaypointSelector.Status.SEARCH_UNAVAILABLE,
+                    StructureWaypointSelector.select(access, description, OVERWORLD, origin).status(),
+                    "exact lookup used a closed runtime lease");
+        }
+    }
+
+    private static void exactStructureSelectionPreservesAmbiguityAndFilters() {
+        WaypointRecord near = savedStructure(100, false);
+        WaypointRecord far = savedStructure(160, false);
+        BlockPos origin = new BlockPos(99, 64, 0);
+        String description = near.structureData().shortDescriptionSnapshot();
+        String name = near.structureData().canonicalNameSnapshot();
+        assertEquals(near.id, exactSelection(List.of(near), name, origin).record().id,
+                "unique exact canonical name was rejected");
+        assertEquals(near.id, exactSelection(List.of(near, far), name, origin).record().id,
+                "exact canonical name could not select the nearby same-identity instance");
+        WaypointRecord distinct = savedStructure(200, false);
+        JsonObject distinctData = distinct.structureData().toJson();
+        distinctData.addProperty("catalogId", "maximum_level_enchanting_station/distinct_fixture");
+        distinct.data = StructureWaypointData.fromJson(distinctData);
+        assertEquals(StructureWaypointSelector.Status.AMBIGUOUS,
+                exactSelection(List.of(near, far, distinct), description, origin).status(),
+                "exact lookup truncated away a different design after two duplicate matches");
+        assertEquals(StructureWaypointSelector.Status.AMBIGUOUS,
+                exactSelection(List.of(near, savedStructure(98, false)), description, origin).status(),
+                "equal-distance exact duplicates were silently selected");
+        assertEquals(StructureWaypointSelector.Status.AMBIGUOUS,
+                exactSelection(List.of(near, far), description, new BlockPos(0, 64, 0)).status(),
+                "distant exact duplicates were silently selected");
+
+        WaypointRecord otherDimension = savedStructure(101, false);
+        otherDimension.dimension = NETHER;
+        WaypointRecord otherType = savedStructure(102, false);
+        otherType.type = WaypointTypes.INVENTORY;
+        WaypointRecord unsupported = savedStructure(103, false);
+        JsonObject unsupportedData = unsupported.structureData().toJson();
+        unsupportedData.addProperty("dataVersion", 99);
+        unsupported.data = StructureWaypointData.fromJson(unsupportedData);
+        WaypointRecord malformed = savedStructure(104, false);
+        malformed.data = null;
+        WaypointRecord missingPosition = savedStructure(105, false);
+        missingPosition.pos = null;
+        List<WaypointRecord> ineligible = List.of(
+                otherDimension, otherType, unsupported, malformed, missingPosition);
+        assertEquals(StructureWaypointSelector.Status.NO_MATCH,
+                exactSelection(ineligible, description, origin).status(),
+                "exact text made unsupported/out-of-scope records eligible");
+        List<WaypointRecord> filtered = new ArrayList<>(ineligible);
+        near.stale = true;
+        filtered.add(near);
+        assertEquals(near.id, exactSelection(filtered, description, origin).record().id,
+                "structured filtering lost an eligible stale saved structure");
+        assertEquals(StructureWaypointSelector.Status.SEARCH_UNAVAILABLE,
+                exactSelection(Collections.nCopies(
+                        WaypointSearchService.MAX_AUTHORITATIVE_RECORDS + 1, near), description, origin).status(),
+                "exact selection guessed from an over-cap authoritative corpus");
+        assertEquals(StructureWaypointSelector.Status.SEARCH_UNAVAILABLE,
+                exactSelection(null, description, origin).status(), "missing corpus became an exact match");
+        assertEquals(StructureWaypointSelector.Status.SEARCH_UNAVAILABLE,
+                exactSelection(List.of(near), " ", origin).status(), "blank exact selector became eligible");
+    }
+
+    private static StructureWaypointSelector.Selection exactSelection(
+            List<WaypointRecord> records, String query, BlockPos origin) {
+        return StructureWaypointSelector.evaluateExact(
+                WaypointSearchService.findExactStructures(records, query, OVERWORLD), origin);
+    }
+
+    private static WaypointRecord savedStructure(int x, boolean complete) {
+        StructureWaypointData sample = StructureWaypointDataSelfTest.sample();
+        JsonObject data = sample.toJson();
+        for (String field : List.of("origin", "navigationAnchor", "boundsMin", "boundsMax")) {
+            var coordinates = data.getAsJsonArray(field);
+            coordinates.set(0, new JsonPrimitive(coordinates.get(0).getAsInt() + x));
+            coordinates.set(2, new JsonPrimitive(coordinates.get(2).getAsInt() - 1));
+        }
+        data.addProperty("shortDescriptionSnapshot", complete
+                ? StructureWaypointService.COMPLETE_DESCRIPTION : StructureWaypointService.IN_PROGRESS_DESCRIPTION);
+        data.addProperty("shortDescriptionKeySnapshot", complete
+                ? StructureWaypointService.COMPLETE_DESCRIPTION_KEY : StructureWaypointService.IN_PROGRESS_DESCRIPTION_KEY);
+        data.addProperty("lastOperationId", "fixture-" + x);
+        WaypointRecord record = StructureWaypointService.newInProgressRecord(
+                OVERWORLD, new BlockPos(x, 64, 0), StructureWaypointData.fromJson(data), 0L,
+                WaypointRecord.ORIGIN_BOT_PLACED);
+        if (complete) {
+            record.type = WaypointTypes.MY_STRUCTURE;
+            data.addProperty("activity", StructureWaypointData.Activity.COMPLETE.name());
+            data.addProperty("lastVerifiedCompleteUnitCount", sample.plannedLogicalUnitCount());
+            record.data = StructureWaypointData.fromJson(data);
+        }
+        record.description = record.structureData().shortDescriptionSnapshot();
+        return record;
     }
 
     private static void searchFailsClosedAboveAuthoritativeCap() throws Exception {

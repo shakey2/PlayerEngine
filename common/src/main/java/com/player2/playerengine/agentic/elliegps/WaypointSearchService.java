@@ -33,6 +33,34 @@ public final class WaypointSearchService {
 
     private WaypointSearchService() {}
 
+    /** Complete, index-independent exact saved-structure text evidence for the repair selector. */
+    static WaypointSearchResult findExactStructures(
+            List<WaypointRecord> authoritative, String query, String dimension) {
+        if (authoritative == null) {
+            return new WaypointSearchResult(List.of(), WaypointSearchStatus.FAILED_STORE_UNAVAILABLE);
+        }
+        if (authoritative.size() > MAX_AUTHORITATIVE_RECORDS) {
+            return new WaypointSearchResult(List.of(), WaypointSearchStatus.FAILED_SCAN_LIMIT);
+        }
+        String text = query == null ? "" : query.trim();
+        String currentDimension = dimension == null ? "" : dimension.trim();
+        if (text.isEmpty() || currentDimension.isEmpty()) {
+            return new WaypointSearchResult(List.of(), WaypointSearchStatus.FAILED_SEARCH_ERROR);
+        }
+        Set<String> types = StructureWaypointSelector.allowedTypes();
+        List<WaypointRecord> matches = new ArrayList<>();
+        for (WaypointRecord record : authoritative) {
+            if (!matchesStructuredFilters(record, currentDimension, types, true)) continue;
+            StructureWaypointData data = record.structureData();
+            if (data == null || !data.isSupportedVersion() || record.canonicalBlockPos() == null) continue;
+            if (text.equalsIgnoreCase(data.canonicalNameSnapshot().trim())
+                    || text.equalsIgnoreCase(data.shortDescriptionSnapshot().trim())) {
+                matches.add(record.copy());
+            }
+        }
+        return new WaypointSearchResult(matches, WaypointSearchStatus.AUTHORITATIVE_EXACT);
+    }
+
     /**
      * Searches the active world store using the frozen structured-search contract.
      *

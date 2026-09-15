@@ -1044,7 +1044,7 @@ public final class SetupFarmTask extends Task
 
     static FarmTaskReason recordedResumeSearchFailure(WaypointSearchStatus status) {
         return switch (Objects.requireNonNull(status, "status")) {
-            case INDEXED, AUTHORITATIVE_SPATIAL, FULL_STORE_FALLBACK -> FarmTaskReason.NONE;
+            case INDEXED, AUTHORITATIVE_EXACT, AUTHORITATIVE_SPATIAL, FULL_STORE_FALLBACK -> FarmTaskReason.NONE;
             case FAILED_STORE_UNAVAILABLE -> FarmTaskReason.STORE_UNAVAILABLE;
             case FAILED_SCAN_LIMIT -> FarmTaskReason.SEARCH_SCAN_LIMIT;
             case FAILED_SEARCH_ERROR -> FarmTaskReason.INTERNAL_CONTRACT_FAILURE;

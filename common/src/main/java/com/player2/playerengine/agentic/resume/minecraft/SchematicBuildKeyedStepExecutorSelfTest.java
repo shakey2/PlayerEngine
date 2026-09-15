@@ -6,7 +6,9 @@ import com.player2.playerengine.agentic.resume.ChainResumeWorldRuntime;
 import com.player2.playerengine.agentic.resume.ClaimAuthorityRegistry;
 import com.player2.playerengine.agentic.resume.SchematicBuildTruth;
 import com.player2.playerengine.agentic.resume.ChainTicket;
+import com.player2.playerengine.agentic.resume.ChainTicketCodec;
 import com.player2.playerengine.agentic.resume.ChainTicketStore;
+import com.player2.playerengine.agentic.resume.CanonicalSemanticHasher;
 import com.player2.playerengine.agentic.resume.DurableChainSnapshot;
 import com.player2.playerengine.agentic.resume.OperationMutationGate;
 import com.player2.playerengine.agentic.resume.OperationExecutionRegistry;
@@ -43,6 +45,7 @@ import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -82,6 +85,7 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
         terminalUnknownSettlesWithoutEffectCredit();
         terminalMarkerProjectionIsBoundedAndRestartAuthenticated();
         canonicalCheckpointCompactionIsAllOrNothing();
+        legacyReceiptHistorySettlesWithoutOverflow();
         wrongBindingAndLiveEvidenceAreRejected();
         delayedSettleCoalescesAndQuiescenceIsExplicit();
         grantCloseRacesAreFenced();
@@ -90,6 +94,224 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
         publishedChildRuntimeWriteAutomaticallyRearmsRoot();
         publishedChildWriteRearmsOnlyCurrentRoot();
         settledChildClosesDurableOperation();
+    }
+
+    private static void legacyReceiptHistorySettlesWithoutOverflow() {
+        legacyReceiptHistorySettlesWithoutOverflow(false);
+        legacyReceiptHistorySettlesWithoutOverflow(true);
+    }
+
+    private static void legacyReceiptHistorySettlesWithoutOverflow(boolean reconcile) {
+        Path storeRoot = null;
+        MinecraftChainResumeRuntimePort.SchematicChildRuntime childRuntime = null;
+        SchematicBuildCheckpointAuthority authority = null;
+        try {
+            storeRoot = Files.createTempDirectory("schematic-receipt-capacity-");
+            try (ChainTicketStore store = new ChainTicketStore(storeRoot, Runnable::run, RecoveryFaultInjector.NONE,
+                    System::currentTimeMillis, "schematic-receipt-capacity", ticket -> null)) {
+                ChainTicket initial = authenticatedTicket(System.currentTimeMillis() + 60_000L, "schematic_build");
+                OperationMutationGate gate = new OperationMutationGate(initial.operationId());
+                ChainTicket running = createRunning(store, initial, gate);
+                openGate(gate, running);
+                require(MinecraftChainResumeRuntimePort.SchematicChildRuntime
+                                .checkpointReceipts(running, null).isEmpty(),
+                        "an empty initial checkpoint fabricated receipt evidence");
+                AtomicReference<SchematicBuildKeyedStepExecutor.ChildKey> appliedKey = new AtomicReference<>();
+                AtomicReference<ResourceReceipt> appliedEvidence = new AtomicReference<>();
+                SchematicBuildRecoveryTask recoveryTask = schematicRecoveryTask(appliedKey, appliedEvidence,
+                        new AtomicReference<>(), new AtomicReference<>());
+                childRuntime = new MinecraftChainResumeRuntimePort.SchematicChildRuntime(
+                        store, gate, running, recoveryTask, (source, published) -> openGate(gate, published));
+                SchematicBuildKeyedStepExecutor.ServerTemplate base = SchematicBuildKeyedStepExecutor
+                        .serverTemplate(childRuntime, childRuntime, childRuntime);
+                authority = new SchematicBuildCheckpointAuthority(store, gate, running.operationId(),
+                        running.identity().executionId(), running, base.serverGeneration());
+                childRuntime.bindAuthority(authority);
+                SchematicBuildKeyedStepExecutor.ServerTemplate template = base.withAuthority(authority);
+                SchematicBuildCheckpointAuthority.CASGrant grant = authority.acknowledgeGrantAsync(
+                        running.checkpoint().current(), List.of(), List.of(), running.recovery())
+                        .toCompletableFuture().join().orElseThrow();
+                childRuntime.bindGrant(grant);
+                openGate(gate, store.get(running.operationId()).orElseThrow());
+                SchematicBuildKeyedStepExecutor.Bound bound = SchematicBuildKeyedStepExecutor
+                        .serverOwned(template).bindServer(
+                                SchematicBuildKeyedStepExecutor.ServerBinding.afterCheckpointCas(template, grant));
+                SchematicBuildKeyedStepExecutor.RootOwnedChild child = bound.openChild(
+                        bound.childKey("place-receipt-27", UUID.randomUUID(), "place_unit"), task());
+                require(child.begin().toCompletableFuture().join().acknowledged(),
+                        "capacity fixture child intent was not durably acknowledged");
+                ChainTicket intent = store.get(running.operationId()).orElseThrow();
+                RecoveryCheckpoint intentCheckpoint = intent.checkpoint().current();
+                List<ResourceReceipt> history = new ArrayList<>();
+                for (int sequence = 0; sequence < 26; sequence++) {
+                    history.add(new ResourceReceipt(UUID.randomUUID(), intentCheckpoint.attemptId(),
+                            intentCheckpoint.activeStepId(), sequence, new ResourceReceipt.WorldMutation(
+                            UUID.randomUUID(), new TypedValue.CoordinateValue("minecraft:overworld", sequence, 64, 2),
+                            "0".repeat(64), "1".repeat(64))));
+                }
+                RecoveryCheckpoint unpadded = checkpointWithReceiptHistory(intentCheckpoint,
+                        intentCheckpoint.state(), history);
+                Map<String, TypedValue> legacyState = new LinkedHashMap<>(intentCheckpoint.state());
+                String storage = ((TypedValue.TokenValue) legacyState.get("schematic_storage_snapshot")).value();
+                // Match the reported 8,046-byte legacy checkpoint with 26 complete world receipts.
+                int padding = 8046 - checkpointBytes(unpadded);
+                require(padding >= 0 && storage.length() + padding <= 128,
+                        "legacy checkpoint padding exceeds the typed token bound");
+                legacyState.put("schematic_storage_snapshot", new TypedValue.TokenValue(
+                        storage + "x".repeat(padding)));
+                RecoveryCheckpoint legacyCheckpoint = checkpointWithReceiptHistory(
+                        intentCheckpoint, legacyState, history);
+                require(checkpointBytes(legacyCheckpoint) == 8046, "legacy checkpoint byte fixture drifted");
+                ChainTicket legacyCandidate = ticketWithReceiptHistory(intent, legacyCheckpoint, history);
+                TicketMutationResult legacyWrite = store.compareAndSetAsync(intent.operationId(),
+                        ChainTicketStore.ExpectedVersion.of(intent), (stored, nonce) -> stored.journalRevision(
+                                legacyCandidate.checkpoint(), stored.claims(), stored.recovery(), nonce), gate)
+                        .toCompletableFuture().join();
+                require(legacyWrite.committed(), "legacy receipt fixture did not reach durable storage");
+                ChainTicket legacy = legacyWrite.publishedTicket();
+                openGate(gate, legacy);
+                require(childRuntime.refreshDurableTicket(legacy).orElseThrow().equals(legacy),
+                        "child runtime could not adopt the legacy checkpoint");
+
+                List<ResourceReceipt> missing = new ArrayList<>(history);
+                missing.remove(0);
+                ChainTicket missingLedger = ticketWithReceiptHistory(legacy, legacyCheckpoint, missing);
+                expectThrows(IllegalArgumentException.class, () -> MinecraftChainResumeRuntimePort
+                                .SchematicChildRuntime.checkpointReceipts(missingLedger, null),
+                        "checkpoint compaction dropped a receipt absent from the durable ledger");
+                List<ResourceReceipt> conflicting = new ArrayList<>(history);
+                ResourceReceipt first = history.get(0);
+                conflicting.set(0, new ResourceReceipt(first.receiptId(), first.attemptId(), first.stepId(),
+                        first.sequence(), new ResourceReceipt.WorldMutation(UUID.randomUUID(),
+                        new TypedValue.CoordinateValue("minecraft:overworld", 0, 64, 2),
+                        "0".repeat(64), "2".repeat(64))));
+                ChainTicket conflictingLedger = ticketWithReceiptHistory(legacy, legacyCheckpoint, conflicting);
+                expectThrows(IllegalArgumentException.class, () -> MinecraftChainResumeRuntimePort
+                                .SchematicChildRuntime.checkpointReceipts(conflictingLedger, null),
+                        "checkpoint compaction accepted a matching receipt ID with conflicting evidence");
+                require(MinecraftChainResumeRuntimePort.SchematicChildRuntime.checkpointReceipts(legacy, null)
+                                .equals(List.of(history.get(25))),
+                        "a legacy pending child did not retain the latest acknowledged effect anchor");
+
+                ResourceReceipt childEvidence = new ResourceReceipt(child.intent().receiptId(),
+                        child.key().attemptId(), child.key().stepId(), 26L,
+                        new ResourceReceipt.WorldMutation(UUID.randomUUID(),
+                                new TypedValue.CoordinateValue("minecraft:overworld", 26, 64, 2),
+                                "0".repeat(64), "1".repeat(64)));
+                ResourceReceipt rootEvidence = new ResourceReceipt(childEvidence.receiptId(),
+                        legacyCheckpoint.attemptId(), legacyCheckpoint.activeStepId(),
+                        childEvidence.sequence(), childEvidence.payload());
+                List<ResourceReceipt> allReceipts = new ArrayList<>(history);
+                allReceipts.add(rootEvidence);
+                Map<String, TypedValue> appliedState = new LinkedHashMap<>(legacyState);
+                appliedState.put("schematic_child_status", new TypedValue.TokenValue("applied"));
+                expectThrows(IllegalArgumentException.class, () -> checkpointWithReceiptHistory(
+                                legacyCheckpoint, appliedState, allReceipts),
+                        "receipt 27 no longer reproduces the original checkpoint overflow");
+                require(child.markEffectStarted(), "capacity fixture never entered its one effect window");
+                appliedKey.set(child.key());
+                appliedEvidence.set(childEvidence);
+                SchematicBuildKeyedStepExecutor.ChildObservation observation =
+                        SchematicBuildKeyedStepExecutor.ChildObservation.fromLive(child.intent(),
+                                SchematicBuildKeyedStepExecutor.ObservationKind.EFFECT_APPLIED, childEvidence);
+                SchematicBuildKeyedStepExecutor.JournalResult result = reconcile
+                        ? childRuntime.reconcile(observation).toCompletableFuture().join()
+                        : child.settle().toCompletableFuture().join();
+                ChainTicketCodec codec = new ChainTicketCodec();
+                require(result.resolution() == SchematicBuildKeyedStepExecutor.Resolution.SETTLED,
+                        "receipt 27 failed to settle through the real child runtime");
+                ChainTicket settled = store.get(legacy.operationId()).orElseThrow();
+                require(settled.checkpoint().receiptLedger().equals(allReceipts)
+                                && settled.checkpoint().current().settledReceipts().equals(List.of(rootEvidence))
+                                && settled.identity().equals(legacy.identity()) && settled.budget().equals(legacy.budget())
+                                && settled.checkpoint().current().checkpointId().equals(legacyCheckpoint.checkpointId())
+                                && settled.checkpoint().current().hardDeadlineEpochMs()
+                                == legacyCheckpoint.hardDeadlineEpochMs(),
+                        "receipt compaction lost history, authority, deadline or the current effect");
+                require(childRuntime.settle(SchematicBuildKeyedStepExecutor.ChildReceipt.fromTrustedProvider(
+                                child.intent(), SchematicBuildKeyedStepExecutor.ReceiptKind.EFFECT_APPLIED, childEvidence))
+                                .toCompletableFuture().join().resolution() == SchematicBuildKeyedStepExecutor.Resolution.SETTLED
+                                && childRuntime.reconcile(observation).toCompletableFuture().join().resolution()
+                                == SchematicBuildKeyedStepExecutor.Resolution.SETTLED
+                                && store.get(legacy.operationId()).orElseThrow().checkpoint().receiptLedger().equals(allReceipts),
+                        "repeat settlement or live reconciliation duplicated a retired receipt");
+                ChainTicket loaded = codec.roundTripValidate(store.get(legacy.operationId()).orElseThrow());
+                require(MinecraftChainResumeRuntimePort.schematicChildMarkerRestartStateValid(
+                                loaded.checkpoint().current(), loaded.operationId(), loaded.identity().executionId(),
+                                loaded.recordRevision()), "compacted checkpoint lost restart authentication");
+                RecoveryCheckpoint complete = SchematicBuildResumeSelfTest.completedRecoveryCheckpoint(
+                        loaded.operationId(), loaded.identity().executionId(), loaded.checkpoint().current());
+                require(complete.settledReceipts().equals(List.of(rootEvidence))
+                                && complete.hardDeadlineEpochMs() == legacyCheckpoint.hardDeadlineEpochMs()
+                                && loaded.checkpoint().receiptLedger().equals(allReceipts),
+                        "terminal recovery capture re-expanded history or lost durable evidence");
+                ResourceReceipt conflict = new ResourceReceipt(childEvidence.receiptId(), childEvidence.attemptId(),
+                        childEvidence.stepId(), childEvidence.sequence(), first.payload());
+                require(!childRuntime.reconcile(SchematicBuildKeyedStepExecutor.ChildObservation.fromLive(
+                                child.intent(), SchematicBuildKeyedStepExecutor.ObservationKind.EFFECT_APPLIED, conflict))
+                                .toCompletableFuture().join().acknowledged()
+                                && store.get(legacy.operationId()).orElseThrow().equals(loaded),
+                        "compaction accepted conflicting replay evidence under an existing receipt ID");
+                SchematicBuildKeyedStepExecutor.RootOwnedChild next = bound.openChild(
+                        bound.childKey("pending-after-compaction", UUID.randomUUID(), "place_unit"), task());
+                require(next.begin().toCompletableFuture().join().resolution()
+                                == SchematicBuildKeyedStepExecutor.Resolution.INTENT_ACKNOWLEDGED,
+                        "compacted settlement did not authorize the next child");
+                requireCheckpointAnchor(store, legacy.operationId(), rootEvidence, allReceipts);
+                require(next.markEffectStarted() && next.settle().toCompletableFuture().join().resolution()
+                                == SchematicBuildKeyedStepExecutor.Resolution.RECONCILE_REQUIRED,
+                        "next child did not journal UNKNOWN without fabricating effect evidence");
+                requireCheckpointAnchor(store, legacy.operationId(), rootEvidence, allReceipts);
+                require(childRuntime.reconcile(SchematicBuildKeyedStepExecutor.ChildObservation.fromLive(
+                                next.intent(), SchematicBuildKeyedStepExecutor.ObservationKind.EFFECT_NOT_APPLIED))
+                                .toCompletableFuture().join().resolution()
+                                == SchematicBuildKeyedStepExecutor.Resolution.EFFECT_NOT_APPLIED,
+                        "next child could not journal its not-applied reconciliation");
+                requireCheckpointAnchor(store, legacy.operationId(), rootEvidence, allReceipts);
+                require(childRuntime.settle(SchematicBuildKeyedStepExecutor.ChildReceipt.fromTrustedProvider(
+                                next.intent(), SchematicBuildKeyedStepExecutor.ReceiptKind.EFFECT_NOT_APPLIED))
+                                .toCompletableFuture().join().resolution() == SchematicBuildKeyedStepExecutor.Resolution.SETTLED,
+                        "not-applied settlement failed after checkpoint compaction");
+                requireCheckpointAnchor(store, legacy.operationId(), rootEvidence, allReceipts);
+            }
+        } catch (Exception failure) {
+            throw new AssertionError("legacy receipt capacity regression failed", failure);
+        } finally {
+            if (childRuntime != null) childRuntime.close();
+            if (authority != null) authority.close();
+            deleteTree(storeRoot, "legacy receipt capacity cleanup failed");
+        }
+    }
+
+    private static void requireCheckpointAnchor(ChainTicketStore store, UUID operation,
+                                               ResourceReceipt anchor, List<ResourceReceipt> ledger) {
+        ChainTicket current = store.get(operation).orElseThrow();
+        require(current.checkpoint().current().settledReceipts().equals(List.of(anchor))
+                        && current.checkpoint().receiptLedger().equals(ledger),
+                "pending, UNKNOWN or not-applied child lost the latest effect anchor or historical ledger");
+    }
+
+    private static int checkpointBytes(RecoveryCheckpoint checkpoint) {
+        return CanonicalSemanticHasher.encodedCheckpointSize(checkpoint.checkpointId(), checkpoint.cursor(),
+                checkpoint.activeStepId(), checkpoint.phase(), checkpoint.attemptId(), checkpoint.hardDeadlineEpochMs(),
+                checkpoint.remainingActiveTickBudget(), checkpoint.checkpointCodecId(), checkpoint.checkpointCodecVersion(),
+                checkpoint.state(), checkpoint.settledReceipts());
+    }
+
+    private static RecoveryCheckpoint checkpointWithReceiptHistory(
+            RecoveryCheckpoint before, Map<String, TypedValue> state, List<ResourceReceipt> receipts) {
+        return new RecoveryCheckpoint(before.checkpointId(), before.cursor(), before.activeStepId(), before.phase(),
+                before.attemptId(), before.hardDeadlineEpochMs(), before.remainingActiveTickBudget(),
+                before.checkpointCodecId(), before.checkpointCodecVersion(), state, receipts);
+    }
+
+    private static ChainTicket ticketWithReceiptHistory(
+            ChainTicket before, RecoveryCheckpoint checkpoint, List<ResourceReceipt> ledger) {
+        ChainTicket.CheckpointGroup group = before.checkpoint();
+        return new ChainTicket(before.identity(), before.budget(), before.plan(), new ChainTicket.CheckpointGroup(
+                group.originalResumeCursor(), group.originalResumeStepId(), group.lastStableBoundary(), checkpoint,
+                group.suspendedExecutorState(), group.boundaryRecords(), ledger, group.frozenIdentityFingerprints()),
+                before.claims(), before.recovery(), before.ownership(), before.completion());
     }
 
     private static void settledChildClosesDurableOperation() {
@@ -1900,12 +2122,16 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
     }
 
     private static ChainTicket authenticatedTicket(long deadline) {
+        return authenticatedTicket(deadline, "schematic");
+    }
+
+    private static ChainTicket authenticatedTicket(long deadline, String stepId) {
         UUID operationId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         UUID completionReceiptId = UUID.randomUUID();
         SchematicBuildRecoveryContract.FrozenSpec frozen = frozen();
         StepRecoveryContract contract = SchematicBuildRecoveryContract.step(
-                "schematic", frozen, List.of(), List.of(), List.of(), RetryContract.none());
+                stepId, frozen, List.of(), List.of(), List.of(), RetryContract.none());
         DurableChainSnapshot snapshot = DurableChainSnapshot.create(operationId, executionId,
                 completionReceiptId, List.of(contract), List.of(), deadline, 100L);
         RecoveryCheckpoint checkpoint = new RecoveryCheckpoint(UUID.randomUUID(), 0,
