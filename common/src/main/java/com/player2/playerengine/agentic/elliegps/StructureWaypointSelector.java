@@ -1,5 +1,7 @@
 package com.player2.playerengine.agentic.elliegps;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
@@ -9,14 +11,13 @@ import net.minecraft.core.BlockPos;
 /**
  * Pure, mutation-free selector for an explicitly requested saved structure waypoint.
  *
- * <p>The text schema and thresholds are frozen retrieval-contract values.  A search degradation
- * may use the complete authoritative-store fallback, but no path relaxes the score floor or serves
- * a partial corpus.  The location-aware overload uses its own schema and can only distinguish
- * duplicate records of the same saved structure near the companion.</p>
+ * <p>Exact saved names/descriptions are checked over the complete bounded store before approximate
+ * retrieval. Approximate thresholds remain frozen, including on full-store fallback. Location can
+ * only distinguish duplicate records of the same saved structure near the companion.</p>
  */
 public final class StructureWaypointSelector {
-    public static final String SCHEMA = "structure-waypoint-match-v1";
-    public static final String LOCATION_SCHEMA = "structure-waypoint-location-v1";
+    public static final String SCHEMA = "structure-waypoint-match-v2";
+    public static final String LOCATION_SCHEMA = "structure-waypoint-location-v2";
     public static final double RRF_K = 60.0;
     public static final double MIN_TOP_SCORE = 2.0 / 63.0;
     public static final double MIN_RELATIVE_MARGIN = 0.01;
@@ -30,13 +31,29 @@ public final class StructureWaypointSelector {
     private StructureWaypointSelector() {}
 
     public static Selection select(EllieGPSAccess access, String query, String currentDimension) {
+        return select(access, query, currentDimension, null);
+    }
+
+    /**
+     * Selects using the companion's current position as an additional deterministic evidence
+     * source. Proximity can only distinguish exact semantic duplicates of one saved structure,
+     * never different structures or lifecycle types.
+     */
+    public static Selection select(
+            EllieGPSAccess access, String query, String currentDimension, BlockPos origin) {
         if (access == null || currentDimension == null || currentDimension.isBlank()) {
             return Selection.unavailable();
         }
         try {
-            WaypointRankedSearchResult result = WaypointSearchService.findRanked(
-                    access, query, currentDimension, ALLOWED_TYPES, true, 2);
-            return evaluate(result);
+            Selection exact = evaluateExact(WaypointSearchService.findExactStructures(
+                    access.publishedRecords(), query, currentDimension), origin);
+            if (exact.status() != Status.NO_MATCH) return exact;
+            WaypointRankedSearchResult result = origin == null
+                    ? WaypointSearchService.findRanked(
+                            access, query, currentDimension, ALLOWED_TYPES, true, 2)
+                    : WaypointSearchService.findRankedNearest(
+                            access, query, currentDimension, ALLOWED_TYPES, true, origin, 2);
+            return evaluate(result, origin);
         } catch (EllieGPSAccess.RuntimeClosedException closed) {
             return Selection.unavailable();
         } catch (RuntimeException failure) {
@@ -44,28 +61,35 @@ public final class StructureWaypointSelector {
         }
     }
 
-    /**
-     * Selects using the companion's current position as an additional deterministic evidence
-     * source.  Relevance still supplies the score threshold.  Proximity can only distinguish exact
-     * semantic duplicates of one saved structure, never different structures or lifecycle types.
-     */
-    public static Selection select(
-            EllieGPSAccess access, String query, String currentDimension, BlockPos origin) {
+    /** Exact evidence carries no RRF score; every matching identity is checked before any cap. */
+    static Selection evaluateExact(WaypointSearchResult result, BlockPos origin) {
+        if (result.status() != WaypointSearchStatus.AUTHORITATIVE_EXACT) return Selection.unavailable();
+        List<WaypointRecord> matches = result.records();
+        if (matches.size() > WaypointSearchService.MAX_AUTHORITATIVE_RECORDS) return Selection.unavailable();
+        if (matches.isEmpty()) return Selection.noMatch(result.status());
+        WaypointRecord first = matches.get(0);
+        if (matches.size() == 1) {
+            return new Selection(Status.MATCH, first, 0.0, 1.0, result.status());
+        }
+        for (WaypointRecord match : matches) {
+            if (!WaypointSearchService.sameStructureRetrievalIdentity(first, match)) {
+                return new Selection(Status.AMBIGUOUS, first, 0.0, 0.0, result.status());
+            }
+        }
         if (origin == null) {
-            return select(access, query, currentDimension);
+            return new Selection(Status.AMBIGUOUS, first, 0.0, 0.0, result.status());
         }
-        if (access == null || currentDimension == null || currentDimension.isBlank()) {
-            return Selection.unavailable();
-        }
-        try {
-            WaypointRankedSearchResult result = WaypointSearchService.findRankedNearest(
-                    access, query, currentDimension, ALLOWED_TYPES, true, origin, 2);
-            return evaluate(result, origin);
-        } catch (EllieGPSAccess.RuntimeClosedException closed) {
-            return Selection.unavailable();
-        } catch (RuntimeException failure) {
-            return Selection.unavailable();
-        }
+        List<WaypointRecord> nearest = new ArrayList<>(matches);
+        nearest.sort(Comparator
+                .comparingLong((WaypointRecord record) ->
+                        WaypointSearchService.squaredDistanceSaturated(record, origin))
+                .thenComparing(record -> record.id));
+        first = nearest.get(0);
+        double margin = proximityMargin(
+                WaypointSearchService.squaredDistanceSaturated(first, origin),
+                WaypointSearchService.squaredDistanceSaturated(nearest.get(1), origin));
+        return new Selection(margin >= MIN_RELATIVE_MARGIN ? Status.MATCH : Status.AMBIGUOUS,
+                first, 0.0, margin, result.status());
     }
 
     /** Injectable pure seam used by boundary fixtures without mutating a store or acquiring a lease. */
@@ -115,22 +139,27 @@ public final class StructureWaypointSelector {
 
         long firstDistance = WaypointSearchService.squaredDistanceSaturated(first.record(), origin);
         long secondDistance = WaypointSearchService.squaredDistanceSaturated(second.record(), origin);
-        long nearDistance = Math.min(firstDistance, secondDistance);
-        if (firstDistance == Long.MAX_VALUE
-                || secondDistance == Long.MAX_VALUE
-                || firstDistance == secondDistance
-                || nearDistance > MAX_CURRENT_LOCATION_DISTANCE_SQUARED) {
-            return Selection.ambiguous(relevanceTop, textMargin, result.status());
-        }
-        long farDistance = Math.max(firstDistance, secondDistance);
-        double proximityMargin = ((double) farDistance - nearDistance)
-                / Math.max((double) farDistance, 1.0D);
-        if (!Double.isFinite(proximityMargin) || proximityMargin < MIN_RELATIVE_MARGIN) {
+        double proximityMargin = proximityMargin(firstDistance, secondDistance);
+        if (proximityMargin < MIN_RELATIVE_MARGIN) {
             return Selection.ambiguous(relevanceTop, textMargin, result.status());
         }
         WaypointRankedHit nearer = firstDistance < secondDistance ? first : second;
         return new Selection(
                 Status.MATCH, nearer.record(), topScore, proximityMargin, result.status());
+    }
+
+    private static double proximityMargin(long firstDistance, long secondDistance) {
+        long nearDistance = Math.min(firstDistance, secondDistance);
+        if (firstDistance == Long.MAX_VALUE
+                || secondDistance == Long.MAX_VALUE
+                || firstDistance == secondDistance
+                || nearDistance > MAX_CURRENT_LOCATION_DISTANCE_SQUARED) {
+            return 0.0;
+        }
+        long farDistance = Math.max(firstDistance, secondDistance);
+        double proximityMargin = ((double) farDistance - nearDistance)
+                / Math.max((double) farDistance, 1.0D);
+        return Double.isFinite(proximityMargin) ? proximityMargin : 0.0;
     }
 
     private static Selection evaluateFrozenText(

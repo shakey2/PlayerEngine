@@ -64,12 +64,13 @@ public final class SchematicRepairCommand extends Command {
         switch (selected.status()) {
             case NO_MATCH -> {
                 fail(mod, "command.playerengine.repair_structure.not_found",
-                        "no saved build uniquely matched the repair request; nothing was changed");
+                        "no saved build matched; use its exact saved name or short description; nothing was changed");
                 return;
             }
             case AMBIGUOUS -> {
                 fail(mod, "command.playerengine.repair_structure.ambiguous",
-                        "more than one saved build matched; be more specific; nothing was changed");
+                        "more than one saved build matched; use its exact saved short description to distinguish"
+                                + " unfinished from completed builds, and stay near the intended build; nothing was changed");
                 return;
             }
             case SEARCH_UNAVAILABLE -> {

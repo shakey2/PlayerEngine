@@ -516,7 +516,7 @@ public final class HarvestFarmTask extends Task implements TrackedTaskOutcomePro
             case FAILED_STORE_UNAVAILABLE -> FarmTaskReason.STORE_UNAVAILABLE;
             case FAILED_SCAN_LIMIT -> FarmTaskReason.SEARCH_SCAN_LIMIT;
             case FAILED_SEARCH_ERROR -> FarmTaskReason.INTERNAL_CONTRACT_FAILURE;
-            case INDEXED, AUTHORITATIVE_SPATIAL, FULL_STORE_FALLBACK ->
+            case INDEXED, AUTHORITATIVE_EXACT, AUTHORITATIVE_SPATIAL, FULL_STORE_FALLBACK ->
                     empty ? FarmTaskReason.FARM_NOT_FOUND : FarmTaskReason.NONE;
         };
     }

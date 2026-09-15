@@ -2667,8 +2667,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             return new RecoveryCheckpoint(base.checkpointId(), base.cursor(), base.activeStepId(),
                     base.phase(), base.attemptId(), base.hardDeadlineEpochMs(),
                     base.remainingActiveTickBudget(), base.checkpointCodecId(),
-                    base.checkpointCodecVersion(), state, evidence == null
-                    ? base.settledReceipts() : mergeReceipt(base.settledReceipts(), evidence));
+                    base.checkpointCodecVersion(), state, checkpointReceipts(current, evidence));
         }
 
         /** Legacy canonical mirrors may be removed only as one exact, authenticated copy. */
@@ -2734,11 +2733,17 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                     Map.copyOf(state), base.settledReceipts());
         }
 
-        private static List<ResourceReceipt> mergeReceipt(
-                List<ResourceReceipt> current, ResourceReceipt evidence) {
-            LinkedHashSet<ResourceReceipt> merged = new LinkedHashSet<>(current);
-            merged.add(evidence);
-            return List.copyOf(merged);
+        static List<ResourceReceipt> checkpointReceipts(
+                ChainTicket current, ResourceReceipt evidence) {
+            List<ResourceReceipt> settled = current.checkpoint().current().settledReceipts();
+            // Retire checkpoint copies only after their exact evidence is durable in the ledger.
+            if (!current.checkpoint().receiptLedger().containsAll(settled)) {
+                throw new IllegalArgumentException("schematic checkpoint receipt ledger incomplete");
+            }
+            if (evidence != null) return List.of(evidence);
+            // Preserve post-effect authority while the next child intent is pending.
+            return settled.isEmpty() ? List.of()
+                    : List.of(settled.get(settled.size() - 1));
         }
 
         private static ChildMarker marker(RecoveryCheckpoint checkpoint) {

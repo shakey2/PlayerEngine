@@ -1062,7 +1062,7 @@ public final class PlantFarmTask extends Task
 
     private static PlantFarmReason searchFailure(WaypointSearchStatus status) {
         return switch (status) {
-            case INDEXED, AUTHORITATIVE_SPATIAL, FULL_STORE_FALLBACK -> PlantFarmReason.NONE;
+            case INDEXED, AUTHORITATIVE_EXACT, AUTHORITATIVE_SPATIAL, FULL_STORE_FALLBACK -> PlantFarmReason.NONE;
             case FAILED_STORE_UNAVAILABLE -> PlantFarmReason.STORE_UNAVAILABLE;
             case FAILED_SCAN_LIMIT -> PlantFarmReason.SEARCH_SCAN_LIMIT;
             case FAILED_SEARCH_ERROR -> PlantFarmReason.INTERNAL_CONTRACT_FAILURE;
