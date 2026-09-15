@@ -120,8 +120,9 @@ public final class SchematicBuildCommand extends Command {
                         + " breakable terrain conflicts with suitable survival tools, accounts for materials"
                         + " unless Free Building is enabled, records the unfinished build in EllieGPS before"
                         + " mutation, and resumes safely after temporary scheduler interruptions. It does not"
-                        + " accept relative coordinates, paths, downloads, arbitrary files, unbreakable/HARD-protected"
-                        + " terrain, or uncatalogued freeform designs. Use"
+                        + " accept relative coordinates, paths, downloads, arbitrary files, or uncatalogued"
+                        + " freeform designs. The AI alone chooses the site; code checks syntax and attempts"
+                        + " construction there without site eligibility or predicted-physics checks. Use"
                         + " repair_structure for a saved build. Entity-blocked placement waits and retries;"
                         + " after waiting, this operation may attempt one nonlethal bare-handed nudge of a"
                         + " blocking mob. It never attacks players, uses a weapon, or repeats the nudge.",
@@ -146,7 +147,7 @@ public final class SchematicBuildCommand extends Command {
         BuildRequest buildRequest = parseBuildRequestOrReportFailure(parser, episode,
                 attempt -> failLookupExhausted(mod, attempt),
                 attempt -> fail(mod, "command.playerengine.build.invalid_arguments", lookupRetryGuidance(attempt)
-                        + "; required: integer x y z, cardinal facing, quoted what; no build started"));
+                        + "; required: integer x y z each from -30000000 to 30000000, cardinal facing, quoted what; no build started"));
         if (buildRequest == null) return;
         String request = buildRequest.what();
         SchematicLookupEpisode.Attempt attempt = episode.begin(request, buildRequest.target());
@@ -198,7 +199,7 @@ public final class SchematicBuildCommand extends Command {
             return;
         }
 
-        // A unique catalog match ends lookup immediately. Exact-site proof and durable admission are
+        // A unique catalog match ends lookup immediately. Durable admission and execution are
         // downstream failures of this build, not lookup misses that should consume another retry.
         episode.reset();
         SchematicCatalogEntry entry = matched.entry();
@@ -380,6 +381,10 @@ public final class SchematicBuildCommand extends Command {
             int x = parser.get(Integer.class);
             int y = parser.get(Integer.class);
             int z = parser.get(Integer.class);
+            long bound = SchematicBuildSiteSelectionCodec.MAX_ABSOLUTE_COORDINATE;
+            if (Math.abs((long) x) > bound || Math.abs((long) y) > bound || Math.abs((long) z) > bound) {
+                throw new IllegalArgumentException("coordinates outside supported numeric range");
+            }
             String facing = parser.get(String.class);
             String what = parser.get(String.class);
             String rawWhat = parser.getArgUnits()[4];
@@ -566,7 +571,10 @@ public final class SchematicBuildCommand extends Command {
                     operationId, "placement_policy_unavailable");
         }
         SchematicBuildSiteSelectionCodec.Authority siteAuthority =
-                new VanillaPlacementRecipeResolver().issueSiteAuthority(
+                mode == SchematicBuildTask.OperationMode.NEW_BUILD
+                ? SchematicBuildSiteSelectionCodec.Authority.freeze(
+                        site, entry, policyAuthority, preview.orientedHash(), basePolicy.freeBuilding())
+                : new VanillaPlacementRecipeResolver().issueSiteAuthority(
                         operationId, site, entry, preview.orientedHash(), level, mod.getEntity(),
                         basePolicy.freeBuilding(),
                         level::hasChunkAt,

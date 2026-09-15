@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "ru_ru",
-  "resourceVersion": "2.1.0",
+  "resourceVersion": "2.2.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -2581,8 +2581,8 @@
     },
     {
       "commandId": "build",
-      "sourceIntentRevision": 4,
-      "canonicalContractHash": "58577bf403cc6d3514ae3e66f9d8c7701cd76f74591a861aac914bef882b7d53",
+      "sourceIntentRevision": 5,
+      "canonicalContractHash": "5b3d45c40bb0b71ee4d5aa233f3210b77e3c5f526612c24358bb0fbc5aafd9d4",
       "aliases": [
         {
           "text": "построй по моему описанию одно подходящее строение из проверенного каталога",
@@ -2665,6 +2665,20 @@
         },
         {
           "text": "убирать разрушаемые блоки в нужной области, даже тысячи; при возобновлении сохранять место строительства",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "начать строительство в месте, выбранном ИИ, без проверки пригодности участка кодом",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "убирать растения и прикреплённые блоки; допускать изменения соседних блоков при потере опоры",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2754,12 +2768,12 @@
           ]
         }
       ],
-      "reviewVersion": 6,
+      "reviewVersion": 7,
       "provenance": {
-        "authoringId": "ru_ru/build-exact-origin-20260911-author.json",
-        "fluentReviewId": "ru_ru/build-exact-origin-20260911-fluent.json",
-        "adjudicationId": "ru_ru/build-exact-origin-20260911-adjudication.json",
-        "blindBacktranslationId": "ru_ru/opaque-site-4-20260911-blind.json"
+        "authoringId": "ru_ru/build-ai-site-20260914-author.json",
+        "fluentReviewId": "ru_ru/build-ai-site-20260914-fluent.json",
+        "adjudicationId": "ru_ru/build-ai-site-20260914-adjudication.json",
+        "blindBacktranslationId": "ru_ru/opaque-q4-20260914-blind.json"
       }
     },
     {

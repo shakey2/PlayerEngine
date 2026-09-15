@@ -25,6 +25,29 @@ public final class SchematicBuildSiteSelectionCodecSelfTest {
         compatibilityConstructorsRemainNoClear();
         frozenEmptyRoundTripIsExplicit();
         opaqueResolverReceiptRequiresResolverIssuer();
+        uninspectedNewBuildRetainsCatalogIdentity();
+    }
+
+    private static void uninspectedNewBuildRetainsCatalogIdentity() {
+        var entry = SchematicBuildSiteSelectorSelfTest.entry();
+        BlockPos origin = new BlockPos(-170, -20, 93);
+        var selection = SchematicBuildSiteSelector.inspectBuildCandidate(
+                (net.minecraft.server.level.ServerLevel) null, entry, origin, "WEST");
+        var task = SchematicBuildTask.newBuild(entry, origin, "WEST",
+                SchematicBuildTask.BuildPolicy.survival(), ignored -> { });
+        var authority = SchematicBuildSiteSelectionCodec.Authority.freeze(
+                selection, entry, "a".repeat(64), task.orientedHash(), false);
+        SchematicBuildSiteSelectionCodec.validateAgainstCatalog(authority, entry, task.orientedHash());
+        var restored = SchematicBuildSiteSelectionCodec.decode(SchematicBuildSiteSelectionCodec.encode(authority));
+        SchematicBuildSiteSelectionCodec.validateAgainstCatalog(restored, entry, task.orientedHash());
+        require(restored.selection().origin().equals(origin)
+                        && restored.selection().rotationToken().equals("WEST")
+                        && restored.selection().candidatesInspected() == 0
+                        && restored.selection().prestateClearPlan().isEmpty()
+                        && restored.selection().scaffoldPlan().actionPlans().isEmpty(),
+                "new-build durable identity must round-trip without a site or preview proof");
+        expectFailure(() -> SchematicBuildSiteSelectionCodec.validateAgainstCatalog(
+                restored, entry, "b".repeat(64)), "uninspected admission must retain catalog orientation integrity");
     }
 
     private static void roundTripRetainsEveryFrozenField() {

@@ -45,13 +45,13 @@ public final class SchematicHardeningAcceptanceMatrixSelfTest {
 
     private static final List<Row> ROWS = List.of(
             row(1, "flat grass selects", () -> selectionAt(64, Blocks.AIR.defaultBlockState(), true)),
-            row(2, "vegetation becomes frozen clear work", () ->
+            row(2, "vegetation does not trigger site inspection", () ->
                     selectionAt(64, Blocks.GRASS.defaultBlockState(), true)),
             row(3, "grade snow is ordered before support", SchematicHardeningAcceptanceMatrixSelfTest::snowSupportEdge),
             row(4, "compound removals run through admitted execution and exact receipts",
                     SchematicRemovalClosureSelfTest::runProductionCompoundAcceptance),
             row(5, "attachment is ordered before support", SchematicHardeningAcceptanceMatrixSelfTest::attachmentEdge),
-            row(6, "unbounded live physics rejects", SchematicHardeningAcceptanceMatrixSelfTest::unsafePhysicsFamilies),
+            row(6, "saved-repair propagation classification remains available", SchematicHardeningAcceptanceMatrixSelfTest::unsafePhysicsFamilies),
             row(7, "intended elevation is deterministic", SchematicHardeningAcceptanceMatrixSelfTest::intendedElevation),
             row(8, "soft and hard protection stay distinct", SchematicProtectionSelfTest::runAll),
             row(9, "admission precedes mutation", SchematicHardeningAcceptanceMatrixSelfTest::admissionOrdering),
@@ -69,7 +69,7 @@ public final class SchematicHardeningAcceptanceMatrixSelfTest {
                     ChainResumeCoordinatorSelfTest::runTerminalTruthFenceAcceptance),
             row(20, "unloaded deadline remains typed", SchematicHardeningAcceptanceMatrixSelfTest::unloadDeadlineTruth),
             row(21, "terminal truth and outbox survive persistence", ChainTicketStoreSelfTest::runAll),
-            row(22, "no-safe-site grants no mutation authority", SchematicHardeningAcceptanceMatrixSelfTest::noSafeSite),
+            row(22, "exact new-build site is retained without terrain approval", SchematicHardeningAcceptanceMatrixSelfTest::uninspectedSite),
             row(23, "player and model feedback stay bounded and typed", SchematicFeedbackSelfTest::runAll));
 
     public static void runAll() throws Exception {
@@ -93,10 +93,8 @@ public final class SchematicHardeningAcceptanceMatrixSelfTest {
                 layeredWorld(y, surface), SchematicBuildSiteSelectorSelfTest.entry(),
                 new BlockPos(0, y, 0), "NORTH");
         require(selection.selected() == selectedExpected, "selector result did not match contract");
-        if (!surface.isAir()) {
-            require(!selection.prestateClearPlan().isEmpty(),
-                    "breakable vegetation did not become frozen clear authority");
-        }
+        require(selection.candidatesInspected() == 0 && selection.prestateClearPlan().isEmpty(),
+                "new-build selection must not snapshot terrain or vegetation as admission authority");
     }
 
     private static SchematicBuildSiteSelector.WorldView layeredWorld(int y, BlockState surface) {
@@ -160,7 +158,7 @@ public final class SchematicHardeningAcceptanceMatrixSelfTest {
                         Blocks.SAND.defaultBlockState())
                         && !VanillaPlacementRecipeResolver.isUnboundedPlacementPropagation(
                         waterloggedStairs),
-                "one unsafe native-propagation family became admissible");
+                "saved-repair propagation classification changed");
     }
 
     private static void intendedElevation() {
@@ -460,16 +458,16 @@ public final class SchematicHardeningAcceptanceMatrixSelfTest {
                 "typed terminal truth lost unloaded footprint context");
     }
 
-    private static void noSafeSite() {
+    private static void uninspectedSite() {
         SchematicBuildSiteSelector.Selection selection = SchematicBuildSiteSelector.inspectBuildCandidate(
                 layeredWorld(64, Blocks.BEDROCK.defaultBlockState()),
                 SchematicBuildSiteSelectorSelfTest.entry(),
                 new BlockPos(0, 64, 0), "NORTH");
-        require(selection.status() == SchematicBuildSiteSelector.Status.NO_SAFE_SITE
-                        && selection.origin() == null
+        require(selection.selected() && selection.origin().equals(new BlockPos(0, 64, 0))
+                        && selection.candidatesInspected() == 0
                         && selection.prestateClearPlan().isEmpty()
                         && selection.scaffoldPlan().positions().isEmpty(),
-                "no-safe-site retained mutation authority");
+                "bedrock must not veto an AI-selected site before execution attempts it");
     }
 
     private static Row row(int id, String contract, CheckedAssertion assertion) {

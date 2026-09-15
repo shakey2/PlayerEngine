@@ -59,7 +59,8 @@ public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOut
             boolean freeBuilding,
             double reach,
             Predicate<BlockPos> hardProtected,
-            Predicate<BlockPos> operationOwned
+            Predicate<BlockPos> operationOwned,
+            boolean newBuild
     ) {
         public InteractionPolicy {
             if (!Double.isFinite(reach) || reach <= 0.0D || reach > 64.0D) {
@@ -67,6 +68,11 @@ public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOut
             }
             hardProtected = Objects.requireNonNull(hardProtected, "hardProtected");
             operationOwned = Objects.requireNonNull(operationOwned, "operationOwned");
+        }
+
+        public InteractionPolicy(boolean ignoreBuildReach, boolean freeBuilding, double reach,
+                                 Predicate<BlockPos> hardProtected, Predicate<BlockPos> operationOwned) {
+            this(ignoreBuildReach, freeBuilding, reach, hardProtected, operationOwned, false);
         }
 
         public static InteractionPolicy survival() {
@@ -220,6 +226,8 @@ public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOut
     private final UUID requestedAttemptId;
     /** Frozen adapter-owned click/aim/secondary-use plan; never recomputed after intent begins. */
     private final VanillaPlacementRecipeResolver.InteractionPlan placementPlan;
+    /** Exact current prestate chosen by the new-build root before its durable child intent. */
+    private final BlockState constructionBefore;
 
     private String dimension;
     private UUID attemptId;
@@ -333,7 +341,17 @@ public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOut
             PayloadRuntime payloadRuntime,
             UUID attemptId,
             VanillaPlacementRecipeResolver.InteractionPlan placementPlan) {
+        this(target, support, face, desired, item, itemUnits, operationId, policy, faults, payload,
+                payloadRuntime, attemptId, placementPlan, null);
+    }
+
+    public PlaceSchematicUnitTask(
+            BlockPos target, BlockPos support, Direction face, BlockState desired, Item item, int itemUnits,
+            UUID operationId, InteractionPolicy policy, SchematicFaultPoint.Injector faults,
+            BlockEntityPayloadBridge.Payload payload, PayloadRuntime payloadRuntime, UUID attemptId,
+            VanillaPlacementRecipeResolver.InteractionPlan placementPlan, BlockState constructionBefore) {
         this.target = Objects.requireNonNull(target, "target").immutable();
+        this.constructionBefore = constructionBefore;
         this.placementPlan = placementPlan == null
                 ? new VanillaPlacementRecipeResolver.InteractionPlan(
                         target, Objects.requireNonNull(support, "support").immutable(),
@@ -416,13 +434,14 @@ public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOut
             reason = "already_exact";
             return;
         }
-        if (placementPlan.hostHandoff() != null ? !typedPreconditionMatches(live)
+        if (constructionBefore != null ? !constructionBefore.equals(live)
+                : placementPlan.hostHandoff() != null ? !typedPreconditionMatches(live)
                 : (!live.isAir() && !VanillaPlacementRecipeResolver.validProgress(
                 controller.getWorld(), target, desired, live, policy.operationOwned()))) {
             failPlacement("foreign_target");
             return;
         }
-        if (placementPlan.needsSolidSupport()
+        if (!policy.newBuild() && placementPlan.needsSolidSupport()
                 && !controller.getWorld().getBlockState(support)
                         .isFaceSturdy(controller.getWorld(), support, face)) {
             failPlacement("unsafe_support");
@@ -483,7 +502,8 @@ public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOut
             if (disposition == ReceiptDisposition.SETTLED) succeed("placed");
             return null;
         }
-        if (placementPlan.hostHandoff() != null ? !typedPreconditionMatches(live)
+        if (constructionBefore != null ? !constructionBefore.equals(live)
+                : placementPlan.hostHandoff() != null ? !typedPreconditionMatches(live)
                 : (!live.isAir() && !VanillaPlacementRecipeResolver.validProgress(
                 controller.getWorld(), target, desired, live, policy.operationOwned()))) {
             if (interactionIssued) markReconciliationPending("foreign_drift");
@@ -912,7 +932,10 @@ public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOut
     private Optional<VanillaPlacementRecipeResolver.PlacementExecutionView> exactTypedView(
             BlockState observed) {
         if (placementPlan.hostHandoff() == null) return Optional.empty();
-        return new VanillaPlacementRecipeResolver().frozenExecutionView(placementPlan, desired, observed);
+        VanillaPlacementRecipeResolver.HostInteractionPlan host = placementPlan.hostHandoff();
+        BlockState goal = host.isCompound() ? host.compound().desiredState() : desired;
+        return new VanillaPlacementRecipeResolver().frozenExecutionView(placementPlan, goal, observed)
+                .filter(view -> !policy.newBuild() || view.expectedAfter().equals(desired));
     }
 
     private ItemStack exactTypedInput(BlockState observed) {
@@ -979,6 +1002,7 @@ public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOut
 
     private boolean previewMatchesLivePipeline() {
         if (controller == null || controller.getWorld() == null || controller.getEntity() == null) return false;
+        if (policy.newBuild()) return true;
         try {
             if (placementPlan.hostHandoff() != null) {
                 return exactTypedView(controller.getWorld().getBlockState(target)).isPresent();
@@ -1029,23 +1053,23 @@ public final class PlaceSchematicUnitTask extends Task implements TrackedTaskOut
     /** Read-only halo is fenced separately; only exact live mutation cells require write authority. */
     private boolean placementProtectionClear() {
         if (controller == null || controller.getWorld() == null) return false;
-        if (VanillaPlacementRecipeResolver.isUnboundedPlacementPropagation(desired)) return false;
+        if (!policy.newBuild() && VanillaPlacementRecipeResolver.isUnboundedPlacementPropagation(desired)) return false;
         List<BlockPos> readHalo = VanillaPlacementRecipeResolver.previewReadHalo(
                 target, desired, placementPlan.clickedPos());
-        if (!VanillaPlacementRecipeResolver.livePropagationSafe(
+        if (!policy.newBuild() && !VanillaPlacementRecipeResolver.livePropagationSafe(
                 controller.getWorld(), readHalo, this::loaded)) {
             return false;
         }
-        if (!VanillaPlacementRecipeResolver.listenerFenceSafe(
+        if (!policy.newBuild() && !VanillaPlacementRecipeResolver.listenerFenceSafe(
                 controller.getWorld(), target, this::loaded, position ->
                         !policy.hardProtected().test(position) || policy.operationOwned().test(position))) {
             return false;
         }
         try {
-            if (!VanillaPlacementRecipeResolver.liveMutationClosureSafe(
+            if (!policy.newBuild() && !VanillaPlacementRecipeResolver.liveMutationClosureSafe(
                     controller.getWorld(), target, desired, this::loaded)) return false;
             for (BlockPos position : VanillaPlacementRecipeResolver.liveMutationFootprint(
-                    controller.getWorld(), target, desired, this::loaded)) {
+                    controller.getWorld(), target, desired, this::loaded, policy.newBuild())) {
                 if (policy.hardProtected().test(position) && !policy.operationOwned().test(position)) {
                     return false;
                 }

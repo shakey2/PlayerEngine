@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "normalizationVersion": 1,
-  "canonicalCommandSetHash": "71b7847dba18aa261f2a395056278b5768cda0f90d201d35deedbeddf566255a",
+  "canonicalCommandSetHash": "a0aeef2720a8878b0422eec1f76d4e266462fa57ccc28f174634976c84205f27",
   "commands": [
     {
       "commandId": "agentic",
@@ -97,9 +97,9 @@
     {
       "commandId": "build",
       "registrationClass": "SchematicBuildCommand",
-      "sourceIntentRevision": 4,
+      "sourceIntentRevision": 5,
       "canonicalAction": "select_clear_and_execute_one_unique_reviewed_packaged_schematic",
-      "scope": "one active packaged catalog revision at the exact caller-selected integer world origin x y z and cardinal facing; validates only that site without nearby search or coordinate substitution; exact breakable prestate clearing regardless of clearing effort within reviewed geometry and at most three material catalog rewords retaining origin and facing; waits for entity-blocked placement and may reserve at most one bare-handed nonlethal nudge attempt against a blocking mob per logical operation before retrying placement",
+      "scope": "one active packaged catalog revision at the exact AI-selected integer world origin x y z and cardinal facing; starts without code validating site suitability or vetoing predicted neighbor updates; prepares and clears the requested work area with native block updates and no clearing-effort veto; at most three material catalog rewords retain origin and facing; waits for entity-blocked placement and may reserve at most one bare-handed nonlethal nudge attempt against a blocking mob per logical operation before retrying placement",
       "nonIntents": [
         "does not load arbitrary files paths resource identifiers or downloads",
         "does not invent uncatalogued freeform designs",
@@ -109,12 +109,13 @@
         "does not enchant items",
         "does not run generic agentic planning",
         "does not consult the player before the bounded automatic catalog reword limit is exhausted",
-        "does not clear blocks outside the frozen footprint required air action clearance or scaffold-secondary plan",
-        "does not break unbreakable hard-protected unreadable or non-clearable fluid cells",
         "does not attack players use weapons kill blocking mobs or repeat the nudge within the same logical operation",
         "does not select a nearby easier site shift elevation or substitute origin or facing",
         "does not accept missing relative fractional or malformed coordinates",
-        "does not relocate the build during catalog retries admission execution or resume"
+        "does not relocate the build during catalog retries admission execution or resume",
+        "does not deliberately excavate beyond the requested schematic work area",
+        "does not perform code-driven site validation or require the AI to perform a special site validation procedure",
+        "does not suppress ordinary native neighbor updates caused by construction"
       ],
       "confusableIds": [
         "agentic",
@@ -136,7 +137,7 @@
         "common/src/main/java/com/player2/playerengine/commands/SchematicBuildCommand.java",
         "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
       ],
-      "canonicalContractHash": "58577bf403cc6d3514ae3e66f9d8c7701cd76f74591a861aac914bef882b7d53"
+      "canonicalContractHash": "5b3d45c40bb0b71ee4d5aa233f3210b77e3c5f526612c24358bb0fbc5aafd9d4"
     },
     {
       "commandId": "chatclef",

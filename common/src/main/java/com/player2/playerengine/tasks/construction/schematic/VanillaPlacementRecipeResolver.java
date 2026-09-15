@@ -4474,6 +4474,117 @@ public final class VanillaPlacementRecipeResolver {
         return Optional.empty();
     }
 
+    /**
+     * Chooses an interaction for the current construction step without approving its site.
+     * Native previews may choose the hit/aim, but cannot prevent the actual attempt. Typed
+     * container transfers retain the same recipe-owned inputs, outputs and reconciliation view.
+     */
+    Optional<InteractionPlan> constructionPlan(
+            Level level, LivingEntity placer, BlockPos target, BlockState desired, BlockState observed) {
+        Resolution resolution = resolve(desired);
+        if (!resolution.supported()) return Optional.empty();
+        PlacementRecipe recipe = resolution.recipe();
+        String adapter = recipe.contract().actionSequence().get(0).adapterId();
+        BlockState next = constructionNextState(level, target, desired, observed).orElse(null);
+        if (next == null) return Optional.empty();
+        ItemStack stack = new ItemStack(recipe.item());
+        BlockPos clicked = target;
+        Vec3 location = Vec3.atCenterOf(clicked).add(0.0D, 0.5D, 0.0D);
+        float[] aim = aim(placer, location);
+        InteractionPlan geometry = new InteractionPlan(target, clicked, Direction.UP, location,
+                aim[0], aim[1], false, footprint(target, desired));
+        if (isCauldronAdapter(adapter)) {
+            Optional<CompoundCauldronPlan> compound = compoundCauldronPlan(target, desired, observed);
+            if (compound.isPresent()) {
+                return Optional.of(geometry.withHostHandoff(new HostInteractionPlan(
+                        geometry, null, null, null, null, compound.get(),
+                        recipe.contract().reconciliationVerifier())));
+            }
+            Optional<CauldronActionPlan> action = cauldronActionPlan(desired, observed);
+            if (action.isPresent()) {
+                Item input = itemById(action.get().transfer().inputItemId());
+                if (input == null) return Optional.empty();
+                return Optional.of(geometry.withHostHandoff(new HostInteractionPlan(geometry, null,
+                        new CauldronInteractionPlan(target, action.get(), input, true), null,
+                        recipe.contract().reconciliationVerifier())));
+            }
+        }
+        if (isPottedAdapter(adapter) && observed.getBlock() instanceof FlowerPotBlock pot
+                && pot.getContent() == Blocks.AIR) {
+            return Optional.of(geometry.withHostHandoff(new HostInteractionPlan(geometry,
+                    new PottedInsertPlan(target, observed, desired, recipe.item(), 1, true),
+                    null, null, recipe.contract().reconciliationVerifier())));
+        }
+        if (isFluidSourceAdapter(adapter)) {
+            Optional<ActionTransfer> transfer = fluidSourceActionTransfer(desired);
+            if (transfer.isEmpty()) return Optional.empty();
+            return Optional.of(geometry.withHostHandoff(new HostInteractionPlan(geometry,
+                    null, null, new FluidSourcePlan(target, observed, desired, recipe.item(), transfer.get(),
+                    footprint(target, desired), true), recipe.contract().reconciliationVerifier())));
+        }
+        Optional<InteractionPlan> aimed = plan(level, placer, stack, target, next, observed);
+        if (aimed.isPresent()) return aimed;
+        List<Candidate> choices = candidates(multipartRoot(target, next), next, observed, recipe.family());
+        if (!choices.isEmpty()) {
+            Candidate candidate = choices.get(0);
+            // Contextual replacement (for example same-item slabs) may redirect a support click.
+            // Direct-address the requested root; native placement still decides whether it can act.
+            BlockPos click = multipartRoot(target, next);
+            Vec3 hit = hitLocation(click, candidate.face(), 0.5D);
+            if (stack.getItem() instanceof BlockItem && !constructionAddressMatches(
+                    level, placer, stack, new BlockHitResult(hit, candidate.face(), click, false), click)) {
+                return Optional.empty();
+            }
+            float[] angles = aim(placer, hit);
+            geometry = new InteractionPlan(target, click, candidate.face(), hit,
+                    angles[0], angles[1], candidate.secondaryUse(), footprint(target, next));
+        }
+        return Optional.of(geometry);
+    }
+
+    private static Optional<BlockState> constructionNextState(
+            Level level, BlockPos target, BlockState desired, BlockState observed) {
+        if (isChestPair(desired) && pairedState(desired) != null) {
+            BlockPos mate = target.relative(ChestBlock.getConnectedDirection(desired));
+            ChestPairPlan pair = chestPairActionPlan(target, desired, observed, level.getBlockState(mate), 0);
+            if (!pair.executable()) return Optional.empty();
+            if (pair.actions().isEmpty()) return Optional.of(desired);
+            ChestPairAction action = pair.actions().get(0);
+            return action.target().equals(target) ? Optional.of(action.expectedState()) : Optional.empty();
+        }
+        return Optional.of(nextActionState(desired, observed).orElse(desired));
+    }
+
+    Optional<PlacementExecutionView> constructionExecutionView(
+            Level level, BlockPos target, InteractionPlan interaction, BlockState desired, BlockState observed) {
+        return frozenExecutionView(interaction, desired, observed).flatMap(view -> {
+            if (interaction.hostHandoff() != null || view.complete()) return Optional.of(view);
+            return constructionNextState(level, target, desired, observed).map(next ->
+                    new PlacementExecutionView(view.expectedBefore(), next, view.nextInput(),
+                            view.outputContainer(), view.outputContainerCount(),
+                            isChestPair(desired) ? List.of(view.nextInput()) : view.remainingInputs(),
+                            isChestPair(desired) ? view.nextInput().getCount() : view.remainingInputUnits()));
+        });
+    }
+
+    /** New builds account for each authored chest half separately, including before obstacles clear. */
+    int constructionRemainingItemUnits(BlockState desired, BlockState observed) {
+        if (!isChestPair(desired)) return remainingItemUnits(desired, observed);
+        if (observed == null || observed.isAir()) return 1;
+        if (desired.equals(observed) || isCompatibleSingleChest(desired, observed)) return 0;
+        return -1;
+    }
+
+    static boolean constructionAddressMatches(
+            Level level, LivingEntity placer, ItemStack stack, BlockHitResult hit, BlockPos root) {
+        return LivingEntityPlacementContext.withEntity(placer, () -> {
+            Player player = placer instanceof Player value ? value : null;
+            BlockPlaceContext context = new BlockPlaceContext(
+                    level, player, InteractionHand.MAIN_HAND, stack, hit) { };
+            return context.getClickedPos().equals(root);
+        });
+    }
+
     private static boolean matchesFrozenSupport(
             SupportHint frozenSupport, BlockPos clickedPos, Direction face) {
         return frozenSupport == null
@@ -4832,12 +4943,19 @@ public final class VanillaPlacementRecipeResolver {
      */
     public static List<BlockPos> liveMutationFootprint(
             Level level, BlockPos target, BlockState desired, Predicate<BlockPos> loaded) {
+        return liveMutationFootprint(level, target, desired, loaded, false);
+    }
+
+    /** New builds retain every loaded/protected cell check without forecasting site suitability. */
+    public static List<BlockPos> liveMutationFootprint(
+            Level level, BlockPos target, BlockState desired, Predicate<BlockPos> loaded, boolean newBuild) {
         Objects.requireNonNull(level, "level");
         Objects.requireNonNull(target, "target");
         Objects.requireNonNull(desired, "desired");
         Objects.requireNonNull(loaded, "loaded");
-        Set<BlockPos> positions = baseLiveMutationFootprint(level, target, desired, loaded);
-        if (!extendWallMutationClosure(level, target, desired, loaded, positions)) {
+        Set<BlockPos> positions = baseLiveMutationFootprint(level, target, desired, loaded, newBuild);
+        if (!(newBuild ? extendLoadedWallProtection(level, target, desired, loaded, positions)
+                : extendWallMutationClosure(level, target, desired, loaded, positions))) {
             throw new IllegalStateException("wall_mutation_closure_unavailable");
         }
         return List.copyOf(positions);
@@ -5224,8 +5342,13 @@ public final class VanillaPlacementRecipeResolver {
 
     private static Set<BlockPos> baseLiveMutationFootprint(
             Level level, BlockPos target, BlockState desired, Predicate<BlockPos> loaded) {
+        return baseLiveMutationFootprint(level, target, desired, loaded, false);
+    }
+
+    private static Set<BlockPos> baseLiveMutationFootprint(
+            Level level, BlockPos target, BlockState desired, Predicate<BlockPos> loaded, boolean newBuild) {
         PolicyRow row = policyRowForState(desired);
-        if (row != null && row.executable() && isFluidSourceAdapter(row.placementAdapter())
+        if (!newBuild && row != null && row.executable() && isFluidSourceAdapter(row.placementAdapter())
                 && !fluidContainmentSafe(level, target, desired, loaded)) {
             throw new IllegalStateException("fluid_containment_unavailable");
         }
@@ -5240,6 +5363,23 @@ public final class VanillaPlacementRecipeResolver {
             }
         }
         return positions;
+    }
+
+    private static boolean extendLoadedWallProtection(
+            Level level, BlockPos target, BlockState desired, Predicate<BlockPos> loaded,
+            Set<BlockPos> positions) {
+        Set<BlockPos> explicit = new java.util.LinkedHashSet<>(footprint(target, desired));
+        for (BlockPos root : List.copyOf(positions)) {
+            if (!loaded.test(root)) return false;
+            if (!(explicit.contains(root) && desired.getBlock() instanceof WallBlock)
+                    && !isWallState(level, root, loaded)) continue;
+            for (BlockPos cursor = root.below(); cursor.getY() >= level.getMinBuildHeight(); cursor = cursor.below()) {
+                if (!loaded.test(cursor)) return false;
+                if (!(level.getBlockState(cursor).getBlock() instanceof WallBlock)) break;
+                positions.add(cursor.immutable());
+            }
+        }
+        return true;
     }
 
     private static boolean extendWallMutationClosure(
@@ -5766,6 +5906,21 @@ public final class VanillaPlacementRecipeResolver {
     private static boolean isMultipartState(BlockState state) {
         PolicyRow row = policyRowForState(state);
         return row != null && isMultipartAdapter(row.placementAdapter());
+    }
+
+    /** Exact direct writes for one concrete native placement; no neighbor-state forecasting. */
+    static Map<BlockPos, BlockState> constructionResultStates(BlockPos target, BlockState desired) {
+        if (isMultipartState(desired)) {
+            BlockPos root = multipartRoot(target, desired);
+            BlockState lower = lowerOrFoot(desired);
+            return Map.of(root, lower, matePosition(root, lower), upperOrHead(lower));
+        }
+        BlockState paired = pairedState(desired);
+        if (isChestPair(desired) && paired != null) {
+            return Map.of(target, desired,
+                    target.relative(ChestBlock.getConnectedDirection(desired)), paired);
+        }
+        return Map.of(target, desired);
     }
 
     private static BlockState lowerOrFoot(BlockState state) {

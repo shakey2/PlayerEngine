@@ -32,24 +32,14 @@ public final class SchematicBuildSiteSelectorSelfTest {
         explicitCompassHeadingRotatesCatalogFront();
         explicitOriginAndRotationAreFrozen();
         dirtyExactTargetWinsOverClearNeighbor();
-        unsafeExactTargetDoesNotFallBack();
+        requestedTargetIsNotInspected();
         thousandsOfBreakableConflictsAreTerrainWork();
         diagnosticSummaryIsBoundedAndStable();
         explicitElevationPinsInteriorOrigin();
-        airWithSolidSupportSelects();
-        scaffoldNeededSelectsWithStablePlan();
-        multiLayerPlannedSupportSelects();
         resolverSupportCandidatesCoverSideCeilingAndMultipart();
-        breakableTerrainProducesExactClearPlan();
-        unbreakableTerrainRejectsExactTarget();
-        hardProtectedCellsRejectExactTarget();
-        scaffoldSafetyMatrixRejectsProtectedUnloadedBoundsAndNoPath();
-        breakableScaffoldObstructionsAreCleared();
-        exactBlockEntityPayloadIsCredited();
         payloadlessPackagedRepairKeepsItsFrozenSite();
         payloadlessDefaultVerificationRemainsFailClosed();
         rawNbtCustodyHashPreservesExactUnicode();
-        missingMismatchedForeignAndUnverifiablePayloadsAreRebuilt();
         unsafeReviewedPayloadRejectsAtCatalogBoundary();
         frozenSelectionDoesNotAutoResite();
         SchematicBuildSiteSelectionCodecSelfTest.runAll();
@@ -79,8 +69,8 @@ public final class SchematicBuildSiteSelectorSelfTest {
             SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
                     new FakeWorld(false, false), entry(), origin, rotation);
             require(selected.selected() && origin.equals(selected.origin())
-                            && rotation.equals(selected.rotationToken()) && selected.candidatesInspected() == 1,
-                    "explicit x/y/z and blueprint rotation must survive exact-site proof: " + rotation);
+                            && rotation.equals(selected.rotationToken()) && selected.candidatesInspected() == 0,
+                    "explicit x/y/z and blueprint rotation must be frozen without site inspection: " + rotation);
         }
         require(SchematicBuildSiteSelector.inspectBuildCandidate(
                         new FakeWorld(false, false), entry(), origin, "UP").status()
@@ -96,22 +86,25 @@ public final class SchematicBuildSiteSelectorSelfTest {
                 "the neighboring-site fixture must offer a clear valid alternative");
         SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
                 world, entry(), origin, "NORTH");
-        require(selected.selected() && origin.equals(selected.origin()) && selected.candidatesInspected() == 1
-                        && selected.prestateClearPlan().entries().size() == 2,
-                "dirty model target must become clear work without selecting the clear neighbor");
+        require(selected.selected() && origin.equals(selected.origin()) && selected.candidatesInspected() == 0
+                        && selected.prestateClearPlan().isEmpty(),
+                "dirty model target must start without a prospective clear plan or relocation");
     }
 
-    private static void unsafeExactTargetDoesNotFallBack() {
+    private static void requestedTargetIsNotInspected() {
         BlockPos origin = new BlockPos(-11, 64, 29);
-        SchematicBuildSiteSelector.WorldView world = dirtyExactWorld(origin, true);
-        require(SchematicBuildSiteSelector.inspectBuildCandidate(
-                        world, entry(), origin.offset(4, 0, 0), "NORTH").selected(),
-                "the invalid-target fixture must still offer a clear valid neighbor");
-        SchematicBuildSiteSelector.Selection rejected = SchematicBuildSiteSelector.inspectBuildCandidate(
+        SchematicBuildSiteSelector.WorldView world = new SchematicBuildSiteSelector.WorldView() {
+            @Override public void assertServerThread() { throw new AssertionError("world consulted"); }
+            @Override public boolean contextAvailable() { throw new AssertionError("site context queried"); }
+            @Override public SchematicBuildSiteSelector.CellObservation observe(BlockPos position) {
+                throw new AssertionError("terrain, entity, support or physics inspected");
+            }
+        };
+        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
                 world, entry(), origin, "NORTH");
-        require(!rejected.selected() && rejected.origin() == null && rejected.candidatesInspected() == 1
-                        && rejected.prestateClearPlan().isEmpty(),
-                "unbreakable explicit target must fail without any nearby fallback authority");
+        require(selected.selected() && origin.equals(selected.origin()) && selected.candidatesInspected() == 0
+                        && selected.prestateClearPlan().isEmpty() && selected.scaffoldPlan().actionPlans().isEmpty(),
+                "new-build selection must freeze identity without reading or approving a site");
     }
 
     private static SchematicBuildSiteSelector.WorldView dirtyExactWorld(BlockPos origin, boolean unbreakable) {
@@ -154,8 +147,8 @@ public final class SchematicBuildSiteSelectorSelfTest {
         SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
                 new FakeWorld(true, false), catalogEntry(blueprint), origin, "WEST");
         require(selected.selected() && origin.equals(selected.origin()) && "WEST".equals(selected.rotationToken())
-                        && selected.prestateClearPlan().entries().size() == 3_200,
-                "3,200 ordinary conflicts in valid bounded geometry must all become exact clear work");
+                        && selected.prestateClearPlan().isEmpty() && selected.candidatesInspected() == 0,
+                "3,200 ordinary conflicts must not trigger a whole-site eligibility scan");
     }
 
     private static void diagnosticSummaryIsBoundedAndStable() {
@@ -209,74 +202,8 @@ public final class SchematicBuildSiteSelectorSelfTest {
                 "site selection must not replace an underground/interior origin with heightmap Y");
     }
 
-    private static void airWithSolidSupportSelects() {
-        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
-                new FakeWorld(false, false), entry(), new BlockPos(0, 64, 0), "NORTH");
-        require(selected.selected(), "air final cells with solid support must select a site");
-        require(selected.origin() != null && selected.candidatesInspected() == 1,
-                "only the explicitly requested site may be inspected");
-        require(selected.scaffoldPlan().status() == SchematicScaffoldFeasibility.Status.NOT_NEEDED
-                        && selected.scaffoldPlan().positions().isEmpty(),
-                "existing sturdy support must not authorize a scaffold footprint");
-    }
 
-    private static void scaffoldNeededSelectsWithStablePlan() {
-        FakeWorld world = new FakeWorld(false, false, ScaffoldMode.NEEDED);
-        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
-                world, entry(), new BlockPos(0, 64, 0), "NORTH");
-        require(selected.selected(), "a legal dirt support proof must admit a scaffold-needed site");
-        require(selected.scaffoldPlan().status() == SchematicScaffoldFeasibility.Status.FEASIBLE,
-                "scaffold-needed selection must retain a feasible plan");
-        require(!selected.scaffoldPlan().positions().isEmpty(),
-                "the scaffold-needed plan must retain a nonempty dirt footprint");
 
-        SchematicScaffoldFeasibility.Plan repeat = SchematicScaffoldFeasibility.plan(
-                world,
-                java.util.Set.of(selected.origin()),
-                java.util.Set.of(selected.origin().offset(1, 0, 0)),
-                java.util.Set.of(selected.origin().offset(1, 0, 0)),
-                List.of(new SchematicScaffoldFeasibility.ActionRequest(
-                        selected.origin(), Blocks.BOOKSHELF.defaultBlockState(), true)));
-        require(repeat.equals(selected.scaffoldPlan()),
-                "the same live facts must produce the same lexicographically stable scaffold plan");
-    }
-
-    private static void multiLayerPlannedSupportSelects() {
-        SchematicBlueprint.Point lower = new SchematicBlueprint.Point(0, 0, 0);
-        SchematicBlueprint.Point upper = new SchematicBlueprint.Point(0, 1, 0);
-        SchematicBlueprint.Point navigation = new SchematicBlueprint.Point(1, 0, 0);
-        SchematicBlueprint blueprint = new SchematicBlueprint(
-                new SchematicBlueprint.Dimensions(1, 2, 1), navigation,
-                List.of(
-                        new SchematicBlueprint.Cell(lower, "minecraft:bookshelf", Map.of(),
-                                "playerengine:schematic/minecraft/bookshelf", null),
-                        new SchematicBlueprint.Cell(upper, "minecraft:bookshelf", Map.of(),
-                                "playerengine:schematic/minecraft/bookshelf", null)),
-                List.of(
-                        navigation,
-                        new SchematicBlueprint.Point(-1, 1, 0),
-                        new SchematicBlueprint.Point(1, 1, 0),
-                        new SchematicBlueprint.Point(0, 1, -1),
-                        new SchematicBlueprint.Point(0, 1, 1)),
-                List.of(navigation));
-        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
-                new LayeredAirWorld(), catalogEntry(blueprint),
-                new BlockPos(0, 64, 0), "NORTH");
-        require(selected.selected(),
-                "a lower final block must be usable as support for a later upper action");
-        BlockPos lowerTarget = selected.origin();
-        BlockPos upperTarget = lowerTarget.above();
-        require(selected.scaffoldPlan().dirtPositions().equals(List.of(lowerTarget.below())),
-                "the lower action should use the ordinary ground path and the upper action should not add dirt");
-        require(selected.scaffoldPlan().actionPlans().stream()
-                        .filter(action -> action.target().equals(upperTarget))
-                        .findFirst()
-                        .map(action -> action.supportHint() != null
-                                && action.supportHint().clickedPos().equals(lowerTarget)
-                                && action.supportHint().face() == Direction.UP)
-                        .orElse(false),
-                "the upper action must freeze the deterministically earlier lower final support");
-    }
 
     private static void resolverSupportCandidatesCoverSideCeilingAndMultipart() {
         BlockPos target = new BlockPos(0, 64, 0);
@@ -325,72 +252,11 @@ public final class SchematicBuildSiteSelectorSelfTest {
                 List.of(new SchematicScaffoldFeasibility.ActionRequest(target, desired, true)));
     }
 
-    private static void breakableTerrainProducesExactClearPlan() {
-        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
-                new FakeWorld(true, false), entry(), new BlockPos(0, 64, 0), "NORTH");
-        require(selected.selected(), "breakable foreign terrain must no longer veto a new build");
-        require(selected.candidatesInspected() == 1,
-                "the breakable exact site must be selected without resiting");
-        require(selected.prestateClearPlan().entries().size() == 2,
-                "the final conflict and shared required-air/clearance cell must be frozen once each");
-        require(selected.prestateClearPlan().entries().stream().allMatch(entry ->
-                        entry.expectedState().is(Blocks.GRASS)
-                                && entry.toolRequirement().expectedState().equals(entry.expectedState())),
-                "every clear row must retain its exact live state and matching tool requirement");
-    }
 
-    private static void unbreakableTerrainRejectsExactTarget() {
-        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
-                new FakeWorld(true, false, ScaffoldMode.NONE, true),
-                entry(), new BlockPos(0, 64, 0), "NORTH");
-        require(selected.status() == SchematicBuildSiteSelector.Status.NO_SAFE_SITE,
-                "negative-destroy-speed terrain must still reject admission");
-        require(selected.candidatesInspected() == 1,
-                "unbreakable terrain rejection must remain bounded");
-    }
 
-    private static void hardProtectedCellsRejectExactTarget() {
-        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
-                new FakeWorld(false, true), entry(), new BlockPos(0, 64, 0), "NORTH");
-        require(selected.status() == SchematicBuildSiteSelector.Status.NO_SAFE_SITE,
-                "hard-protected cells must reject a new candidate");
-    }
 
-    private static void scaffoldSafetyMatrixRejectsProtectedUnloadedBoundsAndNoPath() {
-        for (ScaffoldMode mode : List.of(
-                ScaffoldMode.PROTECTED,
-                ScaffoldMode.UNLOADED,
-                ScaffoldMode.OUT_OF_BOUNDS,
-                ScaffoldMode.NO_SAFE_PATH)) {
-            SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
-                    new FakeWorld(false, false, mode),
-                    entry(), new BlockPos(0, 64, 0), "NORTH");
-            require(selected.status() == SchematicBuildSiteSelector.Status.NO_SAFE_SITE,
-                    "unsafe scaffold mode must reject the exact target: " + mode);
-        }
-    }
 
-    private static void breakableScaffoldObstructionsAreCleared() {
-        for (ScaffoldMode mode : List.of(ScaffoldMode.VEGETATION, ScaffoldMode.SNOW)) {
-            SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
-                    new FakeWorld(false, false, mode),
-                    entry(), new BlockPos(0, 64, 0), "NORTH");
-            require(selected.selected(),
-                    "breakable scaffold-path terrain must be cleared rather than vetoing the site: " + mode);
-            require(selected.prestateClearPlan().entries().stream().anyMatch(entry ->
-                            entry.reason() == SchematicPrestateClearPlan.Reason.SCAFFOLD_SECONDARY
-                                    && selected.scaffoldPlan().dirtPositions().contains(entry.position())),
-                    "the selected dirt path must freeze its exact breakable prestate: " + mode);
-        }
-    }
 
-    private static void exactBlockEntityPayloadIsCredited() {
-        SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
-                new PayloadWorld(PayloadMode.EXACT), payloadEntry(emptyPayload()),
-                new BlockPos(0, 64, 0), "NORTH");
-        require(selected.selected(),
-                "an exact live block entity and reviewed safe payload must be credited as already built");
-    }
 
     private static void payloadlessPackagedRepairKeepsItsFrozenSite() {
         final SchematicCatalogEntry packaged;
@@ -519,24 +385,6 @@ public final class SchematicBuildSiteSelectorSelfTest {
                 "identical raw NBT must hash stably independent of map insertion order");
     }
 
-    private static void missingMismatchedForeignAndUnverifiablePayloadsAreRebuilt() {
-        for (PayloadMode mode : List.of(
-                PayloadMode.MISSING,
-                PayloadMode.MISMATCHED,
-                PayloadMode.FOREIGN,
-                PayloadMode.UNVERIFIABLE)) {
-            SchematicBuildSiteSelector.Selection selected = SchematicBuildSiteSelector.inspectBuildCandidate(
-                    new PayloadWorld(mode), payloadEntry(emptyPayload()),
-                    new BlockPos(0, 64, 0), "NORTH");
-            require(selected.selected(),
-                    "missing, foreign, or unverifiable prestate must be admitted for exact rebuild: " + mode);
-            require(mode == PayloadMode.MISSING
-                            ? selected.prestateClearPlan().isEmpty()
-                            : selected.prestateClearPlan().entries().size() == 1
-                            && selected.prestateClearPlan().entries().get(0).hasBlockEntityContent(),
-                    "only occupied block-entity drift must freeze a content-aware clear row: " + mode);
-        }
-    }
 
     private static void unsafeReviewedPayloadRejectsAtCatalogBoundary() {
         BlockEntityPayloadBridge.Payload unsafePayload = unsafePayload();
@@ -560,7 +408,8 @@ public final class SchematicBuildSiteSelectorSelfTest {
         world.rejectAll = true;
         SchematicBuildSiteSelector.Selection rescan = SchematicBuildSiteSelector.inspectBuildCandidate(
                 world, entry(), new BlockPos(0, 64, 0), "NORTH");
-        require(!rescan.selected(), "a post-freeze rescan must not replace the frozen site");
+        require(rescan.selected() && rescan.equals(frozen),
+                "changed live state must not veto or replace the exact new-build identity");
         require(frozen.selected() && frozen.origin().equals(frozenOrigin),
                 "changing live facts after selection must not auto-resite the frozen selection");
     }

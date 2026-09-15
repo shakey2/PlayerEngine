@@ -1389,7 +1389,8 @@ public final class SchematicBuildSiteSelectionCodec {
         }
         SchematicBuildSiteSelector.Selection selection = authority.selection();
         if (!selection.selected()) throw new IllegalArgumentException("site authority is not selected");
-        if (!selection.scaffoldPlan().plannerProven()) {
+        if (!SchematicBuildSiteSelector.uninspectedBuild(selection)
+                && !selection.scaffoldPlan().plannerProven()) {
             throw new IllegalArgumentException("site authority lacks feasibility proof");
         }
         if (!authority.identity().equals(
@@ -1412,6 +1413,10 @@ public final class SchematicBuildSiteSelectionCodec {
         if (!catalogOrientedFingerprint.equals(expectedOrientedFingerprint)) {
             throw new IllegalArgumentException("site authority oriented catalog mismatch");
         }
+
+        // New builds freeze catalog identity and coordinates, not a forecast of the world.
+        // The live construction root checkpoints each actual action separately.
+        if (SchematicBuildSiteSelector.uninspectedBuild(selection)) return;
 
         Map<BlockPos, ExpectedCell> expected = new HashMap<>();
         for (SchematicBlueprint.Cell cell : entry.blueprint().cells()) {
