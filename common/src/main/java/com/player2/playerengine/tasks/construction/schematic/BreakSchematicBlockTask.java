@@ -256,8 +256,8 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
             return;
         }
         BlockState live = controller.getWorld().getBlockState(target);
-        if (live.isAir()) {
-            if (prestateAfterIdentityPresent()) failPlacement("foreign_target");
+        if (live.isAir() || removalApplied(live)) {
+            if (prestateAfterIdentityPresent() && !policy.newBuild()) failPlacement("foreign_target");
             else succeed("already_air");
         } else if (!ownedState.test(live)) {
             failPlacement("foreign_target");
@@ -299,11 +299,11 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
             return null;
         }
         BlockState live = controller.getWorld().getBlockState(target);
-        if (live.isAir()) {
+        if (live.isAir() || removalApplied(live)) {
             if (interactionIssued) {
                 settlePendingTransition();
             } else {
-                if (prestateAfterIdentityPresent()) failPlacement("foreign_target");
+                if (prestateAfterIdentityPresent() && !policy.newBuild()) failPlacement("foreign_target");
                 else succeed("already_air");
             }
             return null;
@@ -355,7 +355,7 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
 
     private boolean preMutationStillAuthorized() {
         if (controller == null || controller.getWorld() == null
-                || !VanillaPlacementRecipeResolver.removalTaskNeighborStatesUnchanged(
+                || !policy.newBuild() && !VanillaPlacementRecipeResolver.removalTaskNeighborStatesUnchanged(
                 controller.getWorld(), target, expected,
                 reviewedRemovalClosure, reviewedRemovalMemberIndex, this::loaded)) {
             return false;
@@ -403,7 +403,7 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
             return ReceiptDisposition.SETTLED;
         }
         BlockState live = controller.getWorld().getBlockState(target);
-        if (!live.isAir()) {
+        if (!removalApplied(live)) {
             if (!ownedState.test(live)) {
                 markReconciliationPending("foreign_drift");
                 return ReceiptDisposition.FOREIGN_DRIFT;
@@ -449,7 +449,7 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
     /** Issues only the frozen target/face through the interaction API; no ray-traced click is held. */
     private boolean breakTarget() {
         BlockState live = controller.getWorld().getBlockState(target);
-        if (live.isAir()) {
+        if (live.isAir() || removalApplied(live)) {
             if (interactionIssued) settlePendingTransition();
             else succeed("already_air");
             return false;
@@ -594,26 +594,26 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
 
     private boolean mutationProtectionClear() {
         if (controller == null || controller.getWorld() == null) return false;
-        if (VanillaPlacementRecipeResolver.isUnboundedLivePropagation(expected)) return false;
+        if (!policy.newBuild() && VanillaPlacementRecipeResolver.isUnboundedLivePropagation(expected)) return false;
         List<BlockPos> readHalo = VanillaPlacementRecipeResolver.previewReadHalo(target, expected, target);
-        if (!VanillaPlacementRecipeResolver.livePropagationSafe(
+        if (!policy.newBuild() && !VanillaPlacementRecipeResolver.livePropagationSafe(
                 controller.getWorld(), readHalo, this::loaded)) {
             return false;
         }
         try {
             BlockState live = controller.getWorld().getBlockState(target);
-            boolean neighborFence = live.equals(expected)
+            boolean neighborFence = policy.newBuild() || (live.equals(expected)
                     ? VanillaPlacementRecipeResolver.removalTaskNeighborStatesUnchanged(
                     controller.getWorld(), target, expected,
                     reviewedRemovalClosure, reviewedRemovalMemberIndex, this::loaded)
                     : VanillaPlacementRecipeResolver.removalTaskAfterEffectNeighborStatesUnchanged(
                     controller.getWorld(), target, expected,
-                    reviewedRemovalClosure, reviewedRemovalMemberIndex, this::loaded);
+                    reviewedRemovalClosure, reviewedRemovalMemberIndex, this::loaded));
             if (!neighborFence) return false;
-            if (!VanillaPlacementRecipeResolver.liveMutationClosureSafe(
+            if (!policy.newBuild() && !VanillaPlacementRecipeResolver.liveMutationClosureSafe(
                     controller.getWorld(), target, expected, this::loaded)) return false;
             for (BlockPos position : VanillaPlacementRecipeResolver.liveMutationFootprint(
-                    controller.getWorld(), target, expected, this::loaded)) {
+                    controller.getWorld(), target, expected, this::loaded, policy.newBuild())) {
                 if (!protectedOrOwned(position)) return false;
             }
         } catch (RuntimeException unavailable) {
@@ -650,8 +650,21 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
 
     String checkpointAfterFingerprint() {
         return declaredAfterFingerprint == null
-                ? fingerprint(net.minecraft.world.level.block.Blocks.AIR.defaultBlockState())
+                ? fingerprint(expectedAfterState())
                 : declaredAfterFingerprint;
+    }
+
+    public BlockState expectedAfterState() {
+        return removalAfterState(expected, policy.newBuild());
+    }
+
+    static BlockState removalAfterState(BlockState before, boolean newBuild) {
+        return newBuild ? before.getFluidState().createLegacyBlock()
+                : net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+    }
+
+    private boolean removalApplied(BlockState live) {
+        return !expected.equals(live) && expectedAfterState().equals(live);
     }
 
     private boolean resetMiningState() {
@@ -734,7 +747,7 @@ public final class BreakSchematicBlockTask extends Task implements TrackedTaskOu
         if (!interactionIssued || effectNotApplied) return Optional.empty();
         boolean worldApplied = effectObserved && effectWorldApplied;
         if (controller != null && controller.getWorld() != null && loadedBreakHalo()) {
-            worldApplied = controller.getWorld().getBlockState(target).isAir()
+            worldApplied = removalApplied(controller.getWorld().getBlockState(target))
                     && (!prestateAfterIdentityPresent()
                     || controller.getWorld().getBlockEntity(target) == null);
         }

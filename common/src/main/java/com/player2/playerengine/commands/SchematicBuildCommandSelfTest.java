@@ -194,11 +194,21 @@ public final class SchematicBuildCommandSelfTest {
                                 && "compact enchanting station".equals(request.what()),
                         "registered parser must retain exact signed coordinates, rotation, and unquoted what");
             }
+            for (int boundary : List.of(-30_000_000, 30_000_000)) {
+                parser.loadArgs("build " + boundary + " " + boundary + " " + boundary
+                        + " north \"station\"", true);
+                require(SchematicBuildCommand.parseBuildRequest(parser).target().equals(
+                                new SchematicLookupEpisode.BuildTarget(boundary, boundary, boundary, "north")),
+                        "registered parser must preserve the existing codec numeric boundaries");
+            }
             for (String malformed : List.of(
                     "build \"enchanting station\"", "build 1 2 3 north", "build 1 2 3 \"station\"",
                     "build ~1 2 3 north \"station\"", "build 1 ~ 3 north \"station\"",
                     "build 1 2 ^ north \"station\"", "build 1.5 2 3 north \"station\"",
                     "build 2147483648 2 3 north \"station\"", "build 1 2 3 up \"station\"",
+                    "build 30000001 2 3 north \"station\"", "build -30000001 2 3 north \"station\"",
+                    "build 1 30000001 3 north \"station\"", "build 1 -30000001 3 north \"station\"",
+                    "build 1 2 30000001 north \"station\"", "build 1 2 -30000001 north \"station\"",
                     "build 1 2 3 north station", "build 1 2 3 north \"unterminated",
                     "build 1 2 3 north \"station\" extra")) {
                 parser.loadArgs(malformed, true);

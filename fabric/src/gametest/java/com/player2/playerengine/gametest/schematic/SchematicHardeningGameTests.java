@@ -6,7 +6,8 @@ import com.player2.playerengine.structureprotection.PlayerPlacedBlockStore;
 import com.player2.playerengine.tasks.construction.schematic.SchematicBlueprint;
 import com.player2.playerengine.tasks.construction.schematic.SchematicBuildSiteSelector;
 import com.player2.playerengine.tasks.construction.schematic.SchematicBuildTask;
-import com.player2.playerengine.tasks.construction.schematic.SchematicPrestateClearPlan;
+import com.player2.playerengine.tasks.construction.schematic.SchematicRepairPlan;
+import com.player2.playerengine.tasks.construction.schematic.SchematicRepairPlanSelfTest;
 import com.player2.playerengine.tasks.construction.schematic.SchematicScaffoldFeasibility;
 import com.player2.playerengine.tasks.construction.schematic.VanillaPlacementRecipeResolver;
 import java.util.List;
@@ -27,8 +28,15 @@ import net.minecraft.world.level.block.RedStoneWireBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
-/** Real ServerLevel physics oracles for the reviewed schematic removal adapters. */
+/** Real ServerLevel admission, live obstacle classification, and vanilla clearing regressions. */
 public final class SchematicHardeningGameTests implements FabricGameTest {
+    @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 100, required = true)
+    public void nativeConstructionActions(GameTestHelper helper) {
+        SchematicRepairPlanSelfTest.assertNativeConstructionActions(helper.getLevel(),
+                helper.makeMockPlayer(net.minecraft.world.level.GameType.SURVIVAL), helper.absolutePos(new BlockPos(4, 2, 4)));
+        helper.succeed();
+    }
+
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 100, required = true)
     public void packagedStationSelectionComposition(GameTestHelper helper) {
         runPackagedStationSelectionComposition(helper);
@@ -45,8 +53,8 @@ public final class SchematicHardeningGameTests implements FabricGameTest {
     }
 
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 100, required = true)
-    public void sharedSupportOutsideAttachmentRejected(GameTestHelper helper) {
-        runSharedSupportOutsideAttachmentRejected(helper);
+    public void sharedSupportOutsideAttachmentAllowed(GameTestHelper helper) {
+        runSharedSupportOutsideAttachmentAllowed(helper);
     }
 
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 100, required = true)
@@ -60,8 +68,8 @@ public final class SchematicHardeningGameTests implements FabricGameTest {
     }
 
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 100, required = true)
-    public void unsafePhysicsRejectWithoutMutation(GameTestHelper helper) {
-        runUnsafePhysicsRejectWithoutMutation(helper);
+    public void physicsDoesNotVetoAdmission(GameTestHelper helper) {
+        runPhysicsDoesNotVetoAdmission(helper);
     }
 
     static void runPackagedStationSelectionComposition(GameTestHelper helper) {
@@ -69,56 +77,23 @@ public final class SchematicHardeningGameTests implements FabricGameTest {
         BlockPos origin = helper.absolutePos(new BlockPos(4, 2, 4));
         SchematicCatalogEntry entry = packagedEntry();
         prepareFlatGrass(helper);
-
-        SchematicBuildSiteSelector.Selection flat =
-                SchematicBuildSiteSelector.inspectBuildCandidate(level, entry, origin, "NORTH");
-        require(flat.selected(), "packaged station did not select over live flat grass");
-
-        BlockPos grass = requiredAir(entry, origin, 0);
-        BlockPos fern = requiredAir(entry, origin, 1);
-        BlockPos flower = requiredAir(entry, origin, 2);
-        level.setBlockAndUpdate(grass, Blocks.SHORT_GRASS.defaultBlockState());
-        level.setBlockAndUpdate(fern, Blocks.FERN.defaultBlockState());
-        level.setBlockAndUpdate(flower, Blocks.DANDELION.defaultBlockState());
-        SchematicBuildSiteSelector.Selection vegetation =
-                SchematicBuildSiteSelector.inspectBuildCandidate(level, entry, origin, "NORTH");
-        require(vegetation.selected()
-                        && vegetation.prestateClearPlan().positions()
-                        .containsAll(List.of(grass, fern, flower)),
-                "live vegetation did not become exact frozen clear work");
-
-        for (BlockPos position : List.of(grass, fern, flower)) {
-            level.setBlockAndUpdate(position, Blocks.AIR.defaultBlockState());
+        assertUninspectedSelection(level, entry, origin);
+        List<BlockState> obstacles = List.of(Blocks.SHORT_GRASS.defaultBlockState(), Blocks.FERN.defaultBlockState(),
+                Blocks.DANDELION.defaultBlockState(), Blocks.CHEST.defaultBlockState());
+        for (int index = 0; index < obstacles.size(); index++) {
+            BlockPos target = requiredAir(entry, origin, index);
+            level.setBlockAndUpdate(target, obstacles.get(index));
+            assertUninspectedSelection(level, entry, origin);
+            clearCurrentObstacle(level, target);
         }
         BlockPos grade = requiredAir(entry, origin, 0);
-        BlockPos gradeTop = requiredAir(entry, origin, 6);
+        BlockPos snow = grade.above();
         level.setBlockAndUpdate(grade, Blocks.GRASS_BLOCK.defaultBlockState());
-        level.setBlockAndUpdate(gradeTop, Blocks.SNOW.defaultBlockState());
-        SchematicBuildSiteSelector.Selection graded =
-                SchematicBuildSiteSelector.inspectBuildCandidate(level, entry, origin, "NORTH");
-        SchematicPrestateClearPlan.RemovalClosure gradeClosure = graded.selected()
-                ? graded.prestateClearPlan().closures().stream().filter(closure ->
-                        closure.family() == SchematicPrestateClearPlan.ClosureFamily.ATTACHED_SUPPORT
-                                && closure.orderedMembers().get(0).position().equals(gradeTop)
-                                && closure.orderedMembers().get(1).position().equals(grade))
-                .findFirst().orElse(null) : null;
-        require(gradeClosure != null,
-                "live one-block grade did not freeze plant/snow-before-support removal");
-        VanillaPlacementRecipeResolver.RemovalClosurePrestateProof gradeProof =
-                VanillaPlacementRecipeResolver.removalClosurePrestateProof(
-                        level, gradeClosure, level::isLoaded);
-        require(gradeProof != null && level.destroyBlock(gradeTop, false)
-                        && level.getBlockState(grade).equals(
-                        gradeProof.statesAtPrefix(1).get(1))
-                        && VanillaPlacementRecipeResolver
-                        .removalTaskAfterEffectNeighborStatesUnchanged(
-                                level, gradeTop,
-                                gradeClosure.orderedMembers().get(0).expectedState(),
-                                gradeClosure, 0, level::isLoaded)
-                        && VanillaPlacementRecipeResolver.removalTaskNeighborStatesUnchanged(
-                                level, grade, gradeProof.statesAtPrefix(1).get(1),
-                                gradeClosure, 1, level::isLoaded),
-                "native snow removal did not preserve the exact owned grass execution state");
+        level.setBlockAndUpdate(snow, Blocks.SNOW.defaultBlockState());
+        assertUninspectedSelection(level, entry, origin);
+        clearCurrentObstacle(level, grade);
+        require(currentClearPlan(level, snow).finalExact(),
+                "native snow collateral must be credited by live reread without another break");
         helper.succeed();
     }
 
@@ -129,31 +104,12 @@ public final class SchematicHardeningGameTests implements FabricGameTest {
         prepareFlatGrass(helper);
         BlockPos lower = requiredAir(entry, origin, 0);
         BlockPos upper = lower.above();
-        DoublePlantBlock.placeAt(level, Blocks.SUNFLOWER.defaultBlockState(), lower, Block.UPDATE_ALL);
-        BlockState upperState = level.getBlockState(upper);
-        List<VanillaPlacementRecipeResolver.RemovalDependencyHint> hints =
-                VanillaPlacementRecipeResolver.removalDependencyHints(upper, upperState);
-        List<VanillaPlacementRecipeResolver.RemovalDependencyHint> expected = List.of(
-                new VanillaPlacementRecipeResolver.RemovalDependencyHint(
-                        upper, lower, SchematicPrestateClearPlan.ClosureFamily.DOUBLE_PLANT));
-        if (!hints.equals(expected)) {
-            throw new GameTestAssertException("double-plant resolver edge was not upper-before-lower");
-        }
-        SchematicBuildSiteSelector.Selection selection =
-                SchematicBuildSiteSelector.inspectBuildCandidate(level, entry, origin, "NORTH");
-        SchematicPrestateClearPlan.RemovalClosure closure = selection.prestateClearPlan().closures()
-                .stream().filter(candidate -> candidate.family()
-                        == SchematicPrestateClearPlan.ClosureFamily.DOUBLE_PLANT)
-                .findFirst().orElse(null);
-        require(selection.selected() && closure != null
-                        && closure.orderedMembers().get(0).position().equals(upper)
-                        && closure.orderedMembers().get(1).position().equals(lower),
-                "live selector did not freeze the complete double-plant closure");
-        level.destroyBlock(lower, false);
+        DoublePlantBlock.placeAt(level, Blocks.TALL_GRASS.defaultBlockState(), lower, Block.UPDATE_ALL);
+        assertUninspectedSelection(level, entry, origin);
+        clearCurrentObstacle(level, lower);
         helper.runAfterDelay(2, () -> {
-            if (level.getBlockState(upper).is(Blocks.SUNFLOWER)) {
-                throw new GameTestAssertException("upper double-plant member survived lower removal");
-            }
+            require(currentClearPlan(level, upper).finalExact(),
+                    "upper tall grass must disappear natively and require no second removal");
             helper.succeed();
         });
     }
@@ -165,76 +121,36 @@ public final class SchematicHardeningGameTests implements FabricGameTest {
         prepareFlatGrass(helper);
         BlockPos support = requiredAir(entry, origin, 0);
         BlockPos target = requiredAir(entry, origin, 1);
-        BlockState ladder = Blocks.LADDER.defaultBlockState()
-                .setValue(LadderBlock.FACING, Direction.EAST);
         level.setBlockAndUpdate(support, Blocks.STONE.defaultBlockState());
-        level.setBlockAndUpdate(target, ladder);
-        List<VanillaPlacementRecipeResolver.RemovalDependencyHint> hints =
-                VanillaPlacementRecipeResolver.removalDependencyHints(target, ladder);
-        List<VanillaPlacementRecipeResolver.RemovalDependencyHint> expected = List.of(
-                new VanillaPlacementRecipeResolver.RemovalDependencyHint(
-                        target, support,
-                        SchematicPrestateClearPlan.ClosureFamily.ATTACHED_SUPPORT));
-        if (!hints.equals(expected)) {
-            throw new GameTestAssertException("attached-support resolver edge was not dependent-before-support");
-        }
-        SchematicBuildSiteSelector.Selection selection =
-                SchematicBuildSiteSelector.inspectBuildCandidate(level, entry, origin, "NORTH");
-        require(selection.selected()
-                        && selection.prestateClearPlan().closures().stream().anyMatch(closure ->
-                        closure.family() == SchematicPrestateClearPlan.ClosureFamily.ATTACHED_SUPPORT
-                                && closure.orderedMembers().get(0).position().equals(target)
-                                && closure.orderedMembers().get(1).position().equals(support)),
-                "live selector did not freeze attachment-before-support removal");
-        level.destroyBlock(support, false);
+        level.setBlockAndUpdate(target, Blocks.LADDER.defaultBlockState()
+                .setValue(LadderBlock.FACING, Direction.EAST));
+        assertUninspectedSelection(level, entry, origin);
+        clearCurrentObstacle(level, support);
         helper.runAfterDelay(2, () -> {
-            if (level.getBlockState(target).is(Blocks.LADDER)) {
-                throw new GameTestAssertException("ladder survived removal of its support");
-            }
+            require(currentClearPlan(level, target).finalExact(),
+                    "detached ladder must become live air without a neighbor-state veto");
             helper.succeed();
         });
     }
 
-    static void runSharedSupportOutsideAttachmentRejected(GameTestHelper helper) {
+    static void runSharedSupportOutsideAttachmentAllowed(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         BlockPos origin = helper.absolutePos(new BlockPos(4, 2, 4));
         SchematicCatalogEntry entry = packagedEntry();
         prepareFlatGrass(helper);
         BlockPos support = requiredAir(entry, origin, 5);
-        BlockPos authorized = origin.offset(
-                SchematicBuildTask.rotate(new BlockPos(1, 0, 1), "NORTH"));
         BlockPos outside = support.south();
-        BlockState supportState = Blocks.STONE.defaultBlockState();
-        BlockState authorizedState = Blocks.LADDER.defaultBlockState()
-                .setValue(LadderBlock.FACING, Direction.EAST);
-        BlockState outsideState = Blocks.LADDER.defaultBlockState()
-                .setValue(LadderBlock.FACING, Direction.SOUTH);
-
-        level.setBlockAndUpdate(support, supportState);
-        level.setBlockAndUpdate(authorized, authorizedState);
-        level.setBlockAndUpdate(outside, outsideState);
-        BlockState supportBefore = level.getBlockState(support);
-        BlockState authorizedBefore = level.getBlockState(authorized);
-        BlockState outsideBefore = level.getBlockState(outside);
-        int blockTicksBefore = level.getBlockTicks().count();
-        int fluidTicksBefore = level.getFluidTicks().count();
-
-        SchematicBuildSiteSelector.Selection selection =
-                SchematicBuildSiteSelector.inspectBuildCandidate(level, entry, origin, "NORTH");
-        require(selection.status() == SchematicBuildSiteSelector.Status.NO_SAFE_SITE
-                        && (selection.dominantRejectionCategory()
-                        == SchematicBuildSiteSelector.RejectionReason.NEIGHBOR_STATE_MUTATION
-                        || selection.dominantRejectionCategory()
-                        == SchematicBuildSiteSelector.RejectionReason.REMOVAL_CLOSURE_UNSAFE),
-                "outside shared-support attachment was not rejected before admission");
-        require(level.getBlockState(support).equals(supportBefore)
-                        && level.getBlockState(authorized).equals(authorizedBefore)
-                        && level.getBlockState(outside).equals(outsideBefore),
-                "rejected shared-support closure mutated a live block");
-        require(level.getBlockTicks().count() == blockTicksBefore
-                        && level.getFluidTicks().count() == fluidTicksBefore,
-                "rejected shared-support closure changed scheduled ticks");
-        helper.succeed();
+        level.setBlockAndUpdate(support, Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(outside, Blocks.LADDER.defaultBlockState()
+                .setValue(LadderBlock.FACING, Direction.SOUTH));
+        require(level.getBlockState(outside).is(Blocks.LADDER), "outside attachment fixture is missing");
+        assertUninspectedSelection(level, entry, origin);
+        clearCurrentObstacle(level, support);
+        helper.runAfterDelay(2, () -> {
+            require(level.getBlockState(outside).isAir(),
+                    "ordinary outside attachment must follow native support-removal physics");
+            helper.succeed();
+        });
     }
 
     static void runTemporaryLadderSupportRejected(GameTestHelper helper) {
@@ -272,31 +188,31 @@ public final class SchematicHardeningGameTests implements FabricGameTest {
         });
     }
 
-    static void runUnsafePhysicsRejectWithoutMutation(GameTestHelper helper) {
+    static void runPhysicsDoesNotVetoAdmission(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         BlockPos origin = helper.absolutePos(new BlockPos(4, 2, 4));
         SchematicCatalogEntry entry = packagedEntry();
         prepareFlatGrass(helper);
         BlockPos target = requiredAir(entry, origin, 0);
-        assertTypedReject(level, entry, origin, target, Blocks.WATER.defaultBlockState(), "water");
-        assertTypedReject(level, entry, origin, target,
+        assertAdmissionIgnoresPhysics(level, entry, origin, target, Blocks.WATER.defaultBlockState(), "water");
+        assertAdmissionIgnoresPhysics(level, entry, origin, target,
                 Blocks.OAK_STAIRS.defaultBlockState().setValue(BlockStateProperties.WATERLOGGED, true),
                 "waterlogged block");
-        assertTypedReject(level, entry, origin, target,
+        assertAdmissionIgnoresPhysics(level, entry, origin, target,
                 Blocks.OAK_LEAVES.defaultBlockState()
                         .setValue(LeavesBlock.PERSISTENT, false).setValue(LeavesBlock.DISTANCE, 7),
                 "natural leaves");
-        assertTypedReject(level, entry, origin, target,
+        assertAdmissionIgnoresPhysics(level, entry, origin, target,
                 Blocks.REDSTONE_WIRE.defaultBlockState().setValue(RedStoneWireBlock.POWER, 15),
                 "active redstone");
         level.setBlock(target.above(), Blocks.SAND.defaultBlockState(), Block.UPDATE_CLIENTS);
-        assertTypedReject(level, entry, origin, target, Blocks.SAND.defaultBlockState(), "falling stack");
+        assertAdmissionIgnoresPhysics(level, entry, origin, target, Blocks.SAND.defaultBlockState(), "falling stack");
         require(level.getBlockState(target.above()).is(Blocks.SAND),
-                "falling-stack rejection mutated the upper block");
+                "admission mutated the upper falling block");
         helper.succeed();
     }
 
-    private static void assertTypedReject(
+    private static void assertAdmissionIgnoresPhysics(
             ServerLevel level,
             SchematicCatalogEntry entry,
             BlockPos origin,
@@ -305,13 +221,34 @@ public final class SchematicHardeningGameTests implements FabricGameTest {
             String label) {
         level.setBlock(target, unsafe, Block.UPDATE_CLIENTS);
         BlockState before = level.getBlockState(target);
-        SchematicBuildSiteSelector.Selection selection =
-                SchematicBuildSiteSelector.inspectBuildCandidate(level, entry, origin, "NORTH");
-        require(selection.status() == SchematicBuildSiteSelector.Status.NO_SAFE_SITE
-                        && selection.dominantRejectionCategory() != null,
-                label + " did not produce a typed selector rejection");
-        require(level.getBlockState(target).equals(before), label + " rejection mutated the site");
+        assertUninspectedSelection(level, entry, origin);
+        require(level.getBlockState(target).equals(before), label + " admission mutated the site");
         level.setBlock(target, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+    }
+
+    private static void assertUninspectedSelection(
+            ServerLevel level, SchematicCatalogEntry entry, BlockPos origin) {
+        var selection = SchematicBuildSiteSelector.inspectBuildCandidate(level, entry, origin, "NORTH");
+        require(selection.selected() && selection.origin().equals(origin)
+                        && selection.rotationToken().equals("NORTH") && selection.candidatesInspected() == 0
+                        && selection.prestateClearPlan().isEmpty() && selection.scaffoldPlan().actionPlans().isEmpty(),
+                "new build must retain the AI site without observing or approving its terrain");
+    }
+
+    private static SchematicRepairPlan currentClearPlan(ServerLevel level, BlockPos target) {
+        return SchematicRepairPlan.scan(List.of(new SchematicRepairPlan.DesiredUnit(
+                "clear", target, Blocks.AIR.defaultBlockState(), "minecraft:air", true, false)), position ->
+                new SchematicRepairPlan.Observation(level.getBlockState(position), level.isLoaded(position),
+                        false, false, true), 0, 0, true);
+    }
+
+    private static void clearCurrentObstacle(ServerLevel level, BlockPos target) {
+        require(currentClearPlan(level, target).units().get(0).classification()
+                        == SchematicRepairPlan.Classification.CONSTRUCTION_OBSTACLE,
+                "live obstacle did not enter the production clearing plan");
+        require(level.destroyBlock(target, false), "native block removal did not perform the requested action");
+        require(currentClearPlan(level, target).finalExact(),
+                "cleared target did not settle as live air");
     }
 
     private static SchematicCatalogEntry packagedEntry() {

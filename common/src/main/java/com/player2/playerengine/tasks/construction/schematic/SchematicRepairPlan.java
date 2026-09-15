@@ -19,6 +19,7 @@ public final class SchematicRepairPlan {
         EXACT,
         REPAIRABLE_MISSING,
         REPAIRABLE_OWNED_DRIFT,
+        CONSTRUCTION_OBSTACLE,
         FOREIGN_CONFLICT,
         UNLOADED,
         UNSAFE
@@ -87,7 +88,8 @@ public final class SchematicRepairPlan {
         public String unitId() { return desired.unitId(); }
         public boolean actionable() {
             return classification == Classification.REPAIRABLE_MISSING
-                    || classification == Classification.REPAIRABLE_OWNED_DRIFT;
+                    || classification == Classification.REPAIRABLE_OWNED_DRIFT
+                    || classification == Classification.CONSTRUCTION_OBSTACLE;
         }
     }
 
@@ -117,6 +119,16 @@ public final class SchematicRepairPlan {
             Function<BlockPos, Observation> observer,
             int pass,
             int noProgressRepeats) {
+        return scan(desiredUnits, observer, pass, noProgressRepeats, false);
+    }
+
+    /** New construction clears current obstacles without claiming that it placed them. */
+    public static SchematicRepairPlan scan(
+            List<DesiredUnit> desiredUnits,
+            Function<BlockPos, Observation> observer,
+            int pass,
+            int noProgressRepeats,
+            boolean newBuild) {
         Objects.requireNonNull(desiredUnits, "desiredUnits");
         Objects.requireNonNull(observer, "observer");
         if (desiredUnits.size() > MAX_UNITS) throw new IllegalArgumentException("too many schematic units");
@@ -124,10 +136,34 @@ public final class SchematicRepairPlan {
         for (DesiredUnit desired : desiredUnits) {
             Observation observation = Objects.requireNonNull(observer.apply(desired.target()),
                     "live observation");
-            scanned.add(new Unit(desired, observation.observed(), classify(desired, observation),
-                    reason(desired, observation)));
+            Classification classification = newBuild
+                    ? classifyConstruction(desired, observation) : classify(desired, observation);
+            scanned.add(new Unit(desired, observation.observed(), classification,
+                    newBuild && classification == Classification.REPAIRABLE_MISSING ? "missing"
+                            : classification == Classification.CONSTRUCTION_OBSTACLE
+                            ? "construction_obstacle" : reason(desired, observation)));
         }
         return new SchematicRepairPlan(scanned, pass, noProgressRepeats);
+    }
+
+    static Classification classifyConstruction(DesiredUnit desired, Observation observation) {
+        if (!observation.loaded()) return Classification.UNLOADED;
+        if (observation.protectedByOther()) return Classification.FOREIGN_CONFLICT;
+        if (!observation.safeToMutate() && !desired.desired().equals(observation.observed())) {
+            return Classification.UNSAFE;
+        }
+        if (desired.desired().equals(observation.observed())
+                && (!desired.payloadRequired() || observation.payloadExact())) return Classification.EXACT;
+        if (observation.observed().isAir()) return Classification.REPAIRABLE_MISSING;
+        if (!desired.desired().isAir() && (observation.observed().canBeReplaced()
+                || VanillaPlacementRecipeResolver.nextActionState(
+                        desired.desired(), observation.observed()).isPresent())) {
+            return Classification.REPAIRABLE_MISSING;
+        }
+        if (observation.ownedByOperation() && !desired.desired().isAir()) {
+            return Classification.REPAIRABLE_OWNED_DRIFT;
+        }
+        return Classification.CONSTRUCTION_OBSTACLE;
     }
 
     /** Deterministic classifier used by both the live root and the pure test matrix. */
@@ -158,6 +194,7 @@ public final class SchematicRepairPlan {
             case EXACT -> "exact";
             case REPAIRABLE_MISSING -> "missing";
             case REPAIRABLE_OWNED_DRIFT -> "owned_drift";
+            case CONSTRUCTION_OBSTACLE -> "construction_obstacle";
             case FOREIGN_CONFLICT -> "foreign_conflict";
             case UNLOADED -> "unloaded";
             case UNSAFE -> "unsafe";

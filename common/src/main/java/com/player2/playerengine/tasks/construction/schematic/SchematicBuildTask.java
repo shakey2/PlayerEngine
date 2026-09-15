@@ -2087,16 +2087,19 @@ public final class SchematicBuildTask extends Task
             SchematicBuildRecoveryTask.ChildRecoveryDescriptor descriptor,
             BlockPos target) {
         if (frozenSiteAuthority == null || frozenSiteReference == null
-                || !descriptorTargetIsAuthoritative(new ArrayList<>(frozenActionPlans.keySet()), target)) {
+                || !(mode == OperationMode.NEW_BUILD
+                && SchematicBuildSiteSelector.uninspectedBuild(frozenSiteAuthority.selection())
+                ? constructionCellAt(target) != null
+                : descriptorTargetIsAuthoritative(new ArrayList<>(frozenActionPlans.keySet()), target))) {
             finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
                     "schematic_recovery_site_authority_missing");
             return false;
         }
         SchematicScaffoldFeasibility.ActionPlan action = frozenActionPlans.get(target);
-        PlannedCell cell = cells.stream()
-                .filter(candidate -> candidate.target().equals(target)).findFirst().orElse(null);
-        if (action == null || cell == null || !action.target().equals(target)
-                || !action.desired().equals(cell.desired())) {
+        PlannedCell cell = mode == OperationMode.NEW_BUILD ? constructionCellAt(target)
+                : cells.stream().filter(candidate -> candidate.target().equals(target)).findFirst().orElse(null);
+        if (cell == null || mode != OperationMode.NEW_BUILD && (action == null
+                || !action.target().equals(target) || !action.desired().equals(cell.desired()))) {
             finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
                     "schematic_child_descriptor_drift");
             return false;
@@ -2107,9 +2110,9 @@ public final class SchematicBuildTask extends Task
             activeMaterialLine = null;
             if (kind == ChildKind.BREAK_OWNED) {
                 BlockState expected = controller.getWorld().getBlockState(target);
-                String before = worldEffectDigest(List.of(target), Map.of(target, expected), null, true);
-                String after = worldEffectDigest(List.of(target),
-                        Map.of(target, Blocks.AIR.defaultBlockState()), null, true);
+                String before = breakWorldDigest(target, expected);
+                String after = breakWorldDigest(target,
+                        BreakSchematicBlockTask.removalAfterState(expected, mode == OperationMode.NEW_BUILD), true);
                 if (!descriptor.beforeDigest().equals(before)
                         || !descriptor.afterDigest().equals(after)) {
                     finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
@@ -2118,13 +2121,15 @@ public final class SchematicBuildTask extends Task
                 }
                 activeChildKind = ChildKind.BREAK_OWNED;
                 beginStep(recovered.stepId(), recovered.attemptId());
-                activeChild = new BreakSchematicBlockTask(target, expected, Direction.UP,
+                activeChild = mode == OperationMode.NEW_BUILD
+                        ? constructionBreak(cell, expected, FarmBreakToolRequirement.resolve(expected), recovered.attemptId())
+                        : new BreakSchematicBlockTask(target, expected, Direction.UP,
                         operationId, state -> receiptOwned(target) && state.equals(expected),
                         interactionPolicy(), faults, recovered.attemptId());
                 recoveredDescriptorState = RecoveredDescriptorState.BEFORE;
                 return true;
             }
-            if (!action.requiresPlacement() || action.interactionPlan() == null) {
+            if (mode != OperationMode.NEW_BUILD && (!action.requiresPlacement() || action.interactionPlan() == null)) {
                 finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
                         "schematic_child_descriptor_drift");
                 return false;
@@ -2138,7 +2143,9 @@ public final class SchematicBuildTask extends Task
                 return false;
             }
             BlockState observed = controller.getWorld().getBlockState(target);
-            FrozenPlacement frozen = frozenPlacement(resolver, action, cell.desired(), observed);
+            FrozenPlacement frozen = mode == OperationMode.NEW_BUILD
+                    ? constructionPlacement(resolver, cell, observed)
+                    : frozenPlacement(resolver, action, cell.desired(), observed);
             if (frozen == null) {
                 finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE,
                         "schematic_child_descriptor_drift");
@@ -2169,7 +2176,8 @@ public final class SchematicBuildTask extends Task
             activeChild = new PlaceSchematicUnitTask(target, frozen.interaction().clickedPos(),
                     frozen.interaction().face(), expectedAfter, inputItem, childUnits,
                     operationId, interactionPolicy(), faults, payload, policy.payloadRuntime(),
-                    recovered.attemptId(), frozen.interaction());
+                    recovered.attemptId(), frozen.interaction(),
+                    mode == OperationMode.NEW_BUILD ? frozen.execution().expectedBefore() : null);
             recoveredDescriptorState = RecoveredDescriptorState.BEFORE;
             return true;
         } finally {
@@ -2407,6 +2415,20 @@ public final class SchematicBuildTask extends Task
             desired.add(new SchematicRepairPlan.DesiredUnit(repairUnitId("action_clearance", position), position,
                     Blocks.AIR.defaultBlockState(), "minecraft:air", false, true));
         }
+        if (mode == OperationMode.NEW_BUILD) {
+            Set<BlockPos> alreadyPlanned = desired.stream().map(SchematicRepairPlan.DesiredUnit::target)
+                    .collect(java.util.stream.Collectors.toSet());
+            for (PlannedCell cell : cells) {
+                if (logicalCellExact(cell)) continue;
+                for (BlockPos position : VanillaPlacementRecipeResolver.footprint(cell.target(), cell.desired())) {
+                    if (alreadyPlanned.add(position)) {
+                        desired.add(new SchematicRepairPlan.DesiredUnit(
+                                repairUnitId("construction_clearance", position), position,
+                                Blocks.AIR.defaultBlockState(), "minecraft:air", false, true));
+                    }
+                }
+            }
+        }
         Map<BlockPos, SchematicPrestateClearPlan.Entry> preAdmissionClears = new HashMap<>();
         if (mode == OperationMode.NEW_BUILD && !admissionComplete) {
             for (SchematicPrestateClearPlan.Entry entry : prestateClearPlan.entries()) {
@@ -2415,7 +2437,7 @@ public final class SchematicBuildTask extends Task
         }
         repairPlan = SchematicRepairPlan.scan(desired,
                 position -> observe(position, preAdmissionClears.get(position)),
-                repairPass, noProgressRepeats);
+                repairPass, noProgressRepeats, mode == OperationMode.NEW_BUILD);
         if (repairPlan.hasForeignConflict()) {
             String terminalReason = firstReasonForClassification(
                     repairPlan, SchematicRepairPlan.Classification.FOREIGN_CONFLICT);
@@ -2554,6 +2576,18 @@ public final class SchematicBuildTask extends Task
         return null;
     }
 
+    private FrozenPlacement constructionPlacement(
+            VanillaPlacementRecipeResolver resolver, PlannedCell cell, BlockState observed) {
+        if (controller == null || controller.getWorld() == null || controller.getEntity() == null) return null;
+        VanillaPlacementRecipeResolver.InteractionPlan interaction = resolver.constructionPlan(
+                controller.getWorld(), controller.getEntity(), cell.target(), cell.desired(), observed)
+                .orElse(null);
+        if (interaction == null) return null;
+        return resolver.constructionExecutionView(controller.getWorld(), cell.target(),
+                        interaction, cell.desired(), observed)
+                .map(execution -> new FrozenPlacement(interaction, execution)).orElse(null);
+    }
+
     /** Freezes the exact material shopping list from the first live non-exact final-placement scan. */
     private boolean freezeShoppingList() {
         if (shoppingListFrozen) return true;
@@ -2569,20 +2603,28 @@ public final class SchematicBuildTask extends Task
             plannedScaffoldSupports.clear();
         }
         for (SchematicRepairPlan.Unit unit : repairPlan.units()) {
+            if (mode == OperationMode.NEW_BUILD && chestMateMissing(unit) != null) continue;
             if (unit.classification() != SchematicRepairPlan.Classification.REPAIRABLE_MISSING
-                    && unit.classification() != SchematicRepairPlan.Classification.REPAIRABLE_OWNED_DRIFT) {
+                    && unit.classification() != SchematicRepairPlan.Classification.REPAIRABLE_OWNED_DRIFT
+                    && unit.classification() != SchematicRepairPlan.Classification.CONSTRUCTION_OBSTACLE) {
                 continue;
             }
             PlannedCell cell = cells.stream()
                     .filter(candidate -> candidate.unitId().equals(unit.unitId()))
                     .findFirst().orElse(null);
             if (cell == null) {
+                if (mode == OperationMode.NEW_BUILD && unit.desiredState().isAir()) continue;
                 finish(SchematicBuildOutcome.Status.INTERNAL_FAILURE, "material_unit_identity_missing");
                 return false;
             }
             SchematicScaffoldFeasibility.ActionPlan frozenAction = frozenActionPlans.get(cell.target());
-            FrozenPlacement frozenPlacement = frozenAction == null
-                    ? null : frozenPlacement(resolver, frozenAction, cell.desired(), unit.observed());
+            BlockState materialObserved = unit.classification()
+                    == SchematicRepairPlan.Classification.CONSTRUCTION_OBSTACLE
+                    ? Blocks.AIR.defaultBlockState() : unit.observed();
+            FrozenPlacement frozenPlacement = mode == OperationMode.NEW_BUILD
+                    ? constructionPlacement(resolver, cell, materialObserved)
+                    : frozenAction == null ? null
+                    : frozenPlacement(resolver, frozenAction, cell.desired(), unit.observed());
             if (!frozenActionPlans.isEmpty() && (frozenAction == null
                     || !frozenAction.desired().equals(cell.desired())
                     || frozenPlacement == null)) {
@@ -2598,7 +2640,9 @@ public final class SchematicBuildTask extends Task
                     finish(SchematicBuildOutcome.Status.UNSUPPORTED, resolution.reasonToken());
                     return false;
                 }
-                int units = resolver.remainingItemUnits(cell.desired(), unit.observed());
+                int units = mode == OperationMode.NEW_BUILD
+                        ? resolver.constructionRemainingItemUnits(cell.desired(), materialObserved)
+                        : resolver.remainingItemUnits(cell.desired(), materialObserved);
                 if (units < 0) {
                     finish(SchematicBuildOutcome.Status.UNSUPPORTED, "material_multiplicity_unavailable");
                     return false;
@@ -4530,6 +4574,11 @@ public final class SchematicBuildTask extends Task
     private Item prestateToolForResource(ResourceKey resource) {
         if (resource == null) return null;
         MinecraftResourceKeyAdapter keys = new MinecraftResourceKeyAdapter();
+        if (mode == OperationMode.NEW_BUILD && frozenSiteAuthority != null && SchematicBuildSiteSelector.uninspectedBuild(
+                frozenSiteAuthority.selection())) {
+            Item tool = keys.item(resource).orElse(null);
+            return tool != null && keys.key(new ItemStack(tool)).equals(resource) ? tool : null;
+        }
         for (SchematicPrestateClearPlan.Entry entry : prestateClearPlan.entries()) {
             Item candidate = prestateFallbackItem(entry.toolRequirement());
             if (candidate != null && resource.equals(keys.key(new ItemStack(candidate)))) {
@@ -4544,6 +4593,89 @@ public final class SchematicBuildTask extends Task
         FarmRepairToolPlan plan = FarmRepairToolPlan.fromRequirements(List.of(requirement));
         return plan.standardRequirements().isEmpty()
                 ? null : plan.standardRequirements().get(0).craftFallbackItem();
+    }
+
+    /** Current authored cell, air constraint, or secondary footprint; never a relocated target. */
+    private PlannedCell constructionCellAt(BlockPos target) {
+        PlannedCell cell = cells.stream().filter(value -> value.target().equals(target)).findFirst().orElse(null);
+        if (cell != null) return cell;
+        String kind = requiredAir.contains(target) ? "required_air"
+                : actionClearance.contains(target) ? "action_clearance" : null;
+        if (kind == null && cells.stream().anyMatch(value ->
+                VanillaPlacementRecipeResolver.footprint(value.target(), value.desired()).contains(target))) {
+            kind = "construction_clearance";
+        }
+        if (kind == null) return null;
+        return new PlannedCell(new CellSpec(BlockPos.ZERO, Blocks.AIR.defaultBlockState(), kind, null),
+                target, Blocks.AIR.defaultBlockState());
+    }
+
+    private void startConstructionClear(SchematicRepairPlan.Unit unit) {
+        PlannedCell cell = constructionCellAt(unit.target());
+        if (cell == null || protectedByOther(unit.target())) {
+            finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT, "protected_target");
+            return;
+        }
+        if (!declareLeaseMutation(unit.target()) || !leaseAllowsMutation(unit.target())) {
+            finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT, leaseFailureReason);
+            return;
+        }
+        if (BreakSchematicBlockTask.removalAfterState(unit.observed(), true).equals(unit.observed())) {
+            // A water-to-water native removal cannot prove an effect or earn a receipt.
+            finish(SchematicBuildOutcome.Status.PARTIAL, "break_target_rejected");
+            return;
+        }
+        FarmBreakToolRequirement requirement = FarmBreakToolRequirement.resolve(unit.observed());
+        if (startConstructionTool(requirement, unit.target())) return;
+        if (terminal) return;
+        activeCell = cell;
+        activeMaterialLine = null;
+        activeChildKind = ChildKind.BREAK_OWNED;
+        beginStep("break_" + cell.unitId());
+        activeChild = constructionBreak(cell, unit.observed(), requirement, activeAttemptId);
+    }
+
+    private BreakSchematicBlockTask constructionBreak(
+            PlannedCell cell, BlockState expected, FarmBreakToolRequirement requirement, UUID attempt) {
+        String contentHash = SchematicBuildSiteSelector.blockEntityContentSha256(
+                controller.getWorld().getBlockEntity(cell.target()));
+        return new BreakSchematicBlockTask(cell.target(), expected, Direction.UP, operationId,
+                live -> live.equals(expected) && leaseAllowsMutation(cell.target()),
+                interactionPolicy(), faults, attempt, requirement,
+                () -> !protectedByOther(cell.target()) && leaseAllowsMutation(cell.target())
+                        && contentHash.equals(SchematicBuildSiteSelector.blockEntityContentSha256(
+                        controller.getWorld().getBlockEntity(cell.target()))),
+                "prestate_drift", stateFingerprint(expected),
+                stateFingerprint(BreakSchematicBlockTask.removalAfterState(expected, true)));
+    }
+
+    private boolean startConstructionTool(FarmBreakToolRequirement requirement, BlockPos target) {
+        if (!requirement.requiresTool()
+                || FarmRepairToolPlan.bestSlot(controller.getInventory(), requirement, 1) >= 0) return false;
+        try {
+            Item tool = prestateFallbackItem(requirement);
+            if (tool == null) throw new IllegalStateException("missing standard tool fallback");
+            ResourceKey toolKey = new MinecraftResourceKeyAdapter().key(new ItemStack(tool));
+            long exactUnits = countExactInventory(toolKey);
+            long targetUnits = Math.addExact(exactUnits, 1L);
+            if (targetUnits > Integer.MAX_VALUE) throw new ArithmeticException("tool target overflow");
+            ResourceTask gather = TaskCatalogue.getItemTask(tool, exactAcquisitionTarget(countInventory(tool),
+                    exactAcquisitionDeficit(targetUnits, exactUnits)));
+            if (gather == null) throw new IllegalStateException("tool catalogue unavailable");
+            activePrestateEntry = null;
+            activeCell = null;
+            activeMaterialLine = null;
+            activePrestateToolKey = toolKey;
+            activePrestateToolTargetUnits = targetUnits;
+            activeChildKind = ChildKind.PRESTATE_TOOL;
+            beginStep("prestate_tool_" + requirement.kind().name().toLowerCase(java.util.Locale.ROOT)
+                    + "_" + encodePosition(target).replace(':', '_'));
+            activeChild = gather;
+            return true;
+        } catch (RuntimeException unavailable) {
+            finish(SchematicBuildOutcome.Status.RESOURCE_DEFICIT, "repair_tool_unavailable");
+            return true;
+        }
     }
 
     private void startNextUnit() {
@@ -4565,6 +4697,10 @@ public final class SchematicBuildTask extends Task
             return;
         }
         PlannedCell cell = cells.stream().filter(value -> value.unitId().equals(unit.unitId())).findFirst().orElse(null);
+        if (unit.classification() == SchematicRepairPlan.Classification.CONSTRUCTION_OBSTACLE) {
+            startConstructionClear(unit);
+            return;
+        }
         if (cell == null) {
             finish(SchematicBuildOutcome.Status.INTERNAL_FAILURE, "unit_identity_missing");
             return;
@@ -4582,10 +4718,12 @@ public final class SchematicBuildTask extends Task
         }
 
         SchematicScaffoldFeasibility.ActionPlan frozenAction = frozenActionPlans.get(cell.target());
-        FrozenPlacement frozen = frozenAction == null ? null
+        FrozenPlacement frozen = mode == OperationMode.NEW_BUILD
+                ? constructionPlacement(resolver, cell, unit.observed())
+                : frozenAction == null ? null
                 : frozenPlacement(resolver, frozenAction, cell.desired(), unit.observed());
         boolean progressPlacement = frozen != null && !frozen.execution().complete();
-        if (!frozenActionPlans.isEmpty()
+        if ((!frozenActionPlans.isEmpty() || mode == OperationMode.NEW_BUILD)
                 && unit.classification() == SchematicRepairPlan.Classification.REPAIRABLE_OWNED_DRIFT
                 && !progressPlacement) {
             activeCell = cell;
@@ -4597,8 +4735,9 @@ public final class SchematicBuildTask extends Task
                     interactionPolicy(), faults, activeAttemptId);
             return;
         }
-        if (!frozenActionPlans.isEmpty()) {
-            if (frozenAction == null || !frozenAction.desired().equals(cell.desired()) || frozen == null
+        if (!frozenActionPlans.isEmpty() || mode == OperationMode.NEW_BUILD) {
+            if ((mode != OperationMode.NEW_BUILD
+                    && (frozenAction == null || !frozenAction.desired().equals(cell.desired()))) || frozen == null
                     || frozen.execution().complete()
                     || !frozen.execution().expectedBefore().equals(unit.observed())) {
                 finish(SchematicBuildOutcome.Status.UNSUPPORTED, "frozen_action_execution_drift");
@@ -4608,7 +4747,7 @@ public final class SchematicBuildTask extends Task
             int debitUnits = frozen.execution().remainingInputUnits() == 0 ? 0 : nextInput.getCount();
             if (debitUnits > 0 && !ensureMaterialForPlacement(nextInput)) return;
             VanillaPlacementRecipeResolver.InteractionPlan placementPlan = frozen.interaction();
-            if (startRequiredFrozenSupport(frozenAction, placementPlan)) return;
+            if (frozenAction != null && startRequiredFrozenSupport(frozenAction, placementPlan)) return;
             Item inputItem = nextInput.isEmpty() ? resolution.recipe().item() : nextInput.getItem();
             int childUnits = Math.max(1, nextInput.isEmpty() ? 1 : nextInput.getCount());
             activeCell = cell;
@@ -4620,7 +4759,8 @@ public final class SchematicBuildTask extends Task
             activeChild = new PlaceSchematicUnitTask(cell.target(), placementPlan.clickedPos(),
                     placementPlan.face(), frozen.execution().expectedAfter(), inputItem, childUnits,
                     operationId, interactionPolicy(), faults, payload, policy.payloadRuntime(),
-                    activeAttemptId, placementPlan);
+                    activeAttemptId, placementPlan,
+                    mode == OperationMode.NEW_BUILD ? frozen.execution().expectedBefore() : null);
             return;
         }
 
@@ -4707,6 +4847,11 @@ public final class SchematicBuildTask extends Task
      */
     private SchematicRepairPlan.Unit nextActionUnit() {
         for (SchematicRepairPlan.Unit candidate : repairPlan.actionableUnits()) {
+            if (candidate.classification() == SchematicRepairPlan.Classification.CONSTRUCTION_OBSTACLE) {
+                return candidate;
+            }
+        }
+        for (SchematicRepairPlan.Unit candidate : repairPlan.actionableUnits()) {
             if (candidate.classification() != SchematicRepairPlan.Classification.REPAIRABLE_OWNED_DRIFT) {
                 continue;
             }
@@ -4720,6 +4865,7 @@ public final class SchematicBuildTask extends Task
         }
         return repairPlan.actionableUnits().stream()
                 .filter(value -> value.classification() == SchematicRepairPlan.Classification.REPAIRABLE_MISSING)
+                .filter(value -> chestMateMissing(value) == null)
                 .findFirst().orElse(null);
     }
 
@@ -5135,7 +5281,7 @@ public final class SchematicBuildTask extends Task
     private PlaceSchematicUnitTask.InteractionPolicy interactionPolicy() {
         return new PlaceSchematicUnitTask.InteractionPolicy(policy.ignoreBuildReach(), policy.freeBuilding(),
                 PlaceSchematicUnitTask.DEFAULT_REACH,
-                this::protectedByOther, this::leaseAllowsMutation);
+                this::protectedByOther, this::leaseAllowsMutation, mode == OperationMode.NEW_BUILD);
     }
 
     /**
@@ -5575,7 +5721,7 @@ public final class SchematicBuildTask extends Task
                             receipt.afterFingerprint(), 0, receipt.worldApplied(), false));
                 }
             }
-            if (activeChildKind == ChildKind.BREAK_OWNED) repairPass++;
+            if (activeChildKind == ChildKind.BREAK_OWNED && mode != OperationMode.NEW_BUILD) repairPass++;
             if (breakReceipt.isEmpty()) noProgressRepeats++;
             else noProgressRepeats = 0;
         }
@@ -7863,7 +8009,9 @@ public final class SchematicBuildTask extends Task
         }
         Set<BlockPos> expectedTargets = cells.stream().map(PlannedCell::target)
                 .collect(java.util.stream.Collectors.toSet());
-        if (!incoming.keySet().equals(expectedTargets)) {
+        if (!incoming.keySet().equals(expectedTargets)
+                && !(mode == OperationMode.NEW_BUILD
+                && SchematicBuildSiteSelector.uninspectedBuild(selection))) {
             throw new IllegalArgumentException("schematic site authority action set drift");
         }
         frozenSiteAuthority = authority;
@@ -8083,11 +8231,8 @@ public final class SchematicBuildTask extends Task
                             coordinate(broken.target()), authority.descriptorBeforeFingerprint(),
                             authority.receiptAfterFingerprint());
                 }
-                List<BlockPos> footprint = List.of(broken.target());
-                String before = worldEffectDigest(footprint,
-                        Map.of(broken.target(), broken.expected()), null, true);
-                String after = worldEffectDigest(footprint,
-                        Map.of(broken.target(), Blocks.AIR.defaultBlockState()), null, true);
+                String before = breakWorldDigest(broken.target(), broken.expected());
+                String after = breakWorldDigest(broken.target(), broken.expectedAfterState(), true);
                 return SchematicBuildRecoveryTask.ChildRecoveryDescriptor.world(
                         coordinate(broken.target()), before, after);
             }
@@ -8501,6 +8646,11 @@ public final class SchematicBuildTask extends Task
         if (kind == ChildKind.PLACE) {
             SchematicScaffoldFeasibility.ActionPlan action = frozenActionPlans.get(target);
             if (action != null) return action.footprint();
+            if (mode == OperationMode.NEW_BUILD) {
+                // Every intermediate attempt hashes the same authored footprint, including on restart.
+                desired = cells.stream().filter(cell -> cell.target().equals(target))
+                        .map(PlannedCell::desired).findFirst().orElse(desired);
+            }
         }
         if (kind == ChildKind.STORAGE_PLACE) {
             MinecraftTemporaryStorageAdapter.PlacementChildIntent intent = temporaryStorage == null
@@ -8522,6 +8672,15 @@ public final class SchematicBuildTask extends Task
             BlockPos target,
             BlockState desired) {
         Map<BlockPos, BlockState> expected = new HashMap<>();
+        if (mode == OperationMode.NEW_BUILD) {
+            Map<BlockPos, BlockState> directWrites =
+                    VanillaPlacementRecipeResolver.constructionResultStates(target, desired);
+            for (BlockPos position : footprint) {
+                expected.put(position, directWrites.getOrDefault(position,
+                        controller.getWorld().getBlockState(position)));
+            }
+            return Map.copyOf(expected);
+        }
         for (BlockPos position : footprint) {
             if (position.equals(target)) {
                 expected.put(position, desired);
@@ -8536,6 +8695,9 @@ public final class SchematicBuildTask extends Task
     }
 
     private String recoveredWorldDigest(ChildKind kind, BlockPos target) {
+        if (kind == ChildKind.BREAK_OWNED && mode == OperationMode.NEW_BUILD) {
+            return breakWorldDigest(target, controller.getWorld().getBlockState(target));
+        }
         BlockState desired = switch (kind) {
             case SCAFFOLD -> Blocks.DIRT.defaultBlockState();
             case BREAK_PRESTATE -> prestateClearPlan.entries().stream()
@@ -8603,6 +8765,20 @@ public final class SchematicBuildTask extends Task
                 + stateFingerprint(state) + "|block_entity:"
                 + (blockEntityHash.isEmpty() ? "absent" : blockEntityHash) + "|payload:none";
         return sha256(canonical);
+    }
+
+    private String breakWorldDigest(BlockPos target, BlockState state) {
+        return breakWorldDigest(target, state, false);
+    }
+
+    private String breakWorldDigest(BlockPos target, BlockState state, boolean removed) {
+        if (mode != OperationMode.NEW_BUILD) {
+            return worldEffectDigest(List.of(target), Map.of(target, state), null, true);
+        }
+        String content = removed || state.isAir() ? "" : SchematicBuildSiteSelector.blockEntityContentSha256(
+                controller.getWorld().getBlockEntity(target));
+        return worldEffectDigest(List.of(target), Map.of(target, state), null, null, true,
+                Map.of(target, content));
     }
 
     private String worldEffectDigest(

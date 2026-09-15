@@ -353,16 +353,14 @@ public final class SchematicBuildSiteSelector {
         }
     }
 
-    /** Proves exactly the model-selected site while retaining production waypoint context. */
+    /** Freezes the AI-selected origin without inspecting or approving the world site. */
     public static Selection inspectBuildCandidate(
             ServerLevel level,
             EllieGPSAccess waypointAccess,
             SchematicCatalogEntry entry,
             BlockPos origin,
             String rotationToken) {
-        return inspectCandidate(level == null ? null : new LiveWorldView(
-                        level, waypointAccess, PlayerPlacedBlockStore.get(), true, true),
-                entry, origin, rotationToken, false);
+        return requestedBuildSite(entry, origin, rotationToken);
     }
 
     private static SelectionDiagnostics diagnostics(
@@ -408,13 +406,13 @@ public final class SchematicBuildSiteSelector {
         return inspectLiveCandidate(level, entry, origin, rotationToken, true);
     }
 
-    /** Exact live-world new-build candidate proof used by loader GameTests. */
+    /** Same syntax/catalog-only selection used by the command and loader GameTests. */
     public static Selection inspectBuildCandidate(
             ServerLevel level,
             SchematicCatalogEntry entry,
             BlockPos origin,
             String rotationToken) {
-        return inspectLiveCandidate(level, entry, origin, rotationToken, false);
+        return requestedBuildSite(entry, origin, rotationToken);
     }
 
     private static Selection inspectLiveCandidate(
@@ -435,7 +433,30 @@ public final class SchematicBuildSiteSelector {
 
     static Selection inspectBuildCandidate(
             WorldView world, SchematicCatalogEntry entry, BlockPos origin, String rotationToken) {
-        return inspectCandidate(world, entry, origin, rotationToken, false);
+        return requestedBuildSite(entry, origin, rotationToken);
+    }
+
+    static Selection requestedBuildSite(
+            SchematicCatalogEntry entry, BlockPos origin, String rotationToken) {
+        Objects.requireNonNull(entry, "catalog entry");
+        Objects.requireNonNull(origin, "origin");
+        final String rotation;
+        try {
+            rotation = cardinalRotation(rotationToken.toUpperCase(Locale.ROOT)).name();
+        } catch (RuntimeException invalid) {
+            return new Selection(Status.UNSUPPORTED_ROTATION, null, "NORTH", null, 0);
+        }
+        if (!entry.allowedRotations().contains(cardinalRotation(rotation))) {
+            return new Selection(Status.UNSUPPORTED_ROTATION, null, rotation, null, 0);
+        }
+        return new Selection(Status.SELECTED, origin, rotation, null, 0);
+    }
+
+    /** The persisted zero-inspection form carries identity only, never world-site authority. */
+    static boolean uninspectedBuild(Selection selection) {
+        return selection.selected() && selection.candidatesInspected() == 0
+                && selection.scaffoldPlan().equals(SchematicScaffoldFeasibility.Plan.none())
+                && selection.prestateClearPlan().isEmpty();
     }
 
     private static Selection inspectCandidate(

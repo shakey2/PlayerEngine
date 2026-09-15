@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "fr_fr",
-  "resourceVersion": "2.1.0",
+  "resourceVersion": "2.2.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -221,8 +221,8 @@
     },
     {
       "commandId": "build",
-      "sourceIntentRevision": 4,
-      "canonicalContractHash": "58577bf403cc6d3514ae3e66f9d8c7701cd76f74591a861aac914bef882b7d53",
+      "sourceIntentRevision": 5,
+      "canonicalContractHash": "5b3d45c40bb0b71ee4d5aa233f3210b77e3c5f526612c24358bb0fbc5aafd9d4",
       "aliases": [
         {
           "text": "construis la seule structure validée du catalogue qui correspond à la description",
@@ -263,6 +263,20 @@
         },
         {
           "text": "dégager les blocs cassables dans l’espace requis, même par milliers ; conserver l’emplacement lors des reprises",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "commencer la construction à l’emplacement choisi par l’IA, sans validation du terrain par le code",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "dégager les plantes et les blocs fixés ; accepter les modifications des blocs voisins causées par la perte de leur support",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
@@ -331,12 +345,12 @@
           ]
         }
       ],
-      "reviewVersion": 4,
+      "reviewVersion": 5,
       "provenance": {
-        "authoringId": "fr_fr/build-exact-origin-20260911-author.json",
-        "fluentReviewId": "fr_fr/build-exact-origin-20260911-fluent.json",
-        "adjudicationId": "fr_fr/build-exact-origin-20260911-adjudication.json",
-        "blindBacktranslationId": "fr_fr/opaque-site-1-20260911-blind.json"
+        "authoringId": "fr_fr/build-ai-site-20260914-author.json",
+        "fluentReviewId": "fr_fr/build-ai-site-20260914-fluent.json",
+        "adjudicationId": "fr_fr/build-ai-site-20260914-adjudication.json",
+        "blindBacktranslationId": "fr_fr/opaque-q1-20260914-blind.json"
       }
     },
     {

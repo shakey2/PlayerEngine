@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "zh_cn",
-  "resourceVersion": "2.1.0",
+  "resourceVersion": "2.2.1",
   "commands": [
     {
       "commandId": "agentic",
@@ -204,8 +204,8 @@
     },
     {
       "commandId": "build",
-      "sourceIntentRevision": 4,
-      "canonicalContractHash": "58577bf403cc6d3514ae3e66f9d8c7701cd76f74591a861aac914bef882b7d53",
+      "sourceIntentRevision": 5,
+      "canonicalContractHash": "5b3d45c40bb0b71ee4d5aa233f3210b77e3c5f526612c24358bb0fbc5aafd9d4",
       "aliases": [
         {
           "text": "根据建筑风格、材料和布局描述，从已收录结构中选出唯一匹配项并建造",
@@ -253,6 +253,18 @@
         },
         {
           "text": "清除所需范围内可破坏的方块，即使有数千个；恢复建造时保持原定位置",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "AI指定建造坐标，程序不校验施工选址是否合适",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "建造时清除植物和附着方块，允许失去支撑引起相邻方块变化",
           "matchForms": [
             "PRIMARY"
           ]
@@ -327,12 +339,12 @@
           ]
         }
       ],
-      "reviewVersion": 5,
+      "reviewVersion": 7,
       "provenance": {
-        "authoringId": "zh_cn/build-exact-origin-20260911-author.json",
-        "fluentReviewId": "zh_cn/build-exact-origin-20260911-fluent.json",
-        "adjudicationId": "zh_cn/build-exact-origin-20260911-adjudication.json",
-        "blindBacktranslationId": "zh_cn/opaque-site-5-20260911-blind.json"
+        "authoringId": "zh_cn/build-ai-site-rankfix-20260914-author.json",
+        "fluentReviewId": "zh_cn/build-ai-site-rankfix-20260914-fluent.json",
+        "adjudicationId": "zh_cn/build-ai-site-rankfix-20260914-adjudication.json",
+        "blindBacktranslationId": "zh_cn/opaque-q7-20260914-blind.json"
       }
     },
     {

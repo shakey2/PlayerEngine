@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "es_es",
-  "resourceVersion": "2.1.0",
+  "resourceVersion": "2.2.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -2581,8 +2581,8 @@
     },
     {
       "commandId": "build",
-      "sourceIntentRevision": 4,
-      "canonicalContractHash": "58577bf403cc6d3514ae3e66f9d8c7701cd76f74591a861aac914bef882b7d53",
+      "sourceIntentRevision": 5,
+      "canonicalContractHash": "5b3d45c40bb0b71ee4d5aa233f3210b77e3c5f526612c24358bb0fbc5aafd9d4",
       "aliases": [
         {
           "text": "construye la estructura cuyo plano aprobado sea el único del catálogo que coincida con mi descripción",
@@ -2623,6 +2623,20 @@
         },
         {
           "text": "retirar los bloques rompibles del espacio necesario, aunque sean miles; conservar la ubicación al reanudar",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "iniciar la construcción en el lugar elegido por la IA, sin que el código valide el terreno",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "retirar plantas y bloques sujetos a otros bloques; aceptar los cambios en los bloques vecinos causados por la pérdida de su soporte",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
@@ -2691,12 +2705,12 @@
           ]
         }
       ],
-      "reviewVersion": 8,
+      "reviewVersion": 9,
       "provenance": {
-        "authoringId": "es_es/build-exact-origin-20260911-author.json",
-        "fluentReviewId": "es_es/build-exact-origin-20260911-fluent.json",
-        "adjudicationId": "es_es/build-exact-origin-20260911-adjudication.json",
-        "blindBacktranslationId": "es_es/opaque-site-2-20260911-blind.json"
+        "authoringId": "es_es/build-ai-site-20260914-author.json",
+        "fluentReviewId": "es_es/build-ai-site-20260914-fluent.json",
+        "adjudicationId": "es_es/build-ai-site-20260914-adjudication.json",
+        "blindBacktranslationId": "es_es/opaque-q2-20260914-blind.json"
       }
     },
     {

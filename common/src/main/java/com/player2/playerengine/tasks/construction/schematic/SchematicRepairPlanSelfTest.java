@@ -1,6 +1,19 @@
 package com.player2.playerengine.tasks.construction.schematic;
 
 import java.util.List;
+import java.util.ArrayList;
+import java.util.UUID;
+import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildKeyedStepExecutor;
+import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildRecoveryTask;
+import com.player2.playerengine.automaton.api.utils.IEntityContext;
+import com.player2.playerengine.automaton.api.utils.IInteractionController;
+import com.player2.playerengine.trackers.SimpleChunkTracker;
+import com.player2.playerengine.tasks.farming.FarmBreakToolRequirement;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.FenceBlock;
@@ -33,6 +46,514 @@ public final class SchematicRepairPlanSelfTest {
         terminalReasonUsesTerminalClassification();
         actionOrderIsBottomUpAndStable();
         neighborDerivedPredecessorsAreBounded();
+        newConstructionClearsObstaclesAndRereadsCollateral();
+        nativeRemovalAndTypedProgressKeepExactEffects();
+    }
+
+    private static void nativeRemovalAndTypedProgressKeepExactEffects() {
+        var waterlogged = Blocks.OAK_SLAB.defaultBlockState().setValue(BlockStateProperties.WATERLOGGED, true);
+        var water = Blocks.WATER.defaultBlockState();
+        require(BreakSchematicBlockTask.removalAfterState(waterlogged, true).equals(water)
+                        && BreakSchematicBlockTask.removalAfterState(Blocks.STONE.defaultBlockState(), true).isAir(),
+                "new-build removal receipts must use vanilla fluid replacement");
+        require(BreakSchematicBlockTask.removalAfterState(water, true).equals(water),
+                "pure-fluid replacement is a no-effect transition and must never earn a break receipt");
+        BlockPos target = new BlockPos(4, 64, 4);
+        var potted = new SchematicRepairPlan.DesiredUnit("potted", target,
+                Blocks.POTTED_DANDELION.defaultBlockState(), "potted", false, false);
+        require(SchematicRepairPlan.classifyConstruction(potted, new SchematicRepairPlan.Observation(
+                        Blocks.FLOWER_POT.defaultBlockState(), true, false, false, true))
+                        == SchematicRepairPlan.Classification.REPAIRABLE_MISSING,
+                "an existing empty pot must remain the exact insertion host without invented ownership");
+        var stone = new SchematicRepairPlan.DesiredUnit("stone", target,
+                Blocks.STONE.defaultBlockState(), "stone", false, false);
+        require(SchematicRepairPlan.classifyConstruction(stone, new SchematicRepairPlan.Observation(
+                        water, true, false, false, true)) == SchematicRepairPlan.Classification.REPAIRABLE_MISSING,
+                "native replaceable fluid must reach placement instead of a water-to-water break");
+        var left = Blocks.CHEST.defaultBlockState().setValue(ChestBlock.TYPE, ChestType.LEFT);
+        var right = VanillaPlacementRecipeResolver.pairedState(left);
+        var single = left.setValue(ChestBlock.TYPE, ChestType.SINGLE);
+        BlockPos mate = target.relative(ChestBlock.getConnectedDirection(left));
+        try {
+            Object next = method(VanillaPlacementRecipeResolver.class, "constructionNextState",
+                    net.minecraft.world.level.Level.class, BlockPos.class, BlockState.class, BlockState.class)
+                    .invoke(null, null, target, single, Blocks.AIR.defaultBlockState());
+            require(java.util.Optional.of(single).equals(next),
+                    "a final SINGLE goal must select its own concrete action without paired-cell reads");
+        } catch (ReflectiveOperationException unavailable) {
+            throw new AssertionError("production single-chest action regression seam failed", unavailable);
+        }
+        require(VanillaPlacementRecipeResolver.nextActionState(left, Blocks.AIR.defaultBlockState(),
+                        Blocks.AIR.defaultBlockState()).orElseThrow().equals(single)
+                        && VanillaPlacementRecipeResolver.nextActionState(right, Blocks.AIR.defaultBlockState(),
+                        single).orElseThrow().equals(right),
+                "paired chest progression must use live mate state for both attempts");
+        var firstWrites = VanillaPlacementRecipeResolver.constructionResultStates(target, single);
+        var secondWrites = VanillaPlacementRecipeResolver.constructionResultStates(mate, right);
+        require(firstWrites.equals(java.util.Map.of(target, single))
+                        && secondWrites.equals(java.util.Map.of(target, left, mate, right)),
+                "receipt projections must distinguish the first SINGLE attempt from the pair-completing attempt");
+        var resumed = chestPlan(target, left, mate, right, single, Blocks.AIR.defaultBlockState());
+        require(rootNextUnit(resumed).target().equals(mate),
+                "the production dispatcher must defer an occupied SINGLE even when classified as missing final state");
+    }
+
+    /** Called by both registered loader GameTests with a native survival mock player. */
+    public static void assertNativeConstructionActions(
+            net.minecraft.server.level.ServerLevel level,
+            net.minecraft.world.entity.player.Player player, BlockPos target) {
+        var resolver = new VanillaPlacementRecipeResolver();
+        var slab = Blocks.STONE_SLAB.defaultBlockState();
+        level.setBlockAndUpdate(target.below(), slab);
+        level.setBlockAndUpdate(target, Blocks.AIR.defaultBlockState());
+        player.setPos(target.getX() + 0.5D, target.getY(), target.getZ() - 3.0D);
+        var slabPlan = resolver.constructionPlan(level, player, target, slab,
+                Blocks.AIR.defaultBlockState()).orElseThrow();
+        var slabView = resolver.constructionExecutionView(level, target, slabPlan, slab,
+                Blocks.AIR.defaultBlockState()).orElseThrow();
+        var slabHit = new net.minecraft.world.phys.BlockHitResult(slabPlan.hitLocation(),
+                slabPlan.face(), slabPlan.clickedPos(), false);
+        require(VanillaPlacementRecipeResolver.constructionAddressMatches(level, player,
+                        slabView.nextInput(), slabHit, target),
+                "contextual slab replacement must address the requested root, not its lower support");
+        performNativePlacement(player, slabPlan, slabView.nextInput());
+        require(level.getBlockState(target).equals(slab) && level.getBlockState(target.below()).equals(slab),
+                "native fallback merged the support slab or missed the exact target");
+
+        level.setBlockAndUpdate(target.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(target, Blocks.AIR.defaultBlockState());
+        var singleGoal = Blocks.CHEST.defaultBlockState();
+        var singlePlan = resolver.constructionPlan(level, player, target, singleGoal,
+                Blocks.AIR.defaultBlockState()).orElseThrow();
+        var singleView = resolver.constructionExecutionView(level, target, singlePlan, singleGoal,
+                Blocks.AIR.defaultBlockState()).orElseThrow();
+        require(singleView.expectedAfter().equals(singleGoal) && singleView.nextInput().is(Items.CHEST)
+                        && singleView.nextInput().getCount() == 1 && singleView.remainingInputUnits() == 1,
+                "a final SINGLE goal must produce its exact one-chest placement action");
+        performNativePlacement(player, singlePlan, singleView.nextInput());
+        require(level.getBlockState(target).equals(singleGoal),
+                "the final SINGLE action must place one unpaired chest at its requested target");
+        level.setBlockAndUpdate(target, Blocks.FLOWER_POT.defaultBlockState());
+        var potted = Blocks.POTTED_DANDELION.defaultBlockState();
+        var potPlan = resolver.constructionPlan(level, player, target, potted,
+                Blocks.FLOWER_POT.defaultBlockState()).orElseThrow();
+        var potView = resolver.constructionExecutionView(level, target, potPlan, potted,
+                Blocks.FLOWER_POT.defaultBlockState()).orElseThrow();
+        require(potView.expectedBefore().is(Blocks.FLOWER_POT) && potView.expectedAfter().equals(potted)
+                        && potView.nextInput().is(net.minecraft.world.item.Items.DANDELION)
+                        && potView.remainingInputUnits() == 1,
+                "empty-pot insertion must retain the exact host and one plant material");
+
+        var left = Blocks.CHEST.defaultBlockState().setValue(ChestBlock.TYPE, ChestType.LEFT);
+        var right = VanillaPlacementRecipeResolver.pairedState(left);
+        BlockPos mate = target.relative(ChestBlock.getConnectedDirection(left));
+        level.setBlockAndUpdate(target, Blocks.AIR.defaultBlockState());
+        level.setBlockAndUpdate(mate, Blocks.AIR.defaultBlockState());
+        level.setBlockAndUpdate(target.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(mate.below(), Blocks.STONE.defaultBlockState());
+        var first = resolver.constructionPlan(level, player, target, left, Blocks.AIR.defaultBlockState()).orElseThrow();
+        var firstView = resolver.constructionExecutionView(level, target, first, left,
+                Blocks.AIR.defaultBlockState()).orElseThrow();
+        require(firstView.expectedAfter().getValue(ChestBlock.TYPE) == ChestType.SINGLE,
+                "first paired-chest attempt must produce SINGLE");
+        performNativePlacement(player, first, firstView.nextInput());
+        require(level.getBlockState(target).equals(firstView.expectedAfter()) && level.getBlockState(mate).isAir(),
+                "first native chest attempt disagrees with its receipt projection");
+        require(rootNextUnit(chestPlan(target, left, mate, right,
+                        level.getBlockState(target), level.getBlockState(mate))).target().equals(mate),
+                "the actual root dispatcher reselected the completed SINGLE host");
+        var second = resolver.constructionPlan(level, player, mate, right, Blocks.AIR.defaultBlockState()).orElseThrow();
+        var secondView = resolver.constructionExecutionView(level, mate, second, right,
+                Blocks.AIR.defaultBlockState()).orElseThrow();
+        require(secondView.expectedAfter().equals(right), "second chest must consume live SINGLE mate context");
+        performNativePlacement(player, second, secondView.nextInput());
+        require(level.getBlockState(target).equals(left) && level.getBlockState(mate).equals(right),
+                "native second chest must settle both final halves without replaying the first");
+
+        try {
+            PlayerEngineController context = nativeWorldContext(level, player);
+            assertProductionChestAccountingAndRecovery(context, target);
+            assertProductionBreakSettlement(context, target);
+        } catch (ReflectiveOperationException unavailable) {
+            throw new AssertionError("production construction lifecycle regression seam failed", unavailable);
+        }
+
+        for (var before : List.of(Blocks.AIR.defaultBlockState(), Blocks.CAULDRON.defaultBlockState())) {
+            level.setBlockAndUpdate(target, before);
+            var goal = Blocks.WATER_CAULDRON.defaultBlockState();
+            var interaction = resolver.constructionPlan(level, player, target, goal, before).orElseThrow();
+            var view = resolver.constructionExecutionView(level, target, interaction, goal, before).orElseThrow();
+            var input = view.nextInput();
+            var child = new PlaceSchematicUnitTask(target, interaction.clickedPos(), interaction.face(),
+                    view.expectedAfter(), input.getItem(), input.getCount(), java.util.UUID.randomUUID(),
+                    new PlaceSchematicUnitTask.InteractionPolicy(false, false, 4.5D, ignored -> false,
+                            ignored -> false, true), SchematicFaultPoint.Injector.NONE, null,
+                    PlaceSchematicUnitTask.PayloadRuntime.NONE, java.util.UUID.randomUUID(), interaction, before);
+            var childView = childTypedView(child, before);
+            require(childView.expectedBefore().equals(before) && childView.expectedAfter().equals(view.expectedAfter())
+                            && net.minecraft.world.item.ItemStack.isSameItemSameComponents(childView.nextInput(), input)
+                            && childView.nextInput().getCount() == input.getCount()
+                            && childView.outputContainer() == view.outputContainer()
+                            && childView.outputContainerCount() == view.outputContainerCount(),
+                    "the physical cauldron child lost its full-goal handoff or concrete step material identity");
+        }
+
+        var wetSlab = slab.setValue(BlockStateProperties.WATERLOGGED, true);
+        level.setBlockAndUpdate(target, wetSlab);
+        require(level.destroyBlock(target, false)
+                        && level.getBlockState(target).equals(BreakSchematicBlockTask.removalAfterState(wetSlab, true)),
+                "native waterlogged removal must settle WATER rather than remain pending for AIR");
+        require(VanillaPlacementRecipeResolver.liveMutationFootprint(
+                        level, target, Blocks.WATER.defaultBlockState(), level::isLoaded, true).contains(target),
+                "fluid containment forecasting must not veto new-build execution");
+        BlockPos wallTop = target.above(16);
+        for (int depth = 1; depth <= 12; depth++) {
+            level.setBlock(wallTop.below(depth), Blocks.COBBLESTONE_WALL.defaultBlockState(),
+                    net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+        }
+        require(VanillaPlacementRecipeResolver.liveMutationFootprint(
+                        level, wallTop, Blocks.STONE.defaultBlockState(), level::isLoaded, true)
+                        .contains(wallTop.below(12)),
+                "new builds must keep protection coverage beyond the former eight-wall prediction cap");
+        boolean unavailable = false;
+        try {
+            VanillaPlacementRecipeResolver.liveMutationFootprint(level, wallTop, Blocks.STONE.defaultBlockState(),
+                    position -> !position.equals(wallTop.below(12)) && level.isLoaded(position), true);
+        } catch (IllegalStateException expected) {
+            unavailable = true;
+        }
+        require(unavailable, "extended wall protection must retain loaded-cell safeguards");
+    }
+
+    private static void performNativePlacement(net.minecraft.world.entity.player.Player player,
+            VanillaPlacementRecipeResolver.InteractionPlan plan, net.minecraft.world.item.ItemStack input) {
+        player.setYRot(plan.yaw());
+        player.setXRot(plan.pitch());
+        player.setShiftKeyDown(plan.secondaryUse());
+        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, input.copy());
+        var held = player.getItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND);
+        int before = held.getCount();
+        held.useOn(new net.minecraft.world.item.context.UseOnContext(player,
+                net.minecraft.world.InteractionHand.MAIN_HAND,
+                new net.minecraft.world.phys.BlockHitResult(plan.hitLocation(), plan.face(), plan.clickedPos(), false)));
+        require(held.getCount() == before - 1, "native placement must debit its one exact material input once");
+    }
+
+    private static SchematicRepairPlan chestPlan(BlockPos target,
+            net.minecraft.world.level.block.state.BlockState left, BlockPos mate,
+            net.minecraft.world.level.block.state.BlockState right,
+            net.minecraft.world.level.block.state.BlockState observed,
+            net.minecraft.world.level.block.state.BlockState observedMate) {
+        return SchematicRepairPlan.scan(List.of(
+                new SchematicRepairPlan.DesiredUnit("left", target, left, "chest", false, false),
+                new SchematicRepairPlan.DesiredUnit("right", mate, right, "chest", false, false)),
+                position -> new SchematicRepairPlan.Observation(position.equals(target) ? observed : observedMate,
+                        true, false, false, true), 0, 0, true);
+    }
+
+    private static SchematicRepairPlan.Unit rootNextUnit(SchematicRepairPlan plan) {
+        try {
+            var root = SchematicBuildTask.newBuild(SchematicBuildSiteSelectorSelfTest.entry(), BlockPos.ZERO,
+                    "NORTH", SchematicBuildTask.BuildPolicy.survival(), ignored -> { });
+            var field = SchematicBuildTask.class.getDeclaredField("repairPlan");
+            field.setAccessible(true);
+            field.set(root, plan);
+            var method = SchematicBuildTask.class.getDeclaredMethod("nextActionUnit");
+            method.setAccessible(true);
+            return (SchematicRepairPlan.Unit) method.invoke(root);
+        } catch (ReflectiveOperationException unavailable) {
+            throw new AssertionError("production next-unit regression seam failed", unavailable);
+        }
+    }
+
+    private static com.player2.playerengine.schematics.SchematicCatalogEntry chestEntry()
+            throws ReflectiveOperationException {
+            var left = Blocks.CHEST.defaultBlockState().setValue(ChestBlock.TYPE, ChestType.LEFT);
+            BlockPos mate = BlockPos.ZERO.relative(ChestBlock.getConnectedDirection(left));
+            var anchor = new SchematicBlueprint.Point(0, 0, 1);
+            var blueprint = new SchematicBlueprint(new SchematicBlueprint.Dimensions(2, 1, 1),
+                    anchor, List.of(
+                    new SchematicBlueprint.Cell(new SchematicBlueprint.Point(0, 0, 0), "minecraft:chest",
+                            java.util.Map.of("facing", "north", "type", "left"),
+                            "playerengine:schematic/minecraft/chest", null),
+                    new SchematicBlueprint.Cell(new SchematicBlueprint.Point(mate.getX(), 0, mate.getZ()),
+                            "minecraft:chest", java.util.Map.of("facing", "north", "type", "right"),
+                            "playerengine:schematic/minecraft/chest", null)), List.of(anchor), List.of(anchor));
+            var fixture = SchematicBuildSiteSelectorSelfTest.class.getDeclaredMethod("catalogEntry", SchematicBlueprint.class);
+            fixture.setAccessible(true);
+            return (com.player2.playerengine.schematics.SchematicCatalogEntry) fixture.invoke(null, blueprint);
+    }
+
+    private static void assertProductionChestAccountingAndRecovery(
+            PlayerEngineController context, BlockPos origin) throws ReflectiveOperationException {
+        var entry = chestEntry();
+        UUID operation = UUID.randomUUID();
+        var root = chestRoot(context, entry, origin, operation);
+        var cells = (List<?>) field(root, "cells").get(root);
+        Object firstCell = cells.get(0);
+        BlockPos target = (BlockPos) method(firstCell.getClass(), "target").invoke(firstCell);
+        BlockState goal = (BlockState) method(firstCell.getClass(), "desired").invoke(firstCell);
+        BlockPos mate = target.relative(ChestBlock.getConnectedDirection(goal));
+        BlockState single = goal.setValue(ChestBlock.TYPE, ChestType.SINGLE);
+        var level = context.getWorld();
+        var player = (Player) context.getEntity();
+        player.setPos(target.getX() + 0.5D, target.getY(), target.getZ() - 3.0D);
+        for (int stage = 0; stage <= 4; stage++) {
+            level.setBlock(target, Blocks.AIR.defaultBlockState(), 2);
+            level.setBlock(mate, Blocks.AIR.defaultBlockState(), 2);
+            level.setBlock(target, stage == 0 ? Blocks.AIR.defaultBlockState()
+                    : stage == 1 || stage == 4 ? single : stage == 2 ? goal
+                    : Blocks.STONE.defaultBlockState(), 2);
+            level.setBlock(mate, stage < 2 ? Blocks.AIR.defaultBlockState() : stage == 2
+                    ? VanillaPlacementRecipeResolver.pairedState(goal) : Blocks.STONE.defaultBlockState(), 2);
+            level.setBlockAndUpdate(target.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(mate.below(), Blocks.STONE.defaultBlockState());
+            var shoppingRoot = chestRoot(context, entry, origin, UUID.randomUUID());
+            var desired = new ArrayList<SchematicRepairPlan.DesiredUnit>();
+            for (Object cell : (List<?>) field(shoppingRoot, "cells").get(shoppingRoot)) {
+                desired.add(new SchematicRepairPlan.DesiredUnit(
+                        (String) method(cell.getClass(), "unitId").invoke(cell),
+                        (BlockPos) method(cell.getClass(), "target").invoke(cell),
+                        (BlockState) method(cell.getClass(), "desired").invoke(cell),
+                        "playerengine:schematic/minecraft/chest", false, false));
+            }
+            field(shoppingRoot, "repairPlan").set(shoppingRoot, SchematicRepairPlan.scan(desired,
+                    position -> new SchematicRepairPlan.Observation(level.getBlockState(position),
+                            true, false, false, true), 0, 0, true));
+            if (stage >= 3) {
+                var next = (SchematicRepairPlan.Unit) method(SchematicBuildTask.class, "nextActionUnit")
+                        .invoke(shoppingRoot);
+                require(next.classification() == SchematicRepairPlan.Classification.CONSTRUCTION_OBSTACLE
+                                && level.getBlockState(next.target()).is(Blocks.STONE),
+                        "production dispatch must clear the blocked pair cell before attempting chest placement");
+            }
+            require((boolean) method(SchematicBuildTask.class, "freezeShoppingList").invoke(shoppingRoot),
+                    "production chest shopping list could not freeze");
+            int required = 0;
+            for (Object line : (List<?>) field(shoppingRoot, "shoppingList").get(shoppingRoot)) {
+                require(field(line, "item").get(line) == Items.CHEST,
+                        "chest shopping list introduced an unrelated material");
+                required += field(line, "requiredUnits").getInt(line);
+            }
+            require(required == (stage < 3 ? 2 - stage : stage == 3 ? 2 : 1),
+                    "production per-cell chest demand must remain exact with air, an existing host, or blocked cells");
+        }
+
+        level.setBlock(target, Blocks.AIR.defaultBlockState(), 2);
+        level.setBlock(mate, Blocks.AIR.defaultBlockState(), 2);
+        var resolver = new VanillaPlacementRecipeResolver();
+        var plan = resolver.constructionPlan(level, player, target, goal,
+                Blocks.AIR.defaultBlockState()).orElseThrow();
+        var view = resolver.constructionExecutionView(level, target, plan, goal,
+                Blocks.AIR.defaultBlockState()).orElseThrow();
+        UUID attempt = UUID.randomUUID();
+        var child = new PlaceSchematicUnitTask(target, plan.clickedPos(), plan.face(), view.expectedAfter(),
+                Items.CHEST, 1, operation, constructionPolicy(), SchematicFaultPoint.Injector.NONE,
+                null, PlaceSchematicUnitTask.PayloadRuntime.NONE, attempt, plan, view.expectedBefore());
+        Object placeKind = java.util.Arrays.stream(field(root, "activeChildKind").getType().getEnumConstants())
+                .filter(value -> value.toString().equals("PLACE")).findFirst().orElseThrow();
+        Class<?> kindClass = placeKind.getClass();
+        var key = new SchematicBuildKeyedStepExecutor.ChildKey(
+                operation, UUID.randomUUID(), "place_chest", attempt, "place");
+        field(root, "checkpointExecutionId").set(root, key.executionId());
+        field(root, "keyedActiveChildKey").set(root, key);
+        field(root, "activeChild").set(root, child);
+        field(root, "activeChildKind").set(root, placeKind);
+        var descriptor = root.childRecoveryDescriptor(key);
+        require(descriptor != null && !descriptor.beforeDigest().equals(descriptor.afterDigest()),
+                "the first SINGLE attempt must persist a distinct before/after descriptor");
+        var recovered = new SchematicBuildRecoveryTask.RecoveredChild(
+                key.stepId(), attempt, "place", "intent", descriptor);
+        var restarted = chestRoot(context, entry, origin, operation);
+        var digest = method(SchematicBuildTask.class, "recoveredWorldDigest", kindClass, BlockPos.class);
+        String before = (String) digest.invoke(restarted, placeKind, target);
+        require(descriptor.beforeDigest().equals(before),
+                "a reconstructed root changed the original attempt's BEFORE digest");
+        var dispatch = method(SchematicBuildTask.class, "prepareRecoveredWorldChild",
+                SchematicBuildRecoveryTask.RecoveredChild.class, kindClass,
+                SchematicBuildRecoveryTask.ChildRecoveryDescriptor.class);
+        require((boolean) dispatch.invoke(restarted, recovered, placeKind, descriptor),
+                "the unchanged first attempt did not reconstruct through production BEFORE dispatch");
+        Object reopened = field(restarted, "activeChild").get(restarted);
+        require(reopened instanceof PlaceSchematicUnitTask place
+                        && place.target().equals(target) && place.desired().equals(single),
+                "BEFORE dispatch lost the exact first SINGLE action");
+        performNativePlacement(player, plan, view.nextInput());
+        String after = (String) digest.invoke(restarted, placeKind, target);
+        require(descriptor.afterDigest().equals(after),
+                "a reconstructed root changed the first SINGLE attempt's APPLIED digest");
+        require((boolean) dispatch.invoke(restarted, recovered, placeKind, descriptor)
+                        && field(restarted, "activeChild").get(restarted).getClass().getSimpleName()
+                        .equals("RecoveredChildProbeTask")
+                        && field(restarted, "recoveredDescriptorState").get(restarted).toString().equals("APPLIED"),
+                "APPLIED dispatch must install the non-executing settlement probe");
+        require((boolean) dispatch.invoke(restarted, recovered, placeKind, descriptor)
+                        && level.getBlockState(target).equals(single) && level.getBlockState(mate).isAir()
+                        && player.getMainHandItem().isEmpty(),
+                "repeated APPLIED reconciliation replayed a world or inventory effect");
+    }
+
+    private static SchematicBuildTask chestRoot(PlayerEngineController context,
+            com.player2.playerengine.schematics.SchematicCatalogEntry entry,
+            BlockPos origin, UUID operation) throws ReflectiveOperationException {
+        var root = new SchematicBuildTask(context, entry, SchematicBuildTask.OperationMode.NEW_BUILD,
+                origin, "NORTH", SchematicBuildTask.BuildPolicy.freeBuildingDefaults(), ignored -> { },
+                SchematicFaultPoint.Injector.NONE, null, operation, null);
+        var selection = SchematicBuildSiteSelector.inspectBuildCandidate(
+                (ServerLevel) null, entry, origin, "NORTH");
+        var authority = SchematicBuildSiteSelectionCodec.Authority.freeze(
+                selection, entry, "a".repeat(64), root.orientedHash(), true);
+        byte[] encoded = SchematicBuildSiteSelectionCodec.encode(authority);
+        var key = SchematicBuildSiteAuthorityStore.Key.forAuthority(
+                operation, "native_construction_fixture", authority, entry, root.orientedHash());
+        String contentDigest = (String) method(SchematicBuildTask.class, "sha256Bytes", byte[].class)
+                .invoke(null, (Object) encoded);
+        root.bindFrozenSiteAuthority(authority,
+                new SchematicBuildSiteAuthorityStore.Reference(key, contentDigest, encoded.length));
+        field(root, "dimensionId").set(root, context.getWorld().dimension().location().toString());
+        return root;
+    }
+
+    private static void assertProductionBreakSettlement(
+            PlayerEngineController context, BlockPos target) throws ReflectiveOperationException {
+        var wet = Blocks.OAK_SLAB.defaultBlockState().setValue(BlockStateProperties.WATERLOGGED, true);
+        var level = context.getWorld();
+        level.setBlockAndUpdate(target, wet);
+        int[] persistCalls = { 0 };
+        var child = new BreakSchematicBlockTask(target, wet, Direction.UP, UUID.randomUUID(), wet::equals,
+                constructionPolicy(), (point, attempt) -> {
+                    if (point == SchematicFaultPoint.BEFORE_RECEIPT_PERSIST && persistCalls[0]++ == 0) {
+                        throw new SchematicFaultPoint.InjectedFault(point, attempt);
+                    }
+                }, UUID.randomUUID(), null, () -> true,
+                "prestate_drift", "a".repeat(64), "b".repeat(64));
+        child.controller = context;
+        child.onStart();
+        require(!child.isFinished(), "waterlogged break failed its actual loaded/protection preconditions");
+        field(child, "interactionIssued").setBoolean(child, true);
+        require(!child.checkpointPending(0, "wet_slab").orElseThrow().worldApplied(),
+                "unapplied break intent was checkpointed as an effect");
+        require(level.destroyBlock(target, false), "native waterlogged break did not act");
+        require(child.checkpointPending(0, "wet_slab").orElseThrow().worldApplied(),
+                "native WATER replacement was not checkpointed as the applied break");
+        require(child.settlePendingTransition() == BreakSchematicBlockTask.ReceiptDisposition.PENDING
+                        && child.receipt().isEmpty()
+                        && child.checkpointPending(0, "wet_slab").orElseThrow().worldApplied(),
+                "post-effect receipt fault lost the exact applied checkpoint");
+        require(child.settlePendingTransition() == BreakSchematicBlockTask.ReceiptDisposition.SETTLED,
+                "waterlogged break did not settle after the receipt retry");
+        var receipt = child.receipt().orElseThrow();
+        require(receipt.worldApplied() && receipt.afterFingerprint().equals("b".repeat(64))
+                        && child.settlePendingTransition() == BreakSchematicBlockTask.ReceiptDisposition.SETTLED
+                        && child.receipt().orElseThrow() == receipt && persistCalls[0] == 2,
+                "break retry lost its declared native replacement identity or settled twice");
+        for (BlockState alreadyRemoved : List.of(Blocks.AIR.defaultBlockState(), Blocks.WATER.defaultBlockState())) {
+            level.setBlockAndUpdate(target, alreadyRemoved);
+            var unissued = new BreakSchematicBlockTask(target, wet, Direction.UP, UUID.randomUUID(), wet::equals,
+                    constructionPolicy(), SchematicFaultPoint.Injector.NONE, UUID.randomUUID(),
+                    FarmBreakToolRequirement.none(wet), () -> true, "prestate_drift",
+                    "a".repeat(64), "b".repeat(64));
+            unissued.controller = context;
+            unissued.onStart();
+            require(unissued.isFinished() && unissued.controlledReason().equals("already_air")
+                            && unissued.receipt().isEmpty() && unissued.checkpointPending(0, "wet_slab").isEmpty(),
+                    "an unissued removal already satisfied by live state must remain a no-effect completion");
+        }
+    }
+
+    private static PlaceSchematicUnitTask.InteractionPolicy constructionPolicy() {
+        return new PlaceSchematicUnitTask.InteractionPolicy(
+                false, false, 4.5D, ignored -> false, ignored -> false, true);
+    }
+
+    /** Test-only native world context: avoid starting Baritone or registering global tracker listeners. */
+    private static PlayerEngineController nativeWorldContext(ServerLevel level, Player player)
+            throws ReflectiveOperationException {
+        var interaction = (IInteractionController) java.lang.reflect.Proxy.newProxyInstance(
+                IInteractionController.class.getClassLoader(), new Class<?>[] { IInteractionController.class },
+                (proxy, method, arguments) -> {
+                    if (method.getName().equals("resetBlockRemoving")) return null;
+                    throw new AssertionError("unexpected replayed interaction: " + method.getName());
+                });
+        var entityContext = (IEntityContext) java.lang.reflect.Proxy.newProxyInstance(
+                IEntityContext.class.getClassLoader(), new Class<?>[] { IEntityContext.class },
+                (proxy, method, arguments) -> switch (method.getName()) {
+                    case "world" -> level;
+                    case "entity" -> player;
+                    case "playerController" -> interaction;
+                    default -> throw new AssertionError("unexpected construction context access: " + method.getName());
+                });
+        Class<?> allocatorType = Class.forName("sun.misc.Unsafe");
+        var singleton = allocatorType.getDeclaredField("theUnsafe");
+        singleton.setAccessible(true);
+        Object allocator = singleton.get(null);
+        var allocate = allocatorType.getMethod("allocateInstance", Class.class);
+        var controller = (PlayerEngineController) allocate.invoke(allocator, PlayerEngineController.class);
+        var tracker = (SimpleChunkTracker) allocate.invoke(allocator, SimpleChunkTracker.class);
+        field(controller, "ctx").set(controller, entityContext);
+        field(controller, "chunkTracker").set(controller, tracker);
+        field(tracker, "mod").set(tracker, controller);
+        return controller;
+    }
+
+    private static java.lang.reflect.Field field(Object owner, String name) throws ReflectiveOperationException {
+        var field = owner.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    private static java.lang.reflect.Method method(Class<?> owner, String name, Class<?>... parameters)
+            throws ReflectiveOperationException {
+        var method = owner.getDeclaredMethod(name, parameters);
+        method.setAccessible(true);
+        return method;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static VanillaPlacementRecipeResolver.PlacementExecutionView childTypedView(
+            PlaceSchematicUnitTask child, net.minecraft.world.level.block.state.BlockState before) {
+        try {
+            var method = PlaceSchematicUnitTask.class.getDeclaredMethod("exactTypedView",
+                    net.minecraft.world.level.block.state.BlockState.class);
+            method.setAccessible(true);
+            return ((java.util.Optional<VanillaPlacementRecipeResolver.PlacementExecutionView>)
+                    method.invoke(child, before)).orElseThrow();
+        } catch (ReflectiveOperationException unavailable) {
+            throw new AssertionError("physical child typed-input regression seam failed", unavailable);
+        }
+    }
+
+    private static void newConstructionClearsObstaclesAndRereadsCollateral() {
+        BlockPos target = new BlockPos(1, 64, 1);
+        var desired = new SchematicRepairPlan.DesiredUnit("build", target,
+                Blocks.STONE.defaultBlockState(), "minecraft:stone", false, false);
+        var air = new SchematicRepairPlan.DesiredUnit("clear", target,
+                Blocks.AIR.defaultBlockState(), "minecraft:air", true, false);
+        for (var state : List.of(Blocks.SHORT_GRASS.defaultBlockState(), Blocks.TALL_GRASS.defaultBlockState(),
+                Blocks.DANDELION.defaultBlockState(), Blocks.STONE.defaultBlockState(),
+                Blocks.CHEST.defaultBlockState(), Blocks.LADDER.defaultBlockState())) {
+            var plan = SchematicRepairPlan.scan(List.of(air), ignored ->
+                    new SchematicRepairPlan.Observation(state, true, false, false, true), 0, 0, true);
+            require(plan.actionableUnits().size() == 1
+                            && plan.units().get(0).classification()
+                            == SchematicRepairPlan.Classification.CONSTRUCTION_OBSTACLE,
+                    "new construction must clear current terrain, vegetation, attachments, and block entities");
+        }
+        var gone = new SchematicRepairPlan.Observation(Blocks.AIR.defaultBlockState(), true, false, false, true);
+        require(SchematicRepairPlan.scan(List.of(air), ignored -> gone, 0, 0, true).finalExact(),
+                "collateral air must be credited by live reread without another break");
+        require(SchematicRepairPlan.scan(List.of(desired), ignored -> gone, 0, 0, true)
+                        .units().get(0).classification() == SchematicRepairPlan.Classification.REPAIRABLE_MISSING,
+                "a missing desired block still requires placement and materials");
+        require(SchematicRepairPlan.scan(List.of(air), ignored ->
+                        new SchematicRepairPlan.Observation(Blocks.STONE.defaultBlockState(), true, false, true, false),
+                        0, 0, true).hasForeignConflict(),
+                "new-build mode must retain actual protection authority");
+        require(SchematicRepairPlan.scan(List.of(air), ignored -> SchematicRepairPlan.Observation.unloaded(),
+                        0, 0, true).hasUnloaded(), "new-build mode must retain loaded-cell access safeguards");
+        require(SchematicRepairPlan.scan(List.of(desired), ignored ->
+                        new SchematicRepairPlan.Observation(Blocks.DIRT.defaultBlockState(), true, false, false, true),
+                        0, 0).hasForeignConflict(), "saved repair must retain foreign-block semantics");
     }
 
     private static void terminalReasonUsesTerminalClassification() {

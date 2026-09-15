@@ -63,13 +63,14 @@ public final class SchematicEnchantingFixtureSelfTest {
                         new SchematicBuildSiteSelectorSelfTest.LayeredAirWorld(),
                         packaged, new BlockPos(0, 64, 0), "NORTH");
         require(layeredAirSelection.selected()
-                        && layeredAirSelection.scaffoldPlan().actionPlans().size() == 16,
-                "the packaged two-tier station must admit above ordinary ground with live air between layers");
-        long upperActions = layeredAirSelection.scaffoldPlan().actionPlans().stream()
-                .filter(action -> action.target().getY() == layeredAirSelection.origin().getY() + 1)
+                        && layeredAirSelection.candidatesInspected() == 0
+                        && layeredAirSelection.scaffoldPlan().actionPlans().isEmpty(),
+                "the packaged two-tier station must retain its origin without a site proof");
+        long upperActions = blueprint.cells().stream()
+                .filter(cell -> cell.position().y() == 1)
                 .count();
         require(upperActions == 7,
-                "the packaged site proof must retain all seven upper-tier bookshelf actions");
+                "the catalog must retain all seven upper-tier bookshelf cells for live execution");
         require(VanillaPlacementRecipeResolver.canonicalRecipeId(
                         ResourceLocation.fromNamespaceAndPath("minecraft", "bookshelf"))
                         .equals("playerengine:schematic/minecraft/bookshelf"),
