@@ -55,7 +55,7 @@ public final class RetrievalConfidenceSelfTest {
         if (french.hits().isEmpty()
                 || !french.confidence().weak()
                 || french.confidence().queryTokenCoverage() >= thresholds.weakTokenCoverage()
-                || french.confidence().shouldFallbackToFullList(true)
+                || !french.confidence().shouldFallbackToFullList(true)
                 || french.confidence().shouldFallbackToFullList(false)) {
             return false;
         }

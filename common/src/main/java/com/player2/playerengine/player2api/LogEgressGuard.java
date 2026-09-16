@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
+import com.player2.playerengine.retrieval.RagPromptBuilder.FullCommandCatalog;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -63,6 +64,58 @@ public final class LogEgressGuard {
          }
       }
       return best;
+   }
+
+   /** Only the renderer's typed catalogue earns additional capacity; all other fields keep 24 KiB. */
+   static String cappedStatusEnvelope(String statusJson, String systemPrompt, FullCommandCatalog catalog) {
+      JsonObject source = JsonParser.parseString(statusJson).getAsJsonObject();
+      if (!matchesCatalog(source, catalog)) return cappedStatusEnvelope(statusJson, systemPrompt);
+      source.remove("validCommands");
+      String bounded = cappedStatusEnvelope(source.toString(), systemPrompt);
+      if (bounded == null) return null;
+      JsonObject envelope = JsonParser.parseString(bounded).getAsJsonObject();
+      envelope.addProperty("validCommands", catalog.block());
+      return envelope.toString();
+   }
+
+   private static boolean matchesCatalog(JsonObject envelope, FullCommandCatalog catalog) {
+      JsonElement commands = envelope.get("validCommands");
+      return catalog != null && commands != null && commands.isJsonPrimitive()
+            && commands.getAsJsonPrimitive().isString() && catalog.block().equals(commands.getAsString());
+   }
+
+   /**
+    * Separate trusted command bytes from context before applying the unchanged generic gate. Restore
+    * them only if that gate kept the complete latest envelope. A JSON key alone never grants capacity.
+    * Total content is bounded by the ordinary ceiling plus MAX_FULL_CATALOG_JSON_CHARS.
+    */
+   static JsonArray cappedMessages(List<JsonObject> messages, String surface, FullCommandCatalog catalog) {
+      if (catalog == null || messages == null || messages.isEmpty()) return cappedMessages(messages, surface);
+      JsonObject latest = messages.get(messages.size() - 1);
+      if (!isRole(latest, "user")) return cappedMessages(messages, surface);
+      JsonObject envelope;
+      try {
+         envelope = JsonParser.parseString(latest.get("content").getAsString()).getAsJsonObject();
+      } catch (RuntimeException invalidEnvelope) {
+         return cappedMessages(messages, surface);
+      }
+      if (!matchesCatalog(envelope, catalog)) return cappedMessages(messages, surface);
+      envelope.remove("validCommands");
+      String contextOnly = envelope.toString();
+      List<JsonObject> context = new ArrayList<>(messages);
+      JsonObject latestContext = new JsonObject();
+      latestContext.addProperty("role", "user");
+      latestContext.addProperty("content", contextOnly);
+      context.set(context.size() - 1, latestContext);
+      JsonArray guarded = cappedMessages(context, surface);
+      if (guarded.size() > 0) {
+         JsonObject tail = guarded.get(guarded.size() - 1).getAsJsonObject();
+         if (isRole(tail, "user") && contextOnly.equals(tail.get("content").getAsString())) {
+            envelope.addProperty("validCommands", catalog.block());
+            tail.addProperty("content", envelope.toString());
+         }
+      }
+      return guarded;
    }
 
    private static String shortenedStatusEnvelope(JsonObject source, int ceiling) {

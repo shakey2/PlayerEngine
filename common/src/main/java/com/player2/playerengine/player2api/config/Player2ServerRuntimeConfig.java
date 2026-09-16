@@ -322,11 +322,11 @@ public class Player2ServerRuntimeConfig implements BudgetThresholds {
         return k;
     }
 
-    /** Legacy API retained for callers; normal retrieval always uses bounded command prompts. */
+    /** Misses always use full fallback; legacy saved false values cannot disable it. */
     @Deprecated
-    public boolean isRagFallbackToFullList() { return false; }
+    public boolean isRagFallbackToFullList() { return true; }
 
-    /** Legacy saved settings and callers cannot re-enable automatic full-list expansion. */
+    /** Compatibility setter: automatic full fallback is always enabled. */
     @Deprecated
     public void setRagFallbackToFullList(boolean ignored) {}
 

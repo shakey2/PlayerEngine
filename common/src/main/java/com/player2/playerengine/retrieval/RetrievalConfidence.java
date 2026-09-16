@@ -22,11 +22,8 @@ public record RetrievalConfidence(
     public static final String REASON_LEARNED_ONLY = "learned_only";
     public static final String REASON_INDIRECT_ONLY = "indirect_only";
 
-    /**
-     * Compatibility accessor for the retired automatic full-list fallback. Weak evidence may request
-     * a bounded retry; only explicitly disabling RAG may select an unrestricted command prompt.
-     */
+    /** Uses candidate-owned evidence; fused rank gaps never decide command availability. */
     public boolean shouldFallbackToFullList(boolean fallbackToFullList) {
-        return false;
+        return fallbackToFullList && (empty || weak);
     }
 }

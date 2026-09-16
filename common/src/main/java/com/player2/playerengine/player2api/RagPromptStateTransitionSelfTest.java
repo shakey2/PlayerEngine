@@ -44,9 +44,10 @@ public final class RagPromptStateTransitionSelfTest {
             sevenQueryReplay(canonical, executor);
             emptyAndCachePaths(canonical, executor);
             ambiguousAndMultipleIntent(canonical, executor);
-            budgetAndMissingCommands(registry, executor);
+            budgetAndMissingCommands(registry, liveCommands());
             localeAndLearnedBoundaries(canonical, executor);
             finalRequestEnvelope(canonical, executor);
+            RetrievalTraceLoggerSelfTest.runAll();
             require(RagPromptBuilder.hasSubstantiveGoalText("собери древесину пожалуйста", 10)
                             && RagPromptBuilder.hasSubstantiveGoalText("اجمع الخشب وضعه في المخزن", 10)
                             && RagPromptBuilder.hasSubstantiveGoalText("请收集木头然后放进储物箱", 10)
@@ -115,22 +116,39 @@ public final class RagPromptStateTransitionSelfTest {
         RetrievalResult empty = canonical.retrieveWithConfidence(
                 "xyzzy_nonexistent_q", 12, null, RetrievalConfidenceThresholds.defaults());
         require(empty.hits().isEmpty() && empty.confidence().weak(), "empty query fixture changed");
-        for (boolean legacyFallback : List.of(false, true)) {
+        // The compatibility setter cannot disable the user-requested full fallback.
+        Player2ServerConfigHolder.get().setRagFallbackToFullList(false);
+        require(Player2ServerConfigHolder.get().isRagFallbackToFullList(), "legacy flag suppressed full fallback");
+        for (boolean legacyFallback : List.of(true)) {
             for (RetrievalResult result : new RetrievalResult[]{empty, null}) {
                 RagPromptStateTransition state = active(result, legacyFallback,
                         "empty_or_unavailable", null, executor);
-                require(state.mode() == RagPromptStateTransition.Mode.ALWAYS_INCLUDE_ONLY
-                                && state.activePromptToolIds().equals(RagPromptBuilder.ALWAYS_INCLUDE_IDS),
-                        "empty/unavailable RAG must expose only rendered core controls");
+                require(state.mode() == RagPromptStateTransition.Mode.FULL_LIST
+                                && state.activePromptToolIds().equals(CanonicalCommandContracts.expectedLiveIds()),
+                        "empty/unavailable RAG must expose the full registered catalogue");
                 assertRenderedState(state, executor);
+                RagPromptStateTransition cachedFull = RagPromptStateTransition.fromCache(
+                        state.cachedRetrievalHits(), state.cachedValidCommandsBlock(), state.cachedPromptIdHash(),
+                        true, Set.of(), "full_cache").render(null, executor);
+                require(cachedFull.mode() == RagPromptStateTransition.Mode.FULL_LIST
+                                && cachedFull.activePromptToolIds().equals(state.activePromptToolIds()),
+                        "full fallback cache collapsed to core controls");
             }
             RagPromptStateTransition missing = RagPromptStateTransition.fromCache(
                     List.of(new RetrievalHit("build", 1, 1, 1)), null, 99,
                     legacyFallback, CanonicalCommandContracts.expectedLiveIds(), "malformed_cache")
                     .render(null, executor);
-            require(missing.mode() == RagPromptStateTransition.Mode.ALWAYS_INCLUDE_ONLY,
-                    "malformed cache expanded the prompt");
+            require(missing.mode() == RagPromptStateTransition.Mode.FULL_LIST,
+                    "malformed cache suppressed the full fallback");
         }
+        RagPromptStateTransition greeting = active(null, false, "greeting", null, executor);
+        require(greeting.mode() == RagPromptStateTransition.Mode.ALWAYS_INCLUDE_ONLY
+                        && greeting.activePromptToolIds().equals(RagPromptBuilder.ALWAYS_INCLUDE_IDS),
+                "greeting unexpectedly expanded the catalogue");
+        RagPromptStateTransition unavailable = active(null, true, "no_executor", null, null);
+        require(unavailable.activePromptToolIds().isEmpty() && unavailable.fullCatalog() == null
+                        && unavailable.pendingValidCommandsBlock().isEmpty(),
+                "missing executor published fictional command authority");
         RetrievalResult result = canonical.retrieveWithConfidence(
                 "build enchanting setup", 12, null, RetrievalConfidenceThresholds.defaults());
         RagPromptStateTransition first = active(result, true, "first_pass", canonical.getRegistry(), executor);
@@ -169,9 +187,10 @@ public final class RagPromptStateTransitionSelfTest {
         require(weak.confidence().weak(), "unsupported English-lane phrase became confident");
         state = active(weak, true, "unsupported", canonical.getRegistry(), executor);
         assertRenderedState(state, executor);
-        require(state.activePromptToolIds().size() < executor.allCommands().size()
+        require(state.mode() == RagPromptStateTransition.Mode.FULL_LIST
+                        && state.activePromptToolIds().size() == executor.allCommands().size()
                         && state.pendingValidCommandsBlock().contains("ask for clarification"),
-                "unsupported query expanded the prompt or omitted truthful recovery");
+                "weak unsuitable query failed to restore the catalogue or omitted truthful recovery");
     }
 
     private static void budgetAndMissingCommands(ToolMetadataRegistry registry, CommandExecutor executor) {
@@ -250,6 +269,18 @@ public final class RagPromptStateTransitionSelfTest {
         RetrievalTurnSnapshot localized = RetrievalTurnSnapshot.available(englishSnapshot(0).ownerUuid(),
                 "fr_fr", "fr_fr", french.contentHash(), CanonicalCommandContracts.canonicalCommandSetHash(), 0, false);
         ComposedToolRetriever service = new ComposedToolRetriever(canonical, french, null, localized);
+        for (String miss : List.of("maria et mina couper du bois svp", "mina maria couper avec les main",
+                "oui mina coupon du bois", "couper du bois")) {
+            RetrievalResult missed = service.retrieveWithConfidence(miss, 12, null,
+                    RetrievalConfidenceThresholds.defaults(), localized);
+            require(missed.hits().isEmpty(), "French failure fixture no longer exercises a miss");
+            RagPromptStateTransition fallbackState = active(missed, true, "french_miss", canonical.getRegistry(), executor);
+            require(fallbackState.mode() == RagPromptStateTransition.Mode.FULL_LIST
+                            && fallbackState.activePromptToolIds().equals(CanonicalCommandContracts.expectedLiveIds())
+                            && fallbackState.activePromptToolIds().contains("get"),
+                    "French woodcutting miss did not expose the complete executable catalogue");
+            assertRenderedState(fallbackState, executor);
+        }
         String alias = french.commands().get("get").aliases().get(0).text();
         RetrievalResult exact = service.retrieveWithConfidence(alias, 12, null,
                 RetrievalConfidenceThresholds.defaults(), localized);
@@ -300,12 +331,12 @@ public final class RagPromptStateTransitionSelfTest {
                 RetrievalResult result = canonical.retrieveWithConfidence("build enchanting setup",
                         12, null, RetrievalConfidenceThresholds.defaults());
                 RagPromptStateTransition first = active(result, true, "live", canonical.getRegistry(), executor);
-                for (String path : List.of("live", "cache", "retry")) {
+                for (String path : List.of("live", "cache", "retry", "full", "full_retry")) {
                     RagPromptStateTransition state = "cache".equals(path)
                             ? RagPromptStateTransition.fromCache(first.cachedRetrievalHits(),
                                     first.cachedValidCommandsBlock(), first.cachedPromptIdHash(), true, Set.of(), path)
                                     .render(canonical.getRegistry(), executor)
-                            : active(result, true, path, canonical.getRegistry(), executor);
+                            : active(path.startsWith("full") ? null : result, true, path, canonical.getRegistry(), executor);
                     assertTransmittedState(state, executor, "x".repeat(25_000), base);
                     assertTransmittedState(state, executor, escaped, base);
                 }
@@ -328,6 +359,7 @@ public final class RagPromptStateTransitionSelfTest {
                         && rejected.cachedRetrievalHits().isEmpty() && rejected.cachedPromptIdHash() == 0
                         && rejected.cachedValidCommandsBlock() == null && rejected.pendingValidCommandsBlock() == null,
                 "rejected request retained stale active/cache command authority");
+        fullCatalogTrustBoundary(executor);
     }
 
     private static void assertTransmittedState(RagPromptStateTransition state, CommandExecutor executor,
@@ -337,13 +369,15 @@ public final class RagPromptStateTransitionSelfTest {
         ConversationHistory wrapped = history.copyThenWrapLatestWithStatus(
                 "world " + "w".repeat(8_000), "agent \"position\" " + "a".repeat(8_000), null,
                 Optional.of("Keep the current action truthful."), Optional.of(state.pendingValidCommandsBlock()),
-                Optional.of("memory " + "m".repeat(2_000)), Optional.of("neutral"), Optional.of("additional context"));
-        JsonArray request = LogEgressGuard.cappedMessages(wrapped.getListJSON(), "RAG full decision regression");
+                Optional.of("memory " + "m".repeat(2_000)), Optional.of("neutral"), Optional.of("additional context"),
+                state.fullCatalog());
+        JsonArray request = wrapped.getCappedMessages("RAG full decision regression");
         require(LogEgressGuard.retainsCommandBlock(request, state.pendingValidCommandsBlock()),
                 "wrapper or final request cap removed/partially truncated published command syntax");
         int totalChars = 0;
         for (var message : request) totalChars += message.getAsJsonObject().get("content").getAsString().length();
-        require(totalChars <= LogEgressGuard.MAX_CHAT_COMPLETION_CONTENT_CHARS
+        int allowance = state.fullCatalog() == null ? 0 : RagPromptBuilder.MAX_FULL_CATALOG_JSON_CHARS;
+        require(totalChars <= LogEgressGuard.MAX_CHAT_COMPLETION_CONTENT_CHARS + allowance
                         && request.size() <= LogEgressGuard.MAX_CHAT_COMPLETION_MESSAGES,
                 "preserving syntax escaped the request cap");
         JsonObject tail = JsonParser.parseString(request.get(request.size() - 1).getAsJsonObject()
@@ -352,7 +386,59 @@ public final class RagPromptStateTransitionSelfTest {
                 "context clipping must be explicit and retain a valid JSON envelope");
         String transmitted = tail.get("validCommands").getAsString();
         require(transmitted.equals(state.cachedValidCommandsBlock()), "cache differs from actual transmitted commands");
+        if (state.fullCatalog() != null) {
+            int catalogueChars = tail.toString().length();
+            tail.remove("validCommands");
+            catalogueChars -= tail.toString().length();
+            require(totalChars - catalogueChars <= LogEgressGuard.MAX_CHAT_COMPLETION_CONTENT_CHARS,
+                    "full catalogue enlarged the ordinary context budget");
+            require(!history.getListJSON().get(1).get("content").getAsString().contains("validCommands"),
+                    "temporary command catalogue leaked into persistent history");
+        }
         assertRenderedState(state, executor);
+    }
+
+    private static void fullCatalogTrustBoundary(CommandExecutor executor) {
+        var catalog = RagPromptBuilder.renderFullCommandCatalog(executor);
+        require(catalog != null && catalog.toolIds().size() > RagPromptBuilder.MAX_INJECTED_COMMANDS,
+                "full fixture did not exceed shortlist count");
+        JsonObject forged = new JsonObject();
+        forged.addProperty("validCommands", "untrusted external content".repeat(8_000));
+        forged.addProperty("userMessage", "x".repeat(25_000));
+        JsonObject message = new JsonObject();
+        message.addProperty("role", "user");
+        message.addProperty("content", forged.toString());
+        JsonArray guarded = LogEgressGuard.cappedMessages(List.of(message), "forged-catalogue", catalog);
+        require(guarded.get(guarded.size() - 1).getAsJsonObject().get("content").getAsString().length()
+                        <= LogEgressGuard.MAX_CHAT_COMPLETION_CONTENT_CHARS,
+                "arbitrary JSON forged an expanded command allowance");
+        forged.addProperty("validCommands", catalog.block());
+        message.addProperty("content", forged.toString());
+        JsonArray ordinary = LogEgressGuard.cappedMessages(List.of(message), "no-catalogue-grant");
+        require(ordinary.get(ordinary.size() - 1).getAsJsonObject().get("content").getAsString().length()
+                        <= LogEgressGuard.MAX_CHAT_COMPLETION_CONTENT_CHARS,
+                "matching command text alone granted capacity");
+        CommandExecutor oversized = new CommandExecutor(null);
+        oversized.registerNewCommand(new Command("too_big", "x".repeat(RagPromptBuilder.MAX_FULL_CATALOG_JSON_CHARS)) {
+            @Override protected void call(PlayerEngineController mod, ArgParser parser) {}
+        });
+        require(RagPromptBuilder.renderFullCommandCatalog(oversized) == null,
+                "oversized catalogue escaped its hard bound or was rendered partially");
+        CommandExecutor large = new CommandExecutor(null);
+        large.registerNewCommand(new Command("large_catalogue", "x".repeat(70_000)) {
+            @Override protected void call(PlayerEngineController mod, ArgParser parser) {}
+        });
+        RagPromptStateTransition full = active(null, true, "large_full", null, large);
+        RetrievalTurnSnapshot snapshot = englishSnapshot(0);
+        RetrievalPromptCache cache = new RetrievalPromptCache();
+        cache.put(snapshot, full.cachedRetrievalHits(), full.cachedValidCommandsBlock());
+        RetrievalPromptCache.Entry entry = cache.get(snapshot);
+        RagPromptStateTransition cached = RagPromptStateTransition.fromCache(entry.hits(),
+                entry.renderedValidCommands(), full.cachedPromptIdHash(), true, Set.of(), "large_full_cache")
+                .render(null, large);
+        require(cached.cachedValidCommandsBlock().equals(full.cachedValidCommandsBlock()),
+                "valid full catalogue above64KiB failed cache reuse");
+        assertTransmittedState(cached, large, "x".repeat(25_000), "Code-owned catalogue regression.");
     }
 
     private static RagPromptStateTransition active(RetrievalResult result, boolean legacyFallback,
@@ -365,15 +451,17 @@ public final class RagPromptStateTransitionSelfTest {
 
     private static void assertRenderedState(RagPromptStateTransition state, CommandExecutor executor) {
         String block = state.pendingValidCommandsBlock();
-        require(state.mode() != RagPromptStateTransition.Mode.FULL_LIST
-                        && block != null && block.length() <= RagPromptBuilder.MAX_VALID_COMMANDS_CHARS
-                        && state.activePromptToolIds().size() <= RagPromptBuilder.MAX_INJECTED_COMMANDS,
+        boolean full = state.mode() == RagPromptStateTransition.Mode.FULL_LIST;
+        require(block != null && (full
+                        ? state.fullCatalog() != null && state.activePromptToolIds().size() == executor.allCommands().size()
+                        : block.length() <= RagPromptBuilder.MAX_VALID_COMMANDS_CHARS
+                                && state.activePromptToolIds().size() <= RagPromptBuilder.MAX_INJECTED_COMMANDS),
                 "RAG prompt escaped its count/character limits");
         Set<String> allExposedIds = block.lines()
                 .filter(line -> line.matches("[a-z0-9_.-]+: .*"))
                 .map(line -> line.substring(0, line.indexOf(':')))
                 .collect(Collectors.toSet());
-        require(allExposedIds.size() <= RagPromptBuilder.MAX_INJECTED_COMMANDS,
+        require(full || allExposedIds.size() <= RagPromptBuilder.MAX_INJECTED_COMMANDS,
                 "virtual commands must count toward the total command ceiling");
         Set<String> actualIds = allExposedIds.stream().filter(id -> !RagDeepSearchCommands.isMetaCommandId(id))
                 .collect(Collectors.toSet());

@@ -44,6 +44,7 @@ import com.player2.playerengine.retrieval.RetrievalFailureReason;
 import com.player2.playerengine.retrieval.RetrievalHit;
 import com.player2.playerengine.retrieval.RetrievalPromptCache;
 import com.player2.playerengine.retrieval.RetrievalResult;
+import com.player2.playerengine.retrieval.RetrievalTraceLogger;
 import com.player2.playerengine.retrieval.RetrievalTurnCoordinator;
 import com.player2.playerengine.retrieval.RetrievalTurnHandoff;
 import com.player2.playerengine.retrieval.RetrievalTurnSnapshot;
@@ -104,10 +105,13 @@ public class AgentConversationData {
     // --- Prefix-cache restructure: per-turn RAG command block relocated to the user tail ---
     /**
      * The RAG command block to inject into THIS turn's latest user message ({@code validCommands} key).
-     * Null on session-stable branches (full-list / always-include / greeting), where the list stays in
-     * the system message instead. Cleared per turn in {@link #resetB5TurnState()}.
+     * Carries either the shortlist or full fallback, including greeting controls. Null only when
+     * live RAG is disabled. Cleared per turn in {@link #resetB5TurnState()}.
      */
     private String pendingValidCommandsBlock = null;
+    private RagPromptBuilder.FullCommandCatalog pendingFullCommandCatalog;
+    private String activeRagPromptMode = "unselected";
+    private String retrievalQuery;
     /**
      * Session-scoped cache of the last built RAG block string (NOT reset per turn). Reused by the
      * churn-gate skip and {@code applyRagPromptFromCache} so those turns can re-supply the same block to
@@ -530,6 +534,9 @@ public class AgentConversationData {
         activeRetrievalHits = List.of();
         activePromptToolIds = Set.of();
         pendingValidCommandsBlock = null;
+        pendingFullCommandCatalog = null;
+        activeRagPromptMode = "unselected";
+        retrievalQuery = null;
         lastRagGoalText = "";
         pendingLearnSuggestion = Optional.empty();
         deepCheckAttemptsThisTurn = 0;
@@ -722,7 +729,7 @@ public class AgentConversationData {
         ConversationHistory historyWithWrappedStatus = mod.getAIPersistantData()
                 .getConversationHistoryWrappedWithStatus(worldStatus, agentStatus,
                         mod.getPlayer2APIService(), reminderString, Optional.ofNullable(pendingValidCommandsBlock),
-                        memoryBlock, this.turnCurrentMood);
+                        memoryBlock, this.turnCurrentMood, pendingFullCommandCatalog);
 
         // A stop can arrive while status/RAG assembly is in progress. Avoid dispatching an already-stale
         // request; the callback ticket remains the final race backstop if invalidation happens after here.
@@ -1156,11 +1163,12 @@ public class AgentConversationData {
             return false;
         }
         if (pendingValidCommandsBlock != null && !LogEgressGuard.retainsCommandBlock(
-                LogEgressGuard.cappedMessages(history.getListJSON(), "RAG command preflight"),
+                history.getCappedMessages("RAG command preflight"),
                 pendingValidCommandsBlock)) {
             applyRagPromptState(RagPromptStateTransition.requestBudgetFailure());
             retrievalPromptCache.invalidate();
             pendingLearnSuggestion = Optional.empty();
+            traceRetrieval("request_budget_failure", null);
             deferInfo(new InfoMessage(
                     "The command request was not sent because its required instructions exceeded the request limit. "
                     + "No action was taken. Ask for a shorter request before trying again."));
@@ -1175,6 +1183,7 @@ public class AgentConversationData {
         if (retrievalTurn != null) {
             retrievalTurn.seal();
         }
+        traceRetrieval("dispatch_" + phase, null);
         LLMCompleter.Submission submission = handoffFromActiveRequest
                 ? completer.processToJsonAfter(activeLlmSubmission,
                         mod.getPlayer2APIService(), history, onResponse, onError, true, AiTaskClass.DECISION)
@@ -1263,11 +1272,11 @@ public class AgentConversationData {
      *
      * <p>Skips retrieval on greeting turns and when the goal text is too short.
      * Reuses cached hits when the batch contains only InfoMessage events.
-     * Uses bounded core controls when retrieval is unavailable; only an explicit live RAG disable
-     * restores the full command list.
+     * Uses the full registered catalogue when retrieval is empty, weak or unavailable.
      */
     private void maybeUpdateRagSystemPrompt(Event.UserMessage lastUserMsgForRag) {
         Player2ServerRuntimeConfig config = Player2ServerConfigHolder.get();
+        retrievalQuery = lastUserMsgForRag == null ? null : lastUserMsgForRag.message();
         if (!config.isRagLiveEnabled()) {
             // A live disable must not retain the previous turn's reduced RAG block. Restore the
             // full/base prompt on this turn and discard session-scoped retrieval material so a later
@@ -1281,12 +1290,15 @@ public class AgentConversationData {
             activeRetrievalHits = List.of();
             activePromptToolIds = Set.of();
             pendingValidCommandsBlock = null;
+            pendingFullCommandCatalog = null;
+            activeRagPromptMode = "rag_disabled";
             lastRagGoalText = "";
             ragFallbackWarnedOnce = false;
             if (liveRagManagedSystemPrompt) {
                 mod.getAIPersistantData().updateSystemPrompt();
                 liveRagManagedSystemPrompt = false;
             }
+            traceRetrieval("rag_disabled", null);
             return;
         }
         liveRagManagedSystemPrompt = true;
@@ -1296,6 +1308,7 @@ public class AgentConversationData {
         retrievalTurn = RagIndex.beginTurn(server, ownerUuid, retrievalPromptCache);
         RetrievalTurnSnapshot snapshot = retrievalTurn == null ? null : retrievalTurn.snapshot();
         retrievalService = snapshot == null ? null : RagIndex.getServiceForOwner(server, ownerUuid, retrievalTurn);
+        retrievalService = RetrievalTraceLogger.trace(retrievalService, getUUID(), ownerUuid, activeTurnTicket);
         snapshot = synchronizeEffectiveRetrievalSnapshot(retrievalService);
         RetrievalPromptCache.Entry cached = snapshot == null ? null : retrievalPromptCache.get(snapshot);
         if (cached == null) {
@@ -1313,21 +1326,21 @@ public class AgentConversationData {
         // Greeting turn: inject the always-include set only (no content-based retrieval yet).
         if (isGreetingResponse) {
             updateSystemPromptAlwaysIncludeOnly();
-            LOGGER.debug("[RAG] skip retrieval: greeting turn for bot={}", getName());
+            traceRetrieval("greeting", null);
             return;
         }
 
         // InfoMessage-only batch or autonomous step: reuse cached hits from the previous user turn.
         if (lastUserMsgForRag == null) {
-            applyRagPromptFromCache(config);
+            applyRagPromptFromCache(config, "info_or_autonomous");
             return;
         }
 
         // Short goal text: not enough signal for BM25 — reuse cached hits.
         String goalText = lastUserMsgForRag.message();
+        lastRagGoalText = goalText;
         if (!RagPromptBuilder.hasSubstantiveGoalText(goalText, config.getRagMinGoalCharsClamped())) {
-            LOGGER.debug("[RAG] skip retrieval: short goal for bot={}", getName());
-            applyRagPromptFromCache(config);
+            applyRagPromptFromCache(config, "short_goal");
             return;
         }
 
@@ -1337,14 +1350,18 @@ public class AgentConversationData {
         if (retriever == null) {
             if (!ragFallbackWarnedOnce) {
                 LOGGER.warn("[RAG] retriever null for bot={} owner={}; set ragLiveEnabled=false to silence. "
-                        + "Using bounded core controls.", getName(), ownerUuid);
+                        + "Using the full registered command catalogue.", getName(), ownerUuid);
                 ragFallbackWarnedOnce = true;
             }
-            updateSystemPromptAlwaysIncludeOnly();
+            applyRagPromptState(RagPromptStateTransition.fromActiveResult(
+                    null, true, Set.of(), Set.of(), "retriever_unavailable")
+                    .render(null, mod.getCommandExecutor()));
+            pendingLearnSuggestion = Optional.empty();
+            traceRetrieval("retriever_unavailable", null);
+            mod.getAIPersistantData().updateSystemPromptStatic();
             return;
         }
 
-        lastRagGoalText = goalText;
         int topK = config.getRagTopKClamped();
         RetrievalConfidenceThresholds thresholds = RetrievalConfidenceThresholds.fromConfig(config);
         RetrievalResult firstPass = retriever.retrieveWithConfidence(
@@ -1379,11 +1396,10 @@ public class AgentConversationData {
                 merged.promptSource()).render(retriever.getRegistry(), mod.getCommandExecutor());
         pendingLearnSuggestion = merged.learnSuggestion()
                 .filter(suggestion -> transition.activePromptToolIds().contains(suggestion.toolId()));
-        // Re-render this small bounded set even when IDs repeat: metadata/config changes and budget
+        // Re-render even when IDs repeat: metadata/config changes and budget
         // omissions must be reflected in both the model's text and retry/cache authority.
         applyRagPromptState(transition);
-        LOGGER.debug("[RAG] injecting {} hits into user-tail validCommands bot={} source={}",
-                activeRetrievalHits.size(), getName(), lastRagPromptSource);
+        traceRetrieval(merged.deepCheckAttempted() ? "deep_check_" + merged.promptSource() : "first_pass", activeResult);
         retrievalPromptCache.put(snapshot, cachedRetrievalHits, cachedValidCommandsBlock);
         mod.getAIPersistantData().updateSystemPromptStatic();
     }
@@ -1395,7 +1411,16 @@ public class AgentConversationData {
         cachedPromptIdHash = transition.cachedPromptIdHash();
         cachedValidCommandsBlock = transition.cachedValidCommandsBlock();
         pendingValidCommandsBlock = transition.pendingValidCommandsBlock();
+        pendingFullCommandCatalog = transition.fullCatalog();
+        activeRagPromptMode = transition.mode().name();
         lastRagPromptSource = transition.source();
+    }
+
+    private void traceRetrieval(String decision, RetrievalResult result) {
+        RetrievalTraceLogger.record(getUUID(), mod.getOwner() == null ? null : mod.getOwner().getUUID(),
+                activeTurnTicket, retrievalQuery, Player2ServerConfigHolder.get().getRagTopKClamped(),
+                retrievalTurn == null ? null : retrievalTurn.snapshot(), decision, result,
+                activeRagPromptMode, activePromptToolIds);
     }
 
     private void handleLlmResponse(
@@ -1459,7 +1484,7 @@ public class AgentConversationData {
         }
 
         if (RagDeepSearchCommands.isMetaCommandId(cmdId)) {
-            LOGGER.debug("[B5] model_deepsearch_skipped bot={} (not handled)", getName());
+            traceRetrieval("model_deepsearch_unhandled", null);
             command = null;
             // Keep cmdId in sync with the rewritten command (mirrors the isModelDeepSearchFollowUp
             // guard above). Otherwise the stale meta-command cmdId leaks into the peer-talk
@@ -1700,21 +1725,21 @@ public class AgentConversationData {
             return false;
         }
         if (deepCheckAttemptsThisTurn >= config.getDeepCheckMaxAttemptsPerTurnClamped()) {
-            LOGGER.debug("[B5] model_deepsearch_skipped reason=attempt_cap bot={}", getName());
+            traceRetrieval("model_deepsearch_attempt_cap", null);
             return false;
         }
         if (lastUserMsgForRag == null || lastRagGoalText.isBlank()) {
-            LOGGER.debug("[B5] model_deepsearch_skipped reason=no_goal bot={}", getName());
+            traceRetrieval("model_deepsearch_no_goal", null);
             return false;
         }
 
-        LOGGER.info("[B5] model_deepsearch requested bot={}", getName());
+        traceRetrieval("model_deepsearch_requested", null);
 
         Player2PayerResolution.ApiBillingContext billing = Player2PayerResolution.resolve(
                 mod, chainInitiatorUsername, mod.getPlayer2APIService().getClientId());
         DeepCheckBudgetGate.SkipReason skip = DeepCheckBudgetGate.preflight(billing);
         if (skip != DeepCheckBudgetGate.SkipReason.NONE) {
-            LOGGER.debug("[B5] model_deepsearch_skipped reason={} bot={}", skip.name().toLowerCase(), getName());
+            traceRetrieval("model_deepsearch_" + skip.name().toLowerCase(Locale.ROOT), null);
             return false;
         }
 
@@ -1739,13 +1764,8 @@ public class AgentConversationData {
         RetrievalResult firstPass = retriever.retrieveWithConfidence(
                 lastRagGoalText, config.getRagTopKClamped(), null, thresholds, snapshot);
         snapshot = synchronizeEffectiveRetrievalSnapshot(retriever);
-        if (isSealedRetrievalFailure(firstPass)) {
-            LOGGER.warn("[RAG] sealed model deep-search retained the published prompt code={}",
-                    firstPass.confidence().reason());
-            return false;
-        }
-
-        RagDeepCheckPipeline.ApplyResult applied = RagDeepCheckPipeline.apply(
+        RagDeepCheckPipeline.ApplyResult applied = isSealedRetrievalFailure(firstPass)
+                ? RagDeepCheckPipeline.ApplyResult.noOp(firstPass) : RagDeepCheckPipeline.apply(
                 retriever,
                 snapshot,
                 lastRagGoalText,
@@ -1759,10 +1779,6 @@ public class AgentConversationData {
                 true,
                 "model_requested");
         snapshot = synchronizeEffectiveRetrievalSnapshot(retriever);
-        if (!applied.success()) {
-            return false;
-        }
-
         synchronized (this) {
             if (!conversationTurnGate.accepts(turnTicket)) {
                 releaseProcessing(turnTicket);
@@ -1771,7 +1787,7 @@ public class AgentConversationData {
             applyRetrievalToPrompt(retriever, snapshot, applied);
             lastRagPromptSource = "model_deepsearch";
             lastDeepCheckTriggerReason = "model_requested";
-            LOGGER.info("[B5] model_deepsearch_ok source={} bot={}", applied.promptSource(), getName());
+            traceRetrieval("model_deepsearch_" + applied.promptSource(), applied.activeResult());
 
             // Rebuild the wrapped copy so the newly-retrieved command set reaches the user tail (the prior
             // copy still carries the first-pass block). System message is not mutated mid-turn.
@@ -1788,7 +1804,8 @@ public class AgentConversationData {
     private void applyRetrievalToPrompt(ToolRetrievalService retriever, RetrievalTurnSnapshot snapshot,
                                         RagDeepCheckPipeline.ApplyResult applied) {
         applyRagPromptState(RagPromptStateTransition.fromActiveResult(
-                applied.activeResult(), false, Set.of(), Set.of(), applied.promptSource())
+                applied.success() ? applied.activeResult() : null, true, Set.of(), Set.of(),
+                applied.success() ? applied.promptSource() : "retry_failed_full")
                 .render(retriever.getRegistry(), mod.getCommandExecutor()));
         pendingLearnSuggestion = applied.learnSuggestion()
                 .filter(suggestion -> activePromptToolIds.contains(suggestion.toolId()));
@@ -1812,7 +1829,7 @@ public class AgentConversationData {
                 turnWorldStatus, turnAgentStatus,
                 mod.getPlayer2APIService(), turnReminderString,
                 Optional.ofNullable(pendingValidCommandsBlock),
-                Optional.empty(), turnCurrentMood);
+                Optional.empty(), turnCurrentMood, pendingFullCommandCatalog);
     }
 
     private void registerPendingLearnCandidate() {
@@ -1857,7 +1874,7 @@ public class AgentConversationData {
         Player2PayerResolution.ApiBillingContext billing = Player2PayerResolution.resolve(
                 mod, chainInitiatorUsername, mod.getPlayer2APIService().getClientId());
         if (DeepCheckBudgetGate.preflight(billing) != DeepCheckBudgetGate.SkipReason.NONE) {
-            LOGGER.debug("[B5] post_decision_retry_skipped cmd={}", cmdId);
+            traceRetrieval("post_decision_retry_budget_skip", null);
             return false;
         }
         if (lastUserMsgForRag == null || lastRagGoalText.isBlank()) {
@@ -1881,11 +1898,6 @@ public class AgentConversationData {
         RetrievalResult firstPass = retriever.retrieveWithConfidence(
                 lastRagGoalText, config.getRagTopKClamped(), null, thresholds, snapshot);
         snapshot = synchronizeEffectiveRetrievalSnapshot(retriever);
-        if (isSealedRetrievalFailure(firstPass)) {
-            LOGGER.warn("[RAG] sealed post-decision retry retained the published prompt code={}",
-                    firstPass.confidence().reason());
-            return false;
-        }
         synchronized (this) {
             if (!conversationTurnGate.accepts(turnTicket)) {
                 releaseProcessing(turnTicket);
@@ -1895,7 +1907,8 @@ public class AgentConversationData {
         }
 
         String enrichedGoal = lastRagGoalText + " (model chose command: " + cmdId + ")";
-        RagDeepCheckPipeline.ApplyResult applied = RagDeepCheckPipeline.apply(
+        RagDeepCheckPipeline.ApplyResult applied = isSealedRetrievalFailure(firstPass)
+                ? RagDeepCheckPipeline.ApplyResult.noOp(firstPass) : RagDeepCheckPipeline.apply(
                 retriever,
                 snapshot,
                 enrichedGoal,
@@ -1909,10 +1922,6 @@ public class AgentConversationData {
                 true,
                 "post_decision_out_of_top_k");
         snapshot = synchronizeEffectiveRetrievalSnapshot(retriever);
-        if (!applied.success()) {
-            return false;
-        }
-
         synchronized (this) {
             if (!conversationTurnGate.accepts(turnTicket)) {
                 releaseProcessing(turnTicket);
@@ -1921,6 +1930,7 @@ public class AgentConversationData {
             applyRetrievalToPrompt(retriever, snapshot, applied);
             lastRagPromptSource = applied.promptSource();
             lastDeepCheckTriggerReason = "post_decision_out_of_top_k";
+            traceRetrieval("post_decision_retry_" + applied.promptSource(), applied.activeResult());
 
             // Rebuild the wrapped copy so the re-retrieved command set reaches the user tail. System message
             // is not mutated mid-turn.
@@ -2009,16 +2019,18 @@ public class AgentConversationData {
                 : null;
     }
 
-    private void applyRagPromptFromCache(Player2ServerRuntimeConfig config) {
+    private void applyRagPromptFromCache(Player2ServerRuntimeConfig config, String cause) {
+        boolean cacheHit = cachedValidCommandsBlock != null && !cachedRetrievalHits.isEmpty();
         RagPromptStateTransition transition = RagPromptStateTransition.fromCache(
                 cachedRetrievalHits,
                 cachedValidCommandsBlock,
                 cachedPromptIdHash,
                 config.isRagFallbackToFullList(),
                 Set.of(),
-                lastRagPromptSource).render(
+                cacheHit ? "cached_shortlist" : "cache_miss_full").render(
                         retrievalService == null ? null : retrievalService.getRegistry(), mod.getCommandExecutor());
         applyRagPromptState(transition);
+        traceRetrieval(cause + (cacheHit ? "_cache_hit" : "_cache_miss"), null);
         RetrievalTurnSnapshot snapshot = retrievalTurn == null ? null : retrievalTurn.snapshot();
         if (snapshot != null) {
             retrievalPromptCache.put(snapshot, cachedRetrievalHits, cachedValidCommandsBlock);

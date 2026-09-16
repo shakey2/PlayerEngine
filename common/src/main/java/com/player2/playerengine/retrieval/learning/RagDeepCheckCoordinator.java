@@ -8,8 +8,6 @@ import com.player2.playerengine.retrieval.RetrievalHit;
 import com.player2.playerengine.retrieval.RetrievalResult;
 import com.player2.playerengine.retrieval.RetrievalTurnSnapshot;
 import com.player2.playerengine.retrieval.ToolRetrievalService;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -22,8 +20,6 @@ import java.util.Set;
  * Merges deep-check retry queries into local retrieval results.
  */
 public final class RagDeepCheckCoordinator {
-
-    private static final Logger LOGGER = LogManager.getLogger(RagDeepCheckCoordinator.class);
 
     private RagDeepCheckCoordinator() {}
 
@@ -82,8 +78,6 @@ public final class RagDeepCheckCoordinator {
             return new RetryMergeResult(
                     applied.activeResult(), applied.promptSource(), applied.learnSuggestion(), applied.deepCheckAttempted());
         }
-        LOGGER.info("[B5] retrieval prompt source={} weak={}",
-                applied.promptSource(), firstPass.confidence().reason());
         return new RetryMergeResult(
                 applied.activeResult(), applied.promptSource(), applied.learnSuggestion(), true);
     }

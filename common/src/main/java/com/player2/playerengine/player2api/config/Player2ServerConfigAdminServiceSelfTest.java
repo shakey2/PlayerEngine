@@ -33,6 +33,7 @@ public final class Player2ServerConfigAdminServiceSelfTest {
         Player2ServerRuntimeConfig config = new Player2ServerRuntimeConfig();
         check(config.isCompanionSpawnAtLastDisconnectLocation(), "setting defaults to true");
         check(config.isLocalizedCommandAliasesEnabled(), "localized aliases default to true");
+        check(config.isRagFallbackToFullList(), "full catalogue fallback defaults to enabled");
         check(!config.isFreeBuilding(), "free building defaults to false");
         check(!config.isIgnoreBuildReach(), "ignore build reach defaults to false");
 
@@ -44,21 +45,24 @@ public final class Player2ServerConfigAdminServiceSelfTest {
 
     private static void retiredRetrievalControlsContract() {
         Gson gson = new Gson();
-        Player2ServerRuntimeConfig config = gson.fromJson(
-                "{\"ragFallbackToFullList\":true,\"deepCheckWeakBelowScore\":1.0,\"deepCheckWeakGapRatio\":1.0}",
-                Player2ServerRuntimeConfig.class);
-        check(!config.isRagFallbackToFullList(), "legacy saved fallback cannot expand prompts");
-        config.setRagFallbackToFullList(true);
-        check(!config.isRagFallbackToFullList(), "legacy setter cannot expand prompts");
-        check(!gson.toJson(config).contains("ragFallbackToFullList"), "retired fallback is not persisted again");
-        Player2ServerRuntimeConfig copied = ConfigHelper.copyConfig(config, Player2ServerRuntimeConfig.class);
-        check(!copied.isRagFallbackToFullList(), "generic copy preserves bounded fallback policy");
-        for (String key : new String[]{"ragFallbackToFullList", "deepCheckWeakBelowScore", "deepCheckWeakGapRatio"}) {
-            check(!Player2ServerConfigAdminService.snapshotOf(config).containsKey(key),
-                    "retired retrieval control is absent from admin snapshot: " + key);
-            check(Player2ServerConfigAdminService.apply(config, key, "true")
-                            == Player2ServerConfigAdminService.UpdateResult.UNSUPPORTED_SETTING,
-                    "retired retrieval control cannot be re-enabled: " + key);
+        for (boolean legacyValue : new boolean[]{false, true}) {
+            Player2ServerRuntimeConfig config = gson.fromJson(
+                    "{\"ragFallbackToFullList\":" + legacyValue
+                            + ",\"deepCheckWeakBelowScore\":1.0,\"deepCheckWeakGapRatio\":1.0}",
+                    Player2ServerRuntimeConfig.class);
+            check(config.isRagFallbackToFullList(), "legacy saved setting cannot disable full fallback");
+            config.setRagFallbackToFullList(legacyValue);
+            check(config.isRagFallbackToFullList(), "legacy setter cannot disable full fallback");
+            check(!gson.toJson(config).contains("ragFallbackToFullList"), "retired toggle is not persisted again");
+            Player2ServerRuntimeConfig copied = ConfigHelper.copyConfig(config, Player2ServerRuntimeConfig.class);
+            check(copied.isRagFallbackToFullList(), "generic copy preserves mandatory full fallback");
+            for (String key : new String[]{"ragFallbackToFullList", "deepCheckWeakBelowScore", "deepCheckWeakGapRatio"}) {
+                check(!Player2ServerConfigAdminService.snapshotOf(config).containsKey(key),
+                        "retired retrieval control is absent from admin snapshot: " + key);
+                check(Player2ServerConfigAdminService.apply(config, key, Boolean.toString(legacyValue))
+                                == Player2ServerConfigAdminService.UpdateResult.UNSUPPORTED_SETTING,
+                        "retired retrieval control remains unsupported: " + key);
+            }
         }
     }
 

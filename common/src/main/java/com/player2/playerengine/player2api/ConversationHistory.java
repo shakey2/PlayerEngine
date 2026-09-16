@@ -831,6 +831,13 @@ public class ConversationHistory {
             .collect(Collectors.toCollection(ArrayList::new));
    }
 
+   // Set only on a throwaway status-wrapped copy; never parsed from history or written to disk.
+   private com.player2.playerengine.retrieval.RagPromptBuilder.FullCommandCatalog fullCommandCatalog;
+
+   public synchronized com.google.gson.JsonArray getCappedMessages(String surface) {
+      return LogEgressGuard.cappedMessages(getListJSON(), surface, fullCommandCatalog);
+   }
+
    /**
     * Most recent assistant message body, scanning from the end of history.
     */
@@ -945,7 +952,17 @@ public class ConversationHistory {
          Player2APIService player2apiService, Optional<String> reminderString,
          Optional<String> validCommandsBlock, Optional<String> memoryBlock, Optional<String> moodBlock,
          Optional<String> additionalPromptBlock) {
+      return copyThenWrapLatestWithStatus(worldStatus, agentStatus, player2apiService, reminderString,
+            validCommandsBlock, memoryBlock, moodBlock, additionalPromptBlock, null);
+   }
+
+   public synchronized ConversationHistory copyThenWrapLatestWithStatus(String worldStatus, String agentStatus,
+         Player2APIService player2apiService, Optional<String> reminderString,
+         Optional<String> validCommandsBlock, Optional<String> memoryBlock, Optional<String> moodBlock,
+         Optional<String> additionalPromptBlock,
+         com.player2.playerengine.retrieval.RagPromptBuilder.FullCommandCatalog fullCatalog) {
       ConversationHistory copy = new ConversationHistory(this.conversationHistory.get(0).get("content").getAsString());
+      copy.fullCommandCatalog = fullCatalog;
 
       for (int i = 1; i < this.conversationHistory.size() - 1; i++) {
          copy.addHistory(Utils.deepCopy(this.conversationHistory.get(i)), false, player2apiService);
@@ -980,7 +997,7 @@ public class ConversationHistory {
             String envelope = msgObj.toString();
             if (validCommandsBlock.filter(block -> !block.isBlank()).isPresent()) {
                envelope = LogEgressGuard.cappedStatusEnvelope(envelope,
-                     copy.conversationHistory.get(0).get("content").getAsString());
+                     copy.conversationHistory.get(0).get("content").getAsString(), fullCatalog);
                if (envelope == null) {
                   // The dispatch seam detects the absent command field and clears its authority.
                   // This bounded envelope is never substituted for a partially exposed command list.
