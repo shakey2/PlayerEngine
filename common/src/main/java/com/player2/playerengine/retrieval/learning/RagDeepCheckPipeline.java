@@ -9,8 +9,6 @@ import com.player2.playerengine.retrieval.RetrievalHit;
 import com.player2.playerengine.retrieval.RetrievalResult;
 import com.player2.playerengine.retrieval.RetrievalTurnSnapshot;
 import com.player2.playerengine.retrieval.ToolRetrievalService;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 
 import java.util.List;
 import java.util.Optional;
@@ -20,8 +18,6 @@ import java.util.Set;
  * Shared deep-check apply: HTTP rephrase, merge retry queries, resolve learn suggestion conflicts.
  */
 public final class RagDeepCheckPipeline {
-
-    private static final Logger LOGGER = LogManager.getLogger(RagDeepCheckPipeline.class);
 
     private RagDeepCheckPipeline() {}
 
@@ -37,7 +33,9 @@ public final class RagDeepCheckPipeline {
         }
 
         public static ApplyResult skipped(RetrievalResult firstPass, String skipReason) {
-            return new ApplyResult(firstPass, "first_pass", Optional.empty(), true, false);
+            String reason = skipReason != null && skipReason.matches("[a-zA-Z0-9_]{1,64}")
+                    ? skipReason.toLowerCase(java.util.Locale.ROOT) : "unavailable";
+            return new ApplyResult(firstPass, "deep_check_skipped_" + reason, Optional.empty(), true, false);
         }
     }
 
@@ -78,11 +76,9 @@ public final class RagDeepCheckPipeline {
         if (reserveSlot) {
             DeepCheckBudgetGate.SkipReason skip = DeepCheckBudgetGate.preflight(billing);
             if (skip != DeepCheckBudgetGate.SkipReason.NONE) {
-                LOGGER.debug("[B5] {} deep-check skipped: {}", logContext, skip.name().toLowerCase());
                 return ApplyResult.skipped(firstPass, skip.name());
             }
             if (!DeepCheckBudgetGate.reserveDeepCheckSlot(billing)) {
-                LOGGER.debug("[B5] {} deep-check cap skip", logContext);
                 return ApplyResult.skipped(firstPass, "deep_check_cap_skip");
             }
         }
@@ -96,7 +92,6 @@ public final class RagDeepCheckPipeline {
                 firstPass.confidence(),
                 billing);
         if (attempt.response().isEmpty()) {
-            LOGGER.debug("[B5] {} deep-check skipped: {}", logContext, attempt.skipReason());
             return ApplyResult.skipped(firstPass, attempt.skipReason());
         }
 
@@ -109,13 +104,10 @@ public final class RagDeepCheckPipeline {
         if (learn.isPresent() && !best.hits().isEmpty()) {
             String topId = best.hits().get(0).toolId();
             if (!topId.equals(learn.get().toolId())) {
-                LOGGER.debug("[B5] {} learn conflict_retry_top toolId={} top={}",
-                        logContext, learn.get().toolId(), topId);
                 learn = Optional.empty();
             }
         }
 
-        LOGGER.info("[B5] {} deep-check ok source={} retries={}", logContext, source, response.retryQueries().size());
         return new ApplyResult(best, source, learn, true, true);
     }
 

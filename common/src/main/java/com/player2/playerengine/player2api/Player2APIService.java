@@ -100,8 +100,7 @@ import org.apache.logging.log4j.LogManager;
     */
    public JsonObject completeConversation(ConversationHistory conversationHistory, AiTaskClass taskClass) throws Exception {
       JsonObject requestBody = new JsonObject();
-      JsonArray messagesArray = LogEgressGuard.cappedMessages(
-            conversationHistory.getListJSON(), "Player2APIService.completeConversation");
+      JsonArray messagesArray = conversationHistory.getCappedMessages("Player2APIService.completeConversation");
       requestBody.add("messages", messagesArray);
       if (taskClass == AiTaskClass.DECISION) {
          requestJsonObject(requestBody);
@@ -133,8 +132,7 @@ import org.apache.logging.log4j.LogManager;
    private String completeConversationToString(
          ConversationHistory conversationHistory, AiTaskClass taskClass, boolean jsonObject) throws Exception {
       JsonObject requestBody = new JsonObject();
-      JsonArray messagesArray = LogEgressGuard.cappedMessages(
-            conversationHistory.getListJSON(), "Player2APIService.completeConversationToString");
+      JsonArray messagesArray = conversationHistory.getCappedMessages("Player2APIService.completeConversationToString");
 
       requestBody.add("messages", messagesArray);
       if (jsonObject) {

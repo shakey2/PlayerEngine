@@ -1,6 +1,7 @@
 package com.player2.playerengine.retrieval;
 
 import com.player2.playerengine.commands.base.Command;
+import com.google.gson.JsonObject;
 import com.player2.playerengine.commands.base.CommandExecutor;
 import com.player2.playerengine.player2api.Prompts;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
@@ -8,6 +9,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -29,6 +31,8 @@ public final class RagPromptBuilder {
     public static final int MAX_INJECTED_COMMANDS = 25;
     /** Bounds the complete per-turn validCommands block, including controls, syntax and recovery. */
     public static final int MAX_VALID_COMMANDS_CHARS = 12_000;
+    /** Additional request capacity belongs ONLY to the code-owned, JSON-escaped catalogue. */
+    public static final int MAX_FULL_CATALOG_JSON_CHARS = 128 * 1024;
     private static final String RECOVERY_NOTICE =
             "Use only the listed commands. This shortlist does not guarantee a suitable action. "
             + "If none fits, ask for clarification; do not invent a command or claim completion.\n";
@@ -49,6 +53,46 @@ public final class RagPromptBuilder {
     private static final Set<String> WARNED_MISSING_COMMANDS = new LinkedHashSet<>();
 
     private RagPromptBuilder() {}
+
+    /**
+     * Allowance for text produced solely from the live executor. Retrieved metadata, user text and
+     * status JSON cannot construct one. This object is never serialized or persisted.
+     */
+    public static final class FullCommandCatalog {
+        private final String block;
+        private final Set<String> toolIds;
+
+        private FullCommandCatalog(String block, Set<String> toolIds) {
+            this.block = block;
+            this.toolIds = Set.copyOf(toolIds);
+        }
+
+        public String block() { return block; }
+        public Set<String> toolIds() { return toolIds; }
+    }
+
+    /** No shortlist/count cap. Reject an oversized catalogue whole, never mid-syntax. */
+    public static FullCommandCatalog renderFullCommandCatalog(CommandExecutor executor) {
+        if (executor == null) return null;
+        StringBuilder out = new StringBuilder();
+        Set<String> ids = new LinkedHashSet<>();
+        executor.allCommands().stream().sorted(Comparator.comparing(Command::getName)).forEach(command -> {
+            appendLegacyLine(out, command);
+            out.append("  syntax: ").append(command.getHelpRepresentation()).append('\n');
+            appendPromptDetails(out, command);
+            ids.add(command.getName());
+        });
+        if (ids.isEmpty()) return null;
+        if (Player2ServerConfigHolder.get().isEnableDeepCheckRephrase()) {
+            RagDeepSearchCommands.appendPromptFooter(out);
+        }
+        out.append("This is the full registered command list. Use only these commands. If none fits, "
+                + "ask for clarification; do not invent a command or claim completion.\n");
+        JsonObject field = new JsonObject();
+        field.addProperty("validCommands", out.toString());
+        if (field.toString().length() > MAX_FULL_CATALOG_JSON_CHARS) return null;
+        return new FullCommandCatalog(out.toString(), ids);
+    }
 
     /**
      * Builds the valid-commands text block: always-include ids first, then retrieval hits (deduped).

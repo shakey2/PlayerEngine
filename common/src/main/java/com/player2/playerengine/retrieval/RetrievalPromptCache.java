@@ -14,7 +14,8 @@ public final class RetrievalPromptCache {
     public synchronized void put(RetrievalTurnSnapshot snapshot, List<RetrievalHit> hits,
                                  String renderedValidCommands) {
         if (snapshot == null) throw new IllegalArgumentException("snapshot required");
-        if (renderedValidCommands == null || renderedValidCommands.length() > 64 * 1024) {
+        if (renderedValidCommands == null
+                || renderedValidCommands.length() > 128 * 1024) {
             throw new IllegalArgumentException("prompt block exceeds bound");
         }
         entry = new Entry(snapshot.cacheKey(), hits, renderedValidCommands);
