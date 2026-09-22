@@ -4,6 +4,17 @@ import com.player2.playerengine.agentic.resume.SchematicBuildCheckpointAuthority
 import com.player2.playerengine.agentic.resume.ChainResumeCoordinator;
 import com.player2.playerengine.agentic.resume.ChainResumeWorldRuntime;
 import com.player2.playerengine.agentic.resume.ClaimAuthorityRegistry;
+import com.player2.playerengine.agentic.resume.ClaimBackedReservationService;
+import com.player2.playerengine.agentic.resume.ClaimAllocator;
+import com.player2.playerengine.agentic.resume.ClaimMutationSink;
+import com.player2.playerengine.agentic.resume.CustodyContract;
+import com.player2.playerengine.agentic.resume.CustodyIdentity;
+import com.player2.playerengine.agentic.resume.DesiredClaim;
+import com.player2.playerengine.agentic.resume.LiveClaimObservation;
+import com.player2.playerengine.agentic.resume.ResourceClaim;
+import com.player2.playerengine.agentic.resume.ResourceSelector;
+import com.player2.playerengine.agentic.resume.SchematicMaterialAuthorityView;
+
 import com.player2.playerengine.agentic.resume.SchematicBuildTruth;
 import com.player2.playerengine.agentic.resume.ChainTicket;
 import com.player2.playerengine.agentic.resume.ChainTicketCodec;
@@ -325,7 +336,7 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                     RecoveryFaultInjector.NONE, System::currentTimeMillis,
                     "schematic-receipt-terminal", ticket -> null)) {
                 UserTaskChain scheduler = detachedUserTaskChain();
-                Task physicalRoot = task();
+                Task physicalRoot = new CompletedSchematicCaptureTask();
                 AtomicInteger physicalCallbacks = new AtomicInteger();
                 AtomicInteger callbacks = new AtomicInteger();
                 AtomicReference<OperationGatedTask> rootRef = new AtomicReference<>();
@@ -364,7 +375,7 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                     };
                 });
                 ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(store, port, RecoveryFaultInjector.NONE);
-                ChainTicket candidate = authenticatedTicket(System.currentTimeMillis() + 60_000L);
+                ChainTicket candidate = terminalCaptureTicket(System.currentTimeMillis() + 60_000L);
                 ChainTicket accepting = new ChainTicket(candidate.identity(), candidate.budget(),
                         candidate.plan(), candidate.checkpoint(), candidate.claims(), candidate.recovery(),
                         new ChainTicket.OwnershipGroup(ChainTicketState.PLAN_ACCEPTING, 0L, null,
@@ -385,7 +396,7 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                 AtomicReference<SchematicBuildKeyedStepExecutor.ChildKey> appliedKey = new AtomicReference<>();
                 AtomicReference<ResourceReceipt> appliedEvidence = new AtomicReference<>();
                 SchematicBuildRecoveryTask recoveryTask = schematicRecoveryTask(appliedKey, appliedEvidence,
-                        new AtomicReference<>(), new AtomicReference<>());
+                        new AtomicReference<>("placement_obstruction:5160:-1:false"), new AtomicReference<>());
                 MinecraftChainResumeRuntimePort.SchematicChildRuntime childRuntime =
                         new MinecraftChainResumeRuntimePort.SchematicChildRuntime(store, root.gate(), running,
                                 recoveryTask, new MinecraftChainResumeRuntimePort.SchematicChildWriteAcknowledgement() {
@@ -450,9 +461,13 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                 ChainResumeRuntimePort.PreparedTask prepared = root.current();
                 DurableStepOutcome outcome = new DurableStepOutcome(settled.operationId(), prepared.stepId(),
                         prepared.attemptId(), StepState.SUCCEEDED, "complete", truth);
+                LiveTaskRecoveryBridge.CaptureResult captured = captureCompletedSchematic(
+                        store, root, physicalRoot, settled, authority.bound(), bound);
+                require(captured.status() == LiveTaskRecoveryBridge.Status.OK,
+                        "real terminal bridge rejected the settled live projection: " + captured.reasonToken());
+                settled = store.get(settled.operationId()).orElseThrow();
                 MinecraftChainResumeRuntimePort.BoundaryEvidence evidence = MinecraftChainResumeRuntimePort
-                        .terminalBoundary(prepared, settled.plan().snapshot().steps().get(0), settled, outcome,
-                                LiveTaskRecoveryBridge.CaptureResult.ok(complete, complete.settledReceipts(), List.of()), 1L);
+                        .terminalBoundary(prepared, settled.plan().snapshot().steps().get(0), settled, outcome, captured, 1L);
                 require(evidence != null, "production terminal mapping refused the durable receipt projection");
                 terminalTick.set(new ChainResumeRuntimePort.TickResult(
                         ChainResumeRuntimePort.TickStatus.TERMINAL_SUCCEEDED, settled.operationId(),
@@ -463,7 +478,8 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                 ChainTicket durable = store.get(settled.operationId()).orElseThrow();
                 require(finished.committed() && durable.state() == ChainTicketState.SUCCEEDED
                                 && durable.completion().outbox().truth().equals(truth)
-                                && durable.checkpoint().receiptLedger().equals(complete.settledReceipts())
+                                && durable.checkpoint().receiptLedger().size() == 32
+                                && durable.checkpoint().receiptLedger().containsAll(complete.settledReceipts())
                                 && callbacks.get() == 1 && physicalCallbacks.get() == 0
                                 && scheduler.getCurrentTask() == null && runtime.runtimes().get(settled.operationId()).isEmpty(),
                         "keyed completion did not close ticket, scheduler, truth and callback ownership");
@@ -482,6 +498,126 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
             if (authority != null) authority.close();
             deleteTree(storeRoot, "terminal receipt fixture cleanup failed");
         }
+    }
+
+    /** Replays the reported ledger/claim shape through the real material fence and live bridge. */
+    private static LiveTaskRecoveryBridge.CaptureResult captureCompletedSchematic(
+            ChainTicketStore store, OperationGatedTask root, Task physicalRoot, ChainTicket ticket,
+            SchematicBuildCheckpointAuthority.Bound authority,
+            SchematicBuildKeyedStepExecutor.Bound keyed) throws ReflectiveOperationException {
+        AtomicReference<CompletionStage<ClaimMutationSink.WriteResult>> reportWrite = new AtomicReference<>();
+        TicketClaimMutationSink durableSink = new TicketClaimMutationSink(
+                store, ticket.operationId(), root::gate, ignored -> { });
+        ClaimMutationSink sink = (ClaimMutationSink) Proxy.newProxyInstance(
+                ClaimMutationSink.class.getClassLoader(), new Class<?>[] { ClaimMutationSink.class },
+                (proxy, method, args) -> {
+                    if (!method.getName().equals("persistReconciliation")) {
+                        throw new AssertionError("terminal capture attempted a material mutation");
+                    }
+                    CompletionStage<ClaimMutationSink.WriteResult> write = durableSink.persistReconciliation(
+                            (com.player2.playerengine.agentic.resume.ReconciliationReport) args[0]);
+                    reportWrite.set(write);
+                    return write;
+                });
+        ClaimBackedReservationService.OpenResult opened = ClaimBackedReservationService.openDurable(
+                new ClaimAuthorityRegistry(), ticket.operationId(), UUID.randomUUID(),
+                ticket.claims().desiredClaims(), new ClaimAllocator(),
+                request -> new LiveClaimObservation(request.expectedEpoch(),
+                        request.requiredCustodies().stream().map(custody ->
+                                new LiveClaimObservation.CustodyContext(custody,
+                                        LiveClaimObservation.ContextState.AVAILABLE,
+                                        "owner_inventory_live")).toList(), List.of()),
+                request -> com.player2.playerengine.agentic.resume.DebitGuard.Decision.authorized(),
+                command -> { throw new AssertionError("terminal capture replayed an inventory effect"); },
+                sink, true);
+        require(opened.status() == ClaimBackedReservationService.OpenStatus.OPENED,
+                "terminal capture material authority did not open");
+        ClaimBackedReservationService reservations = opened.service();
+        SchematicMaterialAuthorityView initial = SchematicMaterialAuthorityView.beforeClaims(
+                ticket.operationId(), reservations.desiredClaims(), reservations.allocationEpoch());
+        Class<?> unsafeType = Class.forName("sun.misc.Unsafe");
+        Field singleton = unsafeType.getDeclaredField("theUnsafe");
+        singleton.setAccessible(true);
+        // Capture stores this context but does not dereference its Minecraft-only members.
+        var context = (com.player2.playerengine.agentic.AgenticExecutionContext)
+                unsafeType.getMethod("allocateInstance", Class.class).invoke(singleton.get(null),
+                        com.player2.playerengine.agentic.AgenticExecutionContext.class);
+        SchematicBuildLiveTaskRecoveryBridge bridge = SchematicBuildLiveTaskRecoveryBridge.unbound();
+        bridge.bindRuntime(ticket.operationId(), context, reservations, ticket.identity().executionId(),
+                ticket.identity().completionReceiptId(), initial);
+        require(bridge.installTaskCapabilities(ticket.operationId(), physicalRoot, authority, keyed),
+                "terminal capture did not install the exact live root capabilities");
+        LiveTaskRecoveryBridge.CaptureRequest request = new LiveTaskRecoveryBridge.CaptureRequest(
+                ticket.operationId(), ticket.identity().executionId(), ticket.plan().snapshot().steps().get(0),
+                ticket.checkpoint().current(), ticket.budget().absoluteHardDeadlineEpochMs(),
+                ticket.recovery().retryBudget().remainingActiveTickBudget(), "terminal_completion");
+        require(bridge.capture(physicalRoot, request).status() != LiveTaskRecoveryBridge.Status.OK,
+                "stale admission authority unexpectedly authorized terminal capture");
+        SchematicMaterialAuthorityView.RehydrateResult refreshed =
+                SchematicMaterialAuthorityView.rehydrateForTerminalCapture(ticket.operationId(), reservations,
+                        ticket.claims(), ticket.checkpoint().current(), true);
+        if (refreshed.status() == SchematicMaterialAuthorityView.RehydrateStatus.PENDING) {
+            require(reportWrite.get().toCompletableFuture().join().storedSuccessfully(),
+                    "real terminal reconciliation write was rejected");
+            refreshed = SchematicMaterialAuthorityView.rehydrateForTerminalCapture(
+                    ticket.operationId(), reservations, ticket.claims(), ticket.checkpoint().current(), true);
+        }
+        require(refreshed.ready(), "terminal material refresh failed: " + refreshed.reasonToken());
+        require(bridge.updateMaterialAuthority(ticket.operationId(), refreshed.view()),
+                "real bridge rejected refreshed terminal material authority");
+        return bridge.capture(physicalRoot, request);
+    }
+
+    private static final class CompletedSchematicCaptureTask extends Task implements SchematicBuildRecoveryTask {
+        @Override public void bindSchematicCheckpointAuthority(SchematicBuildCheckpointAuthority.Bound ignored) { }
+        @Override public void bindSchematicKeyedStepExecutor(SchematicBuildKeyedStepExecutor.Bound ignored) { }
+        @Override public SchematicBuildRecoveryProjection captureSchematicRecoveryCheckpoint(CaptureRequest request) {
+            RecoveryCheckpoint complete = SchematicBuildResumeSelfTest.completedRecoveryCheckpoint(
+                    request.operationId(), request.executionId(), request.persistedCheckpoint());
+            return new SchematicBuildRecoveryProjection(request.operationId(), request.frozenSpec(), complete,
+                    complete.settledReceipts(), List.of(HASH), request.materialAuthority());
+        }
+        @Override public boolean isFinished() { return true; }
+        @Override protected void onStart() { }
+        @Override protected Task onTick() { throw new AssertionError("terminal physical root was replayed"); }
+        @Override protected void onStop(Task interruptTask) { }
+        @Override protected boolean isEqual(Task other) { return this == other; }
+        @Override protected String toDebugString() { return "completed-schematic-capture-self-test"; }
+    }
+
+    private static ChainTicket terminalCaptureTicket(long deadline) {
+        ChainTicket base = authenticatedTicket(deadline);
+        CustodyContract custody = new CustodyContract("playerengine:inventory_custody",
+                CustodyContract.Scope.OWNER_INVENTORY, CustodyContract.Ownership.CONSUMED, false);
+        CustodyIdentity identity = new CustodyIdentity(custody.protocolId(), custody.scope(), base.botUuid().toString());
+        List<DesiredClaim> claims = new ArrayList<>();
+        for (String item : List.of("bookshelf", "enchanting_table", "chest")) {
+            ResourceKey resource = ResourceKey.simple("minecraft:item", "minecraft:" + item);
+            long units = item.equals("bookshelf") ? 15L : item.equals("chest") ? 2L : 1L;
+            ResourceClaim demand = new ResourceClaim(UUID.randomUUID(), new ResourceSelector.Exact(resource),
+                    units, ResourceClaim.ClaimKind.CONSUMPTIVE, custody);
+            DesiredClaim claim = DesiredClaim.live(demand, "schematic", 0, true,
+                    DesiredClaim.Mode.CONSUME, identity, List.of());
+            claims.add(item.equals("chest") ? claim : claim.withReconciledUnits(units));
+        }
+        StepRecoveryContract contract = SchematicBuildRecoveryContract.step("schematic", frozen(),
+                claims.stream().map(DesiredClaim::claim).toList(), List.of(), List.of(), RetryContract.none());
+        DurableChainSnapshot snapshot = DurableChainSnapshot.create(base.operationId(), base.identity().executionId(),
+                base.identity().completionReceiptId(), List.of(contract), List.of(), deadline, 100L);
+        List<ResourceReceipt> history = new ArrayList<>();
+        for (int index = 0; index < 31; index++) {
+            history.add(new ResourceReceipt(UUID.randomUUID(), base.checkpoint().current().attemptId(),
+                    "schematic", index, new ResourceReceipt.WorldMutation(UUID.randomUUID(),
+                            new TypedValue.CoordinateValue("minecraft:overworld", index, 64, 2), HASH, HASH)));
+        }
+        ChainTicket.IdentityGroup id = base.identity();
+        return new ChainTicket(new ChainTicket.IdentityGroup(id.schemaVersion(), id.operationId(), id.executionId(),
+                id.completionReceiptId(), snapshot.semanticPlanHash(), id.botUuid(), id.ownerUuid(), id.worldId(),
+                id.dimensionId(), id.interruptionOriginToken(), id.interruptionAuthorityToken()), base.budget(),
+                new ChainTicket.PlanGroup(snapshot, 1L), new ChainTicket.CheckpointGroup(0, "schematic", null,
+                        base.checkpoint().current(), null, List.of(), history, List.of()),
+                new ChainTicket.ClaimGroup(claims, List.of(), null, "not_reconciled"),
+                base.recovery(), base.ownership(), base.completion());
     }
 
     private static void publishedChildRuntimeWriteAutomaticallyRearmsRoot() {
