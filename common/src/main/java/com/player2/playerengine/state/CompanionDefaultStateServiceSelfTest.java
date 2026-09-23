@@ -155,6 +155,9 @@ public final class CompanionDefaultStateServiceSelfTest {
                             && retryView.controlledReasonToken().orElseThrow().equals("HERO_PENDING_SAVE_RETRY")
                             && first.captureCalls == 1,
                     "pending-anchor capture retry did not remain visibly pending");
+            require(service.transition(request(owner, character, CompanionDefaultState.HERO)).outcome()
+                            == CompanionDefaultStateTransitionResult.Outcome.UNCHANGED,
+                    "same-state pending-anchor request changed durable policy");
             first.captureResult = CompanionDefaultStateService.CaptureResult.resolved(
                     "minecraft:overworld", new HeroGuardTether.AnchorPosition(4.0D, 70.0D, -2.0D));
             service.reconcileProbeForSelfTest(owner, character, 20L);

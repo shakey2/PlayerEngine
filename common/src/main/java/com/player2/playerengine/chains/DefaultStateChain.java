@@ -133,6 +133,14 @@ public final class DefaultStateChain extends TaskChain {
         return new CompanionDefaultStatePolicy(this.desiredState, this.desiredRevision, this.heroGuard);
     }
 
+    /** New work may restart a stopped executor, but never recreate a detached body's authority. */
+    public synchronized void resumeBoundPolicy() {
+        if (!this.bound || this.lifecycleActive || this.policyConflict) return;
+        if (this.executor == null) this.executor = createExecutor(this.desiredState, currentPolicy());
+        this.executorRevision = this.executor == null ? -1L : this.desiredRevision;
+        this.lifecycleActive = true;
+    }
+
     public synchronized void detach() {
         stopExecutor(true);
         this.bound = false;

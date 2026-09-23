@@ -117,6 +117,8 @@ public class PlayerEngineController {
    private final java.util.Set<UUID> queuedDefaultStateActions = ConcurrentHashMap.newKeySet();
    private volatile boolean defaultStateBindingMarshalQueued;
    private volatile MinecraftServer defaultStateServer;
+   /** Runtime ordering only; never a persisted policy revision. */
+   private volatile long defaultStateStopGeneration;
    private TaskStepExecutorAdapter stepExecutorAdapter;
    private FoodChain foodChain;
    private MobDefenseChain mobDefenseChain;
@@ -328,19 +330,18 @@ public class PlayerEngineController {
       return decision.accepted() && !canonicalBinding;
    }
 
-   private void initializeDefaultStateBinding() {
+   private synchronized void initializeDefaultStateBinding() {
       if (!this.defaultStateAuthorization.bindingAuthorized()
             || this.companionOwnerUuid == null || this.companionCharacterId == null) return;
-      MinecraftServer server = this.defaultStateServer;
-      if (server == null) return;
-      if (server.isStopped()) return;
-      if (!server.isSameThread()) {
+      DefaultStateSchedulingGuard scheduling = defaultStateScheduling();
+      if (scheduling == null || scheduling.stopped()) return;
+      if (!scheduling.sameThread()) {
          if (!this.defaultStateBindingMarshalQueued) {
             this.defaultStateBindingMarshalQueued = true;
             try {
-               server.execute(() -> {
+               scheduling.execute(() -> {
                   this.defaultStateBindingMarshalQueued = false;
-                  if (server.isStopped() || !server.isSameThread()) return;
+                  if (scheduling.stopped() || !scheduling.sameThread()) return;
                   initializeDefaultStateBinding();
                });
             } catch (RuntimeException queueFailure) {
@@ -349,7 +350,7 @@ public class PlayerEngineController {
          }
          return;
       }
-      this.defaultStateService = CompanionDefaultStateServiceRegistry.forServer(server);
+      this.defaultStateService = scheduling.service();
       String legacyIdle = this.settings == null ? "" : this.settings.getIdleCommand();
       this.defaultStateBindingView = this.defaultStateService.bindController(this.companionOwnerUuid, this.companionCharacterId,
             legacyIdle, this.stableOwnerName, this, this.defaultStateChain);
@@ -367,7 +368,8 @@ public class PlayerEngineController {
       }
    }
 
-   private void unbindDefaultState() {
+   private synchronized void unbindDefaultState() {
+      this.defaultStateStopGeneration++;
       this.defaultStateAuthorization.stop();
       CompanionDefaultStateService service = this.defaultStateService;
       this.defaultStateService = null;
@@ -706,16 +708,35 @@ public class PlayerEngineController {
     * {@link TaskStepExecutorAdapter} when applicable (e.g. disconnect policy).
     */
    public void stop(StopReason trackedStepCancelReason) {
+      beginAutomationStop(trackedStepCancelReason);
       clearAgenticRetrievalHandoff();
-      if (com.player2.playerengine.agentic.resume.minecraft.TaskChainRecoveryRuntimeManager.cancelExisting(
-            this, trackedStepCancelReason == null ? "cancelled" : trackedStepCancelReason.name().toLowerCase())) {
+      if (requestDurableStop(trackedStepCancelReason == null
+            ? "cancelled" : trackedStepCancelReason.name().toLowerCase(java.util.Locale.ROOT))) {
          return;
       }
       completeDurableStop(trackedStepCancelReason == null
-            ? "cancelled" : trackedStepCancelReason.name().toLowerCase());
+            ? "cancelled" : trackedStepCancelReason.name().toLowerCase(java.util.Locale.ROOT));
    }
 
-   /** Runs ordinary teardown only after a durable operation has committed its terminal ticket. */
+   /** Durable admission may retain cleanup/outbox ownership after accepting this stop. */
+   protected boolean requestDurableStop(String reasonToken) {
+      return com.player2.playerengine.agentic.resume.minecraft.TaskChainRecoveryRuntimeManager.cancelExisting(
+            this, reasonToken);
+   }
+
+   private synchronized void beginAutomationStop(StopReason reason) {
+      this.defaultStateStopGeneration++;
+      // Revoke at request time: durable cleanup can be deferred, skipped after its once gate,
+      // or observe a later operator reason. None of those may restore terminal body authority.
+      if (reason != null && reason != StopReason.CANCELLED_OPERATOR) this.unbindDefaultState();
+   }
+
+   /** Initial authority may bind after stop, but only a fresh task/state request may start it. */
+   public boolean mayAutomaticallyStartDefaultState() {
+      return this.defaultStateStopGeneration == 0L;
+   }
+
+   /** Cancels automation only after a durable operation has committed its terminal ticket. */
    public void completeDurableStop(String reasonToken) {
       StopReason trackedStepCancelReason;
       try {
@@ -724,8 +745,8 @@ public class PlayerEngineController {
       } catch (IllegalArgumentException invalid) {
          trackedStepCancelReason = StopReason.CANCELLED_OPERATOR;
       }
+      beginAutomationStop(trackedStepCancelReason);
       this.stepExecutorAdapter.armPendingChainCancel(trackedStepCancelReason);
-      this.unbindDefaultState();
       clearAgenticRetrievalHandoff();
       this.getUserTaskChain().cancel(this, trackedStepCancelReason);
       if (this.taskRunner.getCurrentTaskChain() != null) {
@@ -928,7 +949,7 @@ public class PlayerEngineController {
    }
 
    /** Unconditional controller/model transition; persistence and exact live apply are one service operation. */
-   public CompanionDefaultStateTransitionResult transitionDefaultState(
+   public synchronized CompanionDefaultStateTransitionResult transitionDefaultState(
           CompanionDefaultState desiredState, String sourceToken, UUID actionId) {
       if (!this.canonicalDefaultStateBinding || this.defaultStateService == null
             || this.companionOwnerUuid == null || this.companionCharacterId == null) {
@@ -941,8 +962,8 @@ public class PlayerEngineController {
       CompanionDefaultStateTransitionRequest request = new CompanionDefaultStateTransitionRequest(
             this.companionOwnerUuid, this.companionCharacterId, desiredState, OptionalLong.empty(),
             sourceToken, actionId);
-      MinecraftServer server = this.defaultStateServer;
-      if (server == null) {
+      DefaultStateSchedulingGuard scheduling = defaultStateScheduling();
+      if (scheduling == null) {
          CompanionDefaultStateView current = this.defaultStateBindingView != null
                ? this.defaultStateBindingView : this.defaultStateChain.currentView();
          return new CompanionDefaultStateTransitionResult(
@@ -950,8 +971,6 @@ public class PlayerEngineController {
                current.persistenceRevision(), current.persistenceRevision(), current.desiredState(),
                CompanionDefaultExecutionStatus.APPLY_FAILED, Optional.of("WRONG_THREAD_RETRY_FAILED"), current);
       }
-      DefaultStateSchedulingGuard scheduling = new DefaultStateSchedulingGuard(
-            server::isStopped, server::isSameThread);
       if (scheduling.stopped()) {
          CompanionDefaultStateView current = this.defaultStateBindingView != null
                ? this.defaultStateBindingView : this.defaultStateChain.currentView();
@@ -965,19 +984,23 @@ public class PlayerEngineController {
                ? this.defaultStateBindingView
                : this.defaultStateChain.currentView();
          if (this.queuedDefaultStateActions.add(actionId)) {
+            long admittedGeneration = this.defaultStateStopGeneration;
             try {
-               server.execute(() -> {
-                  if (scheduling.stopped() || !scheduling.sameThread()) {
-                     this.queuedDefaultStateActions.remove(actionId);
-                     return;
-                  }
-                  try {
-                     CompanionDefaultStateTransitionResult queued = this.defaultStateService.transition(request, this);
-                     reportDefaultStateRuntimeEvent(eventForTransition(queued, true));
-                  } catch (RuntimeException failure) {
-                     reportDefaultStateRuntimeEvent(DefaultStateRuntimeEvent.DEFAULT_STATE_RETRY_FAILED);
-                  } finally {
-                     this.queuedDefaultStateActions.remove(actionId);
+               scheduling.execute(() -> {
+                  synchronized (this) {
+                     try {
+                        if (scheduling.stopped() || !scheduling.sameThread()) return;
+                        if (admittedGeneration != this.defaultStateStopGeneration) {
+                           reportDefaultStateRuntimeEvent(DefaultStateRuntimeEvent.DEFAULT_STATE_RETRY_FAILED);
+                           return;
+                        }
+                        CompanionDefaultStateTransitionResult queued = this.defaultStateService.transition(request, this);
+                        reportDefaultStateRuntimeEvent(eventForTransition(queued, true));
+                     } catch (RuntimeException failure) {
+                        reportDefaultStateRuntimeEvent(DefaultStateRuntimeEvent.DEFAULT_STATE_RETRY_FAILED);
+                     } finally {
+                        this.queuedDefaultStateActions.remove(actionId);
+                     }
                   }
                });
             } catch (RuntimeException queueFailure) {
@@ -1018,19 +1041,40 @@ public class PlayerEngineController {
       return DefaultStateRuntimeEvent.DEFAULT_STATE_RETRY_FAILED;
    }
 
-   /** Production scheduling seam; tests can drive stop/thread races without fabricating a server. */
+   /** Server effects are isolated so lifecycle tests can drain the actual queued controller work. */
+   protected DefaultStateSchedulingGuard defaultStateScheduling() {
+      MinecraftServer server = this.defaultStateServer;
+      return server == null ? null : new DefaultStateSchedulingGuard(
+            server::isStopped, server::isSameThread, server::execute,
+            () -> CompanionDefaultStateServiceRegistry.forServer(server));
+   }
+
    public static final class DefaultStateSchedulingGuard {
       private final BooleanSupplier stopped;
       private final BooleanSupplier sameThread;
+      private final Consumer<Runnable> dispatcher;
+      private final java.util.function.Supplier<CompanionDefaultStateService> service;
 
       public DefaultStateSchedulingGuard(BooleanSupplier stopped, BooleanSupplier sameThread) {
+         this(stopped, sameThread,
+               task -> { throw new IllegalStateException("dispatcher unavailable"); },
+               () -> { throw new IllegalStateException("service unavailable"); });
+      }
+
+      public DefaultStateSchedulingGuard(BooleanSupplier stopped, BooleanSupplier sameThread,
+            Consumer<Runnable> dispatcher,
+            java.util.function.Supplier<CompanionDefaultStateService> service) {
          this.stopped = java.util.Objects.requireNonNull(stopped, "stopped");
          this.sameThread = java.util.Objects.requireNonNull(sameThread, "sameThread");
+         this.dispatcher = java.util.Objects.requireNonNull(dispatcher, "dispatcher");
+         this.service = java.util.Objects.requireNonNull(service, "service");
       }
 
       public boolean stopped() { return this.stopped.getAsBoolean(); }
       public boolean sameThread() { return this.sameThread.getAsBoolean(); }
       public boolean mayQueue() { return !stopped() && !sameThread(); }
+      public void execute(Runnable task) { this.dispatcher.accept(task); }
+      public CompanionDefaultStateService service() { return this.service.get(); }
    }
 
    public boolean isDefaultStateHeroActuallyExecuting() {
