@@ -372,8 +372,16 @@ public final class ChainResumeCoordinator {
                 return terminalAsync(entry, ticket, ChainTicketState.FAILED,
                         capture.reasonToken(), nowEpochMs);
             }
+            RecoveryRetryBudget.Update spent = spendCapturedActiveTicks(ticket.recovery().retryBudget(),
+                    capture.checkpoint().current(), 0L, nowEpochMs);
+            if (!spent.allowed()) {
+                return terminalAsync(entry, ticket, ChainTicketState.FAILED,
+                        spent.status().name().toLowerCase(), nowEpochMs);
+            }
+            ChainTicket.RecoveryGroup recovery = new ChainTicket.RecoveryGroup(ticket.recovery().overlay(),
+                    spent.budget(), ticket.recovery().nextEligibleTick(), ticket.recovery().statusReasonToken());
             return transitionAsync(ticket, ChainTicketState.QUIESCING, capture.checkpoint(),
-                    ticket.claims(), ticket.recovery(), ticket.ownership().leaseOwner(),
+                    ticket.claims(), recovery, ticket.ownership().leaseOwner(),
                     ticket.ownership().leaseExpiryEpochMs(), ticket.completion(), entry.gate())
                     .thenCompose(quiescing -> {
                         if (!quiescing.committed()) return completed(quiescing);
@@ -783,8 +791,8 @@ public final class ChainResumeCoordinator {
             ChainResumeRuntimePort.TickResult tick,
             long nowEpochMs
     ) {
-        RecoveryRetryBudget.Update spent = ticket.recovery().retryBudget()
-                .spendActiveTicks(nowEpochMs, tick.activeTicksConsumed());
+        RecoveryRetryBudget.Update spent = spendCapturedActiveTicks(ticket.recovery().retryBudget(),
+                tick.boundary().checkpoint(), tick.activeTicksConsumed(), nowEpochMs);
         if (!spent.allowed()) {
             return terminalAsync(entry, ticket, ChainTicketState.FAILED,
                     spent.status().name().toLowerCase(), nowEpochMs);
@@ -958,8 +966,8 @@ public final class ChainResumeCoordinator {
                 return completed(Result.noChange(ticket, "terminal_checkpoint_capture_pending"));
             }
         }
-        RecoveryRetryBudget.Update spent = ticket.recovery().retryBudget()
-                .spendActiveTicks(pending.completedEpochMs(), tick.activeTicksConsumed());
+        RecoveryRetryBudget.Update spent = spendCapturedActiveTicks(ticket.recovery().retryBudget(),
+                tick.boundary().checkpoint(), tick.activeTicksConsumed(), pending.completedEpochMs());
         if (!spent.allowed()) {
             return completed(Result.rejected(ticket.operationId(),
                     spent.status().name().toLowerCase()));
@@ -1679,6 +1687,14 @@ public final class ChainResumeCoordinator {
                 source.phase(), source.attemptId(), source.hardDeadlineEpochMs(), remainingTicks,
                 source.checkpointCodecId(), source.checkpointCodecVersion(), source.state(),
                 source.settledReceipts());
+    }
+
+    private static RecoveryRetryBudget.Update spendCapturedActiveTicks(
+            RecoveryRetryBudget budget, RecoveryCheckpoint captured, long activeTicksConsumed, long nowEpochMs) {
+        // The task and port count the same work independently. Keep the lower remaining budget;
+        // adding both debits would charge the captured ticks twice.
+        long capturedTicks = budget.remainingActiveTickBudget() - captured.remainingActiveTickBudget();
+        return budget.spendActiveTicks(nowEpochMs, Math.max(activeTicksConsumed, capturedTicks));
     }
 
     private static ChainTicket replaceClaimsRecovery(

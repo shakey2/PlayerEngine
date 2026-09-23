@@ -31,21 +31,6 @@ public final class SchematicBuildLiveTaskRecoveryBridge implements LiveTaskRecov
     private final SchematicBuildReconstructionAuthority reconstructionAuthority;
     private final ConcurrentHashMap<UUID, RuntimeBinding> bindings = new ConcurrentHashMap<>();
 
-    // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] Optional disk-only observer; capture request supplies the operation identity.
-    private volatile java.util.function.BiConsumer<UUID, RuntimeException> debugCaptureObserver;
-
-    void debugObserveCaptureFailures(java.util.function.BiConsumer<UUID, RuntimeException> observer) {
-        debugCaptureObserver = observer;
-    }
-
-    private void debugCaptureFailure(UUID operationId, RuntimeException failure) {
-        try {
-            var observer = debugCaptureObserver;
-            if (observer != null) observer.accept(operationId, failure);
-        } catch (RuntimeException ignored) { }
-    }
-    // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
-
     public SchematicBuildLiveTaskRecoveryBridge(SchematicBuildRecoveryTask.TaskFactory taskFactory) {
         this(taskFactory, null, null);
     }
@@ -244,14 +229,8 @@ public final class SchematicBuildLiveTaskRecoveryBridge implements LiveTaskRecov
             return CaptureResult.ok(checkpoint, projection.receipts(),
                     projection.frozenIdentityFingerprints());
         } catch (IllegalArgumentException | ArithmeticException invalidProjection) {
-            // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] Preserve the original controlled failure; observer cannot replace it.
-            debugCaptureFailure(request.operationId(), invalidProjection);
-            // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
             return CaptureResult.failed("schematic_checkpoint_invalid");
         } catch (RuntimeException taskFailure) {
-            // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] Preserve the original controlled failure; no message or full stack is logged.
-            debugCaptureFailure(request.operationId(), taskFailure);
-            // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
             return CaptureResult.failed("schematic_checkpoint_capture_failed");
         }
     }

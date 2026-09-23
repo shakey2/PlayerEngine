@@ -105,136 +105,6 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
     private volatile ChainResumeWorldRuntime worldRuntime;
     private volatile LifecycleDispatcher lifecycleDispatcher;
 
-    // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] At most two sequential operations share one terminal-only diagnostic budget.
-    private volatile UUID debugTerminalOperation;
-    private volatile Handle debugTerminalHandle;
-    private volatile boolean debugTerminalArmed;
-    private final Map<String, String> debugTerminalStates = new HashMap<>();
-    private int debugTerminalSelections;
-    private int debugTerminalLines;
-    private long debugTerminalNextHeartbeat;
-
-    private void debugSelectTerminalOperation(Handle handle) {
-        try {
-            if (!(handle.task instanceof SchematicBuildTask)) return;
-            UUID previous = debugTerminalOperation;
-            ChainTicket completed = previous == null || worldRuntime == null ? null
-                    : worldRuntime.store().get(previous).orElse(null);
-            boolean mayAdvance = previous != null && !sessions.containsKey(previous)
-                    && completed != null && completed.state().isTerminal()
-                    && completed.completion().isDurablyComplete();
-            synchronized (debugTerminalStates) {
-                if (debugTerminalOperation == null || (Objects.equals(previous, debugTerminalOperation)
-                        && mayAdvance && debugTerminalSelections < 2)) {
-                    debugTerminalOperation = handle.prepared.operationId();
-                    debugTerminalSelections++;
-                    debugTerminalArmed = false;
-                    debugTerminalStates.clear();
-                    debugTerminalNextHeartbeat = 0L;
-                }
-                if (!debugTerminalOperation.equals(handle.prepared.operationId())) return;
-                debugTerminalHandle = handle;
-            }
-            debugTerminalEvent(handle.prepared.operationId(), "selected", "schematic_selected",
-                    "attempt=" + handle.prepared.attemptId(), false);
-        } catch (RuntimeException ignored) { }
-    }
-
-    boolean debugTerminalObservationEnabled(UUID operationId) {
-        try {
-            Handle handle = debugTerminalHandle;
-            return debugTerminalOperation != null && debugTerminalOperation.equals(operationId)
-                    && handle != null && handle.prepared.operationId().equals(operationId)
-                    && (debugTerminalArmed || handle.outcome.get() != null
-                    || handle.task instanceof SchematicBuildTask schematic && schematic.isTerminal());
-        } catch (RuntimeException ignored) {
-            return false;
-        }
-    }
-
-    void debugTerminalEvent(UUID operationId, String point, String state, String detail, boolean heartbeat) {
-        try {
-            if (debugTerminalOperation == null || !debugTerminalOperation.equals(operationId)) return;
-            Handle handle = debugTerminalHandle;
-            boolean terminal = handle != null && handle.prepared.operationId().equals(operationId)
-                    && (handle.outcome.get() != null
-                    || handle.task instanceof SchematicBuildTask schematic && schematic.isTerminal());
-            long now = System.currentTimeMillis();
-            synchronized (debugTerminalStates) {
-                if (!operationId.equals(debugTerminalOperation) || debugTerminalLines >= 96) return;
-                if (terminal) debugTerminalArmed = true;
-                if (!debugTerminalArmed && !"selected".equals(point)) return;
-                if (state.equals(debugTerminalStates.get(point))
-                        && (!heartbeat || now < debugTerminalNextHeartbeat)) return;
-                debugTerminalStates.put(point, state);
-                if (heartbeat) debugTerminalNextHeartbeat = now + 30_000L;
-                String line = "[DBG schematic-terminal-handoff-2026-09-22] op=" + operationId
-                        + " point=" + point + " " + state + (detail.isEmpty() ? "" : " " + detail);
-                line = line.replace('\r', ' ').replace('\n', ' ');
-                if (line.length() > 1_120) line = line.substring(0, 1_120);
-                if (++debugTerminalLines == 96) line += " limit=96 future_events_suppressed";
-                com.player2.playerengine.util.Debug.LOGGER.info("{}", line);
-            }
-        } catch (RuntimeException ignored) { }
-    }
-
-    private void debugTerminalFailure(UUID operationId, String point, RuntimeException failure) {
-        try {
-            if (!debugTerminalObservationEnabled(operationId)) return;
-            String frame = "not_in_first_64";
-            StackTraceElement[] frames = failure.getStackTrace();
-            for (int index = 0; index < Math.min(64, frames.length); index++) {
-                StackTraceElement candidate = frames[index];
-                if (candidate.getClassName().startsWith("com.player2.playerengine.")) {
-                    frame = candidate.getClassName() + "#" + candidate.getMethodName()
-                            + ":" + candidate.getLineNumber();
-                    break;
-                }
-            }
-            debugTerminalEvent(operationId, point,
-                    "exceptionClass=" + failure.getClass().getName() + " projectFrame=" + frame, "", false);
-        } catch (RuntimeException ignored) { }
-    }
-
-    void debugTerminalSnapshot(UUID operationId, boolean lifecycleActive) {
-        try {
-            if (!debugTerminalObservationEnabled(operationId)) return;
-            Handle handle = debugTerminalHandle;
-            SchematicBuildTask physical = handle != null && handle.task instanceof SchematicBuildTask schematic
-                    ? schematic : null;
-            DurableStepOutcome outcome = handle == null ? null : handle.outcome.get();
-            boolean terminal = physical != null && physical.isTerminal();
-            Session session = sessions.get(operationId);
-            ChainResumeWorldRuntime runtime = worldRuntime;
-            var entry = runtime == null ? null : runtime.runtimes().get(operationId).orElse(null);
-            OperationGatedTask root = entry == null ? null : entry.root();
-            PreparedTask current = root == null ? null : root.current();
-            ChainTicket ticket = runtime == null ? null : runtime.store().get(operationId).orElse(null);
-            var settlement = entry == null ? null : entry.pendingTerminalSettlement();
-            debugTerminalEvent(operationId, "manager", "lifecycleActive=" + lifecycleActive
-                            + " physicalTerminal=" + terminal
-                            + " physicalOutcome=" + (physical != null && physical.outcome().isPresent())
-                            + " publishedOutcome=" + (outcome != null)
-                            + " activeHandle=" + (session != null && session.activeHandle == handle)
-                            + " currentPhysical=" + (session != null && handle != null
-                            && session.controller.getUserTaskChain().getCurrentTask() == handle.task)
-                            + " runtime=" + (entry != null) + " root=" + (root != null)
-                            + " preparedMatch=" + (current != null && handle != null
-                            && current.opaqueHandleId().equals(handle.prepared.opaqueHandleId()))
-                            + " gateClosed=" + (entry == null || entry.gate().isClosed())
-                            + " tickAllowed=" + (root != null && root.isTaskTickAllowed())
-                            + " activeJournal=" + (entry != null && entry.pendingActiveTickJournal() != null)
-                            + " terminalRetained=" + (settlement != null)
-                            + " boundaryPresent=" + (settlement != null && settlement.tick() != null
-                            && settlement.tick().boundary() != null)
-                            + " boundaryJournaled=" + (settlement != null && settlement.boundaryJournaled())
-                            + " ticket=" + (ticket == null ? "absent" : ticket.state()),
-                    "attempt=" + (handle == null ? "absent" : handle.prepared.attemptId())
-                            + " revision=" + (ticket == null ? -1L : ticket.recordRevision()), true);
-        } catch (RuntimeException ignored) { }
-    }
-    // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
-
     public MinecraftChainResumeRuntimePort(
             AgenticStepFactoryRegistry taskFactories,
             LiveTaskRecoveryBridgeRegistry recoveryBridges
@@ -1007,11 +877,6 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                                             : null),
                             () -> {
                                 LifecycleDispatcher dispatcher = lifecycleDispatcher;
-                                // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] Observe the existing outcome publication.
-                                debugTerminalEvent(prepared.operationId(), "outcome_published",
-                                        "successful=" + outcome.successful() + " dispatcher=" + (dispatcher != null),
-                                        "attempt=" + prepared.attemptId(), false);
-                                // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
                                 if (dispatcher != null) {
                                     dispatcher.attemptCompleted(prepared.operationId());
                                 }
@@ -1023,9 +888,6 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             }
             handle.installed = true;
             session.activeHandle = handle;
-            // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] Select the first schematic, then at most one after durable closeout.
-            debugSelectTerminalOperation(handle);
-            // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
             return PortResult.ok();
         } catch (RuntimeException schedulingFailure) {
             session.controller.getStepExecutorAdapter().forgetDurableOperation(root.operationId());
@@ -1225,10 +1087,6 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             handle.unjournaledTicks = accounting.unjournaledTicks();
             return accounting.result();
         }
-        // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] The original gated tick observed the completion.
-        debugTerminalEvent(task.operationId(), "outcome_observed", "successful=" + outcome.successful(),
-                "attempt=" + task.attemptId(), false);
-        // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
         long spent = Math.max(1L, handle.unjournaledTicks);
         handle.unjournaledTicks = 0L;
         ChainTicket ticket = worldRuntime == null ? null
@@ -2070,16 +1928,6 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
     public TickResult retryTerminalBoundary(PreparedTask task, TickResult pending) {
         Session session = sessions.get(task.operationId());
         Handle handle = session == null ? null : session.handles.get(task.opaqueHandleId());
-        // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] Passive eligibility for the existing bookkeeping retry.
-        if (pending != null) debugTerminalEvent(task.operationId(), "retry_guard",
-                "activeHandle=" + (handle != null && session.activeHandle == handle)
-                        + " preparedMatch=" + (handle != null && task.equals(handle.prepared))
-                        + " pendingTerminal=" + pending.status().isTerminal()
-                        + " boundaryPresent=" + (pending.boundary() != null)
-                        + " operationMatch=" + task.operationId().equals(pending.operationId())
-                        + " stepMatch=" + task.stepId().equals(pending.stepId())
-                        + " attemptMatch=" + task.attemptId().equals(pending.attemptId()), "", false);
-        // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
         if (handle == null || session.activeHandle != handle || !task.equals(handle.prepared)
                 || !pending.status().isTerminal() || pending.boundary() != null
                 || !task.operationId().equals(pending.operationId())
@@ -2088,11 +1936,6 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         DurableStepOutcome outcome = handle.outcome.get();
         ChainTicket ticket = worldRuntime == null ? null
                 : worldRuntime.store().get(task.operationId()).orElse(null);
-        // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] Distinguish missing outcome/ticket from capture refusal.
-        debugTerminalEvent(task.operationId(), "retry_outcome", "outcomePresent=" + (outcome != null)
-                        + " ticketPresent=" + (ticket != null) + " successMatches=" + (outcome != null
-                        && outcome.successful() == (pending.status() == TickStatus.TERMINAL_SUCCEEDED)), "", false);
-        // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
         if (outcome == null || ticket == null
                 || outcome.successful() != (pending.status() == TickStatus.TERMINAL_SUCCEEDED)) return pending;
         BoundaryEvidence evidence = completedBoundary(handle, ticket, outcome);
@@ -2105,31 +1948,13 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
 
     private BoundaryEvidence completedBoundary(
             Handle handle, ChainTicket ticket, DurableStepOutcome outcome) {
-        // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] Observe failures without changing their propagation.
-        try {
-        // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
         LiveTaskRecoveryBridge bridge = bridgeFor(ticket, handle.contract.kind());
-        // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] Capture entry prerequisites.
-        debugTerminalEvent(ticket.operationId(), "bridge", bridge == null ? "bridge_missing" : "bridge_present",
-                "", false);
-        // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
         if (bridge == null) return null;
         RecoveryCheckpoint before = ticket.checkpoint().current();
-        // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] Exact checkpoint and attempt identity, never checkpoint contents.
-        debugTerminalEvent(ticket.operationId(), "checkpoint", "present=" + (before != null)
-                        + " checkpointMatch=" + (before != null
-                        && before.checkpointId().equals(handle.prepared.checkpoint().checkpointId()))
-                        + " attemptMatch=" + (before != null && before.attemptId().equals(handle.prepared.attemptId())),
-                "", false);
-        // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
         if (before == null || !before.checkpointId().equals(handle.prepared.checkpoint().checkpointId())
                 || !before.attemptId().equals(handle.prepared.attemptId())) return null;
         if (bridge instanceof SchematicBuildLiveTaskRecoveryBridge schematic) {
             Session session = sessions.get(ticket.operationId());
-            // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] Separate missing session from material refresh refusal.
-            debugTerminalEvent(ticket.operationId(), "material_session",
-                    session == null ? "session_missing" : "session_present", "", false);
-            // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
             if (session == null) return null;
             boolean terminalCapture = !outcome.successful()
                     || (handle.prepared.kind() == TaskKind.ORIGINAL
@@ -2139,19 +1964,8 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                             ticket.operationId(), session.reservations, ticket.claims(), before, outcome.successful())
                     : SchematicMaterialAuthorityView.rehydrate(
                             ticket.operationId(), session.reservations, ticket.claims(), before);
-            // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] Preserve short-circuiting and evaluate the existing update once.
-            debugTerminalEvent(ticket.operationId(), "material_refresh",
-                    "status=" + refreshed.status() + " reason=" + refreshed.reasonToken(), "", false);
-            boolean debugMaterialUpdated = refreshed.ready()
-                    && schematic.updateMaterialAuthority(ticket.operationId(), refreshed.view());
-            debugTerminalEvent(ticket.operationId(), "material_update",
-                    !refreshed.ready() ? "not_attempted" : debugMaterialUpdated ? "accepted" : "rejected", "", false);
-            if (!debugMaterialUpdated) return null;
-            // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
-            // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] Request-owned operation identity shares the existing cap and terminal gate.
-            schematic.debugObserveCaptureFailures((operationId, failure) ->
-                    debugTerminalFailure(operationId, "capture_exception", failure));
-            // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
+            if (!refreshed.ready()
+                    || !schematic.updateMaterialAuthority(ticket.operationId(), refreshed.view())) return null;
         }
         LiveTaskRecoveryBridge.CaptureResult captured = bridge.capture(handle.task,
                 new LiveTaskRecoveryBridge.CaptureRequest(ticket.operationId(),
@@ -2159,23 +1973,10 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                         ticket.budget().absoluteHardDeadlineEpochMs(),
                         ticket.recovery().retryBudget().remainingActiveTickBudget(),
                         "terminal_completion"));
-        // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] Observe the one production capture result.
-        debugTerminalEvent(ticket.operationId(), "capture", "status=" + (captured == null ? "absent" : captured.status())
-                + " reason=" + (captured == null || captured.reasonToken() == null ? "none" : captured.reasonToken()), "", false);
-        // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
         BoundaryEvidence evidence = terminalBoundary(handle.prepared, handle.contract,
                 ticket, outcome, captured, handle.boundarySequence);
-        // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] Boundary construction accepted or absent.
-        debugTerminalEvent(ticket.operationId(), "boundary", evidence == null ? "absent" : "accepted", "", false);
-        // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
         if (evidence != null) handle.boundarySequence++;
         return evidence;
-        // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] Class and one project frame only, then rethrow the identical failure.
-        } catch (RuntimeException debugFailure) {
-            debugTerminalFailure(ticket.operationId(), "boundary_exception", debugFailure);
-            throw debugFailure;
-        }
-        // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
     }
 
     static BoundaryEvidence terminalBoundary(

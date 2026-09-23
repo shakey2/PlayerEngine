@@ -172,9 +172,6 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
                 // The callback runs inside UserTaskChain's terminal frame. Only the manager tick
                 // may drain this queue, after that frame has cleared its durable physical root.
                 completedAttempts.add(operationId);
-                // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] The original physical completion reached the manager queue.
-                port.debugTerminalEvent(operationId, "completed_queue", "enqueued", "", false);
-                // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
             }
 
             @Override public CompletionStage<ChainResumeCoordinator.Result> beginHandoffAsync(
@@ -617,9 +614,6 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
         runPendingPilotControls();
         reattachRetainedSchematics(now);
         for (UUID operationId : List.copyOf(sessions.keySet())) {
-            // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] Observe gate/lifecycle stalls before their normal skip.
-            port.debugTerminalSnapshot(operationId, lifecycle.isActive(operationId));
-            // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
             if (lifecycle.isActive(operationId)) continue;
             ChainTicket ticket = store.get(operationId).orElse(null);
             if (ticket == null) {
@@ -1678,11 +1672,6 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
     private void drainCompletedAttempts() {
         drainCompletedAttemptQueue(completedAttempts, operationId -> submit(operationId, () -> {
             ChainTicket ticket = store.get(operationId).orElse(null);
-            // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] Observe eligibility at the existing deferred drain.
-            port.debugTerminalEvent(operationId, "completed_drain", "closed=" + closed
-                    + " session=" + sessions.containsKey(operationId)
-                    + " ticket=" + (ticket == null ? "absent" : ticket.state()), "", false);
-            // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
             if (closed || !sessions.containsKey(operationId) || ticket == null
                     || !ticket.state().isMutating()) {
                 return CompletableFuture.completedFuture(
@@ -1852,25 +1841,7 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
             UUID operationId,
             Supplier<CompletionStage<ChainResumeCoordinator.Result>> action
     ) {
-        // [DEBUG-INSTR:schematic-terminal-handoff-2026-09-22] Observe the existing stage and return that same stage unchanged.
-        CompletionStage<ChainResumeCoordinator.Result> submitted = lifecycle.submit(operationId, action);
-        try {
-            submitted.whenComplete((result, failure) -> {
-                try {
-                    if (!port.debugTerminalObservationEnabled(operationId)) return;
-                    ChainTicket persisted = result == null ? null : result.ticket();
-                    port.debugTerminalEvent(operationId, "persistence", "status="
-                                    + (failure != null ? "async_failure" : result == null ? "absent" : result.status())
-                                    + " reason=" + (failure != null ? "lifecycle_stage_failed"
-                                    : result == null ? "result_missing" : result.reasonToken())
-                                    + " ticket=" + (persisted == null ? "absent" : persisted.state())
-                                    + " completion=" + (persisted != null && persisted.completion().isDurablyComplete()),
-                            "revision=" + (persisted == null ? -1L : persisted.recordRevision()), false);
-                } catch (RuntimeException ignored) { }
-            });
-        } catch (RuntimeException ignored) { }
-        return submitted;
-        // [/DEBUG-INSTR:schematic-terminal-handoff-2026-09-22]
+        return lifecycle.submit(operationId, action);
     }
 
     private CompletionStage<ChainResumeCoordinator.Result> submitTerminal(
