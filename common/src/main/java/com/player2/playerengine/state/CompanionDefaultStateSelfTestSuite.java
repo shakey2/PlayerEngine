@@ -12,6 +12,7 @@ public final class CompanionDefaultStateSelfTestSuite {
         CompanionDefaultStateStoreSelfTest.runAll();
         CompanionDefaultStateServiceSelfTest.runAll();
         DefaultStateChainSelfTest.runAll();
+        CompanionStopLifecycleSelfTest.runAll();
         SetDefaultStateCommandSelfTest.runAll();
         HeroStateExecutorSelfTest.runAll();
         HeroGuardStatusProjectionSelfTest.runAll();

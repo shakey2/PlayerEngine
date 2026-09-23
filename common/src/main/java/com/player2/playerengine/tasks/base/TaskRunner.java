@@ -14,6 +14,8 @@ public class TaskRunner {
 
    private final ArrayList<TaskChain> chains = new ArrayList<>();
    private final PlayerEngineController mod;
+   private final Runnable enableEffects;
+   private final Runnable disableEffects;
    private boolean active;
    private TaskChain cachedCurrentTaskChain = null;
    public String statusReport = " (no chain running) ";
@@ -21,7 +23,17 @@ public class TaskRunner {
    private String lastLoggedChainName = null;
 
    public TaskRunner(PlayerEngineController mod) {
+      this(mod, () -> {
+         mod.getBehaviour().push();
+         mod.getBehaviour().setPauseOnLostFocus(false);
+      }, () -> mod.getBehaviour().pop());
+   }
+
+   /** Package-visible game-effect seam; lifecycle and scheduling stay on the production path. */
+   TaskRunner(PlayerEngineController mod, Runnable enableEffects, Runnable disableEffects) {
       this.mod = mod;
+      this.enableEffects = java.util.Objects.requireNonNull(enableEffects, "enableEffects");
+      this.disableEffects = java.util.Objects.requireNonNull(disableEffects, "disableEffects");
       this.active = false;
    }
 
@@ -72,16 +84,20 @@ public class TaskRunner {
 
    public void enable() {
       if (!this.active) {
-         this.mod.getBehaviour().push();
-         this.mod.getBehaviour().setPauseOnLostFocus(false);
+         this.enableEffects.run();
       }
 
       this.active = true;
+      for (TaskChain chain : this.chains) {
+         if (chain instanceof DefaultStateChain defaultStateChain) {
+            defaultStateChain.resumeBoundPolicy();
+         }
+      }
    }
 
    public void disable() {
       if (this.active) {
-         this.mod.getBehaviour().pop();
+         this.disableEffects.run();
       }
 
       TaskChain current = this.cachedCurrentTaskChain;

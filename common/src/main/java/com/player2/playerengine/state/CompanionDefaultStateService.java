@@ -136,7 +136,9 @@ public final class CompanionDefaultStateService implements AutoCloseable {
             LiveBinding binding = new LiveBinding(ownerUuid, characterId, controller, defaultStateChain);
             this.liveBindings.put(path, binding);
             this.controllerPaths.put(controller, path);
-            controller.getTaskRunner().enable();
+            if (controller.mayAutomaticallyStartDefaultState()) {
+                controller.getTaskRunner().enable();
+            }
             if (loaded.policy().desiredState() == CompanionDefaultState.HERO
                     && loaded.policy().heroGuard().orElseThrow().anchorState()
                     == HeroGuardTether.AnchorState.PENDING) {
@@ -246,47 +248,48 @@ public final class CompanionDefaultStateService implements AutoCloseable {
                         Optional.of("STALE_REVISION"));
                 return remember(request, stale);
             }
-            if (loaded.status() == LoadStatus.VALID
-                    && currentPolicy.desiredState() == request.desiredState()) {
-                CompanionDefaultStateTransitionResult unchanged = result(Outcome.UNCHANGED, request,
+            boolean unchanged = loaded.status() == LoadStatus.VALID
+                    && currentPolicy.desiredState() == request.desiredState();
+            if (unchanged && binding == null) {
+                return remember(request, result(Outcome.UNCHANGED, request,
                         currentPolicy.persistenceRevision(), currentPolicy.persistenceRevision(), current,
-                        current.controlledReasonToken());
-                return remember(request, unchanged);
+                        current.controlledReasonToken()));
             }
-
             long priorRevision = currentPolicy.persistenceRevision();
-            if (priorRevision == Long.MAX_VALUE) {
+            if (!unchanged && priorRevision == Long.MAX_VALUE) {
                 CompanionDefaultStateTransitionResult exhausted = result(Outcome.REJECTED, request,
                         priorRevision, priorRevision, current, Optional.of("REVISION_EXHAUSTED"));
                 return remember(request, exhausted);
             }
-            long nextRevision = priorRevision + 1L;
-            Optional<HeroGuardTether> tether = Optional.empty();
-            if (request.desiredState() == CompanionDefaultState.HERO && binding != null) {
-                CaptureResult capture = binding.capture(this);
-                if (capture.status() == CaptureStatus.RETRY_ON_SERVER_THREAD) {
-                    return retryOnServerThread(request, current);
+            long nextRevision = unchanged ? priorRevision : priorRevision + 1L;
+            CompanionDefaultStatePolicy nextPolicy = currentPolicy;
+            if (!unchanged) {
+                Optional<HeroGuardTether> tether = Optional.empty();
+                if (request.desiredState() == CompanionDefaultState.HERO && binding != null) {
+                    CaptureResult capture = binding.capture(this);
+                    if (capture.status() == CaptureStatus.RETRY_ON_SERVER_THREAD) {
+                        return retryOnServerThread(request, current);
+                    }
+                    if (capture.status() == CaptureStatus.INVALID) {
+                        return remember(request, result(Outcome.REJECTED, request, priorRevision, priorRevision,
+                                current, Optional.of("HERO_ANCHOR_INVALID")));
+                    }
+                    tether = Optional.of(HeroGuardTether.resolved(capture.dimension(), capture.position()));
+                } else if (request.desiredState() == CompanionDefaultState.HERO) {
+                    tether = Optional.of(HeroGuardTether.pending());
                 }
-                if (capture.status() == CaptureStatus.INVALID) {
-                    return remember(request, result(Outcome.REJECTED, request, priorRevision, priorRevision,
-                            current, Optional.of("HERO_ANCHOR_INVALID")));
+                nextPolicy = new CompanionDefaultStatePolicy(request.desiredState(), nextRevision, tether);
+                CompanionDefaultStateStore.SaveResult saved = this.store.save(request.ownerUuid(),
+                        request.characterId(), nextPolicy);
+                if (!saved.saved()) {
+                    if (binding != null) {
+                        binding.reconcileReason = "SAVE_FAILED";
+                        binding.reconcileDue = false;
+                    }
+                    CompanionDefaultStateView authoritative = combineWithLive(path, saved.view());
+                    return remember(request, result(Outcome.REJECTED, request, priorRevision,
+                            authoritative.persistenceRevision(), authoritative, Optional.of("SAVE_FAILED")));
                 }
-                tether = Optional.of(HeroGuardTether.resolved(capture.dimension(), capture.position()));
-            } else if (request.desiredState() == CompanionDefaultState.HERO) {
-                tether = Optional.of(HeroGuardTether.pending());
-            }
-            CompanionDefaultStatePolicy nextPolicy = new CompanionDefaultStatePolicy(request.desiredState(),
-                    nextRevision, tether);
-            CompanionDefaultStateStore.SaveResult saved = this.store.save(request.ownerUuid(),
-                    request.characterId(), nextPolicy);
-            if (!saved.saved()) {
-                if (binding != null) {
-                    binding.reconcileReason = "SAVE_FAILED";
-                    binding.reconcileDue = false;
-                }
-                CompanionDefaultStateView authoritative = combineWithLive(path, saved.view());
-                return remember(request, result(Outcome.REJECTED, request, priorRevision,
-                        authoritative.persistenceRevision(), authoritative, Optional.of("SAVE_FAILED")));
             }
 
             CompanionDefaultStateView applied;
@@ -300,6 +303,12 @@ public final class CompanionDefaultStateService implements AutoCloseable {
             } else {
                 try {
                     DefaultStateChain.PolicyApplyResult apply = binding.apply(nextPolicy);
+                    if (apply == DefaultStateChain.PolicyApplyResult.APPLIED
+                            || apply == DefaultStateChain.PolicyApplyResult.IDEMPOTENT) {
+                        // Only an accepted fresh request resumes operator-stopped automation.
+                        // Replays returned above and background reconciliation never enable it.
+                        binding.resumeAutomation();
+                    }
                     applied = binding.currentView();
                     outcome = apply == DefaultStateChain.PolicyApplyResult.APPLIED
                             && applied.executionStatus() == CompanionDefaultExecutionStatus.DEFERRED_FOREGROUND
@@ -307,7 +316,11 @@ public final class CompanionDefaultStateService implements AutoCloseable {
                             : apply == DefaultStateChain.PolicyApplyResult.APPLIED
                     && isAcceptedLiveStatus(applied.executionStatus())
                             ? Outcome.SAVED_ACTIVE : Outcome.SAVED_APPLY_PENDING;
-                    if (apply != DefaultStateChain.PolicyApplyResult.REJECTED_EQUAL_REVISION_CONFLICT) {
+                    boolean waitingForAnchor = nextPolicy.heroGuard()
+                            .map(tether -> tether.anchorState() == HeroGuardTether.AnchorState.PENDING)
+                            .orElse(false);
+                    if (apply != DefaultStateChain.PolicyApplyResult.REJECTED_EQUAL_REVISION_CONFLICT
+                            && !waitingForAnchor) {
                         binding.reconcileReason = null;
                         binding.reconcileDue = false;
                         binding.reconcileEventGate.observeHeroReason(null, binding.currentTick(this));
@@ -325,7 +338,7 @@ public final class CompanionDefaultStateService implements AutoCloseable {
                     binding.nextReconcileTick = binding.currentTick(this) + 20L;
                 }
             }
-            return remember(request, result(outcome, request, priorRevision, nextRevision,
+            return remember(request, result(unchanged ? Outcome.UNCHANGED : outcome, request, priorRevision, nextRevision,
                     applied, applied.controlledReasonToken()));
         }
     }
@@ -673,7 +686,7 @@ public final class CompanionDefaultStateService implements AutoCloseable {
         BindingProbe probe() { return this.probe; }
         Object identity() { return this.probe == null ? this.controller : this.probe.identity(); }
         boolean serverThread(CompanionDefaultStateService service) {
-            return this.probe == null ? service.isServerThread(this.controller) : this.probe.serverThread();
+            return this.probe == null ? service.serverThreadPredicate.test(this.controller) : this.probe.serverThread();
         }
         long currentTick(CompanionDefaultStateService service) {
             return this.probe == null ? service.currentTick(this.controller) : this.probe.currentTick();
@@ -689,6 +702,10 @@ public final class CompanionDefaultStateService implements AutoCloseable {
         }
         DefaultStateChain.PolicyApplyResult apply(CompanionDefaultStatePolicy policy) {
             return this.probe == null ? this.chain.applyPersistedPolicy(policy) : this.probe.apply(policy);
+        }
+        void resumeAutomation() {
+            if (this.probe == null) this.controller.getTaskRunner().enable();
+            else this.probe.resumeAutomation();
         }
         void detach() {
             if (this.probe == null) this.chain.detach();
@@ -709,6 +726,7 @@ public final class CompanionDefaultStateService implements AutoCloseable {
         CompanionDefaultStateView currentView();
         CompanionDefaultStatePolicy currentPolicy();
         DefaultStateChain.PolicyApplyResult apply(CompanionDefaultStatePolicy policy);
+        default void resumeAutomation() { }
         void detach();
         void report(DefaultStateRuntimeEvent event);
     }
