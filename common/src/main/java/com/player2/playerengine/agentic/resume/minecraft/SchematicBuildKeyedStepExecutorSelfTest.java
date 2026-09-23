@@ -466,6 +466,9 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                 require(captured.status() == LiveTaskRecoveryBridge.Status.OK,
                         "real terminal bridge rejected the settled live projection: " + captured.reasonToken());
                 settled = store.get(settled.operationId()).orElseThrow();
+                require(captured.checkpoint().remainingActiveTickBudget()
+                                < settled.recovery().retryBudget().remainingActiveTickBudget() - 1L,
+                        "terminal fixture lost the live task/port tick-accounting divergence");
                 MinecraftChainResumeRuntimePort.BoundaryEvidence evidence = MinecraftChainResumeRuntimePort
                         .terminalBoundary(prepared, settled.plan().snapshot().steps().get(0), settled, outcome, captured, 1L);
                 require(evidence != null, "production terminal mapping refused the durable receipt projection");
@@ -480,6 +483,9 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
                                 && durable.completion().outbox().truth().equals(truth)
                                 && durable.checkpoint().receiptLedger().size() == 32
                                 && durable.checkpoint().receiptLedger().containsAll(complete.settledReceipts())
+                                && durable.recovery().retryBudget().remainingActiveTickBudget()
+                                == captured.checkpoint().remainingActiveTickBudget()
+                                && durable.budget().equals(settled.budget())
                                 && callbacks.get() == 1 && physicalCallbacks.get() == 0
                                 && scheduler.getCurrentTask() == null && runtime.runtimes().get(settled.operationId()).isEmpty(),
                         "keyed completion did not close ticket, scheduler, truth and callback ownership");
@@ -574,6 +580,12 @@ public final class SchematicBuildKeyedStepExecutorSelfTest {
         @Override public SchematicBuildRecoveryProjection captureSchematicRecoveryCheckpoint(CaptureRequest request) {
             RecoveryCheckpoint complete = SchematicBuildResumeSelfTest.completedRecoveryCheckpoint(
                     request.operationId(), request.executionId(), request.persistedCheckpoint());
+            // The real schematic root counts ticks independently of the coordinator's journal.
+            complete = new RecoveryCheckpoint(complete.checkpointId(), complete.cursor(),
+                    complete.activeStepId(), complete.phase(), complete.attemptId(),
+                    complete.hardDeadlineEpochMs(), complete.remainingActiveTickBudget() - 13L,
+                    complete.checkpointCodecId(), complete.checkpointCodecVersion(), complete.state(),
+                    complete.settledReceipts());
             return new SchematicBuildRecoveryProjection(request.operationId(), request.frozenSpec(), complete,
                     complete.settledReceipts(), List.of(HASH), request.materialAuthority());
         }

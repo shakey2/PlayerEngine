@@ -39,6 +39,8 @@ public final class ChainResumeCoordinatorSelfTest {
         freshSchematicGrantFailureRemainsTyped();
         caseVariantSchematicGrantFailureRemainsGeneric();
         physicalFailureBecomesDurableAndRejectsDuplicateTick();
+        capturedBudgetClosesTerminalWithoutDoubleDebit();
+        capturedBudgetSurvivesContinuationAndHandoff();
         physicalTerminalSettlementRetriesFromOrdinaryTicks();
         physicalSuccessWaitsForTerminalCheckpointCapture();
         finalStepWithoutSuccessorSettlesExactlyOnce();
@@ -360,6 +362,79 @@ public final class ChainResumeCoordinatorSelfTest {
                     "duplicate physical-failure tick changed the terminal ticket or callback");
         } finally {
             deleteTree(root);
+        }
+    }
+
+    private static void capturedBudgetClosesTerminalWithoutDoubleDebit() throws Exception {
+        for (TickMode mode : List.of(TickMode.SUCCEED, TickMode.FAIL)) {
+            for (long capturedRemaining : List.of(0L, 250L, 399L, 400L)) {
+                Path root = Files.createTempDirectory("chain-resume-captured-budget-");
+                FakePort port = new FakePort();
+                port.tickModes.addLast(mode);
+                port.capturedRemainingTicks = capturedRemaining;
+                AtomicInteger callbacks = new AtomicInteger();
+                try (ChainTicketStore store = store(root, RecoveryFaultInjector.NONE)) {
+                    ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(
+                            store, port, RecoveryFaultInjector.NONE);
+                    ChainTicket initial = fixture();
+                    require(await(runtime.acceptAsync(initial, ignored -> callbacks.incrementAndGet(),
+                            CREATED_MS + 1L)).committed(), "captured-budget admission failed");
+                    ChainResumeCoordinator.Result result = await(runtime.tickAsync(
+                            initial.operationId(), CREATED_MS + 2L));
+                    ChainTicket durable = new ChainTicketCodec().decode(
+                            Files.readAllBytes(store.ticketFile(initial.operationId())));
+                    require(result.committed() && durable.state() == (mode == TickMode.SUCCEED
+                                    ? ChainTicketState.SUCCEEDED : ChainTicketState.FAILED)
+                                    && durable.completion().isDurablyComplete()
+                                    && durable.budget().equals(initial.budget())
+                                    && durable.recovery().retryBudget().remainingActiveTickBudget()
+                                    == Math.min(399L, capturedRemaining)
+                                    && durable.checkpoint().current().remainingActiveTickBudget() == capturedRemaining
+                                    && durable.checkpoint().boundaryRecords().size() == 1
+                                    && callbacks.get() == 1
+                                    && runtime.runtimes().get(initial.operationId()).isEmpty(),
+                            "terminal capture refreshed, double-debited or failed to persist its budget: "
+                                    + mode + "/" + capturedRemaining);
+                    require(!await(runtime.tickAsync(initial.operationId(), CREATED_MS + 3L)).committed()
+                                    && callbacks.get() == 1
+                                    && store.get(initial.operationId()).orElseThrow().equals(durable),
+                            "duplicate closeout spent ticks or redelivered completion");
+                } finally {
+                    deleteTree(root);
+                }
+            }
+        }
+    }
+
+    private static void capturedBudgetSurvivesContinuationAndHandoff() throws Exception {
+        for (boolean handoff : List.of(false, true)) {
+            Path root = Files.createTempDirectory("chain-resume-capture-continuation-");
+            FakePort port = new FakePort();
+            port.capturedRemainingTicks = 250L;
+            port.tickModes.addLast(TickMode.CONTINUE);
+            AtomicInteger callbacks = new AtomicInteger();
+            try (ChainTicketStore store = store(root, RecoveryFaultInjector.NONE)) {
+                ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(
+                        store, port, RecoveryFaultInjector.NONE);
+                ChainTicket initial = fixture();
+                require(await(runtime.acceptAsync(initial, ignored -> callbacks.incrementAndGet(),
+                        CREATED_MS + 1L)).committed(), "nonterminal capture admission failed");
+                ChainResumeCoordinator.Result result = handoff
+                        ? await(runtime.beginHandoffAsync(initial.operationId(), "body_language", "gesture",
+                                CREATED_MS + 2L))
+                        : await(runtime.tickAsync(initial.operationId(), CREATED_MS + 2L));
+                ChainTicket durable = new ChainTicketCodec().decode(
+                        Files.readAllBytes(store.ticketFile(initial.operationId())));
+                require(result.committed() && durable.state() == (handoff
+                                ? ChainTicketState.INTERRUPTION_ACTIVE : ChainTicketState.RUNNING)
+                                && durable.budget().equals(initial.budget())
+                                && durable.recovery().retryBudget().remainingActiveTickBudget() == 250L
+                                && durable.checkpoint().current().remainingActiveTickBudget() == 250L
+                                && callbacks.get() == 0,
+                        "nonterminal capture lost its lower remaining budget: handoff=" + handoff);
+            } finally {
+                deleteTree(root);
+            }
         }
     }
 
@@ -1482,6 +1557,7 @@ public final class ChainResumeCoordinatorSelfTest {
         private List<ResourceReceipt> terminalReceipts = List.of();
         private SchematicBuildTruth capturedTerminalTruth;
         private String forcedInstallFailure;
+        private Long capturedRemainingTicks;
 
         @Override public Preparation prepareInitial(ChainTicket ticket) {
             return Preparation.ok(prepared(ticket, ticket.checkpoint().current().attemptId(), TaskKind.ORIGINAL));
@@ -1617,7 +1693,9 @@ public final class ChainResumeCoordinatorSelfTest {
             RecoveryCheckpoint complete = new RecoveryCheckpoint(UUID.randomUUID(),
                     task.checkpoint().cursor(), task.stepId(), RecoveryCheckpoint.Phase.COMPLETE,
                     task.attemptId(), task.checkpoint().hardDeadlineEpochMs(),
-                    Math.max(0L, task.checkpoint().remainingActiveTickBudget() - 1L),
+                    capturedRemainingTicks == null
+                            ? Math.max(0L, task.checkpoint().remainingActiveTickBudget() - 1L)
+                            : capturedRemainingTicks,
                     task.checkpoint().checkpointCodecId(), task.checkpoint().checkpointCodecVersion(),
                     task.checkpoint().state(), task.checkpoint().settledReceipts());
             StepBoundaryRecord boundary = new StepBoundaryRecord(UUID.randomUUID(), ++boundarySequence,
@@ -1650,9 +1728,16 @@ public final class ChainResumeCoordinatorSelfTest {
                 String causeToken
         ) {
             ChainTicket.CheckpointGroup source = ticket.checkpoint();
+            RecoveryCheckpoint captured = task.checkpoint();
+            if (capturedRemainingTicks != null) {
+                captured = new RecoveryCheckpoint(captured.checkpointId(), captured.cursor(),
+                        captured.activeStepId(), captured.phase(), captured.attemptId(),
+                        captured.hardDeadlineEpochMs(), capturedRemainingTicks, captured.checkpointCodecId(),
+                        captured.checkpointCodecVersion(), captured.state(), captured.settledReceipts());
+            }
             return new HandoffCapture(Status.OK,
                     new ChainTicket.CheckpointGroup(source.originalResumeCursor(),
-                            source.originalResumeStepId(), source.lastStableBoundary(), task.checkpoint(),
+                            source.originalResumeStepId(), source.lastStableBoundary(), captured,
                             ticket.state(), source.boundaryRecords(), source.receiptLedger(),
                             source.frozenIdentityFingerprints()), "captured");
         }
