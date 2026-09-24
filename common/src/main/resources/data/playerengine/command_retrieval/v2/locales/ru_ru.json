@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "ru_ru",
-  "resourceVersion": "2.2.0",
+  "resourceVersion": "2.3.3",
   "commands": [
     {
       "commandId": "agentic",
@@ -1105,8 +1105,8 @@
     },
     {
       "commandId": "harvest_farm",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "f0826aca36a76b487952b5000aa0a9786d3b0ab4552a4fe9aeab3febdf7ce811",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "ced1c0672489eb01a9a6752d2123afa5b91ecc0f0e821a9bb126dc1f9728a0d5",
       "aliases": [
         {
           "text": "собери урожай",
@@ -1121,11 +1121,53 @@
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
+        },
+        {
+          "text": "собери сахарный тростник на записанной ферме, срезая только верхние блоки",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "убери выросший тростник на сохранённой ферме и оставь нижние блоки на месте",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "срежь верхушки зрелого сахарного тростника, оставив нижние блоки на месте",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "сними верхнюю часть сахарного тростника, не ломая нижний блок каждого стебля",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
         }
       ],
       "glosses": [
         {
           "text": "собрать полностью созревшие культуры",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "собрать созревшие культуры или срезать только верх сахарного тростника, сохранив его основание, опорную почву и воду",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "срезать только выросшую верхнюю часть сахарного тростника, сохраняя нижние блоки целыми",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1142,6 +1184,13 @@
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
               ]
+            },
+            {
+              "text": "на сохранённой тростниковой ферме для срезания верхушек сахарного тростника",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
             }
           ]
         },
@@ -1149,7 +1198,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "координаты участка",
+              "text": "для сбора урожая: центр обычного участка или единственный источник воды A тростниковой фермы",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1158,12 +1207,12 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 6,
       "provenance": {
-        "authoringId": "ru_ru/harvest_farm-author.json",
-        "fluentReviewId": "ru_ru/harvest_farm-fluent-review.json",
-        "blindBacktranslationId": "ru_ru/opaque-harvest_farm-blind-backtranslation.json",
-        "adjudicationId": "ru_ru/harvest_farm-adjudication.json"
+        "authoringId": "ru_ru/sugarcane-20260923-r4-harvest_farm-author.json",
+        "fluentReviewId": "ru_ru/sugarcane-20260923-r4-harvest_farm-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/sugarcane-20260923-r4-opaque-x-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/sugarcane-20260923-r4-harvest_farm-adjudication.json"
       }
     },
     {
@@ -1661,8 +1710,8 @@
     },
     {
       "commandId": "plant_farm",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "957e032dbd89282fd00f6c208452c10ef3a436010546362f576f5aa204ba99f9",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "e5a526dae903012fdcaf190baf3a32e06e94ef9eadc3265f26d90ad9ac945ef0",
       "aliases": [
         {
           "text": "посади культуры",
@@ -1677,11 +1726,39 @@
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
+        },
+        {
+          "text": "посади на сохранённой тростниковой ферме запрошенное число недостающих стеблей сахарного тростника, не превышая его",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "заполни на записанной тростниковой ферме столько пустых мест, сколько указано, но не больше",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
         }
       ],
       "glosses": [
         {
           "text": "посадить запрошенные культуры на сохранённой ферме",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "посадить на сохранённой тростниковой ферме не более запрошенного числа недостающих стеблей, выполнив доступную часть при нехватке тростника",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "добыть недостающий сахарный тростник в допустимых пределах и сообщить об оставшейся нехватке",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1717,7 +1794,14 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "координаты посадки",
+              "text": "центр сохранённого участка для обычных культур",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            },
+            {
+              "text": "координаты единственного источника воды A на сохранённой тростниковой ферме",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -1734,16 +1818,30 @@
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
               ]
+            },
+            {
+              "text": "культура и количество; для тростника — максимум пустых мест для посадки",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            },
+            {
+              "text": "сахарный тростник",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
             }
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 5,
       "provenance": {
-        "authoringId": "ru_ru/plant_farm-author.json",
-        "fluentReviewId": "ru_ru/plant_farm-fluent-review.json",
-        "blindBacktranslationId": "ru_ru/opaque-plant_farm-blind-backtranslation.json",
-        "adjudicationId": "ru_ru/plant_farm-adjudication.json"
+        "authoringId": "ru_ru/sugarcane-20260923-r5-plant_farm-author.json",
+        "fluentReviewId": "ru_ru/sugarcane-20260923-r5-plant_farm-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/sugarcane-20260923-r5-opaque-x-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/sugarcane-20260923-r5-plant_farm-adjudication.json"
       }
     },
     {
@@ -2154,8 +2252,8 @@
     },
     {
       "commandId": "setup_farm",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "90ab3c6642d73421bb37adc3a6122e20d95455cc3dfe2bb545e9991c974d03c1",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "3cb9928c0de18cbe6bd4024ebd7be437cc2db3fd53a65e152d2a5cb280b23844",
       "aliases": [
         {
           "text": "обустрой и сохрани постоянную ферму",
@@ -2170,11 +2268,39 @@
             "PRIMARY",
             "RU_YO_EQUIVALENT"
           ]
+        },
+        {
+          "text": "подготовь траншею для сахарного тростника с единственным источником воды",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "обустрой тростниковую ферму от одного источника воды, используя только незарезервированный сахарный тростник из инвентаря",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "создай ферму сахарного тростника от этих координат как от единственного источника воды",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
         }
       ],
       "glosses": [
         {
           "text": "обустроить и сохранить постоянную орошаемую ферму",
+          "matchForms": [
+            "PRIMARY",
+            "RU_YO_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "построить и сохранить тростниковую траншею от одного источника и посадить только свободный сахарный тростник из инвентаря — от нуля до 18 единиц",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2195,10 +2321,29 @@
           ]
         },
         {
+          "slotId": "kind",
+          "terms": [
+            {
+              "text": "вид фермы: обычные культуры или сахарный тростник",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
           "slotId": "position",
           "terms": [
             {
-              "text": "центр фермы",
+              "text": "центр обычного участка",
+              "matchForms": [
+                "PRIMARY",
+                "RU_YO_EQUIVALENT"
+              ]
+            },
+            {
+              "text": "координаты единственного источника воды для тростниковой траншеи, ячейка A",
               "matchForms": [
                 "PRIMARY",
                 "RU_YO_EQUIVALENT"
@@ -2207,12 +2352,12 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 4,
       "provenance": {
-        "authoringId": "ru_ru/setup_farm-author.json",
-        "fluentReviewId": "ru_ru/setup_farm-fluent-review.json",
-        "blindBacktranslationId": "ru_ru/opaque-setup_farm-blind-backtranslation.json",
-        "adjudicationId": "ru_ru/setup_farm-adjudication.json"
+        "authoringId": "ru_ru/sugarcane-20260923-r2-setup_farm-author.json",
+        "fluentReviewId": "ru_ru/sugarcane-20260923-r2-setup_farm-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/sugarcane-20260923-r2-opaque-a-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/sugarcane-20260923-r2-setup_farm-adjudication.json"
       }
     },
     {

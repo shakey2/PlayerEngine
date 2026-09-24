@@ -18,7 +18,7 @@ public final class HarvestFarmCommand extends Command {
     public HarvestFarmCommand() throws CommandException {
         super(
                 "harvest_farm",
-                "Harvests only fully grown crops from the nearest or exact recorded farm in one finite pass.",
+                "Harvests mature ordinary crops or only upper sugar cane growth above retained bases from the nearest or exact recorded farm in one finite pass.",
                 new Arg<>(Integer.class, "x", (Integer) null, 0, false),
                 new Arg<>(Integer.class, "y", (Integer) null, 0, false),
                 new Arg<>(Integer.class, "z", (Integer) null, 0, false));

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "zh_cn",
-  "resourceVersion": "2.2.1",
+  "resourceVersion": "2.3.1",
   "commands": [
     {
       "commandId": "agentic",
@@ -1163,8 +1163,8 @@
     },
     {
       "commandId": "harvest_farm",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "f0826aca36a76b487952b5000aa0a9786d3b0ab4552a4fe9aeab3febdf7ce811",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "ced1c0672489eb01a9a6752d2123afa5b91ecc0f0e821a9bb126dc1f9728a0d5",
       "aliases": [
         {
           "text": "收获农田",
@@ -1177,11 +1177,29 @@
           "matchForms": [
             "PRIMARY"
           ]
+        },
+        {
+          "text": "收割甘蔗沟里成熟的甘蔗",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "收走甘蔗上部长成的部分，留下根部继续生长",
+          "matchForms": [
+            "PRIMARY"
+          ]
         }
       ],
       "glosses": [
         {
           "text": "收割完全成熟的作物",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "收割已记录农田中的成熟作物；甘蔗先确认水源和支撑，只收上部并保留根部",
           "matchForms": [
             "PRIMARY"
           ]
@@ -1196,6 +1214,12 @@
               "matchForms": [
                 "PRIMARY"
               ]
+            },
+            {
+              "text": "待收割的已记录甘蔗沟",
+              "matchForms": [
+                "PRIMARY"
+              ]
             }
           ]
         },
@@ -1203,7 +1227,13 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "农田坐标",
+              "text": "待收割的普通农田中心坐标",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            },
+            {
+              "text": "甘蔗沟中作为水源的方块坐标",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -1211,12 +1241,12 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 4,
       "provenance": {
-        "authoringId": "zh_cn/harvest_farm-author.json",
-        "fluentReviewId": "zh_cn/harvest_farm-fluent-review.json",
-        "blindBacktranslationId": "zh_cn/opaque-harvest_farm-blind-backtranslation.json",
-        "adjudicationId": "zh_cn/harvest_farm-adjudication.json"
+        "authoringId": "zh_cn/sugarcane-20260923-r2-harvest_farm-author.json",
+        "fluentReviewId": "zh_cn/sugarcane-20260923-r2-harvest_farm-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/sugarcane-20260923-r2-opaque-c-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/sugarcane-20260923-r2-harvest_farm-adjudication.json"
       }
     },
     {
@@ -1675,8 +1705,8 @@
     },
     {
       "commandId": "plant_farm",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "957e032dbd89282fd00f6c208452c10ef3a436010546362f576f5aa204ba99f9",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "e5a526dae903012fdcaf190baf3a32e06e94ef9eadc3265f26d90ad9ac945ef0",
       "aliases": [
         {
           "text": "在已记录的农田种植作物",
@@ -1689,11 +1719,29 @@
           "matchForms": [
             "PRIMARY"
           ]
+        },
+        {
+          "text": "在已登记的甘蔗沟按数量补种缺失的甘蔗",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "给记录中的甘蔗农田补种指定数量的甘蔗",
+          "matchForms": [
+            "PRIMARY"
+          ]
         }
       ],
       "glosses": [
         {
           "text": "在已记录的农田种植指定作物",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "核验已记录且类型相符的甘蔗沟水源后，按受限补给规则备料，最多补种不超过请求数量的缺失植株；不足时如实报告部分完成",
           "matchForms": [
             "PRIMARY"
           ]
@@ -1705,6 +1753,12 @@
           "terms": [
             {
               "text": "已记录的农田",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            },
+            {
+              "text": "已记录的甘蔗沟农田",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -1726,7 +1780,13 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "播种地点坐标",
+              "text": "待种植的普通农田中心坐标",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            },
+            {
+              "text": "甘蔗沟水源方块的位置",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -1741,16 +1801,28 @@
               "matchForms": [
                 "PRIMARY"
               ]
+            },
+            {
+              "text": "请求种植的甘蔗与数量",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            },
+            {
+              "text": "甘蔗补种株数",
+              "matchForms": [
+                "PRIMARY"
+              ]
             }
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 5,
       "provenance": {
-        "authoringId": "zh_cn/plant_farm-author.json",
-        "fluentReviewId": "zh_cn/plant_farm-fluent-review.json",
-        "blindBacktranslationId": "zh_cn/opaque-plant_farm-blind-backtranslation.json",
-        "adjudicationId": "zh_cn/plant_farm-adjudication.json"
+        "authoringId": "zh_cn/sugarcane-20260923-r3-plant_farm-author.json",
+        "fluentReviewId": "zh_cn/sugarcane-20260923-r3-plant_farm-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/sugarcane-20260923-r3-opaque-b-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/sugarcane-20260923-r3-plant_farm-adjudication.json"
       }
     },
     {
@@ -2206,8 +2278,8 @@
     },
     {
       "commandId": "setup_farm",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "90ab3c6642d73421bb37adc3a6122e20d95455cc3dfe2bb545e9991c974d03c1",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "3cb9928c0de18cbe6bd4024ebd7be437cc2db3fd53a65e152d2a5cb280b23844",
       "aliases": [
         {
           "text": "建造并记录一块固定大小的农田",
@@ -2220,11 +2292,29 @@
           "matchForms": [
             "PRIMARY"
           ]
+        },
+        {
+          "text": "修建一条甘蔗种植沟并登记为农田",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "建好甘蔗沟并记录成甘蔗农田",
+          "matchForms": [
+            "PRIMARY"
+          ]
         }
       ],
       "glosses": [
         {
           "text": "建造并记录一块固定大小的灌溉农田",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "新建并登记八格单水源甘蔗沟，留十八个种植位；新建时用一桶水，已有沟完好时再次运行不再放水。只种手头未预留的甘蔗，不另行获取缺少的甘蔗，零株也可完成",
           "matchForms": [
             "PRIMARY"
           ]
@@ -2239,6 +2329,23 @@
               "matchForms": [
                 "PRIMARY"
               ]
+            },
+            {
+              "text": "待建并登记的甘蔗农田",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "kind",
+          "terms": [
+            {
+              "text": "农田类型（普通田或甘蔗沟）",
+              "matchForms": [
+                "PRIMARY"
+              ]
             }
           ]
         },
@@ -2246,7 +2353,13 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "农田中心坐标",
+              "text": "普通作物农田的中心坐标",
+              "matchForms": [
+                "PRIMARY"
+              ]
+            },
+            {
+              "text": "甘蔗沟单一水源格的坐标",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -2254,12 +2367,12 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 4,
       "provenance": {
-        "authoringId": "zh_cn/setup_farm-author.json",
-        "fluentReviewId": "zh_cn/setup_farm-fluent-review.json",
-        "blindBacktranslationId": "zh_cn/opaque-setup_farm-blind-backtranslation.json",
-        "adjudicationId": "zh_cn/setup_farm-adjudication.json"
+        "authoringId": "zh_cn/sugarcane-20260923-r2-setup_farm-author.json",
+        "fluentReviewId": "zh_cn/sugarcane-20260923-r2-setup_farm-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/sugarcane-20260923-r2-opaque-a-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/sugarcane-20260923-r2-setup_farm-adjudication.json"
       }
     },
     {

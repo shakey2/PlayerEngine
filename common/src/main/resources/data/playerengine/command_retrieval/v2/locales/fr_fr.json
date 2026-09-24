@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "fr_fr",
-  "resourceVersion": "2.2.0",
+  "resourceVersion": "2.3.1",
   "commands": [
     {
       "commandId": "agentic",
@@ -1277,8 +1277,8 @@
     },
     {
       "commandId": "harvest_farm",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "f0826aca36a76b487952b5000aa0a9786d3b0ab4552a4fe9aeab3febdf7ce811",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "ced1c0672489eb01a9a6752d2123afa5b91ecc0f0e821a9bb126dc1f9728a0d5",
       "aliases": [
         {
           "text": "récolte la ferme",
@@ -1293,11 +1293,53 @@
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
           ]
+        },
+        {
+          "text": "récolte les cannes à sucre mûres de cette ferme",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "coupe uniquement le haut des cannes à sucre",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "récolte les parties supérieures des cannes à sucre en laissant les bases en place",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "récolter uniquement les parties supérieures des cannes à sucre, sans arracher les bases",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
         }
       ],
       "glosses": [
         {
           "text": "récolter les cultures arrivées à maturité",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "récolter les cultures mûres ou seulement le haut des cannes à sucre en préservant leur base",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "récolter les cultures mûres ou couper les parties supérieures des cannes à sucre ; préserver leurs bases vivantes, le sol porteur et l'eau de la tranchée",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
@@ -1309,7 +1351,7 @@
           "slotId": "farm",
           "terms": [
             {
-              "text": "ferme à récolter",
+              "text": "ferme enregistrée à récolter",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -1321,7 +1363,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "coordonnées de la parcelle",
+              "text": "centre de la parcelle ordinaire à récolter ou source d'eau A de la tranchée de canne à sucre",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -1330,12 +1372,12 @@
           ]
         }
       ],
-      "reviewVersion": 1,
+      "reviewVersion": 4,
       "provenance": {
-        "authoringId": "fr_fr/harvest_farm-author.json",
-        "fluentReviewId": "fr_fr/harvest_farm-fluent-review.json",
-        "blindBacktranslationId": "fr_fr/opaque-harvest_farm-blind-backtranslation.json",
-        "adjudicationId": "fr_fr/harvest_farm-adjudication.json"
+        "authoringId": "fr_fr/sugarcane-20260923-r3-harvest_farm-author.json",
+        "fluentReviewId": "fr_fr/sugarcane-20260923-r3-harvest_farm-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/sugarcane-20260923-r3-opaque-x-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/sugarcane-20260923-r3-harvest_farm-adjudication.json"
       }
     },
     {
@@ -1833,8 +1875,8 @@
     },
     {
       "commandId": "plant_farm",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "957e032dbd89282fd00f6c208452c10ef3a436010546362f576f5aa204ba99f9",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "e5a526dae903012fdcaf190baf3a32e06e94ef9eadc3265f26d90ad9ac945ef0",
       "aliases": [
         {
           "text": "plante les cultures dans la ferme",
@@ -1849,11 +1891,39 @@
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
           ]
+        },
+        {
+          "text": "plante des cannes à sucre sur cette ferme",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "plante au plus le nombre demandé de cannes à sucre manquantes",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
         }
       ],
       "glosses": [
         {
           "text": "planter les cultures demandées sur une ferme",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "planter sur une ferme compatible ; pour la canne à sucre, combler au plus le nombre demandé d'emplacements vides",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "chercher les cannes à sucre manquantes dans les limites prévues et signaler le manque restant",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
@@ -1889,7 +1959,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "coordonnées de plantation",
+              "text": "centre de la parcelle ordinaire à planter ou source d'eau A de la tranchée de canne à sucre",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -1901,7 +1971,7 @@
           "slotId": "request",
           "terms": [
             {
-              "text": "culture demandée",
+              "text": "culture et quantité demandées ; pour la canne à sucre, nombre maximal d'emplacements vides à planter",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -1910,12 +1980,12 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 4,
       "provenance": {
-        "authoringId": "fr_fr/plant_farm-author.json",
-        "fluentReviewId": "fr_fr/plant_farm-fluent-review.json",
-        "blindBacktranslationId": "fr_fr/opaque-plant_farm-blind-backtranslation.json",
-        "adjudicationId": "fr_fr/plant_farm-adjudication.json"
+        "authoringId": "fr_fr/sugarcane-20260923-r2-plant_farm-author.json",
+        "fluentReviewId": "fr_fr/sugarcane-20260923-r2-plant_farm-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/sugarcane-20260923-r2-opaque-b-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/sugarcane-20260923-r2-plant_farm-adjudication.json"
       }
     },
     {
@@ -2391,8 +2461,8 @@
     },
     {
       "commandId": "setup_farm",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "90ab3c6642d73421bb37adc3a6122e20d95455cc3dfe2bb545e9991c974d03c1",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "3cb9928c0de18cbe6bd4024ebd7be437cc2db3fd53a65e152d2a5cb280b23844",
       "aliases": [
         {
           "text": "installe une ferme",
@@ -2407,11 +2477,39 @@
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
           ]
+        },
+        {
+          "text": "aménage une ferme de canne à sucre",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "prépare une tranchée pour la canne à sucre",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
         }
       ],
       "glosses": [
         {
           "text": "construire et enregistrer une ferme fixe",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "construire et enregistrer une ferme, avec une tranchée à source unique si le type canne à sucre est choisi",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "créer la tranchée même sans canne à sucre ; ne planter que les plants non réservés en inventaire, sans en chercher",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
@@ -2432,10 +2530,22 @@
           ]
         },
         {
+          "slotId": "kind",
+          "terms": [
+            {
+              "text": "type de ferme : parcelle ordinaire ou tranchée de canne à sucre",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
           "slotId": "position",
           "terms": [
             {
-              "text": "centre de la ferme",
+              "text": "centre de la parcelle ordinaire ou cellule source A de la tranchée de canne à sucre",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -2444,12 +2554,12 @@
           ]
         }
       ],
-      "reviewVersion": 1,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "fr_fr/setup_farm-author.json",
-        "fluentReviewId": "fr_fr/setup_farm-fluent-review.json",
-        "blindBacktranslationId": "fr_fr/opaque-setup_farm-blind-backtranslation.json",
-        "adjudicationId": "fr_fr/setup_farm-adjudication.json"
+        "authoringId": "fr_fr/sugarcane-20260923-r2-setup_farm-author.json",
+        "fluentReviewId": "fr_fr/sugarcane-20260923-r2-setup_farm-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/sugarcane-20260923-r2-opaque-a-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/sugarcane-20260923-r2-setup_farm-adjudication.json"
       }
     },
     {

@@ -29,6 +29,8 @@ import java.util.Set;
 public final class EllieGPSMigrationDocumentCodec {
     public static final int SUPPORTED_ROOT_SCHEMA_VERSION = WaypointRecord.WAYPOINT_SCHEMA_VERSION;
     public static final int MAX_WAYPOINTS = 100_000;
+    private static final int MAX_UNTRUSTED_FARM_ENTRIES = 1024;
+    private static final int MAX_UNTRUSTED_FARM_CHARS = 2_000_000;
     private static final int MAX_JSON_DEPTH = 128;
     private static final Gson ENCODER = new GsonBuilder().setPrettyPrinting().create();
 
@@ -103,18 +105,50 @@ public final class EllieGPSMigrationDocumentCodec {
         ArrayList<JsonObject> envelopes = new ArrayList<>(waypoints.size());
         ArrayList<String> ids = new ArrayList<>(waypoints.size());
         Set<String> seen = new HashSet<>();
+        Set<String> farmConflicts = EllieGPSStore.farmConflictIds(waypoints);
+        int untrustedFarmEntries = 0;
+        int untrustedFarmChars = 0;
         for (JsonElement element : waypoints) {
             if (element == null || !element.isJsonObject()) {
                 throw new CodecException(FailureReason.MALFORMED_WAYPOINT);
             }
             JsonObject envelope = element.getAsJsonObject();
+            boolean farmLike = isFarmLike(envelope);
             String id = requiredString(envelope, "id");
-            if (id == null || id.isBlank() || !seen.add(id)) {
-                throw new CodecException(id == null || id.isBlank()
-                        ? FailureReason.MALFORMED_WAYPOINT
-                        : FailureReason.DUPLICATE_WAYPOINT_ID);
+            boolean duplicate = id != null && !id.isBlank() && (!seen.add(id) || farmConflicts.contains(id));
+            farmLike |= farmConflicts.contains(id);
+            if (!farmLike && (id == null || id.isBlank() || duplicate)) {
+                throw new CodecException(duplicate ? FailureReason.DUPLICATE_WAYPOINT_ID
+                        : FailureReason.MALFORMED_WAYPOINT);
             }
-            validateEnvelope(envelope);
+            boolean quarantined = duplicate || id == null || id.isBlank();
+            try {
+                validateEnvelope(envelope);
+            } catch (CodecException invalid) {
+                if (!farmLike || (invalid.reason() != FailureReason.MALFORMED_WAYPOINT
+                        && invalid.reason() != FailureReason.INVALID_KNOWN_PAYLOAD)) throw invalid;
+                quarantined = true;
+            }
+            if (farmLike && !EllieGPSStore.trustedFarmEnvelope(
+                    envelope, WaypointRecord.fromJson(envelope))) {
+                quarantined = true;
+            }
+            if (quarantined) {
+                int length = envelope.toString().length();
+                if (++untrustedFarmEntries > MAX_UNTRUSTED_FARM_ENTRIES
+                        || length > MAX_UNTRUSTED_FARM_CHARS - untrustedFarmChars) {
+                    throw new CodecException(FailureReason.TOO_MANY_WAYPOINTS);
+                }
+                untrustedFarmChars += length;
+                if (duplicate || id == null || id.isBlank()) {
+                    String fingerprint = EllieGPSMigrationDocument.sha256(
+                            envelope.toString().getBytes(StandardCharsets.UTF_8));
+                    String synthetic = "\0farm-quarantine:" + fingerprint;
+                    int ordinal = 1;
+                    while (!seen.add(synthetic + ":" + ordinal)) ordinal++;
+                    id = synthetic + ":" + ordinal;
+                }
+            }
             envelopes.add(envelope);
             ids.add(id);
         }
@@ -203,6 +237,14 @@ public final class EllieGPSMigrationDocumentCodec {
         return value.getAsString();
     }
 
+    private static boolean isFarmLike(JsonObject envelope) {
+        String type = requiredString(envelope, "type");
+        if (WaypointTypes.FARM.equals(type)) return true;
+        JsonElement data = envelope.get("data");
+        if (data == null || !data.isJsonObject()) return false;
+        return FarmWaypointData.SUGAR_CANE_KIND.equals(requiredString(data.getAsJsonObject(), "kind"));
+    }
+
     /** Validates the common schema-v1 envelope without regenerating or normalizing it. */
     private static void validateEnvelope(JsonObject envelope) throws CodecException {
         if (requiredInteger(envelope, "schemaVersion", FailureReason.MALFORMED_WAYPOINT)
@@ -266,7 +308,11 @@ public final class EllieGPSMigrationDocumentCodec {
                 // FarmWaypointData intentionally retains unsupported future data versions raw.
                 FarmWaypointData.fromJson(data);
             } catch (RuntimeException invalid) {
-                throw new CodecException(FailureReason.INVALID_KNOWN_PAYLOAD, invalid);
+                JsonElement version = data.getAsJsonObject().get("dataVersion");
+                if (version == null || !isStrictInteger(version)
+                        || !"3".equals(version.getAsString())) {
+                    throw new CodecException(FailureReason.INVALID_KNOWN_PAYLOAD, invalid);
+                }
             }
         } else if (WaypointTypes.IN_PROGRESS_BUILD.equals(type)
                 || WaypointTypes.MY_STRUCTURE.equals(type)) {

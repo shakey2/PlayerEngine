@@ -7,6 +7,7 @@ import com.player2.playerengine.agentic.elliegps.FarmWaypointData;
 import com.player2.playerengine.agentic.elliegps.FarmWaypointObservation;
 import com.player2.playerengine.agentic.elliegps.WaypointRecord;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -129,6 +130,9 @@ public final class FarmCropScanner {
             return failure(FarmObservationStatus.UNSUPPORTED_DATA, "farm waypoint data is unsupported");
         }
         FarmWaypointData data = farm.farmData();
+        if (data.isSugarCaneTrench()) {
+            return scanSugarCane(level, farm, data, stateSource);
+        }
         if (data.radius() != FarmPlotPolicy.HYDRATION_RADIUS) {
             return failure(FarmObservationStatus.UNSUPPORTED_DATA, "farm radius is not supported");
         }
@@ -149,6 +153,95 @@ public final class FarmCropScanner {
         }
 
         return scanLoadedFootprint(level, center, stateSource);
+    }
+
+    /** Counts living bases as capacity while exposing only upper growth as break candidates. */
+    private static ScanResult scanSugarCane(
+            ServerLevel level, WaypointRecord farm, FarmWaypointData data,
+            FarmActionStateSource stateSource) {
+        BlockPos source = farm.canonicalBlockPos();
+        Direction direction = data.direction().orElse(null);
+        if (source == null || direction == null) {
+            return failure(FarmObservationStatus.UNSUPPORTED_DATA,
+                    "sugar cane source or direction is invalid");
+        }
+        if (!level.dimension().location().toString().equals(farm.dimension)) {
+            return failure(FarmObservationStatus.UNLOADED, "farm is in a different dimension");
+        }
+        for (BlockPos position : SugarCaneFarmGeometry.scanEnvelope(source, direction)) {
+            if (!level.hasChunkAt(position) || !level.isInWorldBounds(position)) {
+                return failure(FarmObservationStatus.UNLOADED,
+                        "sugar cane farm footprint is not fully loaded");
+            }
+        }
+        if (!SugarCaneSitePlanner.waterReady(level, source, direction)) {
+            return failure(FarmObservationStatus.STALE_CENTER,
+                    "sugar cane trench flow is incomplete");
+        }
+
+        ArrayList<CropCell> upper = new ArrayList<>(36);
+        ArrayList<BlockPos> open = new ArrayList<>(18);
+        int living = 0;
+        List<BlockPos> supports = SugarCaneFarmGeometry.supportCells(source, direction);
+        for (BlockPos support : supports) {
+            BlockState soil = level.getBlockState(support);
+            if (!isSugarCaneSoil(soil) || !level.getFluidState(support).isEmpty()) {
+                return failure(FarmObservationStatus.STALE_CENTER,
+                        "sugar cane support is invalid");
+            }
+            BlockPos base = support.above();
+            BlockState baseState = Objects.requireNonNull(
+                    stateSource.read(level, base), "farm state source returned null");
+            if (!Blocks.SUGAR_CANE.defaultBlockState().canSurvive(level, base)) {
+                return failure(FarmObservationStatus.STALE_CENTER,
+                        "sugar cane cannot survive at a base");
+            }
+            if (baseState.is(Blocks.SUGAR_CANE)) {
+                living++;
+                for (int height = 2; height >= 1; height--) {
+                    BlockPos growth = base.above(height);
+                    BlockState growthState = Objects.requireNonNull(
+                            stateSource.read(level, growth), "farm state source returned null");
+                    if (growthState.is(Blocks.SUGAR_CANE)) {
+                        if (height == 2 && !stateSource.read(level, base.above())
+                                .is(Blocks.SUGAR_CANE)) {
+                            return failure(FarmObservationStatus.STALE_CENTER,
+                                    "sugar cane growth is not contiguous");
+                        }
+                        upper.add(new CropCell(growth.immutable(),
+                                FarmWaypointData.SUGAR_CANE_ITEM,
+                                FarmWaypointData.SUGAR_CANE_ITEM, true));
+                    } else if (!growthState.isAir()) {
+                        return failure(FarmObservationStatus.STALE_CENTER,
+                                "sugar cane growth space is obstructed");
+                    }
+                }
+            } else if (baseState.isAir()) {
+                if (!stateSource.read(level, base.above()).isAir()
+                        || !stateSource.read(level, base.above(2)).isAir()) {
+                    return failure(FarmObservationStatus.STALE_CENTER,
+                            "sugar cane growth space is obstructed");
+                }
+                open.add(base.immutable());
+            } else {
+                return failure(FarmObservationStatus.STALE_CENTER,
+                        "sugar cane base is obstructed");
+            }
+        }
+
+        List<FarmCropCount> crops = living == 0 ? List.of()
+                : List.of(new FarmCropCount(FarmWaypointData.SUGAR_CANE_ITEM,
+                        FarmWaypointData.SUGAR_CANE_ITEM, living));
+        FarmWaypointObservation observation = FarmWaypointObservation.sugarCane(
+                farm.dimension, source, direction, 18, open.size(), crops, level.getGameTime());
+        return new ScanResult(
+                new FarmObservationResult(FarmObservationStatus.OBSERVED, observation, ""),
+                upper, open);
+    }
+
+    static boolean isSugarCaneSoil(BlockState state) {
+        return state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.DIRT)
+                || state.is(Blocks.SAND);
     }
 
     private static boolean footprintLoaded(ServerLevel level, BlockPos center) {

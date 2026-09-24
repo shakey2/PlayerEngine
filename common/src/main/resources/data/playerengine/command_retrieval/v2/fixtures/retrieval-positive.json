@@ -230,6 +230,114 @@
       "query": "استخرج  هذه الكتلة",
       "expectedCommandId": "mine",
       "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "prépare cette ferme pour cultiver de la canne à sucre",
+      "expectedCommandId": "setup_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "plante des cannes à sucre dans les emplacements vides de la ferme enregistrée",
+      "expectedCommandId": "plant_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "récolte les parties hautes des cannes à sucre sur la ferme",
+      "expectedCommandId": "harvest_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "prepara una zanja para caña de azúcar con una sola fuente de agua",
+      "expectedCommandId": "setup_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "planta más caña de azúcar en los huecos de esta zanja",
+      "expectedCommandId": "plant_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "recoge la caña ya crecida sin quitar la base",
+      "expectedCommandId": "harvest_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "Mach hier einen Zuckerrohrgraben hin",
+      "expectedCommandId": "setup_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "Setze vier Zuckerrohrbasen in den gespeicherten Graben",
+      "expectedCommandId": "plant_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "Schneide das erntereife Zuckerrohr oberhalb der Basis ab",
+      "expectedCommandId": "harvest_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "Обустрой новую тростниковую ферму от этого единственного источника воды и посади только незарезервированный сахарный тростник из инвентаря",
+      "expectedCommandId": "setup_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "На сохранённой тростниковой ферме посади не больше трёх недостающих стеблей",
+      "expectedCommandId": "plant_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "Срежь на сохранённой ферме только верх сахарного тростника, нижний блок оставь",
+      "expectedCommandId": "harvest_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "在这儿建甘蔗沟并把它记下来",
+      "expectedCommandId": "setup_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "给已登记的甘蔗沟最多补种五株",
+      "expectedCommandId": "plant_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "把记录中的甘蔗收掉上段，根留下",
+      "expectedCommandId": "harvest_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "جهّز خندق قصب السكر بمصدر ماء واحد وسجّل موقع المزرعة",
+      "expectedCommandId": "setup_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "ازرع قصب السكر في المواضع الفارغة من الخندق المسجل دون تجاوز العدد الذي طلبته",
+      "expectedCommandId": "plant_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "اجمع الجزء العلوي الناضج من قصب السكر في المزرعة واترك قاعدته",
+      "expectedCommandId": "harvest_farm",
+      "minimumEvidence": "CURATED_ALIAS"
     }
   ]
 }

@@ -5,18 +5,22 @@ import com.player2.playerengine.agentic.AgenticRunRegistry.AgenticRunState;
 import com.player2.playerengine.agentic.elliegps.WaypointAutoRegistrar;
 import com.player2.playerengine.agentic.steps.SmeltStepFactory;
 import com.player2.playerengine.agentic.resume.MinecraftRecoveryStepContractEnvironment;
+import com.player2.playerengine.agentic.resume.DurableChainSnapshot;
 import com.player2.playerengine.agentic.resume.RecoveryBudgetPolicy;
 import com.player2.playerengine.agentic.resume.RecoveryContractCompiler;
 import com.player2.playerengine.agentic.resume.RecoverySchema;
 import com.player2.playerengine.agentic.resume.minecraft.TaskChainRecoveryRuntimeManager;
 import com.player2.playerengine.agentic.resume.protocol.RecoveryProtocolRegistry;
 import com.player2.playerengine.executor.RollbackPolicy;
+import com.player2.playerengine.executor.IStepExecutorAdapter;
 import com.player2.playerengine.executor.StepState;
 import com.player2.playerengine.executor.TaskStepExecutorAdapter;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.farming.FarmFeedback;
 import com.player2.playerengine.tasks.farming.FarmTaskOutcome;
 import com.player2.playerengine.tasks.farming.SetupFarmTask;
+import com.player2.playerengine.tasks.farming.SugarCaneDurablePreflightTask;
+import com.player2.playerengine.tasks.farming.FarmTaskReason;
 import com.player2.playerengine.tasks.farming.HarvestFarmOutcome;
 import com.player2.playerengine.tasks.farming.HarvestFarmTask;
 import com.player2.playerengine.tasks.farming.PlantFarmFeedback;
@@ -26,6 +30,9 @@ import com.player2.playerengine.player2api.AiConversationFeedback;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import net.minecraft.network.chat.Component;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -64,6 +71,10 @@ public final class AgenticPlanExecutor {
                 RecoveryContractCompiler.CompilationRequest.create(
                         frozenBudget.hardDeadlineEpochMs(),
                         frozenBudget.originalActiveTickBudget(), RecoverySchema.MAX_STEPS);
+        if (SugarCaneDurablePreflightTask.requiresPreflight(plan)) {
+            return startCanePreflight(plan, controller, planningSource, onTerminal,
+                    frozenBudget, compilationRequest);
+        }
         RecoveryContractCompiler.CompilationResult compilation = new RecoveryContractCompiler(
                 REGISTRY.createRecoveryContractRegistry(
                         new MinecraftRecoveryStepContractEnvironment(controller)),
@@ -99,6 +110,99 @@ public final class AgenticPlanExecutor {
         runStep(0, plan, controller, context,
                 (success, message) -> onTerminal.accept(success, message, CompletionRoute.LEGACY_GENERIC));
         return new AgenticRunHandle(runId, state);
+    }
+
+    private static AgenticRunHandle startCanePreflight(
+            AgenticPlan plan, PlayerEngineController controller, String planningSource,
+            RoutedTerminalCallback onTerminal, RecoveryBudgetPolicy.FrozenBudget budget,
+            RecoveryContractCompiler.CompilationRequest request) {
+        String runId = request.operationId().toString();
+        UUID botUuid = controller.getEntity().getUUID();
+        AgenticRunState state = new AgenticRunState(runId, plan.goalSummary(), planningSource);
+        AgenticRunRegistry.register(botUuid, state);
+        SugarCaneDurablePreflightTask preflight = new SugarCaneDurablePreflightTask(plan,
+                controller.getEntity().blockPosition().below(),
+                controller.getWorld().dimension().location().toString(), budget.hardDeadlineEpochMs());
+        String preflightId = "cane_preflight_" + runId;
+        Runnable completion = canePreflightCompletionCallback(preflight, preflightId, botUuid, state,
+                controller.getStepExecutorAdapter(), controller.getUserTaskChain()::rejectsReentrantTrackedSubmission,
+                budget, request, new RecoveryContractCompiler(REGISTRY.createRecoveryContractRegistry(
+                        new MinecraftRecoveryStepContractEnvironment(controller)), RecoveryProtocolRegistry.standard()),
+                (frozenPlan, snapshot, remainingBudget, terminal) -> {
+                    var server = controller.getWorld().getServer();
+                    return server != null && TaskChainRecoveryRuntimeManager.forServer(server).accept(
+                            controller, frozenPlan, new AgenticExecutionContext(controller, state),
+                            snapshot, remainingBudget, terminal);
+                }, player -> controller.reportAgenticProgress(player, true), onTerminal, System::currentTimeMillis);
+        controller.runUserTaskTracked(preflightId, "cane_site_preflight", preflight, RollbackPolicy.NONE, completion);
+        return new AgenticRunHandle(runId, state);
+    }
+
+    /** Admission is the external persistence boundary; acceptance transfers terminal ownership. */
+    @FunctionalInterface
+    public interface CaneDurableAcceptor {
+        boolean accept(AgenticPlan plan, DurableChainSnapshot snapshot, RecoveryBudgetPolicy.FrozenBudget budget,
+                BiConsumer<Boolean, String> terminal);
+    }
+
+    /**
+     * The live tracked callback, also composed with the detached adapter harness by deterministic tests.
+     * Only server IO (admission, player delivery and clock) is substituted by that harness; executor
+     * ownership, registry fences, compilation, budget transfer and completion claims remain production.
+     */
+    public static Runnable canePreflightCompletionCallback(
+            SugarCaneDurablePreflightTask preflight, String preflightId, UUID botUuid, AgenticRunState state,
+            IStepExecutorAdapter executor, BooleanSupplier rejectsReentrantSubmission,
+            RecoveryBudgetPolicy.FrozenBudget budget, RecoveryContractCompiler.CompilationRequest request,
+            RecoveryContractCompiler compiler, CaneDurableAcceptor accept,
+            Consumer<Component> reportPlayer, RoutedTerminalCallback onTerminal, LongSupplier clock) {
+        return () -> {
+            boolean trackedSucceeded = executor instanceof TaskStepExecutorAdapter adapter
+                    && adapter.getLastCompletedExecution().filter(e -> preflightId.equals(e.getStepId())
+                            && e.getState() == StepState.SUCCEEDED).isPresent()
+                    && adapter.getActiveExecution().filter(e -> preflightId.equals(e.getStepId())).isPresent()
+                    && !rejectsReentrantSubmission.getAsBoolean();
+            boolean ownsRun = AgenticRunRegistry.get(botUuid).orElse(null) == state;
+            var completion = preflight.claimCompletion(trackedSucceeded, ownsRun);
+            if (completion == SugarCaneDurablePreflightTask.Completion.DUPLICATE) return;
+            if (completion != SugarCaneDurablePreflightTask.Completion.COMPILE) {
+                finishCanePreflightFailure(botUuid, state, reportPlayer, onTerminal, preflight.reason());
+                return;
+            }
+            long remainingTicks = budget.originalActiveTickBudget() - preflight.consumedActiveTicks();
+            if (remainingTicks <= 0 || clock.getAsLong() >= budget.hardDeadlineEpochMs()) {
+                finishCanePreflightFailure(botUuid, state, reportPlayer, onTerminal, FarmTaskReason.SETUP_TIMEOUT);
+                return;
+            }
+            AgenticPlan frozenPlan = preflight.frozenPlan();
+            var frozenRequest = preflight.remainingRequest(request);
+            var remainingBudget = new RecoveryBudgetPolicy.FrozenBudget(budget.acceptedEpochMs(),
+                    budget.hardDeadlineEpochMs(), frozenRequest.originalActiveTickBudget());
+            var compilation = compiler.compile(frozenPlan, frozenRequest);
+            if (!compilation.eligible()) {
+                // Automatic cane must never escape to the non-durable path after site selection.
+                finishCanePreflightFailure(botUuid, state, reportPlayer, onTerminal, FarmTaskReason.INTERNAL_CONTRACT_FAILURE);
+                return;
+            }
+            boolean accepted = accept.accept(frozenPlan, compilation.snapshot(), remainingBudget,
+                    (success, message) -> {
+                        if (onTerminal != null) onTerminal.accept(success, message, CompletionRoute.DURABLE_OUTBOX);
+                    });
+            if (!accepted) {
+                finishCanePreflightFailure(botUuid, state, reportPlayer, onTerminal, FarmTaskReason.STORE_UNAVAILABLE);
+            }
+            // Once accepted, only the durable runtime owns mutations and terminal completion.
+        };
+    }
+
+    private static void finishCanePreflightFailure(UUID botUuid, AgenticRunState state,
+            Consumer<Component> reportPlayer, RoutedTerminalCallback onTerminal, FarmTaskReason reason) {
+        String model = FarmFeedback.canePreflightModel(reason);
+        reportPlayer.accept(FarmFeedback.canePreflightPlayer(reason));
+        state.terminal("failed", model);
+        // A superseded preflight must resolve its caller without clearing the replacement run.
+        if (AgenticRunRegistry.get(botUuid).orElse(null) == state) AgenticRunRegistry.clear(botUuid);
+        if (onTerminal != null) onTerminal.accept(false, model, CompletionRoute.LEGACY_GENERIC);
     }
 
     @FunctionalInterface

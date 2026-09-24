@@ -65,9 +65,22 @@ public final class EllieGPSAccess {
         return runtime.isUsable(capturedGeneration);
     }
 
+    EllieGPSRuntimeState runtimeOwner() { return runtime; }
+    EllieGPSStore authoritativeStore() { return store; }
+
+    public EllieGPSStoreRegistry.FarmAuthority farmAuthority() {
+        return isUsable() ? runtime.registry().farmAuthority() : null;
+    }
+
     /** Verifies the captured lifecycle lease before a service performs a multi-call operation. */
     public void ensureUsable() {
         guard();
+    }
+
+    public WaypointMutationResult updateCaneExpected(
+            long expectedGeneration, WaypointRecord expected, WaypointRecord replacement) {
+        guard();
+        return store.updateCaneExpected(expectedGeneration, expected, replacement);
     }
 
     public WaypointMutationResult upsert(WaypointRecord candidate) {

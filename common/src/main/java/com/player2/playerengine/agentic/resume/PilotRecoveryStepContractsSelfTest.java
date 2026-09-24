@@ -83,6 +83,26 @@ public final class PilotRecoveryStepContractsSelfTest {
         check(fixed.eligible(), "frozen farm destination rejected");
         check(fixed.snapshot().steps().get(0).worldEffects().size() == 1,
                 "farm verifier contract missing");
+        CompilationResult cane = compiler().compile(new AgenticPlan(1, "cane", List.of(
+                new AgenticStepSpec("cane", AgenticSchemas.STEP_SETUP_FARM,
+                        Map.of("kind", "sugar_cane", "x", "10", "y", "64", "z", "-2"), null)), null),
+                request());
+        check(cane.eligible()
+                        && "sugar_cane".equals(((TypedValue.TokenValue) cane.snapshot().steps().get(0)
+                                .canonicalArgs().get("kind")).value()),
+                "frozen cane source and kind rejected");
+        CompilationResult partialCane = compiler().compile(new AgenticPlan(1, "cane", List.of(
+                new AgenticStepSpec("cane", AgenticSchemas.STEP_SETUP_FARM,
+                        Map.of("kind", "sugar_cane", "x", "10", "y", "64"), null)), null),
+                request());
+        check(!partialCane.eligible(), "partial cane source admitted into durable contract");
+        CompilationResult unknownKind = compiler().compile(new AgenticPlan(1, "farm", List.of(
+                new AgenticStepSpec("farm", AgenticSchemas.STEP_SETUP_FARM,
+                        Map.of("kind", "ordinary", "x", "10", "y", "64", "z", "-2"), null)), null),
+                request());
+        check(!unknownKind.eligible(), "explicit unknown farm kind admitted");
+
+
     }
 
     private static void unknownArgumentsFailClosed() {

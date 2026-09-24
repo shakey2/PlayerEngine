@@ -6,6 +6,7 @@ import com.player2.playerengine.agentic.elliegps.EllieGPSLeaseConsumer;
 import com.player2.playerengine.agentic.elliegps.EllieGPSRouter;
 import com.player2.playerengine.agentic.elliegps.EllieGPSRouteFailureReporter;
 import com.player2.playerengine.agentic.elliegps.FarmObservationStatus;
+import com.player2.playerengine.agentic.elliegps.FarmWaypointData;
 import com.player2.playerengine.agentic.elliegps.FarmPlantingRestrictionUpdate;
 import com.player2.playerengine.agentic.elliegps.FarmWaypointObservation;
 import com.player2.playerengine.agentic.elliegps.FarmWaypointService;
@@ -17,6 +18,7 @@ import com.player2.playerengine.agentic.elliegps.WaypointSearchResult;
 import com.player2.playerengine.agentic.elliegps.WaypointSearchService;
 import com.player2.playerengine.agentic.elliegps.WaypointSearchStatus;
 import com.player2.playerengine.agentic.elliegps.WaypointTypes;
+import com.player2.playerengine.agentic.resume.SugarCaneSetupRecoveryAdapter;
 import com.player2.playerengine.structureprotection.PlayerPlacedBlockStore;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TaskSuspensionCause;
@@ -29,11 +31,13 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.level.block.Blocks;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 
 /** One finite, ordered, transiently resumable planting operation over one recorded 9x9 farm. */
 public final class PlantFarmTask extends Task
@@ -88,6 +92,12 @@ public final class PlantFarmTask extends Task
     private int liveFullScans;
     private int liveRepairRejected;
     private EllieGPSAccess ellieGpsAccess;
+    private final String caneOperationId = UUID.randomUUID().toString();
+    private int caneReceiptSequence;
+    private boolean caneSourceExhausted;
+    private FarmWaypointService.CaneMutationIntent pendingCaneIntent;
+    private long caneExpectedGeneration = -1;
+    private boolean pendingCaneCounted;
 
     enum FailureTransition {
         RESCAN,
@@ -256,6 +266,10 @@ public final class PlantFarmTask extends Task
             liveCandidateScans = 0;
             liveFullScans = 0;
             liveRepairRejected = 0;
+            caneSourceExhausted = false;
+            pendingCaneIntent = null;
+            pendingCaneCounted = false;
+            caneExpectedGeneration = -1;
         } else if (!terminal) {
             phase = resumePhase(
                     farm != null,
@@ -410,18 +424,31 @@ public final class PlantFarmTask extends Task
             rejectCandidateOrFail(observationFailure(status));
             return null;
         }
+        if (pendingCaneIntent != null && mutationChild == null
+                && pendingMutationReceipt == null && !reconcileDetachedCaneIntent()) {
+            return null;
+        }
         liveCandidateScans++;
         FarmWaypointObservation observation = current.observationResult().observation();
-        if (observation.farmlandCount() != FarmPlotPolicy.SOIL_CELL_COUNT
-                || current.openCount() + current.recognizedCount()
-                != FarmPlotPolicy.SOIL_CELL_COUNT) {
+        int livingBases = observation.crops().stream()
+                .mapToInt(com.player2.playerengine.agentic.elliegps.FarmCropCount::count).sum();
+        boolean validCapacity = farm.farmData().isSugarCaneTrench()
+                ? observation.supportCount() == FarmWaypointData.SUGAR_CANE_CAPACITY
+                    && current.openCount() + livingBases
+                    == FarmWaypointData.SUGAR_CANE_CAPACITY
+                : observation.farmlandCount() == FarmPlotPolicy.SOIL_CELL_COUNT
+                    && current.openCount() + current.recognizedCount()
+                    == FarmPlotPolicy.SOIL_CELL_COUNT;
+        if (!validCapacity) {
             liveRepairRejected++;
             rejectCandidateOrFail(PlantFarmReason.FARM_NEEDS_REPAIR);
             return null;
         }
         int remaining = remainingTotal();
+        int capacityNeed = farm.farmData().isSugarCaneTrench() && current.openCount() > 0
+                ? Math.min(remaining, current.openCount()) : remaining;
         PlantFarmReason capacityFailure = scanCapacityFailure(
-                current.openCount(), remaining, exactCenter != null);
+                current.openCount(), capacityNeed, exactCenter != null);
         if (capacityFailure == PlantFarmReason.ALL_RECORDED_FARMS_FULL
                 || capacityFailure == PlantFarmReason.EXACT_FARM_FULL) {
             liveFullScans++;
@@ -435,9 +462,29 @@ public final class PlantFarmTask extends Task
 
         WaypointMutationResult refreshed;
         try {
-            refreshed = FarmWaypointService.registerOrRefresh(
-                    ellieGpsAccess, observation,
-                    Objects.toString(farm.origin, WaypointRecord.ORIGIN_BOT_PLACED));
+            if (farm.farmData().isSugarCaneTrench()) {
+                if (!caneAuthorityCurrent()) {
+                    requestFailure(PlantFarmReason.TYPE_CONFLICT);
+                    return null;
+                }
+                if (farm.stale) {
+                    if (FarmWaypointService.readCaneIntent(farm).status()
+                            != FarmWaypointService.CaneIntentStatus.ABSENT) {
+                        requestFailure(PlantFarmReason.TYPE_CONFLICT);
+                        return null;
+                    }
+                    refreshed = new WaypointMutationResult(
+                            WaypointMutationStatus.NO_CHANGE, farm, farm);
+                } else {
+                    refreshed = FarmWaypointService.refreshCaneExpected(
+                            ellieGpsAccess, farm, caneExpectedGeneration, observation,
+                            FarmPlantingRestrictionUpdate.preserve());
+                }
+            } else {
+                refreshed = FarmWaypointService.registerOrRefresh(
+                        ellieGpsAccess, observation,
+                        Objects.toString(farm.origin, WaypointRecord.ORIGIN_BOT_PLACED));
+            }
         } catch (RuntimeException failedRefresh) {
             requestFailure(PlantFarmReason.WAYPOINT_JSON_FAILURE);
             return null;
@@ -449,6 +496,8 @@ public final class PlantFarmTask extends Task
         }
         if (refreshed.current() != null) {
             farm = refreshed.current().copy();
+            if (farm.farmData().isSugarCaneTrench())
+                caneExpectedGeneration = ellieGpsAccess.mutationGeneration();
         }
         destinationCommitted = true;
 
@@ -464,11 +513,16 @@ public final class PlantFarmTask extends Task
             phase = PlantFarmPhase.SCAN;
             return null;
         }
-        openTargets = FarmPlantingOrder.retreatOrder(
-                center, current.openCells(), exitEdge);
+        openTargets = farm.farmData().isSugarCaneTrench()
+                ? current.openCells()
+                : FarmPlantingOrder.retreatOrder(center, current.openCells(), exitEdge);
         targetIndex = 0;
         int held = inventoryCount(descriptors.get(requestIndex).item());
-        if (held >= requestRemaining) {
+        if (farm.farmData().isSugarCaneTrench() && held > 0) {
+            phase = PlantFarmPhase.PLANT;
+        } else if (farm.farmData().isSugarCaneTrench() && caneSourceExhausted) {
+            requestFailure(PlantFarmReason.PLANTABLE_UNAVAILABLE);
+        } else if (held >= requestRemaining) {
             acquisitionCompleted[requestIndex] = true;
             phase = PlantFarmPhase.PLANT;
         } else if (acquisitionCompleted[requestIndex]) {
@@ -491,6 +545,9 @@ public final class PlantFarmTask extends Task
             return null;
         }
         int remaining = requests.get(requestIndex).count() - plantedCounts[requestIndex];
+        if (farm.farmData().isSugarCaneTrench()) {
+            remaining = Math.min(remaining, openTargets.size());
+        }
         Item item = descriptors.get(requestIndex).item();
         if (inventoryCount(item) >= remaining) {
             acquisitionCompleted[requestIndex] = true;
@@ -528,6 +585,13 @@ public final class PlantFarmTask extends Task
             case RUNNING, ACQUIRED -> PlantFarmReason.INTERNAL_CONTRACT_FAILURE;
         };
         acquisitionChild = null;
+        if (farm.farmData().isSugarCaneTrench()
+                && failure == PlantFarmReason.PLANTABLE_UNAVAILABLE
+                && inventoryCount(item) > 0) {
+            caneSourceExhausted = true;
+            phase = PlantFarmPhase.SCAN;
+            return null;
+        }
         requestFailure(failure);
         return null;
     }
@@ -550,13 +614,29 @@ public final class PlantFarmTask extends Task
             }
             PlantFarmBlockTask completed = mutationChild;
             mutationChild = null;
+            if (farm.farmData().isSugarCaneTrench()) {
+                PlayerPlacedBlockStore store = PlayerPlacedBlockStore.get();
+                if (store != null) store.revokeFarmMutationPermit(caneOperationId);
+            }
             mutationAttempted |= completed.hasIssuedMutation();
             if (completed.isSuccessful()) {
                 accountPlantingReceipt(completed);
+                if (farm.farmData().isSugarCaneTrench()) {
+                    pendingCaneCounted = true;
+                    settleCaneAction(true);
+                }
                 return null;
             }
+            if (farm.farmData().isSugarCaneTrench() && pendingCaneIntent != null
+                    && !completed.hasIssuedMutation()
+                    && controller.getWorld().getBlockState(pendingCaneIntent.target()).isAir()
+                    && inventoryCount(descriptors.get(requestIndex).item())
+                            == pendingCaneIntent.inventoryBefore()) {
+                settleCaneAction(false);
+            }
             if (!completed.hasIssuedMutation()
-                    && completed.reason() == FarmTaskReason.MANIFEST_DRIFT) {
+                    && completed.reason() == FarmTaskReason.MANIFEST_DRIFT
+                    && pendingCaneIntent == null) {
                 phase = PlantFarmPhase.SCAN;
                 return null;
             }
@@ -567,10 +647,16 @@ public final class PlantFarmTask extends Task
             requestFailure(PlantFarmReason.INSUFFICIENT_OPEN_SLOTS);
             return null;
         }
+        if (farm.farmData().isSugarCaneTrench()
+                && inventoryCount(descriptors.get(requestIndex).item()) == 0) {
+            phase = PlantFarmPhase.SCAN;
+            return null;
+        }
         BlockPos target = openTargets.get(targetIndex++);
         if (!controller.getWorld().getBlockState(target).isAir()
-                || !controller.getWorld().getBlockState(target.below())
-                .is(net.minecraft.world.level.block.Blocks.FARMLAND)) {
+                || !(farm.farmData().isSugarCaneTrench()
+                ? FarmCropScanner.isSugarCaneSoil(controller.getWorld().getBlockState(target.below()))
+                : controller.getWorld().getBlockState(target.below()).is(Blocks.FARMLAND))) {
             phase = PlantFarmPhase.SCAN;
             return null;
         }
@@ -579,8 +665,45 @@ public final class PlantFarmTask extends Task
             requestFailure(PlantFarmReason.NO_SAFE_STANCE);
             return null;
         }
-        mutationChild = new PlantFarmBlockTask(
-                target, stance, descriptors.get(requestIndex));
+        if (farm.farmData().isSugarCaneTrench()) {
+            Direction direction = farm.farmData().direction().orElseThrow();
+            if (!SugarCaneSitePlanner.waterReady(controller.getWorld(), center, direction)) {
+                requestFailure(PlantFarmReason.FARM_NEEDS_REPAIR);
+                return null;
+            }
+            PlayerPlacedBlockStore store = PlayerPlacedBlockStore.get();
+            if (store == null || !store.farmProjectionReady()) {
+                requestFailure(PlantFarmReason.STORE_UNAVAILABLE);
+                return null;
+            }
+            int sequence = ++caneReceiptSequence;
+            String before = FarmSiteWorldView.stateFingerprint(
+                    controller.getWorld().getBlockState(target));
+            String after = FarmSiteWorldView.caneActionFingerprint(
+                    Blocks.SUGAR_CANE.defaultBlockState());
+            if (!prepareCaneAction(target, descriptors.get(requestIndex).item(), before, after,
+                    sequence)) {
+                return null;
+            }
+            boolean granted = store.grantFarmMutationPermit(ellieGpsAccess, controller.getEntity().getUUID(),
+                    new PlayerPlacedBlockStore.FarmMutationPermit(
+                            caneOperationId, farm.id, farm.dimension, center, direction,
+                            "PLANT_BASE", target, before, after, sequence,
+                            ellieGpsAccess.mutationGeneration(),
+                            System.currentTimeMillis() + 60_000L));
+            if (!granted) {
+                requestFailure(PlantFarmReason.STORE_UNAVAILABLE);
+                return null;
+            }
+            mutationChild = PlantFarmBlockTask.forSugarCane(
+                    target, stance, descriptors.get(requestIndex), center, direction,
+                    caneOperationId, sequence)
+                    .withAttemptGate(() -> advanceCanePlantAttempt(target, before, after,
+                            sequence));
+        } else {
+            mutationChild = new PlantFarmBlockTask(
+                    target, stance, descriptors.get(requestIndex));
+        }
         return mutationChild;
     }
 
@@ -596,13 +719,36 @@ public final class PlantFarmTask extends Task
             finalizeFailure(observationFailure(status), PlantFarmPhase.RESCAN);
             return null;
         }
+        if (pendingCaneIntent != null && !reconcileDetachedCaneIntent()) {
+            finalizeFailure(pendingFailureReason == PlantFarmReason.NONE
+                    ? PlantFarmReason.INTERACTION_DENIED : pendingFailureReason,
+                    PlantFarmPhase.RESCAN);
+            return null;
+        }
         finalObservation = current.observationResult().observation();
         openSlotsAfter = current.openCount();
         phase = phaseAfterObservedRescan();
         return null;
     }
 
+    /** Final scanner result required immediately before any cane metadata promotion. */
+    static PlantFarmReason caneCommitScanFailure(FarmCropScanner.ScanResult fresh) {
+        FarmObservationStatus status = fresh.observationResult().status();
+        if (status != FarmObservationStatus.OBSERVED) return observationFailure(status);
+        FarmWaypointObservation observed = fresh.observationResult().observation();
+        int living = observed.crops().stream().mapToInt(
+                com.player2.playerengine.agentic.elliegps.FarmCropCount::count).sum();
+        return observed.isSugarCaneTrench()
+                && observed.supportCount() == FarmWaypointData.SUGAR_CANE_CAPACITY
+                && fresh.openCount() + living == FarmWaypointData.SUGAR_CANE_CAPACITY
+                ? PlantFarmReason.NONE : PlantFarmReason.FARM_NEEDS_REPAIR;
+    }
+
     private Task tickCommit() {
+        if (pendingCaneIntent != null) {
+            finalizeFailure(PlantFarmReason.INTERACTION_DENIED, PlantFarmPhase.COMMIT);
+            return null;
+        }
         if (finalObservation == null) {
             finalizeFailure(PlantFarmReason.INTERNAL_CONTRACT_FAILURE, PlantFarmPhase.COMMIT);
             return null;
@@ -610,11 +756,30 @@ public final class PlantFarmTask extends Task
         FarmPlantingRestrictionUpdate restriction = completionPending
                 ? restrictionUpdate(policy)
                 : FarmPlantingRestrictionUpdate.preserve();
+        if (farm.farmData().isSugarCaneTrench()) {
+            if (!caneAuthorityCurrent()) {
+                finalizeFailure(PlantFarmReason.TYPE_CONFLICT, PlantFarmPhase.COMMIT);
+                return null;
+            }
+            // RESCAN is a waypoint snapshot, not authority to commit after water/support drift.
+            FarmCropScanner.ScanResult fresh = FarmCropScanner.scan(controller.getWorld(), farm);
+            PlantFarmReason freshFailure = caneCommitScanFailure(fresh);
+            if (freshFailure != PlantFarmReason.NONE) {
+                finalizeFailure(freshFailure, PlantFarmPhase.COMMIT);
+                return null;
+            }
+            finalObservation = fresh.observationResult().observation();
+            openSlotsAfter = fresh.openCount();
+        }
         try {
-            waypointResult = FarmWaypointService.registerOrRefresh(
-                    ellieGpsAccess, finalObservation,
-                    Objects.toString(farm.origin, WaypointRecord.ORIGIN_BOT_PLACED),
-                    restriction);
+            waypointResult = farm.farmData().isSugarCaneTrench()
+                    ? FarmWaypointService.refreshCaneExpected(
+                            ellieGpsAccess, farm, caneExpectedGeneration,
+                            finalObservation, restriction)
+                    : FarmWaypointService.registerOrRefresh(
+                            ellieGpsAccess, finalObservation,
+                            Objects.toString(farm.origin, WaypointRecord.ORIGIN_BOT_PLACED),
+                            restriction);
         } catch (RuntimeException failedCommit) {
             finalizeFailure(PlantFarmReason.WAYPOINT_JSON_FAILURE, PlantFarmPhase.COMMIT);
             return null;
@@ -622,6 +787,10 @@ public final class PlantFarmTask extends Task
         if (!mutationCommitted(waypointResult.status())) {
             finalizeFailure(refreshFailure(waypointResult.status()), PlantFarmPhase.COMMIT);
             return null;
+        }
+        if (farm.farmData().isSugarCaneTrench() && waypointResult.current() != null) {
+            farm = waypointResult.current().copy();
+            caneExpectedGeneration = ellieGpsAccess.mutationGeneration();
         }
         if (completionPending) {
             succeed();
@@ -664,11 +833,19 @@ public final class PlantFarmTask extends Task
 
     private void freezeCandidate(WaypointRecord candidate) {
         farm = Objects.requireNonNull(candidate, "candidate").copy();
+        caneExpectedGeneration = ellieGpsAccess == null ? -1 : ellieGpsAccess.mutationGeneration();
         center = Objects.requireNonNull(farm.canonicalBlockPos(), "farm center").immutable();
         exitEdge = FarmPlantingOrder.selectExitEdge(center, commandAnchor);
         scan = null;
         openTargets = List.of();
         targetIndex = 0;
+    }
+
+    private boolean caneAuthorityCurrent() {
+        if (farm == null || ellieGpsAccess == null || !ellieGpsAccess.isUsable()
+                || caneExpectedGeneration != ellieGpsAccess.mutationGeneration()) return false;
+        WaypointRecord current = ellieGpsAccess.byId(farm.id);
+        return current != null && current.semanticallyEquals(farm);
     }
 
     private void rejectCandidateOrFail(PlantFarmReason reason) {
@@ -695,11 +872,26 @@ public final class PlantFarmTask extends Task
     }
 
     private BlockPos approachStance() {
+        if (farm != null && farm.farmData() != null && farm.farmData().isSugarCaneTrench()) {
+            return center.relative(farm.farmData().direction().orElseThrow(), 8)
+                    .above().immutable();
+        }
         return center.relative(exitEdge, FarmPlotPolicy.HYDRATION_RADIUS + 1)
                 .above().immutable();
     }
 
     private BlockPos chooseStance(BlockPos target) {
+        if (farm.farmData().isSugarCaneTrench()) {
+            Direction direction = farm.farmData().direction().orElseThrow();
+            for (Direction candidateDirection : Direction.Plane.HORIZONTAL) {
+                BlockPos candidate = target.relative(candidateDirection).immutable();
+                if (!SugarCaneFarmGeometry.containsProtectedColumn(center, direction, candidate)
+                        && FarmStanceNavigation.hasPlannerSafeLiveGeometry(controller, candidate)) {
+                    return candidate;
+                }
+            }
+            return null;
+        }
         for (BlockPos candidate : FarmPlotGeometry.stanceCandidates(center, target)) {
             if (FarmStanceNavigation.hasPlannerSafeLiveGeometry(controller, candidate)) {
                 return candidate;
@@ -708,6 +900,177 @@ public final class PlantFarmTask extends Task
         return null;
     }
 
+    private boolean prepareCaneAction(BlockPos target, Item item, String before, String after,
+            int sequence) {
+        WaypointRecord current = ellieGpsAccess.byId(farm.id);
+        if (current == null || !caneAuthorityCurrent()) {
+            requestFailure(PlantFarmReason.TYPE_CONFLICT);
+            return false;
+        }
+        if (!current.stale) {
+            WaypointMutationResult begun = FarmWaypointService.beginCaneAttemptLedger(
+                    ellieGpsAccess, current, caneExpectedGeneration,
+                    caneOperationId, controller.getEntity().getUUID().toString());
+            waypointResult = begun;
+            if (!mutationCommitted(begun.status())) {
+                requestFailure(refreshFailure(begun.status()));
+                return false;
+            }
+            farm = begun.current().copy();
+            caneExpectedGeneration = ellieGpsAccess.mutationGeneration();
+            current = farm;
+            WaypointMutationResult prepared = FarmWaypointService.prepareCaneRepair(
+                    ellieGpsAccess, current, caneExpectedGeneration);
+            waypointResult = prepared;
+            if (!mutationCommitted(prepared.status())) {
+                requestFailure(refreshFailure(prepared.status()));
+                return false;
+            }
+            farm = prepared.current().copy();
+            caneExpectedGeneration = ellieGpsAccess.mutationGeneration();
+            current = farm;
+        }
+        if (FarmWaypointService.readCaneIntent(current).status()
+                != FarmWaypointService.CaneIntentStatus.ABSENT) {
+            requestFailure(PlantFarmReason.TYPE_CONFLICT);
+            return false;
+        }
+        FarmWaypointService.CaneMutationIntent preparedIntent;
+        try {
+            preparedIntent = new FarmWaypointService.CaneMutationIntent(
+                    caneOperationId, controller.getEntity().getUUID().toString(),
+                    sequence, "PLANT_BASE", target,
+                    SugarCaneSetupRecoveryAdapter.digest(before),
+                    SugarCaneSetupRecoveryAdapter.digest(after), inventoryCount(item), false);
+        } catch (RuntimeException invalid) {
+            requestFailure(PlantFarmReason.INTERNAL_CONTRACT_FAILURE);
+            return false;
+        }
+        WaypointMutationResult written = FarmWaypointService.writeCaneIntent(
+                ellieGpsAccess, current, caneExpectedGeneration, preparedIntent);
+        waypointResult = written;
+        if (!mutationCommitted(written.status())) {
+            requestFailure(refreshFailure(written.status()));
+            return false;
+        }
+        farm = written.current().copy();
+        caneExpectedGeneration = ellieGpsAccess.mutationGeneration();
+        pendingCaneIntent = preparedIntent;
+        pendingCaneCounted = false;
+        WaypointMutationResult issued = FarmWaypointService.writeCaneIntent(
+                ellieGpsAccess, farm, caneExpectedGeneration, preparedIntent.issued());
+        waypointResult = issued;
+        if (!mutationCommitted(issued.status())) {
+            requestFailure(refreshFailure(issued.status()));
+            return false;
+        }
+        farm = issued.current().copy();
+        caneExpectedGeneration = ellieGpsAccess.mutationGeneration();
+        pendingCaneIntent = preparedIntent.issued();
+        return true;
+    }
+
+    /** Spend one durable per-target budget slot, then refresh the exact generation-fenced permit. */
+    private boolean advanceCanePlantAttempt(BlockPos target, String before, String after,
+            int sequence) {
+        if (pendingCaneIntent == null || !pendingCaneIntent.inputIssued()
+                || controller == null || ellieGpsAccess == null || farm == null
+                || !Objects.equals(commandDimension, currentDimension())
+                || !controller.getWorld().hasChunkAt(target)) return false;
+        WaypointRecord current = ellieGpsAccess.byId(farm.id);
+        if (current == null || !caneAuthorityCurrent()) return false;
+        WaypointMutationResult advanced = FarmWaypointService.advanceCaneAttemptLedger(
+                ellieGpsAccess, current, caneExpectedGeneration,
+                caneOperationId, controller.getEntity().getUUID().toString(), target, 0);
+        waypointResult = advanced;
+        if (!mutationCommitted(advanced.status())) return false;
+        farm = advanced.current().copy();
+        caneExpectedGeneration = ellieGpsAccess.mutationGeneration();
+        PlayerPlacedBlockStore store = PlayerPlacedBlockStore.get();
+        if (store == null || !store.farmProjectionReady()) return false;
+        store.revokeFarmMutationPermit(caneOperationId);
+        Direction direction = farm.farmData().direction().orElseThrow();
+        return store.grantFarmMutationPermit(ellieGpsAccess, controller.getEntity().getUUID(),
+                new PlayerPlacedBlockStore.FarmMutationPermit(
+                        caneOperationId, farm.id, farm.dimension, center, direction,
+                        "PLANT_BASE", target, before, after, sequence,
+                        ellieGpsAccess.mutationGeneration(),
+                        System.currentTimeMillis() + 60_000L));
+    }
+
+    private boolean settleCaneAction(boolean applied) {
+        FarmWaypointService.CaneMutationIntent intent = pendingCaneIntent;
+        if (intent == null || farm == null || ellieGpsAccess == null) {
+            requestFailure(PlantFarmReason.INTERNAL_CONTRACT_FAILURE);
+            return false;
+        }
+        BlockPos target = intent.target();
+        if (controller == null || !Objects.equals(commandDimension, currentDimension())
+                || !controller.getWorld().hasChunkAt(target)) {
+            requestFailure(PlantFarmReason.STORE_UNAVAILABLE);
+            return false;
+        }
+        int held = inventoryCount(descriptors.get(requestIndex).item());
+        boolean targetMatches = applied
+                ? controller.getWorld().getBlockState(target).is(Blocks.SUGAR_CANE)
+                        && held == intent.inventoryBefore() - 1
+                : controller.getWorld().getBlockState(target).isAir()
+                        && held == intent.inventoryBefore();
+        if (!targetMatches) {
+            requestFailure(PlantFarmReason.INTERACTION_DENIED);
+            return false;
+        }
+        WaypointRecord current = ellieGpsAccess.byId(farm.id);
+        if (current == null || !caneAuthorityCurrent()
+                || FarmWaypointService.readCaneIntent(current).status()
+                        != FarmWaypointService.CaneIntentStatus.VALID
+                || !intent.equals(FarmWaypointService.readCaneIntent(current).intent())) {
+            requestFailure(PlantFarmReason.TYPE_CONFLICT);
+            return false;
+        }
+        WaypointMutationResult settled = FarmWaypointService.settleCaneIntent(
+                ellieGpsAccess, current, caneExpectedGeneration, intent);
+        waypointResult = settled;
+        if (!mutationCommitted(settled.status())) {
+            requestFailure(refreshFailure(settled.status()));
+            return false;
+        }
+        farm = settled.current().copy();
+        caneExpectedGeneration = ellieGpsAccess.mutationGeneration();
+        pendingCaneIntent = null;
+        pendingCaneCounted = false;
+        PlayerPlacedBlockStore store = PlayerPlacedBlockStore.get();
+        if (store != null) store.revokeFarmMutationPermit(caneOperationId);
+        return true;
+    }
+
+    private boolean reconcileDetachedCaneIntent() {
+        if (pendingCaneIntent == null) return true;
+        BlockPos target = pendingCaneIntent.target();
+        if (controller == null || !Objects.equals(commandDimension, currentDimension())
+                || !controller.getWorld().hasChunkAt(target)
+                || requestIndex >= descriptors.size()) {
+            requestFailure(PlantFarmReason.STORE_UNAVAILABLE);
+            return false;
+        }
+        int held = inventoryCount(descriptors.get(requestIndex).item());
+        if (controller.getWorld().getBlockState(target).isAir()
+                && held == pendingCaneIntent.inventoryBefore()) {
+            return settleCaneAction(false);
+        }
+        if (pendingCaneIntent.inputIssued()
+                && controller.getWorld().getBlockState(target).is(Blocks.SUGAR_CANE)
+                && held == pendingCaneIntent.inventoryBefore() - 1) {
+            if (!pendingCaneCounted) {
+                plantedCounts[requestIndex]++;
+                mutationAttempted = true;
+                pendingCaneCounted = true;
+            }
+            return settleCaneAction(true);
+        }
+        requestFailure(PlantFarmReason.INTERACTION_DENIED);
+        return false;
+    }
     private void accountPlantingReceipt(PlantFarmBlockTask receipt) {
         if (requestIndex >= requests.size()
                 || receipt.descriptor().item() != descriptors.get(requestIndex).item()
@@ -723,6 +1086,7 @@ public final class PlantFarmTask extends Task
         PlantFarmBlockTask retained = pendingMutationReceipt;
         if (!retained.settlePendingTransition()) {
             pendingMutationReceipt = null;
+            if (pendingCaneIntent != null) reconcileDetachedCaneIntent();
             requestFailure(mapMutationFailure(retained.reason(), retained.hasIssuedMutation()));
             return false;
         }
@@ -731,7 +1095,12 @@ public final class PlantFarmTask extends Task
             pendingReceiptTicks = 0;
             if (retained.isSuccessful()) {
                 accountPlantingReceipt(retained);
+                if (pendingCaneIntent != null) {
+                    pendingCaneCounted = true;
+                    if (!settleCaneAction(true)) return false;
+                }
             } else {
+                if (pendingCaneIntent != null) reconcileDetachedCaneIntent();
                 requestFailure(mapMutationFailure(retained.reason(), retained.hasIssuedMutation()));
             }
             return true;
@@ -743,6 +1112,7 @@ public final class PlantFarmTask extends Task
         }
         pendingMutationReceipt = null;
         pendingReceiptTicks = 0;
+        if (pendingCaneIntent != null && !reconcileDetachedCaneIntent()) return false;
         phase = PlantFarmPhase.SCAN;
         return true;
     }
@@ -768,7 +1138,7 @@ public final class PlantFarmTask extends Task
         PlantFarmPhase failedDuring = phase == PlantFarmPhase.DONE
                 ? PlantFarmPhase.FAILED
                 : phase;
-        boolean mayHaveMutatedFarm = mutationAttempted
+        boolean mayHaveMutatedFarm = mutationAttempted || canePreparedNeedsReconcile()
                 || (pendingMutationReceipt != null
                 && pendingMutationReceipt.hasIssuedMutation())
                 || (mutationChild != null && mutationChild.hasIssuedMutation());
@@ -838,6 +1208,11 @@ public final class PlantFarmTask extends Task
         return List.copyOf(result);
     }
 
+    private boolean canePreparedNeedsReconcile() {
+        return farm != null && farm.farmData() != null
+                && farm.farmData().isSugarCaneTrench() && farm.stale;
+    }
+
     private void terminalizeCancellation() {
         if (terminal) {
             return;
@@ -849,21 +1224,30 @@ public final class PlantFarmTask extends Task
         if (terminal) {
             return;
         }
+        if (pendingCaneIntent != null && controller != null
+                && Objects.equals(commandDimension, currentDimension())) {
+            reconcileDetachedCaneIntent();
+        }
+        if (pendingCaneIntent != null) {
+            finalizeFailure(PlantFarmReason.INTERACTION_DENIED, cancelledDuring);
+            return;
+        }
         PlantFarmReason terminalReason = PlantFarmReason.CANCELLED_OPERATOR;
+        boolean needsRescan = mutationAttempted || canePreparedNeedsReconcile();
         boolean controllerAvailable = controller != null;
         boolean frozenFarmKnown = farm != null && center != null;
-        boolean sameDimension = mutationAttempted
+        boolean sameDimension = needsRescan
                 && frozenFarmKnown
                 && controllerAvailable
                 && Objects.equals(commandDimension, currentDimension());
         FailureTransition transition = cancellationTransition(
-                mutationAttempted,
+                needsRescan,
                 frozenFarmKnown,
                 sameDimension,
                 controllerAvailable);
-        if (mutationAttempted && (!controllerAvailable || farm == null || center == null)) {
+        if (needsRescan && (!controllerAvailable || farm == null || center == null)) {
             terminalReason = PlantFarmReason.STORE_UNAVAILABLE;
-        } else if (mutationAttempted && !sameDimension) {
+        } else if (needsRescan && !sameDimension) {
             terminalReason = PlantFarmReason.DIMENSION_CHANGED;
         } else if (transition == FailureTransition.RESCAN) {
             phase = PlantFarmPhase.RESCAN;
@@ -873,14 +1257,33 @@ public final class PlantFarmTask extends Task
                 openSlotsAfter = current.openCount();
                 phase = phaseAfterObservedRescan();
                 try {
-                    waypointResult = FarmWaypointService.registerOrRefresh(
-                            ellieGpsAccess, finalObservation,
-                            Objects.toString(farm.origin, WaypointRecord.ORIGIN_BOT_PLACED));
-                    if (!mutationCommitted(waypointResult.status())) {
-                        terminalReason = refreshFailure(waypointResult.status());
+                    WaypointMutationResult cancellationRefresh = null;
+                    if (farm.farmData().isSugarCaneTrench()) {
+                        if (!caneAuthorityCurrent()) {
+                            terminalReason = PlantFarmReason.TYPE_CONFLICT;
+                        } else if (caneCommitScanFailure(current) != PlantFarmReason.NONE) {
+                            terminalReason = caneCommitScanFailure(current);
+                        } else {
+                            cancellationRefresh = FarmWaypointService.refreshCaneExpected(
+                                    ellieGpsAccess, farm, caneExpectedGeneration,
+                                    finalObservation, FarmPlantingRestrictionUpdate.preserve());
+                        }
+                    } else {
+                        cancellationRefresh = FarmWaypointService.registerOrRefresh(
+                                ellieGpsAccess, finalObservation,
+                                Objects.toString(farm.origin, WaypointRecord.ORIGIN_BOT_PLACED));
+                    }
+                    if (cancellationRefresh != null) {
+                        waypointResult = cancellationRefresh;
+                        if (!mutationCommitted(cancellationRefresh.status())) {
+                            terminalReason = refreshFailure(cancellationRefresh.status());
+                        } else if (farm.farmData().isSugarCaneTrench()
+                                && cancellationRefresh.current() != null) {
+                            farm = cancellationRefresh.current().copy();
+                            caneExpectedGeneration = ellieGpsAccess.mutationGeneration();
+                        }
                     }
                 } catch (RuntimeException failedCommit) {
-                    waypointResult = null;
                     terminalReason = PlantFarmReason.WAYPOINT_JSON_FAILURE;
                 }
             } else {
@@ -902,6 +1305,10 @@ public final class PlantFarmTask extends Task
         mutationAttempted = true;
         if (active.settlePendingTransition() && active.isFinished() && active.isSuccessful()) {
             accountPlantingReceipt(active);
+            if (pendingCaneIntent != null) {
+                pendingCaneCounted = true;
+                settleCaneAction(true);
+            }
         }
     }
 
@@ -931,6 +1338,14 @@ public final class PlantFarmTask extends Task
             if (mutationChild.isFinished()) {
                 if (mutationChild.isSuccessful()) {
                     accountPlantingReceipt(mutationChild);
+                    if (pendingCaneIntent != null) {
+                        pendingCaneCounted = true;
+                        if (!settleCaneAction(true)) {
+                            resumeStartPending = !terminal;
+                            quiesce();
+                            return !terminal;
+                        }
+                    }
                 } else {
                     PlantFarmReason childFailure = mapMutationFailure(
                             mutationChild.reason(), mutationChild.hasIssuedMutation());
@@ -971,6 +1386,8 @@ public final class PlantFarmTask extends Task
     }
 
     private void quiesce() {
+        PlayerPlacedBlockStore store = PlayerPlacedBlockStore.get();
+        if (store != null) store.revokeFarmMutationPermit(caneOperationId);
         if (controller != null) {
             controller.getInputControls().release(
                     com.player2.playerengine.automaton.api.utils.input.Input.CLICK_LEFT);

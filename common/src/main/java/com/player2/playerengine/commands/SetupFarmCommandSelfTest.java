@@ -25,6 +25,23 @@ public final class SetupFarmCommandSelfTest {
                 "player is an owner alias");
         require(SetupFarmCommand.resolveLocationAlias("owner", botSurface, null) == null,
                 "owner aliases reject a missing or unavailable owner");
+        require(SetupFarmCommand.parseCaneLocation(
+                new String[]{"sugar_cane"}, botSurface, ownerSurface) == null,
+                "cane no-location form selects automatic compatible setup");
+        require(SetupFarmCommand.parseCaneLocation(
+                new String[]{"sugar_cane", "HERE"}, botSurface, ownerSurface).equals(botSurface),
+                "cane here selects source beneath bot");
+        require(SetupFarmCommand.parseCaneLocation(
+                new String[]{"sugar_cane", "player"}, botSurface, ownerSurface).equals(ownerSurface),
+                "cane player selects source beneath owner");
+        require(SetupFarmCommand.parseCaneLocation(
+                new String[]{"sugar_cane", "12", "64", "-3"}, botSurface, ownerSurface)
+                .equals(new BlockPos(12, 64, -3)), "cane exact triple selects source");
+        require(SetupFarmCommand.parseCaneLocation(
+                new String[]{"sugar_cane", "12", "64"}, botSurface, ownerSurface) != null
+                && !SetupFarmCommand.parseCaneLocation(
+                    new String[]{"sugar_cane", "12", "64"}, botSurface, ownerSurface)
+                    .equals(botSurface), "cane partial triple is rejected");
         require(SetupFarmCommand.resolveLocationAlias("village", botSurface, ownerSurface) == null,
                 "unknown aliases are rejected");
     }

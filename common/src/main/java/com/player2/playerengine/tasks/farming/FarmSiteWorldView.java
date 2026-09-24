@@ -36,6 +36,7 @@ public interface FarmSiteWorldView {
         AIR,
         GRASS_BLOCK,
         DIRT,
+        SAND,
         STONE,
         FARMLAND,
         CROP,
@@ -156,14 +157,45 @@ public interface FarmSiteWorldView {
 
     /** Creates the production view over the live level and current player-placement store. */
     static FarmSiteWorldView live(ServerLevel level) {
-        return new ServerWorldView(level, PlayerPlacedBlockStore.get(), null);
+        return new ServerWorldView(level, PlayerPlacedBlockStore.get(), null, null);
     }
 
     /** Creates a production view retaining the caller's captured EllieGPS access lease. */
     static FarmSiteWorldView live(ServerLevel level, EllieGPSAccess access) {
-        return new ServerWorldView(level, PlayerPlacedBlockStore.get(), access);
+        return new ServerWorldView(level, PlayerPlacedBlockStore.get(), access, null);
     }
 
+
+    /** Read-only planning view that recognizes only the caller's exact prepared cane projection. */
+    static FarmSiteWorldView liveForOwnedCane(
+            ServerLevel level, EllieGPSAccess access, WaypointRecord record) {
+        Objects.requireNonNull(access, "access").ensureUsable();
+        Objects.requireNonNull(record, "record");
+        FarmWaypointData data = record.farmData();
+        BlockPos source = record.canonicalBlockPos();
+        Direction direction = data == null ? null : data.direction().orElse(null);
+        WaypointRecord current = record.id == null ? null : access.byId(record.id);
+        if (!WaypointTypes.FARM.equals(record.type) || data == null
+                || !data.isSugarCaneTrench() || source == null || direction == null
+                || current == null || !current.semanticallyEquals(record)) {
+            throw new IllegalArgumentException("owned cane planning record is not current");
+        }
+        return new ServerWorldView(level, PlayerPlacedBlockStore.get(), access,
+                new OwnedCane(record.id, record.dimension, source, direction));
+    }
+
+    /** Cane AGE changes naturally; receipt identity is the block family, not its growth age. */
+    static String caneActionFingerprint(BlockState state) {
+        Objects.requireNonNull(state, "state");
+        return state.is(Blocks.SUGAR_CANE)
+                ? "minecraft:sugar_cane|age_any" : stateFingerprint(state);
+    }
+    /** Freeze a cane tool fact at its block family; AGE is a harmless natural tick. */
+    static FarmBreakToolRequirement canePlanningToolRequirement(BlockState state) {
+        Objects.requireNonNull(state, "state");
+        return FarmBreakToolRequirement.resolve(state.is(Blocks.SUGAR_CANE)
+                ? Blocks.SUGAR_CANE.defaultBlockState() : state);
+    }
     static String stateFingerprint(BlockState state) {
         Objects.requireNonNull(state, "state");
         if (state.is(Blocks.FARMLAND)) {
@@ -201,6 +233,9 @@ public interface FarmSiteWorldView {
         if (state.is(Blocks.DIRT)) {
             return BlockKind.DIRT;
         }
+        if (state.is(Blocks.SAND)) {
+            return BlockKind.SAND;
+        }
         if (state.is(Blocks.STONE)) {
             return BlockKind.STONE;
         }
@@ -219,20 +254,25 @@ public interface FarmSiteWorldView {
         return BlockKind.OTHER;
     }
 
+    record OwnedCane(String waypointId, String dimension, BlockPos source, Direction direction) {}
+
     /** Production implementation; deliberately hidden behind the read-only interface. */
     final class ServerWorldView implements FarmSiteWorldView {
         private final ServerLevel level;
         private final PlayerPlacedBlockStore protectionStore;
         private final EllieGPSAccess waypointAccess;
+        private final OwnedCane ownedCane;
         private final String dimensionId;
 
         private ServerWorldView(
                 ServerLevel level,
                 PlayerPlacedBlockStore protectionStore,
-                EllieGPSAccess waypointAccess) {
+                EllieGPSAccess waypointAccess,
+                OwnedCane ownedCane) {
             this.level = Objects.requireNonNull(level, "level");
             this.protectionStore = protectionStore;
             this.waypointAccess = waypointAccess;
+            this.ownedCane = ownedCane;
             this.dimensionId = level.dimension().location().toString();
         }
 
@@ -262,14 +302,17 @@ public interface FarmSiteWorldView {
             FluidKind fluidKind = classifyFluid(state, fluid);
             boolean fluidEmpty = fluid.isEmpty();
             boolean protectedByPlayer = protectionStore != null
-                    && protectionStore.contains(dimensionId, position);
+                    && protectionStore.contains(dimensionId, position)
+                    && (ownedCane == null || !protectionStore.isFarmProjectionOnly(
+                    waypointAccess, ownedCane.waypointId(), ownedCane.dimension(),
+                    ownedCane.source(), ownedCane.direction(), position));
             // Reject the capability itself, even when the live block entity has not finished loading.
             boolean hasBlockEntity = state.hasBlockEntity();
             boolean solidTop = fluidEmpty
                     && !state.canBeReplaced()
                     && state.isFaceSturdy(level, position, Direction.UP);
             boolean nonWaterloggable = !(state.getBlock() instanceof LiquidBlockContainer);
-            String fingerprint = FarmSiteWorldView.stateFingerprint(state);
+            String fingerprint = FarmSiteWorldView.caneActionFingerprint(state);
             return new CellObservation(
                     true,
                     true,
@@ -288,7 +331,7 @@ public interface FarmSiteWorldView {
                     level.getBiome(position).value().warmEnoughToRain(position),
                     level.getBrightness(LightLayer.BLOCK, position),
                     fingerprint,
-                    FarmBreakToolRequirement.resolve(state));
+                    FarmSiteWorldView.canePlanningToolRequirement(state));
         }
 
         @Override

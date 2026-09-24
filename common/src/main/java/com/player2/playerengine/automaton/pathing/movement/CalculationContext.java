@@ -260,7 +260,7 @@ public class CalculationContext {
    public boolean isProtected(int x, int y, int z) {
       PlayerPlacedBlockStore store = PlayerPlacedBlockStore.get();
       if (store == null) {
-         return false; // no world store loaded -> nothing protected
+         return true; // the authoritative farm projection is not yet available
       }
       this.blockPos.set(x, y, z); // reused mutable pos: contains() reads it synchronously, allocation-free
       // A live schematic hard lease is an operation safety fence and cannot be disabled by the

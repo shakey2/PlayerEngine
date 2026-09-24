@@ -65,7 +65,9 @@ public final class FarmPlantingSelector {
         for (WaypointRecord record : currentFarms) {
             FarmWaypointData data = record.farmData();
             if (data == null || !data.isSupportedVersion()
-                    || data.radius() != FarmPlotPolicy.HYDRATION_RADIUS) {
+                    || (data.isSugarCaneTrench() != isCaneRequest(requests))
+                    || (!data.isSugarCaneTrench()
+                    && data.radius() != FarmPlotPolicy.HYDRATION_RADIUS)) {
                 continue;
             }
             supported++;
@@ -108,8 +110,14 @@ public final class FarmPlantingSelector {
         }
         FarmWaypointData data = record.farmData();
         if (data == null || !data.isSupportedVersion()
-                || data.radius() != FarmPlotPolicy.HYDRATION_RADIUS) {
+                || data.isSugarCaneTrench() != isCaneRequest(requests)
+                || (!data.isSugarCaneTrench()
+                && data.radius() != FarmPlotPolicy.HYDRATION_RADIUS)) {
             return PlantFarmReason.UNSUPPORTED_FARM_DATA;
+        }
+        if (data.isSugarCaneTrench()
+                && policy.kind() != FarmPlantingPolicy.Kind.PRESERVE) {
+            return PlantFarmReason.EXACT_FARM_POLICY_CONFLICT;
         }
         if (policy.kind() == FarmPlantingPolicy.Kind.PRESERVE) {
             for (FarmPlantingRequest request : requests) {
@@ -121,6 +129,11 @@ public final class FarmPlantingSelector {
         // Exact capacity is reconciled from the world by PlantFarmTask. A cached zero/shortfall may
         // already be obsolete after a player harvested or removed plants.
         return PlantFarmReason.NONE;
+    }
+
+    private static boolean isCaneRequest(List<FarmPlantingRequest> requests) {
+        return requests.size() == 1
+                && FarmWaypointData.SUGAR_CANE_ITEM.equals(requests.get(0).plantingItemId());
     }
 
     private static Selection failed(PlantFarmReason reason) {

@@ -255,8 +255,8 @@ public interface WorldHelper {
 
    private static boolean isHardLeased(PlayerEngineController controller, BlockPos pos) {
       PlayerPlacedBlockStore store = PlayerPlacedBlockStore.get();
-      return store != null && controller != null && controller.getWorld() != null
-            && store.isHardProtected(controller.getWorld().dimension().location().toString(), pos);
+      return store == null || controller == null || controller.getWorld() == null
+            || store.isHardProtected(controller.getWorld().dimension().location().toString(), pos);
    }
 
    static boolean canReach(PlayerEngineController controller, BlockPos pos) {

@@ -36,7 +36,9 @@ public final class FarmPlantingItemResolver {
             Objects.requireNonNull(plantingItemId, "plantingItemId");
             Objects.requireNonNull(placementBlock, "placementBlock");
             Objects.requireNonNull(canonicalCropId, "canonicalCropId");
-            Objects.requireNonNull(behavior, "behavior");
+            if (behavior == null && placementBlock != Blocks.SUGAR_CANE) {
+                throw new IllegalArgumentException("ordinary crop requires harvest behavior");
+            }
         }
     }
 
@@ -75,6 +77,12 @@ public final class FarmPlantingItemResolver {
         }
         if (placementBlock instanceof StemBlock || placementBlock instanceof AttachedStemBlock) {
             return rejected(Status.EXCLUDED_STEM);
+        }
+
+        if (placementBlock == Blocks.SUGAR_CANE && requestedItem == Items.SUGAR_CANE) {
+            return new Result(Status.SUPPORTED, new Descriptor(
+                    requestedItem, itemId, placementBlock,
+                    BuiltInRegistries.BLOCK.getKey(Blocks.SUGAR_CANE), null));
         }
 
         BlockState placementState = placementBlock.defaultBlockState();

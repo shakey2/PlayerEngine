@@ -89,9 +89,10 @@ public final class AgenticPlanValidator {
                 errors.add("protected_mining_source:chest");
                 continue;
             }
-            if ((AgenticSchemas.STEP_SETUP_FARM.equals(kind)
-                    || AgenticSchemas.STEP_HARVEST_FARM.equals(kind))
-                    && !validSetupFarmCoordinates(args)) {
+            if (((AgenticSchemas.STEP_SETUP_FARM.equals(kind)
+                    && !validSetupFarmArguments(args))
+                    || (AgenticSchemas.STEP_HARVEST_FARM.equals(kind)
+                    && !validSetupFarmCoordinates(args)))) {
                 errors.add(kind + "_coordinates_all_or_none");
                 continue;
             }
@@ -264,6 +265,18 @@ public final class AgenticPlanValidator {
             }
         }
         return blockId;
+    }
+
+    static boolean validSetupFarmArguments(Map<String, String> args) {
+        if (args == null || !args.containsKey("kind")) {
+            return validSetupFarmCoordinates(args);
+        }
+        if (!"sugar_cane".equals(args.get("kind"))) {
+            return false;
+        }
+        java.util.HashMap<String, String> location = new java.util.HashMap<>(args);
+        location.remove("kind");
+        return validSetupFarmCoordinates(location);
     }
 
     static boolean validSetupFarmCoordinates(Map<String, String> args) {

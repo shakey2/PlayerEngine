@@ -410,7 +410,7 @@
   "message.playerengine.farming.setup.success_index_degraded": "Farm ready at %1$s: cleared %2$s, filled %3$s, tilled %4$s. The waypoint was saved, but search indexing is degraded.",
   "message.playerengine.farming.setup.cancelled": "Farm setup was cancelled before it completed.",
   "message.playerengine.farming.setup.not_started": "Farm setup could not start because the NPC is not currently available in-game.",
-  "message.playerengine.farming.setup.invalid_arguments": "Use setup_farm, setup_farm bot, setup_farm owner, or setup_farm x y z (here and player are aliases).",
+  "message.playerengine.farming.setup.invalid_arguments": "Use setup_farm [bot|owner|x y z] or setup_farm sugar_cane [bot|owner|x y z] (here and player are aliases).",
   "message.playerengine.farming.harvest.success": "Harvest complete at %1$s: found %2$s mature, harvested %3$s, skipped %4$s changed crops, denied %5$s.",
   "message.playerengine.farming.harvest.cancelled": "Farm harvesting was cancelled before it completed.",
   "message.playerengine.farming.harvest.not_started": "Farm harvesting could not start because the NPC is not currently available in-game.",
@@ -770,5 +770,11 @@
   "message.playerengine.mine.path_material_reason.limit": "the limit for support-material work was reached",
   "message.playerengine.mine.path_material_reason.legacy_contract": "this saved mining task does not authorize gathering extra support blocks",
   "message.playerengine.mine.path_material_reason.route_unknown": "I could not verify a complete path to the selected mining block",
-  "task.playerengine.mining.no_progress": "I could not reach or collect any more of the requested resources. Gathering stopped before the requested amount was collected."
+  "task.playerengine.mining.no_progress": "I could not reach or collect any more of the requested resources. Gathering stopped before the requested amount was collected.",
+  "message.playerengine.farming.setup.cane.success": "Sugar cane trench at %s: %s living bases, %s open positions; planted %s this run.",
+  "message.playerengine.farming.setup.cane.ready_no_starters": "Sugar cane trench at %s is ready with %s living bases and %s open positions; no unreserved cane was on hand (planted %s).",
+  "message.playerengine.farming.setup.cane.failed": "Sugar cane trench setup failed at %s: %s (%s living bases, %s open positions; planted %s this run).",
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "Sugar cane trench setup failed at %s: %s. Current living bases and open positions could not be verified; planted %s this run.",
+  "message.playerengine.farming.setup.cane.index_degraded": "The waypoint was saved, but EllieGPS search indexing is degraded.",
+  "message.playerengine.farming.setup.cane.preflight_failed": "Sugar cane site selection failed: %s. No farm changes were made."
 }

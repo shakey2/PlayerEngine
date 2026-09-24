@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.player2.playerengine.retrieval.RetrievalHit;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -21,6 +22,8 @@ public final class FarmWaypointDataSelfTest {
         inventorySerializationShapeIsUnchanged();
         supportedFarmRoundTripPreservesIntegerPositionAndExtras();
         currentPlantingMetadataRoundTripsAndValidates();
+        sugarCaneV3RoundTripsAndRejectsInvalidCounts();
+        malformedV3RetainsRawDataAtValidAnchor();
         newerFarmPayloadRoundTripsVerbatim();
         observationProviderLifecycleIsScopedAndNonMutating();
         farmRefreshPreservesExtrasAndTimestamps();
@@ -182,10 +185,85 @@ public final class FarmWaypointDataSelfTest {
                 "v2 payload without openSlots was accepted");
     }
 
+    private static void sugarCaneV3RoundTripsAndRejectsInvalidCounts() {
+        JsonObject extras = JsonParser.parseString("{\"futureScanner\":{\"revision\":7}}")
+                .getAsJsonObject();
+        FarmWaypointData cane = FarmWaypointData.sugarCane(Direction.NORTH, 18, 17,
+                List.of(new FarmCropCount("minecraft:sugar_cane", "minecraft:sugar_cane", 1)), extras);
+        JsonObject encoded = cane.toJson();
+        assertTrue(!encoded.has("radius") && !encoded.has("farmlandCount"),
+                "v3 must not serialize crop-plot fields");
+        assertEquals("sugar_cane_trench", encoded.get("kind").getAsString(), "v3 kind");
+        assertEquals(extras.get("futureScanner"), encoded.get("futureScanner"), "v3 extras");
+        FarmWaypointData decoded = FarmWaypointData.fromJson(encoded);
+        assertTrue(decoded.isSupportedVersion() && decoded.isSugarCaneTrench(), "v3 typed read");
+        assertEquals(Direction.NORTH, decoded.direction().orElseThrow(), "v3 direction");
+        assertEquals(18, decoded.supportCount().orElseThrow(), "v3 support count");
+        assertEquals(encoded, decoded.toJson(), "v3 payload round trip");
+        assertThrows(IllegalArgumentException.class,
+                () -> FarmWaypointData.sugarCane(Direction.UP, 18, 18, List.of(), null),
+                "vertical cane direction was accepted");
+        assertThrows(IllegalArgumentException.class,
+                () -> FarmWaypointData.sugarCane(Direction.NORTH, 19, 18, List.of(), null),
+                "support count above capacity was accepted");
+        assertThrows(IllegalArgumentException.class,
+                () -> FarmWaypointData.sugarCane(Direction.NORTH, 1, 1,
+                        List.of(new FarmCropCount("minecraft:sugar_cane", "minecraft:sugar_cane", 1)), null),
+                "cane occupancy above valid supports was accepted");
+        assertThrows(IllegalArgumentException.class,
+                () -> FarmWaypointData.sugarCane(Direction.NORTH, 18, 18,
+                        List.of(new FarmCropCount("minecraft:wheat", "minecraft:wheat_seeds", 1)), null),
+                "non-cane crop was accepted");
+        JsonObject vertical = encoded.deepCopy();
+        vertical.addProperty("direction", "UP");
+        assertThrows(IllegalArgumentException.class, () -> FarmWaypointData.fromJson(vertical),
+                "vertical persisted direction was accepted");
+        JsonObject oversized = encoded.deepCopy();
+        oversized.addProperty("openSlots", 19);
+        assertThrows(IllegalArgumentException.class, () -> FarmWaypointData.fromJson(oversized),
+                "oversized persisted count was accepted");
+        JsonObject fractional = encoded.deepCopy();
+        fractional.addProperty("supportCount", 17.5);
+        assertThrows(IllegalArgumentException.class, () -> FarmWaypointData.fromJson(fractional),
+                "fractional persisted support count was truncated");
+    }
+
+    private static void malformedV3RetainsRawDataAtValidAnchor() {
+        JsonObject envelope = JsonParser.parseString("""
+                {"schemaVersion":1,"id":"minecraft:overworld|1,64,2","type":"farm",
+                 "dimension":"minecraft:overworld","pos":[1,64,2],"data":
+                  {"dataVersion":3,"kind":"sugar_cane_trench","direction":"SIDEWAYS",
+                   "supportCount":18,"openSlots":18,"crops":[],
+                   "plantingRestrictionItemId":"minecraft:sugar_cane","future":{"keep":true}}}
+                """).getAsJsonObject();
+        WaypointRecord record = requireRecord(WaypointRecord.fromJson(envelope), "invalid v3 envelope");
+        assertTrue(record.hasInvalidFarmData() && record.farmData() == null,
+                "invalid v3 must remain raw and unusable");
+        assertEquals(envelope.get("data"), record.invalidFarmRawData(), "invalid v3 raw payload");
+        assertEquals(envelope.get("data"), record.copy().toJson().getAsJsonObject().get("data"),
+                "invalid v3 copy lost raw payload");
+        record.toJson().getAsJsonObject().getAsJsonObject("data").remove("future");
+        assertTrue(record.invalidFarmRawData().getAsJsonObject().has("future"),
+                "serialized invalid payload leaked mutable source");
+        JsonObject defensive = record.invalidFarmRawData().getAsJsonObject();
+        defensive.remove("future");
+        assertTrue(record.invalidFarmRawData().getAsJsonObject().has("future"),
+                "invalid raw accessor leaked mutable source");
+        JsonObject badCount = envelope.deepCopy();
+        badCount.getAsJsonObject("data").addProperty("direction", "NORTH");
+        badCount.getAsJsonObject("data").addProperty("supportCount", 19);
+        WaypointRecord countRecord = requireRecord(WaypointRecord.fromJson(badCount),
+                "invalid v3 count envelope");
+        assertTrue(countRecord.hasInvalidFarmData() && countRecord.farmData() == null,
+                "invalid v3 count was promoted to a usable farm");
+        assertEquals(badCount.get("data"), countRecord.copy().invalidFarmRawData(),
+                "invalid v3 count lost raw payload on copy");
+    }
+
     private static void newerFarmPayloadRoundTripsVerbatim() {
         JsonObject newerPayload = JsonParser.parseString("""
                 {
-                  "dataVersion": 3,
+                  "dataVersion": 4,
                   "radius": 19,
                   "farmlandCount": 999,
                   "crops": [{"blockId": "example:future_crop", "count": 500}],
@@ -193,7 +271,7 @@ public final class FarmWaypointDataSelfTest {
                 }
                 """).getAsJsonObject();
         FarmWaypointData parsedPayload = FarmWaypointData.fromJson(newerPayload);
-        assertTrue(!parsedPayload.isSupportedVersion(), "v3 farm payload must remain unsupported");
+        assertTrue(!parsedPayload.isSupportedVersion(), "v4 farm payload must remain unsupported");
         assertEquals(newerPayload, parsedPayload.toJson(), "newer farm payload was rewritten");
 
         JsonObject envelope = JsonParser.parseString("""

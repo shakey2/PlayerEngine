@@ -406,11 +406,16 @@ public class TaskStepExecutorAdapter implements IStepExecutorAdapter {
                 && this.completionTracker.isActive(execution);
     }
 
+    Runnable captureActiveCompletionForSelfTest(StepExecution execution) {
+        return this.completionTracker.capture(execution);
+    }
+
     void finishActiveCompletionForSelfTest(StepExecution execution) {
         Runnable completion = this.completionTracker.capture(execution);
         if (completion == null) {
             throw new IllegalStateException("self-test execution does not own a completion");
         }
+        this.lastCompletedExecution = execution;
         this.completionTracker.finish(execution, completion);
     }
 

@@ -135,10 +135,12 @@ public final class EllieGPSRuntimeState implements AutoCloseable {
 
     public void setGlobalAvailability(Availability availability) {
         this.globalAvailability = Objects.requireNonNull(availability, "availability");
+        registry.refreshFarmAuthority();
     }
 
     public void setScopedAvailability(Availability availability) {
         this.scopedAvailability = Objects.requireNonNull(availability, "availability");
+        registry.refreshFarmAuthority();
     }
 
     public void markGlobalUnavailable() {

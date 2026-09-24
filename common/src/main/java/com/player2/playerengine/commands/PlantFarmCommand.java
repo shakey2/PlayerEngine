@@ -18,7 +18,7 @@ public final class PlantFarmCommand extends Command {
     public PlantFarmCommand() throws CommandException {
         super(
                 "plant_farm",
-                "Plants ordered item=count crop groups on one recorded 9x9 farm; optional exact x y z"
+                "Plants ordered item=count crop groups on one recorded farm; explicit minecraft:sugar_cane=N repairs at most N missing cane bases after water validation, with truthful partial shortage. Optional exact x y z"
                         + " and preserve, mixed, or single:<item-id> farm policy.",
                 new Arg<>(String.class, "requests"),
                 new Arg<>(Integer.class, "x", (Integer) null, 1, false),

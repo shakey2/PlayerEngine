@@ -5,6 +5,7 @@ import com.player2.playerengine.agentic.AgenticStepFactory;
 import com.player2.playerengine.agentic.AgenticStepSpec;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.farming.SetupFarmTask;
+import com.player2.playerengine.tasks.farming.SugarCaneSetupTask;
 import java.util.Map;
 import java.util.Optional;
 import net.minecraft.core.BlockPos;
@@ -18,9 +19,15 @@ public final class SetupFarmStepFactory implements AgenticStepFactory {
             return Optional.empty();
         }
         Map<String, String> args = step.args() == null ? Map.of() : step.args();
+        boolean cane = "sugar_cane".equals(args.get("kind"));
+        if (args.containsKey("kind") && !cane) {
+            return Optional.empty();
+        }
+        java.util.HashMap<String, String> location = new java.util.HashMap<>(args);
+        location.remove("kind");
         BlockPos exactCenter = null;
-        if (!args.isEmpty()) {
-            Optional<BlockPos> parsed = parseExplicitCenter(args);
+        if (!location.isEmpty()) {
+            Optional<BlockPos> parsed = parseExplicitCenter(location);
             if (parsed.isEmpty()) {
                 return Optional.empty();
             }
@@ -29,6 +36,12 @@ public final class SetupFarmStepFactory implements AgenticStepFactory {
 
         BlockPos surfaceAnchor = context.controller().getEntity().blockPosition().below().immutable();
         String dimension = context.controller().getWorld().dimension().location().toString();
+        if (cane) {
+            SugarCaneSetupTask task = new SugarCaneSetupTask(
+                    surfaceAnchor, dimension, exactCenter, context.runState());
+            task.bindMaterialReservations(context.reservations());
+            return Optional.of(task);
+        }
         return Optional.of(new SetupFarmTask(
                 surfaceAnchor, dimension, exactCenter, context.runState()));
     }

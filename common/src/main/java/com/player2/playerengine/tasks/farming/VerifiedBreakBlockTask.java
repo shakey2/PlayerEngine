@@ -14,6 +14,7 @@ import com.player2.playerengine.util.helpers.StorageHelper;
 import com.player2.playerengine.util.slots.PlayerSlot;
 import com.player2.playerengine.util.slots.Slot;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.HoeItem;
 import net.minecraft.world.item.ItemStack;
@@ -22,6 +23,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import java.util.Optional;
 import java.util.function.Predicate;
 
@@ -49,6 +51,28 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
     private final String operationIdentity;
     private final FarmBreakToolRequirement repairToolRequirement;
     private final SourceGuard sourceGuard;
+    private BlockPos caneSource;
+    private Direction caneDirection;
+    private String caneOperationId;
+    private int caneReceiptSequence;
+    private String caneMutationKind;
+    private BooleanSupplier attemptGate = () -> false;
+
+    /** Cane-only root budget fence, called once before each new continuous break attempt. */
+    public VerifiedBreakBlockTask withAttemptGate(BooleanSupplier gate) {
+        if (!"CLEAR_CHANNEL".equals(caneMutationKind))
+            throw new IllegalStateException("attempt gate is construction-only");
+        attemptGate = Objects.requireNonNull(gate, "gate");
+        return this;
+    }
+
+    private boolean allowAttempt() {
+        try {
+            return attemptGate.getAsBoolean();
+        } catch (RuntimeException failedFence) {
+            return false;
+        }
+    }
 
     private EllieGPSAccess ellieGpsAccess;
     private String dimension;
@@ -212,6 +236,78 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
                 null);
     }
 
+    public static VerifiedBreakBlockTask forSugarCaneOwnedClear(
+            BlockPos target, BlockPos stance, String expectedFingerprint,
+            BlockPos source, Direction direction,
+            String operationId, int receiptSequence) {
+        Objects.requireNonNull(expectedFingerprint, "expectedFingerprint");
+        if (receiptSequence < 1 || operationId == null
+                || !SugarCaneFarmGeometry.protectedColumns(source, direction).contains(target)) {
+            throw new IllegalArgumentException("invalid cane clear operation");
+        }
+        VerifiedBreakBlockTask task = new VerifiedBreakBlockTask(
+                target, stance, BlockState::isAir,
+                state -> expectedFingerprint.equals(FarmSiteWorldView.stateFingerprint(state))
+                        && !state.is(net.minecraft.world.level.block.Blocks.SUGAR_CANE),
+                true, true, false, false, false,
+                "cane-clear:" + operationId, null, null);
+        task.setCanePermit(source, direction, operationId, receiptSequence, "CLEAR_CHANNEL");
+        return task;
+    }
+
+    public static VerifiedBreakBlockTask forSugarCaneUpper(
+            BlockPos target, BlockPos stance,
+            BlockPos source, Direction direction,
+            String operationId, int receiptSequence) {
+        if (receiptSequence < 1 || operationId == null) {
+            throw new IllegalArgumentException("invalid cane harvest operation");
+        }
+        VerifiedBreakBlockTask task = new VerifiedBreakBlockTask(
+                target, stance, BlockState::isAir,
+                state -> state.is(net.minecraft.world.level.block.Blocks.SUGAR_CANE),
+                true, false, false, false, false,
+                "cane-upper:" + operationId, null, null);
+        task.setCanePermit(source, direction, operationId, receiptSequence, "HARVEST_UPPER");
+        return task;
+    }
+
+    private void setCanePermit(
+            BlockPos source, Direction direction, String operationId,
+            int receiptSequence, String mutationKind) {
+        this.caneSource = Objects.requireNonNull(source, "source").immutable();
+        this.caneDirection = Objects.requireNonNull(direction, "direction");
+        this.caneOperationId = Objects.requireNonNull(operationId, "operationId");
+        this.caneReceiptSequence = receiptSequence;
+        this.caneMutationKind = mutationKind;
+    }
+
+    private boolean canePermitAllows() {
+        if (caneOperationId == null) return true;
+        PlayerPlacedBlockStore store = PlayerPlacedBlockStore.get();
+        if (store == null || !store.allowsFarmMutation(
+                caneOperationId, dimension, target,
+                FarmSiteWorldView.caneActionFingerprint(controller.getWorld().getBlockState(target)),
+                caneReceiptSequence, caneMutationKind)) {
+            return false;
+        }
+        if (!"HARVEST_UPPER".equals(caneMutationKind)) {
+            return true;
+        }
+        if (!SugarCaneSitePlanner.waterReady(controller.getWorld(), caneSource, caneDirection)) {
+            return false;
+        }
+        for (BlockPos base : SugarCaneFarmGeometry.baseCells(caneSource, caneDirection)) {
+            if ((target.equals(base.above()) || target.equals(base.above(2)))
+                    && controller.getWorld().getBlockState(base)
+                    .is(net.minecraft.world.level.block.Blocks.SUGAR_CANE)
+                    && FarmCropScanner.isSugarCaneSoil(
+                    controller.getWorld().getBlockState(base.below()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Override
     protected void onStart() {
         dimension = currentDimension();
@@ -255,7 +351,8 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
                         isProtected(target), allowProtectedTarget, requiredBeforeSatisfied)
                 || (protectTargetSupport && isProtected(target.below()))
                 || liveStanceUnsafe()
-                || !sourceGuardPermits()) {
+                || !sourceGuardPermits()
+                || !canePermitAllows()) {
             fail(FarmTaskReason.MANIFEST_DRIFT);
         }
     }
@@ -289,7 +386,8 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
         if (targetProtectionDenied(
                     isProtected(target), allowProtectedTarget, requiredBefore.test(expectedBefore))
                 || (protectTargetSupport && isProtected(target.below()))
-                || liveStanceUnsafe()) {
+                || liveStanceUnsafe()
+                || !canePermitAllows()) {
             fail(FarmTaskReason.INTERACTION_DENIED);
             return null;
         }
@@ -329,7 +427,7 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
         // This is the final source-authorization gate before either starting or continuing input.
         // It closes the navigation race where a farm registration or structure/protection change
         // could otherwise land after the acquisition root selected this frozen candidate.
-        if (!sourceGuardPermits()) {
+        if (!sourceGuardPermits() || !canePermitAllows()) {
             stopClick();
             fail(FarmTaskReason.INTERACTION_DENIED);
             return null;
@@ -360,6 +458,12 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
                 }
             } else {
                 equipBestTool(expectedBefore);
+            }
+            if ("CLEAR_CHANNEL".equals(caneMutationKind)
+                    && (!allowAttempt() || !sourceGuardPermits() || !canePermitAllows())) {
+                stopClick();
+                fail(FarmTaskReason.INTERACTION_DENIED);
+                return null;
             }
             attempts++;
             ticksInAttempt = 0;

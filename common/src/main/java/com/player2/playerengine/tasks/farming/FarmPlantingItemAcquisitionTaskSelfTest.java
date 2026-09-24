@@ -1,5 +1,6 @@
 package com.player2.playerengine.tasks.farming;
 
+import com.player2.playerengine.agentic.elliegps.FarmWaypointData;
 import com.player2.playerengine.agentic.elliegps.WaypointRecord;
 import com.player2.playerengine.agentic.elliegps.WaypointSearchService;
 import com.player2.playerengine.agentic.elliegps.WaypointTypes;
@@ -157,6 +158,8 @@ public final class FarmPlantingItemAcquisitionTaskSelfTest {
         farm.type = WaypointTypes.FARM;
         farm.dimension = "minecraft:overworld";
         farm.pos = new int[]{20, 64, 20};
+        farm.id = WaypointRecord.idFor(farm.dimension, new BlockPos(20, 64, 20));
+        farm.data = new FarmWaypointData(4, 80, 80, List.of());
         RegisteredFarmExclusionSnapshot snapshot =
                 RegisteredFarmExclusionSnapshot.fromRecords(
                         "minecraft:overworld", List.of(farm));

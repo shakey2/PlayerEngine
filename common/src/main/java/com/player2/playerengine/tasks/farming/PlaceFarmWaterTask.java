@@ -17,6 +17,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import java.util.Optional;
 
 /** Places the farm center source through normal bucket use and verifies exact world/material deltas. */
@@ -32,6 +33,8 @@ public final class PlaceFarmWaterTask extends Task implements FarmMutationReceip
     private final BlockPos center;
     private final BlockPos support;
     private final BlockPos stance;
+    private final String caneOperationId;
+    private final int caneReceiptSequence;
 
     private String dimension;
     private BlockState expectedCenter;
@@ -47,17 +50,50 @@ public final class PlaceFarmWaterTask extends Task implements FarmMutationReceip
     private int waterBucketsBefore;
     private boolean inventoryBaselineCaptured;
     private boolean transientReceiptDetached;
+    private BooleanSupplier attemptGate = () -> false;
 
     public PlaceFarmWaterTask(BlockPos center, BlockPos stance) {
         this(center, center == null ? null : center.below(), stance);
     }
 
     public PlaceFarmWaterTask(BlockPos center, BlockPos support, BlockPos stance) {
+        this(center, support, stance, null, 0);
+    }
+
+    private PlaceFarmWaterTask(
+            BlockPos center, BlockPos support, BlockPos stance,
+            String caneOperationId, int caneReceiptSequence) {
         this.center = Objects.requireNonNull(center, "center").immutable();
         this.support = Objects.requireNonNull(support, "support").immutable();
         this.stance = Objects.requireNonNull(stance, "stance").immutable();
+        this.caneOperationId = caneOperationId;
+        this.caneReceiptSequence = caneReceiptSequence;
         if (!this.support.equals(this.center.below())) {
             throw new IllegalArgumentException("farm water support must be directly below center");
+        }
+    }
+
+    public static PlaceFarmWaterTask forSugarCaneSource(
+            BlockPos source, BlockPos stance, String operationId, int receiptSequence) {
+        if (operationId == null || operationId.isBlank() || receiptSequence < 1) {
+            throw new IllegalArgumentException("invalid cane source operation");
+        }
+        return new PlaceFarmWaterTask(source, source.below(), stance,
+                operationId, receiptSequence);
+    }
+
+    /** Cane-only root budget fence, called once per physical bucket attempt. */
+    public PlaceFarmWaterTask withAttemptGate(BooleanSupplier gate) {
+        if (caneOperationId == null) throw new IllegalStateException("attempt gate is cane-only");
+        attemptGate = Objects.requireNonNull(gate, "gate");
+        return this;
+    }
+
+    private boolean allowAttempt() {
+        try {
+            return attemptGate.getAsBoolean();
+        } catch (RuntimeException failedFence) {
+            return false;
         }
     }
 
@@ -184,6 +220,10 @@ public final class PlaceFarmWaterTask extends Task implements FarmMutationReceip
             return null;
         }
 
+        if (caneOperationId != null && (!allowAttempt() || !canePermitAllows())) {
+            fail(FarmTaskReason.INTERACTION_DENIED);
+            return null;
+        }
         Optional<InteractionResult> interaction =
                 FarmInteractionDispatcher.dispatchMainHandBlockThenItemAtFace(
                 controller,
@@ -311,13 +351,23 @@ public final class PlaceFarmWaterTask extends Task implements FarmMutationReceip
                 && level.getBlockState(support).equals(expectedSupport)
                 && expectedSupport.isFaceSturdy(level, support, Direction.UP)
                 && !(expectedSupport.getBlock() instanceof LiquidBlockContainer)
-                && !isProtected(center)
-                && !isProtected(support)
+                && (caneOperationId == null
+                    ? !isProtected(center) && !isProtected(support)
+                    : canePermitAllows())
                 && !FarmStanceNavigation.stanceProtectionDenied(
                 isProtected(stance.below()),
                 isProtected(stance),
                 FarmStanceNavigation.isPassableCropStance(controller, stance),
                 isProtected(stance.above()));
+    }
+
+    private boolean canePermitAllows() {
+        PlayerPlacedBlockStore store = PlayerPlacedBlockStore.get();
+        return store != null && store.allowsFarmMutation(
+                caneOperationId, dimension, center,
+                FarmSiteWorldView.stateFingerprint(
+                        controller.getWorld().getBlockState(center)),
+                caneReceiptSequence, "PLACE_SOURCE");
     }
 
     private boolean loaded(BlockPos pos) {

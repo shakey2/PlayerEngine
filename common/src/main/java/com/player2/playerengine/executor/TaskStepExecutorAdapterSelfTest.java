@@ -294,6 +294,7 @@ public final class TaskStepExecutorAdapterSelfTest {
      */
     public static final class ChainPreflightHarness extends TaskStepExecutorAdapter {
         private final BooleanSupplier reentrantGate;
+        private Runnable capturedCompletion;
 
         public ChainPreflightHarness(BooleanSupplier reentrantGate) {
             super(null);
@@ -310,6 +311,7 @@ public final class TaskStepExecutorAdapterSelfTest {
                 Task task,
                 Runnable completion) {
             this.seedActiveExecutionForSelfTest(execution, task, completion);
+            this.capturedCompletion = this.captureActiveCompletionForSelfTest(execution);
         }
 
         public StepExecution createRunningExecution(
@@ -324,8 +326,18 @@ public final class TaskStepExecutorAdapterSelfTest {
         }
 
         public void finishAuthoritative(StepExecution execution) {
-            execution.transitionTo(StepState.SUCCEEDED, "self_test_task_finished");
+            finishAuthoritativeOutcome(execution, StepState.SUCCEEDED, "self_test_task_finished");
+        }
+
+        /** Delivers a real terminal execution through the adapter's retained completion tracker. */
+        public void finishAuthoritativeOutcome(StepExecution execution, StepState outcome, String reason) {
+            execution.transitionTo(outcome, reason);
             this.finishActiveCompletionForSelfTest(execution);
+        }
+
+        /** Replays the actual retained adapter once-wrapper, as a delayed captured callback would. */
+        public void repeatCapturedCompletion() {
+            java.util.Objects.requireNonNull(capturedCompletion, "seed authoritative completion first").run();
         }
     }
 
