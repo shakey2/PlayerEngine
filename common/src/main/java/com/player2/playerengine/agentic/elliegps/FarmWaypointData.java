@@ -3,6 +3,7 @@ package com.player2.playerengine.agentic.elliegps;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import net.minecraft.core.Direction;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -26,10 +27,17 @@ public final class FarmWaypointData {
 
     public static final int LEGACY_DATA_VERSION = 1;
     public static final int DATA_VERSION = 2;
+    public static final int SUGAR_CANE_DATA_VERSION = 3;
+    public static final String SUGAR_CANE_KIND = "sugar_cane_trench";
+    public static final String SUGAR_CANE_ITEM = "minecraft:sugar_cane";
+    public static final int SUGAR_CANE_CAPACITY = 18;
     public static final int MAX_HYDRATION_RADIUS = 4;
     public static final int MAX_FARMLAND_BLOCKS = 80;
 
     private static final String FIELD_DATA_VERSION = "dataVersion";
+    private static final String FIELD_KIND = "kind";
+    private static final String FIELD_DIRECTION = "direction";
+    private static final String FIELD_SUPPORT_COUNT = "supportCount";
     private static final String FIELD_RADIUS = "radius";
     private static final String FIELD_FARMLAND_COUNT = "farmlandCount";
     private static final String FIELD_OPEN_SLOTS = "openSlots";
@@ -37,6 +45,8 @@ public final class FarmWaypointData {
     private static final String FIELD_PLANTING_RESTRICTION = "plantingRestrictionItemId";
 
     private final int dataVersion;
+    private final Direction direction;
+    private final Integer supportCount;
     private final int radius;
     private final int farmlandCount;
     private final Integer openSlots;
@@ -95,6 +105,34 @@ public final class FarmWaypointData {
                 true);
     }
 
+    /** A v3 cane payload never stores legacy radius or farmlandCount. */
+    public static FarmWaypointData sugarCane(
+            Direction direction,
+            int supportCount,
+            int openSlots,
+            List<FarmCropCount> crops,
+            JsonObject extras) {
+        Objects.requireNonNull(direction, "direction");
+        if (!direction.getAxis().isHorizontal()) {
+            throw new IllegalArgumentException("sugar cane direction must be horizontal");
+        }
+        if (supportCount < 0 || supportCount > SUGAR_CANE_CAPACITY
+                || openSlots < 0 || openSlots > SUGAR_CANE_CAPACITY) {
+            throw new IllegalArgumentException("sugar cane counts must be 0..18");
+        }
+        List<FarmCropCount> normalized = normalizeCrops(crops, true);
+        if (normalized.size() > 1 || (!normalized.isEmpty()
+                && (!"minecraft:sugar_cane".equals(normalized.get(0).blockId())
+                || !SUGAR_CANE_ITEM.equals(normalized.get(0).plantingItemId())))) {
+            throw new IllegalArgumentException("cane payload crops must be sugar cane bases only");
+        }
+        if (openSlots + totalCropCount(normalized) > supportCount) {
+            throw new IllegalArgumentException("cane occupancy exceeds valid supports");
+        }
+        return new FarmWaypointData(SUGAR_CANE_DATA_VERSION, 0, 0, openSlots,
+                normalized, SUGAR_CANE_ITEM, extras, null, true, direction, supportCount);
+    }
+
     private FarmWaypointData(
             int dataVersion,
             int radius,
@@ -105,7 +143,25 @@ public final class FarmWaypointData {
             JsonObject extras,
             JsonObject unsupportedRawSource,
             boolean validateReadable) {
+        this(dataVersion, radius, farmlandCount, openSlots, crops, plantingRestrictionItemId,
+                extras, unsupportedRawSource, validateReadable, null, null);
+    }
+
+    private FarmWaypointData(
+            int dataVersion,
+            int radius,
+            int farmlandCount,
+            Integer openSlots,
+            List<FarmCropCount> crops,
+            String plantingRestrictionItemId,
+            JsonObject extras,
+            JsonObject unsupportedRawSource,
+            boolean validateReadable,
+            Direction direction,
+            Integer supportCount) {
         this.dataVersion = dataVersion;
+        this.direction = direction;
+        this.supportCount = supportCount;
         if (validateReadable) {
             validateRadius(radius);
             validateFarmlandCount(farmlandCount);
@@ -145,6 +201,18 @@ public final class FarmWaypointData {
                 : unsupportedRawSource.deepCopy();
     }
 
+    public boolean isSugarCaneTrench() {
+        return dataVersion == SUGAR_CANE_DATA_VERSION && direction != null;
+    }
+
+    public Optional<Direction> direction() {
+        return Optional.ofNullable(direction);
+    }
+
+    public OptionalInt supportCount() {
+        return supportCount == null ? OptionalInt.empty() : OptionalInt.of(supportCount);
+    }
+
     public int dataVersion() {
         return dataVersion;
     }
@@ -178,11 +246,12 @@ public final class FarmWaypointData {
 
     /** Readable versions may be observed and safely refreshed into current v2 data. */
     public boolean isSupportedVersion() {
-        return dataVersion == LEGACY_DATA_VERSION || dataVersion == DATA_VERSION;
+        return dataVersion == LEGACY_DATA_VERSION || dataVersion == DATA_VERSION
+                || dataVersion == SUGAR_CANE_DATA_VERSION;
     }
 
     public boolean hasCurrentPlantingMetadata() {
-        return dataVersion == DATA_VERSION && openSlots != null;
+        return (dataVersion == DATA_VERSION || isSugarCaneTrench()) && openSlots != null;
     }
 
     public boolean acceptsPlantingItem(String canonicalItemId) {
@@ -230,6 +299,31 @@ public final class FarmWaypointData {
                     true);
         }
 
+        if (version == SUGAR_CANE_DATA_VERSION) {
+            requiredStrictInt(source, FIELD_DATA_VERSION);
+            if (source.has(FIELD_RADIUS) || source.has(FIELD_FARMLAND_COUNT)) {
+                throw new IllegalArgumentException("cane payload cannot contain crop-plot fields");
+            }
+            if (!SUGAR_CANE_KIND.equals(requiredString(source, FIELD_KIND))) {
+                throw new IllegalArgumentException("unsupported farm v3 kind");
+            }
+            Direction direction;
+            try {
+                direction = Direction.valueOf(requiredString(source, FIELD_DIRECTION));
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("invalid sugar cane direction", e);
+            }
+            if (!SUGAR_CANE_ITEM.equals(requiredString(source, FIELD_PLANTING_RESTRICTION))) {
+                throw new IllegalArgumentException("invalid sugar cane planting restriction");
+            }
+            JsonObject extras = source.deepCopy();
+            removeFields(extras, FIELD_DATA_VERSION, FIELD_KIND, FIELD_DIRECTION,
+                    FIELD_SUPPORT_COUNT, FIELD_OPEN_SLOTS, FIELD_CROPS, FIELD_PLANTING_RESTRICTION);
+            return sugarCane(direction, requiredStrictInt(source, FIELD_SUPPORT_COUNT),
+                    requiredStrictInt(source, FIELD_OPEN_SLOTS), parseStrictCaneCrops(source.get(FIELD_CROPS)),
+                    extras);
+        }
+
         Integer bestEffortOpenSlots = optionalInteger(source, FIELD_OPEN_SLOTS);
         return new FarmWaypointData(
                 version,
@@ -251,8 +345,16 @@ public final class FarmWaypointData {
 
         JsonObject out = extras.deepCopy();
         out.addProperty(FIELD_DATA_VERSION, dataVersion);
-        out.addProperty(FIELD_RADIUS, radius);
-        out.addProperty(FIELD_FARMLAND_COUNT, farmlandCount);
+        if (isSugarCaneTrench()) {
+            out.addProperty(FIELD_KIND, SUGAR_CANE_KIND);
+            out.addProperty(FIELD_DIRECTION, direction.name());
+            out.addProperty(FIELD_SUPPORT_COUNT, supportCount);
+            out.addProperty(FIELD_OPEN_SLOTS, openSlots);
+            out.addProperty(FIELD_PLANTING_RESTRICTION, SUGAR_CANE_ITEM);
+        } else {
+            out.addProperty(FIELD_RADIUS, radius);
+            out.addProperty(FIELD_FARMLAND_COUNT, farmlandCount);
+        }
         if (dataVersion == DATA_VERSION) {
             out.addProperty(FIELD_OPEN_SLOTS, openSlots);
             if (plantingRestrictionItemId != null) {
@@ -414,6 +516,34 @@ public final class FarmWaypointData {
             return object.get(field).getAsInt();
         } catch (RuntimeException e) {
             throw new IllegalArgumentException("invalid farm data integer: " + field, e);
+        }
+    }
+
+    private static List<FarmCropCount> parseStrictCaneCrops(JsonElement element) {
+        if (element == null || !element.isJsonArray()) {
+            throw new IllegalArgumentException("cane crops must be a JSON array");
+        }
+        for (JsonElement entry : element.getAsJsonArray()) {
+            if (entry == null || !entry.isJsonObject()) {
+                throw new IllegalArgumentException("cane crop must be a JSON object");
+            }
+            requiredStrictInt(entry.getAsJsonObject(), "count");
+        }
+        return parseSupportedCrops(element);
+    }
+
+    /** V3 counts use exact JSON integer tokens; legacy readers retain their original coercion. */
+    private static int requiredStrictInt(JsonObject object, String field) {
+        JsonElement value = object.get(field);
+        if (value == null || !value.isJsonPrimitive()
+                || !value.getAsJsonPrimitive().isNumber()
+                || !value.getAsString().matches("-?(0|[1-9][0-9]*)")) {
+            throw new IllegalArgumentException("invalid cane integer: " + field);
+        }
+        try {
+            return Integer.parseInt(value.getAsString());
+        } catch (NumberFormatException invalid) {
+            throw new IllegalArgumentException("invalid cane integer: " + field, invalid);
         }
     }
 

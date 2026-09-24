@@ -2,6 +2,7 @@ package com.player2.playerengine.tasks.farming;
 
 import com.player2.playerengine.automaton.api.utils.Rotation;
 import com.player2.playerengine.automaton.api.utils.input.Input;
+import com.player2.playerengine.structureprotection.PlayerPlacedBlockStore;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.movement.GetToBlockTask;
 import com.player2.playerengine.trackers.storage.SurvivalConsumptionLedger;
@@ -16,6 +17,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.HitResult;
 
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import java.util.Optional;
 
 /** Plants one frozen open farm cell through a normal right-click and exact paired receipt. */
@@ -25,6 +27,10 @@ public final class PlantFarmBlockTask extends Task implements FarmMutationReceip
     private final BlockPos target;
     private final BlockPos stance;
     private final FarmPlantingItemResolver.Descriptor descriptor;
+    private final BlockPos caneSource;
+    private final Direction caneDirection;
+    private final String operationId;
+    private final int receiptSequence;
 
     private String dimension;
     private BlockState expectedTarget;
@@ -38,14 +44,61 @@ public final class PlantFarmBlockTask extends Task implements FarmMutationReceip
     private int noProgressTicks;
     private int ticksSinceAttempt;
     private boolean transientReceiptDetached;
+    private BooleanSupplier attemptGate = () -> false;
 
     public PlantFarmBlockTask(
             BlockPos target,
             BlockPos stance,
             FarmPlantingItemResolver.Descriptor descriptor) {
+        this(target, stance, descriptor, null, null, null, 0);
+    }
+
+    private PlantFarmBlockTask(
+            BlockPos target, BlockPos stance,
+            FarmPlantingItemResolver.Descriptor descriptor,
+            BlockPos caneSource, Direction caneDirection,
+            String operationId, int receiptSequence) {
         this.target = Objects.requireNonNull(target, "target").immutable();
         this.stance = Objects.requireNonNull(stance, "stance").immutable();
         this.descriptor = Objects.requireNonNull(descriptor, "descriptor");
+        this.caneSource = caneSource == null ? null : caneSource.immutable();
+        this.caneDirection = caneDirection;
+        this.operationId = operationId;
+        this.receiptSequence = receiptSequence;
+    }
+
+    public static PlantFarmBlockTask forSugarCane(
+            BlockPos target, BlockPos stance,
+            FarmPlantingItemResolver.Descriptor descriptor,
+            BlockPos source, Direction direction,
+            String operationId, int receiptSequence) {
+        if (descriptor == null || descriptor.placementBlock() != Blocks.SUGAR_CANE
+                || source == null || direction == null || operationId == null
+                || receiptSequence < 1
+                || !SugarCaneFarmGeometry.baseCells(source, direction).contains(target)) {
+            throw new IllegalArgumentException("invalid cane planting target or operation");
+        }
+        return new PlantFarmBlockTask(target, stance, descriptor, source, direction,
+                operationId, receiptSequence);
+    }
+
+    /** Cane-only root budget fence, called once per physical right-click attempt. */
+    public PlantFarmBlockTask withAttemptGate(BooleanSupplier gate) {
+        if (!isCane()) throw new IllegalStateException("attempt gate is cane-only");
+        attemptGate = Objects.requireNonNull(gate, "gate");
+        return this;
+    }
+
+    private boolean allowAttempt() {
+        try {
+            return attemptGate.getAsBoolean();
+        } catch (RuntimeException failedFence) {
+            return false;
+        }
+    }
+
+    private boolean isCane() {
+        return caneSource != null;
     }
 
     @Override
@@ -69,7 +122,8 @@ public final class PlantFarmBlockTask extends Task implements FarmMutationReceip
         }
         expectedTarget = controller.getWorld().getBlockState(target);
         if (!expectedTarget.isAir()
-                || !controller.getWorld().getBlockState(target.below()).is(Blocks.FARMLAND)) {
+                || !(isCane() ? validCaneSupport() : controller.getWorld()
+                .getBlockState(target.below()).is(Blocks.FARMLAND))) {
             fail(FarmTaskReason.MANIFEST_DRIFT);
             return;
         }
@@ -142,6 +196,21 @@ public final class PlantFarmBlockTask extends Task implements FarmMutationReceip
         }
 
         HitResult mouseOver = controller.getBaritone().getEntityContext().objectMouseOver();
+        if (isCane() && !FarmInteractionDispatcher.isExpectedBlockFace(
+                mouseOver, support, Direction.UP)) {
+            LookHelper.lookAt(controller, reach.get());
+            return null;
+        }
+        // The root persists this physical attempt before refreshing the permit. Dispatch is
+        // synchronous, and its exact-face guard runs again before ordinary block input.
+        if (isCane() && !allowAttempt()) {
+            fail(FarmTaskReason.INTERACTION_DENIED);
+            return null;
+        }
+        if (isCane() && !canePermitAllows()) {
+            fail(FarmTaskReason.INTERACTION_DENIED);
+            return null;
+        }
         Optional<InteractionResult> interaction =
                 FarmInteractionDispatcher.dispatchMainHandBlockUseAtFace(
                 controller,
@@ -169,7 +238,9 @@ public final class PlantFarmBlockTask extends Task implements FarmMutationReceip
 
     private FarmPlantingReceiptClassifier.Disposition receiptDisposition() {
         BlockState observed = controller.getWorld().getBlockState(target);
-        String observedCanonical = HarvestBehaviorRegistry.DEFAULT.resolve(observed)
+        String observedCanonical = isCane() && observed.is(Blocks.SUGAR_CANE)
+                ? "minecraft:sugar_cane"
+                : HarvestBehaviorRegistry.DEFAULT.resolve(observed)
                 .flatMap(behavior -> behavior.canonicalCropId(observed))
                 .map(Object::toString)
                 .orElse(null);
@@ -182,7 +253,8 @@ public final class PlantFarmBlockTask extends Task implements FarmMutationReceip
                 attempts,
                 inventoryBaselineCaptured,
                 observed.equals(expectedTarget),
-                controller.getWorld().getBlockState(target.below()).is(Blocks.FARMLAND),
+                isCane() ? validCaneSupport() : controller.getWorld()
+                        .getBlockState(target.below()).is(Blocks.FARMLAND),
                 descriptor.canonicalCropId().toString(),
                 observedCanonical,
                 confirmedSurvivalConsumptions,
@@ -193,9 +265,27 @@ public final class PlantFarmBlockTask extends Task implements FarmMutationReceip
     private boolean validPrecondition() {
         return controller.getWorld().getBlockState(target).equals(expectedTarget)
                 && expectedTarget.isAir()
-                && controller.getWorld().getBlockState(target.below()).is(Blocks.FARMLAND)
+                && (isCane() ? validCaneSupport() && canePermitAllows()
+                : controller.getWorld().getBlockState(target.below()).is(Blocks.FARMLAND))
                 && descriptor.placementBlock().defaultBlockState().canSurvive(
                 controller.getWorld(), target);
+    }
+
+    private boolean validCaneSupport() {
+        return FarmCropScanner.isSugarCaneSoil(controller.getWorld().getBlockState(target.below()))
+                && controller.getWorld().getFluidState(target.below()).isEmpty()
+                && SugarCaneSitePlanner.waterReady(
+                        controller.getWorld(), caneSource, caneDirection)
+                && Blocks.SUGAR_CANE.defaultBlockState().canSurvive(
+                        controller.getWorld(), target);
+    }
+
+    private boolean canePermitAllows() {
+        PlayerPlacedBlockStore store = PlayerPlacedBlockStore.get();
+        return store != null && store.allowsFarmMutation(
+                operationId, dimension, target,
+                FarmSiteWorldView.stateFingerprint(controller.getWorld().getBlockState(target)),
+                receiptSequence, "PLANT_BASE");
     }
 
     @Override

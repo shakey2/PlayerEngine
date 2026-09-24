@@ -260,8 +260,12 @@ public final class PilotRecoveryStepContracts {
             RecoveryStepContractEnvironment environment
     ) {
         Map<String, String> args = normalizedArgs(step);
-        requireOnly(args, Set.of("x", "y", "z"));
-        if (!args.keySet().containsAll(Set.of("x", "y", "z")) || args.size() != 3) {
+        requireOnly(args, Set.of("kind", "x", "y", "z"));
+        String kind = args.getOrDefault("kind", "ordinary");
+        if (args.containsKey("kind") && !kind.equals("sugar_cane")) {
+            throw new IllegalArgumentException("unsupported farm kind");
+        }
+        if (!args.keySet().containsAll(Set.of("x", "y", "z")) || args.size() != (args.containsKey("kind") ? 4 : 3)) {
             throw new IllegalArgumentException("durable farm setup requires a frozen center");
         }
         TypedValue.CoordinateValue center = new TypedValue.CoordinateValue(
@@ -280,7 +284,7 @@ public final class PilotRecoveryStepContracts {
                 1,
                 ReplayClass.RECEIPT_GUARDED,
                 BlockStateEffectRecoveryProtocol.ID);
-        return draft(context, Map.of("center", center), List.of(), List.of(), List.of(effect),
+        return draft(context, Map.of("center", center, "kind", new TypedValue.TokenValue(kind)), List.of(), List.of(), List.of(effect),
                 ReplayClass.RECEIPT_GUARDED, List.of());
     }
 

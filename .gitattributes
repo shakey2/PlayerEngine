@@ -1,2 +1,3 @@
 * text=auto
 common/src/main/resources/data/playerengine/schematic_catalog/v1/published-revisions.json text eol=lf
+common/src/main/resources/data/playerengine/command_retrieval/v2/locales/*.json text eol=lf

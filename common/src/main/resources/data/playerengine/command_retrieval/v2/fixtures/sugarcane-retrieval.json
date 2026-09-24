@@ -1,0 +1,157 @@
+{
+  "fixtureId": "sugarcane-retrieval-v2",
+  "schemaVersion": 2,
+  "normalizationVersion": 1,
+  "cases": [
+    {
+      "locale": "fr_fr",
+      "query": "le centre de la parcelle ordinaire ou la source A de la tranchée de canne à sucre",
+      "forbiddenCommandIds": [
+        "setup_farm",
+        "plant_farm",
+        "harvest_farm"
+      ]
+    },
+    {
+      "locale": "fr_fr",
+      "query": "prépare une tranchée pour la canne à sucre",
+      "forbiddenCommandIds": [
+        "plant_farm",
+        "harvest_farm"
+      ]
+    },
+    {
+      "locale": "fr_fr",
+      "query": "coupe uniquement le haut des cannes à sucre",
+      "forbiddenCommandIds": [
+        "setup_farm",
+        "plant_farm"
+      ]
+    },
+    {
+      "locale": "es_es",
+      "query": "caña de azúcar",
+      "forbiddenCommandIds": [
+        "setup_farm",
+        "plant_farm",
+        "harvest_farm"
+      ]
+    },
+    {
+      "locale": "es_es",
+      "query": "construye una zanja de caña de azúcar desde una única fuente de agua",
+      "forbiddenCommandIds": [
+        "plant_farm",
+        "harvest_farm"
+      ]
+    },
+    {
+      "locale": "es_es",
+      "query": "recoge caña madura conservando las bases",
+      "forbiddenCommandIds": [
+        "setup_farm",
+        "plant_farm"
+      ]
+    },
+    {
+      "locale": "de_de",
+      "query": "Zuckerrohr, vier",
+      "forbiddenCommandIds": [
+        "setup_farm",
+        "plant_farm",
+        "harvest_farm"
+      ]
+    },
+    {
+      "locale": "de_de",
+      "query": "Lege einen Zuckerrohrgraben an",
+      "forbiddenCommandIds": [
+        "plant_farm",
+        "harvest_farm"
+      ]
+    },
+    {
+      "locale": "de_de",
+      "query": "Schneide nur den oberen Wuchs ab",
+      "forbiddenCommandIds": [
+        "setup_farm",
+        "plant_farm"
+      ]
+    },
+    {
+      "locale": "ru_ru",
+      "query": "сахарный тростник",
+      "forbiddenCommandIds": [
+        "setup_farm",
+        "plant_farm",
+        "harvest_farm"
+      ]
+    },
+    {
+      "locale": "ru_ru",
+      "query": "построй траншею для тростника от одного источника",
+      "forbiddenCommandIds": [
+        "plant_farm",
+        "harvest_farm"
+      ]
+    },
+    {
+      "locale": "ru_ru",
+      "query": "собери верх тростника, оставив нижний блок",
+      "forbiddenCommandIds": [
+        "setup_farm",
+        "plant_farm"
+      ]
+    },
+    {
+      "locale": "zh_cn",
+      "query": "甘蔗五株",
+      "forbiddenCommandIds": [
+        "setup_farm",
+        "plant_farm",
+        "harvest_farm"
+      ]
+    },
+    {
+      "locale": "zh_cn",
+      "query": "建甘蔗沟并登记，不收割",
+      "forbiddenCommandIds": [
+        "plant_farm",
+        "harvest_farm"
+      ]
+    },
+    {
+      "locale": "zh_cn",
+      "query": "收甘蔗上段留根，不改沟",
+      "forbiddenCommandIds": [
+        "setup_farm",
+        "plant_farm"
+      ]
+    },
+    {
+      "locale": "ar_sa",
+      "query": "ثلاث قطع من قصب السكر",
+      "forbiddenCommandIds": [
+        "setup_farm",
+        "plant_farm",
+        "harvest_farm"
+      ]
+    },
+    {
+      "locale": "ar_sa",
+      "query": "أنشئ خندق قصب السكر وسجّله",
+      "forbiddenCommandIds": [
+        "plant_farm",
+        "harvest_farm"
+      ]
+    },
+    {
+      "locale": "ar_sa",
+      "query": "احصد قصب السكر الناضج واترك قواعده",
+      "forbiddenCommandIds": [
+        "setup_farm",
+        "plant_farm"
+      ]
+    }
+  ]
+}

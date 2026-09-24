@@ -7,9 +7,16 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.player2.playerengine.PlayerEngine;
 import com.player2.playerengine.automaton.api.BaritoneAPI;
+import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
+import com.player2.playerengine.agentic.elliegps.EllieGPSRuntimeState;
+import com.player2.playerengine.agentic.elliegps.EllieGPSStoreRegistry.FarmAuthority;
+import com.player2.playerengine.agentic.elliegps.WaypointRecord;
+import com.player2.playerengine.tasks.farming.SugarCaneFarmGeometry;
+import com.player2.playerengine.agentic.elliegps.FarmWaypointData;
 import com.player2.playerengine.player2api.Player2NpcPersistencePaths;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.ChunkPos;
 
@@ -25,6 +32,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -132,6 +140,10 @@ public final class PlayerPlacedBlockStore {
     /** Root-owned, nonpersistent structure leases. The published map is copy-on-write. */
     private volatile Map<String, HardLease> hardLeases = Map.of();
     private final Object hardLeaseLock = new Object();
+    private final EllieGPSRuntimeState farmRuntime;
+    private volatile boolean closed;
+    private volatile Map<String, GrantedFarmPermit> farmPermits = Map.of();
+    private final Object farmPermitLock = new Object();
 
     /** Serializes durable commits with the background writer; read predicates never take this lock. */
     private final Object persistenceLock = new Object();
@@ -146,7 +158,12 @@ public final class PlayerPlacedBlockStore {
     private long lastEvictionWarnMs = 0L;
 
     private PlayerPlacedBlockStore(Path worldRoot) {
+        this(worldRoot, null);
+    }
+
+    private PlayerPlacedBlockStore(Path worldRoot, EllieGPSRuntimeState farmRuntime) {
         this.worldRoot = worldRoot;
+        this.farmRuntime = farmRuntime; // Binding never disappears, even after clear/replacement.
     }
 
     /** Package-private factory for the framework-free persistence self-test. */
@@ -203,7 +220,9 @@ public final class PlayerPlacedBlockStore {
      */
     public static PlayerPlacedBlockStore loadForServer(MinecraftServer server) {
         Path worldRoot = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT);
-        PlayerPlacedBlockStore store = new PlayerPlacedBlockStore(worldRoot);
+        PlayerPlacedBlockStore previous = INSTANCE;
+        if (previous != null) previous.clear();
+        PlayerPlacedBlockStore store = new PlayerPlacedBlockStore(worldRoot, EllieGPSRuntimeState.forServer(server));
         store.load();
         store.flusher = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "PlayerPlacedBlockStore-flush");
@@ -218,9 +237,10 @@ public final class PlayerPlacedBlockStore {
 
     /**
      * Stops the flusher, writes any remaining dirty dimensions, and nulls the singleton. Called
-     * from {@code SERVER_STOPPING}. After this {@link #contains} degrades to {@code false}.
+     * from {@code SERVER_STOPPING}. Retained runtime-bound references permanently deny mutation.
      */
     public void clear() {
+        closed = true; // Fence readers before clearing any authority/lease state.
         if (flusher != null) {
             flusher.shutdown();
             flusher = null;
@@ -230,7 +250,8 @@ public final class PlayerPlacedBlockStore {
         insertionOrder.clear();
         totalBlocks.set(0);
         hardLeases = Map.of();
-        INSTANCE = null;
+        farmPermits = Map.of();
+        if (INSTANCE == this) INSTANCE = null;
         PlayerEngine.LOGGER.info("PlayerPlacedBlockStore: store cleared.");
     }
 
@@ -310,6 +331,12 @@ public final class PlayerPlacedBlockStore {
      */
     public ProtectionLevel protectionLevel(String dimensionId, BlockPos pos) {
         if (dimensionId == null || pos == null) return ProtectionLevel.NONE;
+        if (this == INSTANCE || farmRuntime != null) {
+            FarmAuthority authority = currentFarmAuthority();
+            if (authority == null || !authority.ready() || authority.contains(dimensionId, pos)) {
+                return ProtectionLevel.HARD;
+            }
+        }
         long packed = pos.asLong();
         for (HardLease lease : hardLeases.values()) {
             if (dimensionId.equals(lease.dimensionId()) && lease.protectedPacked().contains(packed)) {
@@ -324,6 +351,50 @@ public final class PlayerPlacedBlockStore {
         return set != null && set.contains(packed) ? ProtectionLevel.SOFT : ProtectionLevel.NONE;
     }
 
+    private FarmAuthority currentFarmAuthority() {
+        return closed || farmRuntime == null ? null : farmRuntime.registry().farmAuthority();
+    }
+
+    public boolean farmProjectionReady() {
+        FarmAuthority authority = currentFarmAuthority();
+        return authority != null && authority.ready();
+    }
+
+    /** Read-only planning seam: never masks real player placement, other farms, or hard leases. */
+    public boolean isFarmProjectionOnly(EllieGPSAccess access, String waypointId, String dimension,
+                                        BlockPos source, Direction direction, BlockPos target) {
+        FarmAuthority authority = currentFarmAuthority();
+        if (authority == null || source == null || target == null || direction == null
+                || !authority.allowsMutation(access, waypointId, dimension, target)) return false;
+        WaypointRecord record = access.byId(waypointId);
+        FarmWaypointData data = record == null ? null : record.farmData();
+        if (data == null || !data.isSugarCaneTrench() || !source.equals(record.canonicalBlockPos())
+                || !dimension.equals(record.dimension) || data.direction().orElse(null) != direction) return false;
+        for (HardLease lease : hardLeases.values()) {
+            if (dimension.equals(lease.dimensionId()) && lease.protectedPacked().contains(target.asLong())) return false;
+        }
+        DimBuckets buckets = byDimension.get(dimension);
+        LongOpenHashSet placed = buckets == null ? null
+                : buckets.chunks.get(ChunkPos.asLong(target.getX() >> 4, target.getZ() >> 4));
+        return authority.ready() && (placed == null || !placed.contains(target.asLong()));
+    }
+
+    /** Deterministic authority fixture without installing a global singleton. */
+    public static PlayerPlacedBlockStore forFarmAuthoritySelfTest(Path root, EllieGPSRuntimeState runtime) {
+        return new PlayerPlacedBlockStore(root, Objects.requireNonNull(runtime));
+    }
+
+    /** Reversible singleton seam: existing world state is detached, never closed by a fixture. */
+    public static AutoCloseable overrideForFarmAuthoritySelfTest(PlayerPlacedBlockStore replacement) {
+        PlayerPlacedBlockStore previous = INSTANCE;
+        INSTANCE = Objects.requireNonNull(replacement);
+        return () -> {
+            if (INSTANCE != null && INSTANCE != replacement)
+                throw new IllegalStateException("protection test overrides must close in LIFO order");
+            INSTANCE = previous;
+        };
+    }
+
     /** Alias used by world/path predicates. */
     public ProtectionLevel query(String dimensionId, BlockPos pos) {
         return protectionLevel(dimensionId, pos);
@@ -336,14 +407,169 @@ public final class PlayerPlacedBlockStore {
     /** True only for a declared mutation of the currently held operation lease. */
     public boolean allowsOwnedMutation(String operationId, String dimensionId, BlockPos pos) {
         if (operationId == null || dimensionId == null || pos == null) return false;
+        FarmAuthority authority = currentFarmAuthority();
+        if ((this == INSTANCE || farmRuntime != null) && (authority == null || !authority.ready())) return false;
+        if (authority != null && authority.contains(dimensionId, pos)) {
+            GrantedFarmPermit granted = farmPermits.get(operationId);
+            return validGranted(granted, authority, dimensionId, pos);
+        }
         HardLease lease = hardLeases.get(operationId);
         return lease != null && dimensionId.equals(lease.dimensionId())
                 && lease.declaredPacked().contains(pos.asLong());
     }
 
+    /** One exact, short-lived owned mutation of a registered cane structure. */
+    public record FarmMutationPermit(
+            String operationId,
+            String waypointId,
+            String dimensionId,
+            BlockPos source,
+            Direction direction,
+            String kind,
+            BlockPos target,
+            String beforeFingerprint,
+            String afterFingerprint,
+            int receiptSequence,
+            long authorityGeneration,
+            long expiresAtEpochMs) {
+        public FarmMutationPermit {
+            if (operationId == null || operationId.isBlank() || waypointId == null
+                    || dimensionId == null || kind == null || kind.isBlank()
+                    || beforeFingerprint == null || beforeFingerprint.isBlank()
+                    || afterFingerprint == null || afterFingerprint.isBlank()
+                    || receiptSequence < 1 || authorityGeneration < 0
+                    || expiresAtEpochMs <= System.currentTimeMillis()) {
+                throw new IllegalArgumentException("invalid cane mutation permit");
+            }
+            source = Objects.requireNonNull(source, "source").immutable();
+            direction = Objects.requireNonNull(direction, "direction");
+            target = Objects.requireNonNull(target, "target").immutable();
+            if (!direction.getAxis().isHorizontal()
+                    || !waypointId.equals(WaypointRecord.idFor(dimensionId, source))
+                    || !SugarCaneFarmGeometry.protectedColumns(source, direction).contains(target)) {
+                throw new IllegalArgumentException("permit target or identity is outside cane farm");
+            }
+        }
+
+        boolean validFor(String dimension, BlockPos position, long generation, long nowMs) {
+            return dimensionId.equals(dimension) && target.equals(position)
+                    && authorityGeneration == generation && nowMs <= expiresAtEpochMs;
+        }
+    }
+
+    public boolean grantFarmMutationPermit(EllieGPSAccess access, UUID botId, FarmMutationPermit permit) {
+        Objects.requireNonNull(permit, "permit");
+        FarmAuthority authority = currentFarmAuthority();
+        if (authority == null || !authority.allowsMutation(access, permit.waypointId(),
+                permit.dimensionId(), permit.target())
+                || access.mutationGeneration() != permit.authorityGeneration()) {
+            return false;
+        }
+        WaypointRecord record = access.byId(permit.waypointId());
+        FarmWaypointData data = record == null ? null : record.farmData();
+        if (record == null || data == null || !data.isSugarCaneTrench()
+                || !permit.dimensionId().equals(record.dimension)
+                || !permit.source().equals(record.canonicalBlockPos())
+                || data.direction().orElse(null) != permit.direction()) {
+            return false;
+        }
+        boolean validTarget = switch (permit.kind()) {
+            case "CLEAR_CHANNEL" -> SugarCaneFarmGeometry.waterCells(permit.source(), permit.direction()).contains(permit.target())
+                    || SugarCaneFarmGeometry.verticalClearance(permit.source(), permit.direction()).contains(permit.target());
+            case "PLACE_SOURCE" -> permit.source().equals(permit.target());
+            case "PLANT_BASE" -> SugarCaneFarmGeometry.baseCells(permit.source(), permit.direction()).contains(permit.target());
+            case "HARVEST_UPPER" -> SugarCaneFarmGeometry.baseCells(permit.source(), permit.direction()).stream()
+                    .anyMatch(base -> base.above().equals(permit.target()) || base.above(2).equals(permit.target()));
+            default -> false;
+        };
+        if (!validTarget || independentlyProtected(permit.operationId(), permit.dimensionId(), permit.target())) return false;
+        var pending = com.player2.playerengine.agentic.elliegps.FarmWaypointService.readCaneIntent(record);
+        // Construction and planting always require the exact durable issued receipt owner.
+        // Upper-only harvest is the sole no-intent case and admits only cane -> air fingerprints.
+        if (pending.intent() == null && !"HARVEST_UPPER".equals(permit.kind())) return false;
+        if ("HARVEST_UPPER".equals(permit.kind()) && !validUpperHarvestFingerprints(permit)) return false;
+        if (botId == null || pending.status()
+                == com.player2.playerengine.agentic.elliegps.FarmWaypointService.CaneIntentStatus.MALFORMED) return false;
+        if (pending.intent() != null) {
+            var intent = pending.intent();
+            if (!intent.inputIssued() || !intent.botId().equals(botId.toString())
+                    || !intent.operationId().equals(permit.operationId())
+                    || intent.sequence() != permit.receiptSequence() || !intent.kind().equals(permit.kind())
+                    || !intent.target().equals(permit.target())
+                    || !intent.beforeDigest().equals(com.player2.playerengine.agentic.resume.SugarCaneSetupRecoveryAdapter.digest(permit.beforeFingerprint()))
+                    || !intent.afterDigest().equals(com.player2.playerengine.agentic.resume.SugarCaneSetupRecoveryAdapter.digest(permit.afterFingerprint()))) return false;
+        }
+        synchronized (farmPermitLock) {
+            GrantedFarmPermit existing = farmPermits.get(permit.operationId());
+            if (existing != null && existing.authority() == authority) {
+                return false;
+            }
+            Map<String, GrantedFarmPermit> next = new HashMap<>(farmPermits);
+            next.values().removeIf(granted -> granted.authority() != authority);
+            if (!authority.ready()) return false;
+            next.put(permit.operationId(), new GrantedFarmPermit(access, authority, permit));
+            farmPermits = Map.copyOf(next);
+        }
+        return true;
+    }
+
+    private static boolean validUpperHarvestFingerprints(FarmMutationPermit permit) {
+        if (!com.player2.playerengine.tasks.farming.FarmSiteWorldView.stateFingerprint(
+                net.minecraft.world.level.block.Blocks.AIR.defaultBlockState()).equals(permit.afterFingerprint())) return false;
+        return com.player2.playerengine.tasks.farming.FarmSiteWorldView.caneActionFingerprint(
+                net.minecraft.world.level.block.Blocks.SUGAR_CANE.defaultBlockState()).equals(permit.beforeFingerprint());
+    }
+
+    public boolean allowsFarmMutation(
+            String operationId, String dimensionId, BlockPos target,
+            String beforeFingerprint, int receiptSequence, String kind) {
+        GrantedFarmPermit granted = farmPermits.get(operationId);
+        FarmAuthority authority = currentFarmAuthority();
+        if (!validGranted(granted, authority, dimensionId, target)) return false;
+        FarmMutationPermit permit = granted.permit();
+        return permit.beforeFingerprint().equals(beforeFingerprint)
+                && permit.receiptSequence() == receiptSequence
+                && permit.kind().equals(kind);
+    }
+
+    private boolean validGranted(GrantedFarmPermit granted, FarmAuthority authority, String dimension, BlockPos target) {
+        try {
+            return granted != null && authority != null && granted.authority() == authority && authority.ready()
+                    && authority.matches(granted.access())
+                    && !independentlyProtected(granted.permit().operationId(), dimension, target)
+                    && granted.permit().validFor(dimension, target, granted.access().mutationGeneration(),
+                    System.currentTimeMillis());
+        } catch (RuntimeException lifecycleEnded) { return false; }
+    }
+
+    private boolean independentlyProtected(String operation, String dimension, BlockPos target) {
+        for (HardLease lease : hardLeases.values()) {
+            if (!operation.equals(lease.operationId()) && dimension.equals(lease.dimensionId())
+                    && lease.protectedPacked().contains(target.asLong())) return true;
+        }
+        DimBuckets buckets = byDimension.get(dimension);
+        LongOpenHashSet placed = buckets == null ? null
+                : buckets.chunks.get(ChunkPos.asLong(target.getX() >> 4, target.getZ() >> 4));
+        return placed != null && placed.contains(target.asLong());
+    }
+
+    public boolean revokeFarmMutationPermit(String operationId) {
+        if (operationId == null) return false;
+        synchronized (farmPermitLock) {
+            if (!farmPermits.containsKey(operationId)) return false;
+            Map<String, GrantedFarmPermit> next = new HashMap<>(farmPermits);
+            next.remove(operationId);
+            farmPermits = Map.copyOf(next);
+            return true;
+        }
+    }
+
     public boolean allowsOwnedMutation(UUID operationId, String dimensionId, BlockPos pos) {
         return operationId != null && allowsOwnedMutation(operationId.toString(), dimensionId, pos);
     }
+
+    private record GrantedFarmPermit(
+            EllieGPSAccess access, FarmAuthority authority, FarmMutationPermit permit) {}
 
     /** Acquires a non-overlapping root hard lease for one structure operation. */
     public LeaseResult acquireHardLease(

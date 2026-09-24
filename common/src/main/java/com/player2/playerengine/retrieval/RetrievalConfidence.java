@@ -21,6 +21,7 @@ public record RetrievalConfidence(
     public static final String REASON_CURATED_EXACT = "curated_exact";
     public static final String REASON_LEARNED_ONLY = "learned_only";
     public static final String REASON_INDIRECT_ONLY = "indirect_only";
+    public static final String REASON_PARAMETER_ONLY = "parameter_only";
 
     /** Uses candidate-owned evidence; fused rank gaps never decide command availability. */
     public boolean shouldFallbackToFullList(boolean fallbackToFullList) {

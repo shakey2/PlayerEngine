@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "normalizationVersion": 1,
-  "canonicalCommandSetHash": "a0aeef2720a8878b0422eec1f76d4e266462fa57ccc28f174634976c84205f27",
+  "canonicalCommandSetHash": "4af9eb413116d0837211ea59bd01e8a567f89cdeceacfb9011fe92bc83f5bdb9",
   "commands": [
     {
       "commandId": "agentic",
@@ -495,12 +495,14 @@
     {
       "commandId": "harvest_farm",
       "registrationClass": "HarvestFarmCommand",
-      "sourceIntentRevision": 1,
+      "sourceIntentRevision": 2,
       "canonicalAction": "harvest_fully_grown_crops",
-      "scope": "one recorded 9x9 farm and the bot inventory",
+      "scope": "one recorded typed farm and bot inventory; mature ordinary crops or only upper growth above surviving sugar cane bases with live support and water verification",
       "nonIntents": [
         "does not plant requested crops",
-        "does not prepare a farm"
+        "does not prepare a farm",
+        "does not break sugar cane bases, support soil, or trench water",
+        "does not redirect to another farm after mutation"
       ],
       "confusableIds": [
         "plant_farm",
@@ -514,7 +516,7 @@
         "common/src/main/java/com/player2/playerengine/commands/HarvestFarmCommand.java",
         "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
       ],
-      "canonicalContractHash": "f0826aca36a76b487952b5000aa0a9786d3b0ab4552a4fe9aeab3febdf7ce811"
+      "canonicalContractHash": "ced1c0672489eb01a9a6752d2123afa5b91ecc0f0e821a9bb126dc1f9728a0d5"
     },
     {
       "commandId": "hero",
@@ -751,12 +753,14 @@
     {
       "commandId": "plant_farm",
       "registrationClass": "PlantFarmCommand",
-      "sourceIntentRevision": 1,
+      "sourceIntentRevision": 2,
       "canonicalAction": "plant_requested_crops_on_recorded_farm",
-      "scope": "one recorded 9x9 farm and crop items in bot inventory",
+      "scope": "one recorded compatible typed farm; ordinary requested crops or an explicit minecraft:sugar_cane=N request for at most N missing cane bases after water verification, using bounded acquisition with truthful partial shortages",
       "nonIntents": [
         "does not build the farm plot",
-        "does not harvest mature crops"
+        "does not harvest mature crops",
+        "does not plant sugar cane on ordinary crop plots or other crops on cane trenches",
+        "does not demand all 18 cane positions or redirect to another farm after mutation"
       ],
       "confusableIds": [
         "harvest_farm",
@@ -772,7 +776,7 @@
         "common/src/main/java/com/player2/playerengine/commands/PlantFarmCommand.java",
         "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
       ],
-      "canonicalContractHash": "957e032dbd89282fd00f6c208452c10ef3a436010546362f576f5aa204ba99f9"
+      "canonicalContractHash": "e5a526dae903012fdcaf190baf3a32e06e94ef9eadc3265f26d90ad9ac945ef0"
     },
     {
       "commandId": "read_signs",
@@ -991,12 +995,15 @@
     {
       "commandId": "setup_farm",
       "registrationClass": "SetupFarmCommand",
-      "sourceIntentRevision": 1,
-      "canonicalAction": "build_and_record_fixed_farm",
-      "scope": "one selected 9x9 irrigated world plot and its farm waypoint record",
+      "sourceIntentRevision": 2,
+      "canonicalAction": "build_and_record_typed_farm",
+      "scope": "one selected ordinary 9x9 irrigated crop plot or one eight-cell single-source sugar cane trench with 18 planting positions and its farm waypoint; sugar cane setup plants only available unreserved on-hand starters, including zero",
       "nonIntents": [
         "does not harvest crops",
-        "does not plant crops"
+        "does not plant ordinary crops during setup",
+        "does not acquire missing sugar cane starters or require 18 cane",
+        "does not create extra water sources",
+        "does not interpret a sugar cane source position as an ordinary plot center"
       ],
       "confusableIds": [
         "harvest_farm",
@@ -1004,13 +1011,14 @@
       ],
       "canonicalSlots": [
         "farm",
+        "kind",
         "position"
       ],
       "contractSources": [
         "common/src/main/java/com/player2/playerengine/commands/SetupFarmCommand.java",
         "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
       ],
-      "canonicalContractHash": "90ab3c6642d73421bb37adc3a6122e20d95455cc3dfe2bb545e9991c974d03c1"
+      "canonicalContractHash": "3cb9928c0de18cbe6bd4024ebd7be437cc2db3fd53a65e152d2a5cb280b23844"
     },
     {
       "commandId": "smelt",

@@ -231,6 +231,32 @@ public final class LocalizedAliasIndex {
                 / query.scoringTokens.size();
     }
 
+    /**
+     * A complete reviewed slot phrase and the same alias support in slots of two distinct
+     * commands together establish that a non-exact query supplies parameters without choosing an action.
+     * Use the candidate's raw alias matches before admission; gloss and slot matches cannot
+     * manufacture alias support. Unknown query tokens do not count as reviewed intent.
+     */
+    public boolean parameterOnlyEvidence(PreparedQuery query, String commandId) {
+        if (query.owner != this) throw new IllegalArgumentException("prepared query belongs to another index");
+        Set<String> known = query.recognizedScoringTokens;
+        Set<String> alias = query.preAdmissionAliasMatches.getOrDefault(commandId, Set.of());
+        if (known.isEmpty() || alias.isEmpty()) return false;
+        boolean completeSlotPhrase = false;
+        String firstSlotOwner = null;
+        boolean secondSlotOwner = false;
+        for (Map.Entry<String, List<String>> entry : slots.entrySet()) {
+            List<String> phraseTokens = tokensFor(entry.getKey());
+            if (phraseTokens.containsAll(known)) completeSlotPhrase = true;
+            if (!phraseTokens.containsAll(alias)) continue;
+            for (String owner : entry.getValue()) {
+                if (firstSlotOwner == null) firstSlotOwner = owner;
+                else if (!firstSlotOwner.equals(owner)) secondSlotOwner = true;
+            }
+        }
+        return completeSlotPhrase && secondSlotOwner;
+    }
+
     public List<String> rankedAliases(String query, int limit) {
         return rankedAliases(prepareQuery(query), limit);
     }
@@ -449,6 +475,8 @@ public final class LocalizedAliasIndex {
         private final Set<String> rankingFilterIds;
         private final Set<String> aliasEvidenceIds;
         private final Set<String> glossEvidenceIds;
+        private final Set<String> recognizedScoringTokens;
+        private final Map<String, Set<String>> preAdmissionAliasMatches;
         private final Map<String, Set<String>> admittedAliasSupport;
 
         private PreparedQuery(LocalizedAliasIndex owner, String normalized, Set<String> queryTokens,
@@ -466,6 +494,14 @@ public final class LocalizedAliasIndex {
             this.rankingFilterIds = Set.copyOf(rankingFilterIds);
             this.aliasEvidenceIds = Set.copyOf(aliasEvidenceIds);
             this.glossEvidenceIds = Set.copyOf(glossEvidenceIds);
+            LinkedHashSet<String> recognized = new LinkedHashSet<>();
+            for (Map<String, Set<String>> lane : List.of(aliasMatches, glossMatches, slotMatches)) {
+                lane.values().forEach(recognized::addAll);
+            }
+            this.recognizedScoringTokens = Set.copyOf(recognized);
+            LinkedHashMap<String, Set<String>> rawAliases = new LinkedHashMap<>();
+            aliasMatches.forEach((id, tokens) -> rawAliases.put(id, Set.copyOf(tokens)));
+            this.preAdmissionAliasMatches = Map.copyOf(rawAliases);
             LinkedHashSet<String> independentAliasIds = new LinkedHashSet<>();
             for (String id : aliasEvidenceIds) {
                 if (!rankingFilterIds.isEmpty() && !rankingFilterIds.contains(id)) continue;

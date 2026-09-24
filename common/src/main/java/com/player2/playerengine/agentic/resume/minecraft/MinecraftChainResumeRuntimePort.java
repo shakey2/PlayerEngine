@@ -1536,7 +1536,29 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             StepRecoveryContract contract,
             RecoveryCheckpoint checkpoint
     ) {
-        SetupFarmRecoveryAdapter.RestartSpec spec =
+        if (checkpoint.state().get("plot_kind") instanceof TypedValue.TokenValue kind) {
+            if (!com.player2.playerengine.agentic.resume.SugarCaneSetupRecoveryAdapter.KIND
+                    .equals(kind.value())) {
+                return StepLiveEvidence.ambiguous("cash_in_farm_checkpoint_kind_invalid");
+            }
+            var local = SugarCaneSetupRecoverySupport.validateFrozenCheckpoint(
+                    frozenStep, contract, checkpoint);
+            if (!session.controller.getWorld().dimension().location().toString()
+                    .equals(local.source().dimensionId())) {
+                return StepLiveEvidence.waiting("cash_in_farm_dimension_unavailable");
+            }
+            var live = bridge.observeCaneLive(ticket.operationId(), checkpoint,
+                    session.controller);
+            if (!live.available()) {
+                return StepLiveEvidence.waiting("cash_in_farm_chunk_unloaded");
+            }
+            return StepLiveEvidence.observed(
+                    com.player2.playerengine.agentic.resume.SugarCaneSetupRecoveryAdapter
+                            .reconcile(local, live));
+        }
+        if ("sugar_cane".equals(frozenStep.args().get("kind"))) {
+            return StepLiveEvidence.ambiguous("cash_in_farm_checkpoint_kind_invalid");
+        }        SetupFarmRecoveryAdapter.RestartSpec spec =
                 SetupFarmLiveTaskRecoveryBridge.decode(frozenStep, contract, checkpoint);
         String liveDimension = session.controller.getWorld().dimension().location().toString();
         if (!liveDimension.equals(spec.exactCenter().dimensionId())) {

@@ -18,6 +18,7 @@ public final class FarmFeedbackSelfTest {
         pickupAndPersistence();
         staleCancelTimeout();
         boundedOpaqueWaypointData();
+        sugarCaneFeedback();
     }
 
     private static void completeAndNoMature() {
@@ -120,6 +121,64 @@ public final class FarmFeedbackSelfTest {
                 "waypoint IDs, descriptions, and extras never enter model feedback");
         check(FarmFeedback.harvestPlayer(outcome) != null,
                 "bounded harvest player feedback remains keyed");
+    }
+
+
+    private static void sugarCaneFeedback() {
+        check(FarmFeedback.canePreflightPlayer(FarmTaskReason.NO_SUITABLE_SITE) != null
+                        && FarmFeedback.canePreflightModel(FarmTaskReason.NO_SUITABLE_SITE)
+                        .contains("before any farm changes"),
+                "read-only cane preflight failure reaches player and model");
+        SugarCaneSetupTask.Outcome empty = new SugarCaneSetupTask.Outcome(
+                true, true, FarmTaskReason.NONE, CENTER, net.minecraft.core.Direction.NORTH,
+                0, 0, 18, mutation(WaypointMutationStatus.COMMITTED));
+        check(FarmFeedback.sugarCaneSetupPlayer(empty) != null,
+                "zero-starter cane setup has keyed player feedback");
+        check(FarmFeedback.sugarCaneSetupModel(empty).contains("no unreserved sugar cane"),
+                "zero-starter cane setup is truthful to model");
+        SugarCaneSetupTask.Outcome partial = new SugarCaneSetupTask.Outcome(
+                true, true, FarmTaskReason.NONE, CENTER, net.minecraft.core.Direction.NORTH,
+                3, 3, 15, mutation(WaypointMutationStatus.COMMITTED_INDEX_DEGRADED));
+        check(FarmFeedback.isIndexDegraded(partial)
+                        && FarmFeedback.sugarCaneSetupModel(partial).contains("indexing is degraded"),
+                "cane index degradation reaches both audiences");
+        SugarCaneSetupTask.Outcome failed = new SugarCaneSetupTask.Outcome(
+                true, false, FarmTaskReason.STALE_CENTER, CENTER,
+                net.minecraft.core.Direction.NORTH, 0, 2, 16, null);
+        check(FarmFeedback.sugarCaneSetupPlayer(failed) != null
+                        && FarmFeedback.sugarCaneSetupModel(failed).contains("failed"),
+                "partial cane failure reports live counts");
+        SugarCaneSetupTask.Outcome failedDegraded = new SugarCaneSetupTask.Outcome(
+                true, false, FarmTaskReason.STALE_CENTER, CENTER,
+                net.minecraft.core.Direction.NORTH, 0, 2, 16,
+                mutation(WaypointMutationStatus.COMMITTED_INDEX_DEGRADED));
+        net.minecraft.network.chat.Component player = FarmFeedback.sugarCaneSetupPlayer(failedDegraded);
+        check(player.getSiblings().stream().anyMatch(part -> part.getContents()
+                        instanceof net.minecraft.network.chat.contents.TranslatableContents translated
+                        && translated.getKey().equals(
+                                "message.playerengine.farming.setup.cane.index_degraded"))
+                        && FarmFeedback.sugarCaneSetupModel(failedDegraded)
+                                .contains("indexing is degraded"),
+                "failed cane setup with saved JSON reports degraded indexing to both audiences");
+        SugarCaneSetupTask.Outcome unknown = new SugarCaneSetupTask.Outcome(
+                true, false, FarmTaskReason.STALE_CENTER, CENTER,
+                net.minecraft.core.Direction.NORTH, 9, -1, -1,
+                mutation(WaypointMutationStatus.COMMITTED_INDEX_DEGRADED));
+        check(!unknown.countsAvailable()
+                        && FarmFeedback.sugarCaneSetupPlayer(unknown).getContents()
+                                instanceof net.minecraft.network.chat.contents.TranslatableContents translated
+                        && translated.getKey().equals(
+                                "message.playerengine.farming.setup.cane.failed_counts_unavailable")
+                        && FarmFeedback.sugarCaneSetupPlayer(unknown).getSiblings().stream()
+                                .anyMatch(part -> part.getContents()
+                                        instanceof net.minecraft.network.chat.contents.TranslatableContents suffix
+                                        && suffix.getKey().equals(
+                                                "message.playerengine.farming.setup.cane.index_degraded"))
+                        && FarmFeedback.sugarCaneSetupModel(unknown)
+                                .contains("current living bases and open slots unavailable; 9 planted")
+                        && FarmFeedback.sugarCaneSetupModel(unknown)
+                                .contains("indexing is degraded"),
+                "unverifiable failed counts stay unknown while confirmed planting and indexing reach both audiences");
     }
 
     private static HarvestFarmOutcome success(

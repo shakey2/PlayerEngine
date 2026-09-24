@@ -9,10 +9,12 @@ import com.player2.playerengine.agentic.resume.RecoveryOverlay;
 import com.player2.playerengine.agentic.resume.RecoveryIds;
 import com.player2.playerengine.agentic.resume.ResourceReceipt;
 import com.player2.playerengine.agentic.resume.SetupFarmRecoveryAdapter;
+import com.player2.playerengine.agentic.resume.SugarCaneSetupRecoveryAdapter;
 import com.player2.playerengine.agentic.resume.StepRecoveryContract;
 import com.player2.playerengine.agentic.resume.TypedValue;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.farming.SetupFarmTask;
+import com.player2.playerengine.tasks.farming.SugarCaneSetupTask;
 import java.util.LinkedHashMap;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -34,6 +36,9 @@ public final class SetupFarmLiveTaskRecoveryBridge implements LiveTaskRecoveryBr
 
     @Override
     public CaptureResult capture(Task exactRoot, CaptureRequest request) {
+        if (exactRoot instanceof SugarCaneSetupTask cane) {
+            return SugarCaneSetupRecoverySupport.capture(cane, request);
+        }
         if (!(exactRoot instanceof SetupFarmTask task)) {
             return CaptureResult.failed("farm_root_type_mismatch");
         }
@@ -154,6 +159,13 @@ public final class SetupFarmLiveTaskRecoveryBridge implements LiveTaskRecoveryBr
 
     @Override
     public ReconstructionResult reconstructOriginal(ReconstructionRequest request) {
+        if (caneCheckpoint(request.persistedCheckpoint())) {
+            return SugarCaneSetupRecoverySupport.reconstructOriginal(request);
+        }
+        if (request.persistedCheckpoint().state().containsKey("plot_kind")
+                || "sugar_cane".equals(request.frozenStep().args().get("kind"))) {
+            return ReconstructionResult.failed("farm_checkpoint_kind_invalid");
+        }
         try {
             SetupFarmRecoveryAdapter.RestartSpec spec = decode(
                     request.frozenStep(), request.contract(), request.persistedCheckpoint());
@@ -166,6 +178,13 @@ public final class SetupFarmLiveTaskRecoveryBridge implements LiveTaskRecoveryBr
     @Override
     public ReconstructionResult reconstructReplay(
             ReconstructionRequest request, RecoveryOverlay.ReplayAction action) {
+        if (caneCheckpoint(request.persistedCheckpoint())) {
+            return SugarCaneSetupRecoverySupport.reconstructReplay(request, action);
+        }
+        if (request.persistedCheckpoint().state().containsKey("plot_kind")
+                || "sugar_cane".equals(request.frozenStep().args().get("kind"))) {
+            return ReconstructionResult.failed("farm_checkpoint_kind_invalid");
+        }
         try {
             if (!request.contract().stepId().equals(action.stepId())
                     || request.contract().order() != action.stepOrder()) {
@@ -182,6 +201,18 @@ public final class SetupFarmLiveTaskRecoveryBridge implements LiveTaskRecoveryBr
         }
     }
 
+    private static boolean caneCheckpoint(RecoveryCheckpoint checkpoint) {
+        return checkpoint.state().get("plot_kind") instanceof TypedValue.TokenValue kind
+                && SugarCaneSetupRecoveryAdapter.KIND.equals(kind.value());
+    }
+
+    public SugarCaneSetupRecoveryAdapter.LiveObservation observeCaneLive(
+            UUID operationId, RecoveryCheckpoint checkpoint, PlayerEngineController controller) {
+        if (!caneCheckpoint(checkpoint)) {
+            throw new IllegalArgumentException("farm checkpoint kind invalid");
+        }
+        return SugarCaneSetupRecoverySupport.observeLive(operationId, checkpoint, controller);
+    }
     static SetupFarmRecoveryAdapter.RestartSpec decode(
             AgenticStepSpec frozenStep,
             StepRecoveryContract contract,

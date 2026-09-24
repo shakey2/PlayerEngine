@@ -25,6 +25,7 @@ import com.player2.playerengine.tasks.agentic.MineBlockParams;
 import com.player2.playerengine.tasks.agentic.MineBlockTask;
 import com.player2.playerengine.tasks.base.TaskSuspensionCause;
 import com.player2.playerengine.tasks.farming.SetupFarmTask;
+import com.player2.playerengine.tasks.farming.SugarCaneSetupTaskSelfTest;
 import com.player2.playerengine.tasks.farming.FarmPlotPolicy;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -74,6 +75,7 @@ public final class LiveTaskRecoveryBridgeSelfTest {
         mineMidStepCaptureReconstructReconcile();
         farmMidStepCaptureReconstructReconcile();
         everyFarmFaultBoundaryIsTypedAndOneShot();
+        soleFarmBridgeAcceptsTypedCaneCheckpoint();
         registryRejectsDuplicateKinds();
     }
 
@@ -1173,6 +1175,45 @@ public final class LiveTaskRecoveryBridgeSelfTest {
         boundary.afterScanOrVerifiedPickup();
     }
 
+    private static void soleFarmBridgeAcceptsTypedCaneCheckpoint() {
+        SetupFarmLiveTaskRecoveryBridge bridge = new SetupFarmLiveTaskRecoveryBridge();
+        LiveTaskRecoveryBridgeRegistry registry = LiveTaskRecoveryBridgeRegistry.of(bridge);
+        require(registry.entries().size() == 1
+                        && registry.find(AgenticSchemas.STEP_SETUP_FARM).orElse(null) == bridge,
+                "standard and cane setup must share one registered bridge");
+        RecoveryCheckpoint cane = SugarCaneSetupTaskSelfTest.completedCheckpointFixture();
+        TypedValue.CoordinateValue source = new TypedValue.CoordinateValue(
+                "minecraft:overworld", 40, 70, -8);
+        StepRecoveryContract baseline = farmContract("setup_farm", source);
+        StepRecoveryContract contract = new StepRecoveryContract(
+                baseline.stepId(), baseline.order(), baseline.kind(), baseline.codecVersion(),
+                baseline.canonicalArgs(), baseline.inputs(), baseline.outputs(),
+                baseline.worldEffects(), baseline.replayClass(), baseline.retry(),
+                cane.checkpointCodecId(), baseline.reconcilerId());
+        AgenticStepSpec frozen = new AgenticStepSpec("setup_farm",
+                AgenticSchemas.STEP_SETUP_FARM,
+                Map.of("kind", "sugar_cane", "x", "40", "y", "70", "z", "-8"), null);
+        require(SugarCaneSetupRecoverySupport.validateFrozenCheckpoint(
+                        frozen, contract, cane).source().equals(source),
+                "sole bridge's cane checkpoint was not accepted by production decoder");
+        Map<String, TypedValue> unknownState = new LinkedHashMap<>(cane.state());
+        unknownState.put("plot_kind", new TypedValue.TokenValue("unknown_trench"));
+        boolean rejected = false;
+        try {
+            SugarCaneSetupRecoverySupport.validateFrozenCheckpoint(
+                    frozen, contract, checkpointWithState(cane, cane.phase(), unknownState));
+        } catch (IllegalArgumentException expected) {
+            rejected = true;
+        }
+        require(rejected, "unknown cane checkpoint kind was accepted");
+        rejected = false;
+        try {
+            LiveTaskRecoveryBridgeRegistry.of(bridge, new SetupFarmLiveTaskRecoveryBridge());
+        } catch (IllegalArgumentException expected) {
+            rejected = true;
+        }
+        require(rejected, "a second setup_farm bridge was registered");
+    }
     private static void registryRejectsDuplicateKinds() {
         boolean rejected = false;
         try {

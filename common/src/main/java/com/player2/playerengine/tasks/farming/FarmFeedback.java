@@ -24,6 +24,76 @@ public final class FarmFeedback {
         ERROR
     }
 
+    public static boolean isIndexDegraded(SugarCaneSetupTask.Outcome outcome) {
+        if (outcome == null || outcome.waypointResult() == null) return false;
+        WaypointMutationStatus status = outcome.waypointResult().status();
+        return status == WaypointMutationStatus.COMMITTED_INDEX_DEGRADED
+                || status == WaypointMutationStatus.NO_CHANGE_INDEX_DEGRADED
+                || status == WaypointMutationStatus.NOT_FOUND_INDEX_DEGRADED;
+    }
+
+    public static Component sugarCaneSetupPlayer(SugarCaneSetupTask.Outcome outcome) {
+        if (outcome == null || !outcome.terminal()) {
+            return Component.translatable("message.playerengine.farming.setup.cancelled");
+        }
+        MutableComponent message;
+        if (!outcome.success()) {
+            message = outcome.countsAvailable()
+                    ? Component.translatable("message.playerengine.farming.setup.cane.failed",
+                            formatCenter(outcome.source()),
+                            Component.translatable(reasonKey(outcome.reason())),
+                            outcome.livingBases(), outcome.openSlots(), outcome.plantedThisRun())
+                    : Component.translatable(
+                            "message.playerengine.farming.setup.cane.failed_counts_unavailable",
+                            formatCenter(outcome.source()),
+                            Component.translatable(reasonKey(outcome.reason())),
+                            outcome.plantedThisRun());
+        } else {
+            String key = outcome.openSlots() > 0 && outcome.plantedThisRun() == 0
+                    ? "message.playerengine.farming.setup.cane.ready_no_starters"
+                    : "message.playerengine.farming.setup.cane.success";
+            message = Component.translatable(key, formatCenter(outcome.source()),
+                    outcome.livingBases(), outcome.openSlots(), outcome.plantedThisRun());
+        }
+        if (isIndexDegraded(outcome)) {
+            message.append(" ").append(Component.translatable(
+                    "message.playerengine.farming.setup.cane.index_degraded"));
+        }
+        return message;
+    }
+
+    public static String sugarCaneSetupModel(SugarCaneSetupTask.Outcome outcome) {
+        if (outcome == null || !outcome.terminal()) {
+            return "sugar cane setup was cancelled before a terminal outcome was recorded";
+        }
+        String source = outcome.source() == null ? "unresolved source" : formatCenter(outcome.source());
+        String counts = outcome.countsAvailable()
+                ? outcome.livingBases() + " living bases, " + outcome.openSlots()
+                        + " open, " + outcome.plantedThisRun() + " planted this run"
+                : "current living bases and open slots unavailable; "
+                        + outcome.plantedThisRun() + " planted this run";
+        String result = outcome.success()
+                ? "sugar cane trench setup succeeded at " + source + " (" + counts + ")"
+                : "sugar cane trench setup failed at " + source + ": "
+                        + humanize(outcome.reason().name()) + " (" + counts + ")";
+        if (outcome.success() && outcome.openSlots() > 0 && outcome.plantedThisRun() == 0) {
+            result += "; no unreserved sugar cane was on hand, so the remaining bases were not planted";
+        }
+        if (isIndexDegraded(outcome)) {
+            result += "; waypoint JSON saved but EllieGPS indexing is degraded";
+        }
+        return bound(result, MAX_MODEL_LENGTH);
+    }
+    /** Read-only cane preflight failure before the durable chain accepts any world work. */
+    public static Component canePreflightPlayer(FarmTaskReason reason) {
+        return Component.translatable("message.playerengine.farming.setup.cane.preflight_failed",
+                Component.translatable(reasonKey(reason)));
+    }
+
+    public static String canePreflightModel(FarmTaskReason reason) {
+        return bound("sugar cane site selection failed before any farm changes: "
+                + humanize(reason == null ? "unknown" : reason.name()), MAX_MODEL_LENGTH);
+    }
     public static Component setupPlayer(FarmTaskOutcome outcome) {
         if (outcome == null) {
             return Component.translatable("message.playerengine.farming.setup.cancelled");

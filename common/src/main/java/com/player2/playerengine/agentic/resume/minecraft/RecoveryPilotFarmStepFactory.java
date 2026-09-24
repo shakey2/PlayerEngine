@@ -25,6 +25,9 @@ final class RecoveryPilotFarmStepFactory implements AgenticStepFactory {
     @Override
     public Optional<Task> createTask(AgenticStepSpec step, AgenticExecutionContext context) {
         if (step == null || context == null || context.controller() == null) return Optional.empty();
+        if ("sugar_cane".equals(step.args().get("kind"))) {
+            return ordinary.createTask(step, context);
+        }
         RecoveryPilotRuntime.Registration registration = pilots.registrationForBot(
                 context.controller().getEntity().getUUID()).orElse(null);
         if (registration == null || registration.fixture() != PilotFixture.FARM) {

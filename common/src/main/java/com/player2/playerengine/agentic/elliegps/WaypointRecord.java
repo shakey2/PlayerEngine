@@ -91,6 +91,8 @@ public final class WaypointRecord {
      * it across a refresh ({@link #inheritUnknownFieldsFrom(WaypointRecord)}).
      */
     transient JsonObject rawSource;
+    /** Known v3 farm payload failed typed parsing but its original JSON remains authoritative. */
+    private transient boolean invalidFarmData;
 
     // -------------------------------------------------------------------------
     // Gson instance for EllieGPS records (pretty, no MC type adapters needed)
@@ -149,6 +151,15 @@ public final class WaypointRecord {
         return null;
     }
 
+    public boolean hasInvalidFarmData() {
+        return invalidFarmData;
+    }
+
+    /** Defensive raw payload for conservative protection; empty when this is not invalid v3. */
+    public JsonElement invalidFarmRawData() {
+        return invalidFarmData && data instanceof JsonElement raw ? raw.deepCopy() : null;
+    }
+
     /** Returns typed structure data for structure records, or {@code null} for every other type. */
     public StructureWaypointData structureData() {
         if (data instanceof StructureWaypointData structure) return structure;
@@ -202,7 +213,7 @@ public final class WaypointRecord {
                 && data instanceof StructureWaypointData structure) {
             envelope.add("data", structure.toJson());
         } else if (data instanceof JsonElement je) {
-            envelope.add("data", je);
+            envelope.add("data", je.deepCopy());
         } else if (data != null) {
             envelope.add("data", GSON.toJsonTree(data));
         } else if (!envelope.has("data")) {
@@ -301,7 +312,25 @@ public final class WaypointRecord {
                 if (WaypointTypes.INVENTORY.equals(r.type)) {
                     r.data = GSON.fromJson(dataElem, InventoryWaypointData.class);
                 } else if (WaypointTypes.FARM.equals(r.type)) {
-                    r.data = FarmWaypointData.fromJson(dataElem);
+                    try {
+                        r.data = FarmWaypointData.fromJson(dataElem);
+                        FarmWaypointData farm = (FarmWaypointData) r.data;
+                        if (!r.stale && farm.isSugarCaneTrench()
+                                && (farm.supportCount().orElse(0) != FarmWaypointData.SUGAR_CANE_CAPACITY
+                                || farm.openSlots().orElse(0) + farm.crops().stream()
+                                .mapToInt(FarmCropCount::count).sum() != FarmWaypointData.SUGAR_CANE_CAPACITY)) {
+                            throw new IllegalArgumentException("incomplete non-stale cane farm");
+                        }
+                    } catch (RuntimeException invalid) {
+                        JsonElement version = dataElem.getAsJsonObject().get("dataVersion");
+                        if (version == null || !version.isJsonPrimitive()
+                                || !version.getAsJsonPrimitive().isNumber()
+                                || !"3".equals(version.getAsString())) {
+                            throw invalid;
+                        }
+                        r.invalidFarmData = true;
+                        r.data = dataElem.deepCopy();
+                    }
                 } else if (WaypointTypes.IN_PROGRESS_BUILD.equals(r.type)
                         || WaypointTypes.MY_STRUCTURE.equals(r.type)) {
                     r.data = StructureWaypointData.fromJson(dataElem);

@@ -28,6 +28,18 @@ public final class AgenticFarmPlanContractSelfTest {
                         Map.of("x", "1", "y", "64", "z", "two")),
                 "non-integer setup coordinates rejected");
 
+
+        require(AgenticPlanValidator.validSetupFarmArguments(Map.of("kind", "sugar_cane")),
+                "automatic cane setup kind accepted");
+        require(AgenticPlanValidator.validSetupFarmArguments(
+                        Map.of("kind", "sugar_cane", "x", "1", "y", "64", "z", "-2")),
+                "exact cane source accepted");
+        require(!AgenticPlanValidator.validSetupFarmArguments(
+                        Map.of("kind", "sugar_cane", "x", "1", "y", "64")),
+                "partial cane source rejected");
+        require(!AgenticPlanValidator.validSetupFarmArguments(Map.of("kind", "pumpkin")),
+                "unknown farm kind rejected");
+
         AgenticStepSpec farm = new AgenticStepSpec(
                 "farm-1", AgenticSchemas.STEP_SETUP_FARM, Map.of(), "build a farm");
         AgenticStepSpec gather = new AgenticStepSpec(
@@ -123,9 +135,13 @@ public final class AgenticFarmPlanContractSelfTest {
                 AgenticSchemas.STEP_SETUP_FARM).description();
         String usage = SeedToolMetadata.byId(
                 AgenticSchemas.STEP_SETUP_FARM).whenToUse();
+        String plantingDescription = SeedToolMetadata.byId(
+                AgenticSchemas.STEP_PLANT_FARM).description();
         require(description.contains("fixed 9x9")
-                        && description.contains("separate plant_farm operation"),
-                "setup retrieval description separates fixed plot preparation from planting");
+                        && description.contains("eight-water trench")
+                        && description.contains("18 possible cane bases")
+                        && description.contains("typed farm waypoint"),
+                "setup retrieval description distinguishes ordinary plots and cane trenches");
         require(usage.contains("coordinate-less setup_farm")
                         && usage.contains("ordinary conversational requests")
                         && usage.contains("without a precise block")
@@ -136,8 +152,14 @@ public final class AgenticFarmPlanContractSelfTest {
                         && usage.contains("every exact anchor retains the hard safety gates")
                         && usage.contains("do not retry it unchanged")
                         && usage.contains("claim clearing or tilling happened")
-                        && usage.contains("does not plant crops; use plant_farm separately"),
-                "setup retrieval metadata exposes automatic, exact, no-retry, and planting semantics");
+                        && usage.contains("tills 80 surrounding cells without planting")
+                        && usage.contains("plants only unreserved sugar cane already on hand (0 to 18)")
+                        && usage.contains("never acquires cane")
+                        && usage.contains("zero starters is successful infrastructure")
+                        && usage.contains("no coordinates or all x y z; never partial coordinates")
+                        && plantingDescription.contains("ordinary recorded plot")
+                        && plantingDescription.contains("explicitly repair missing bases"),
+                "setup retrieval metadata separates ordinary preparation, cane starters, and later planting");
     }
 
     private static void assertPlantFarmContract(String text, String source) {

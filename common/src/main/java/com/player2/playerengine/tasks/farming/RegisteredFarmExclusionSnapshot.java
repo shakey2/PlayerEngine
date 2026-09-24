@@ -1,6 +1,9 @@
 package com.player2.playerengine.tasks.farming;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
+import com.player2.playerengine.agentic.elliegps.FarmWaypointData;
 import com.player2.playerengine.agentic.elliegps.WaypointRecord;
 import com.player2.playerengine.agentic.elliegps.WaypointSearchService;
 import com.player2.playerengine.agentic.elliegps.WaypointTypes;
@@ -8,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 
 /**
  * Immutable, fail-closed snapshot of every registered farm's horizontal 9x9 footprint.
@@ -19,10 +23,21 @@ public final class RegisteredFarmExclusionSnapshot {
 
     private final boolean available;
     private final List<BlockPos> centers;
+    private final List<CaneFootprint> caneFootprints;
+    private final com.player2.playerengine.agentic.elliegps.EllieGPSStoreRegistry.FarmAuthority authority;
 
-    private RegisteredFarmExclusionSnapshot(boolean available, List<BlockPos> centers) {
+    private RegisteredFarmExclusionSnapshot(
+            boolean available, List<BlockPos> centers, List<CaneFootprint> caneFootprints) {
+        this(available, centers, caneFootprints, null);
+    }
+
+    private RegisteredFarmExclusionSnapshot(boolean available, List<BlockPos> centers,
+            List<CaneFootprint> caneFootprints,
+            com.player2.playerengine.agentic.elliegps.EllieGPSStoreRegistry.FarmAuthority authority) {
         this.available = available;
+        this.authority = authority;
         this.centers = List.copyOf(centers);
+        this.caneFootprints = List.copyOf(caneFootprints);
     }
 
     public static RegisteredFarmExclusionSnapshot capture(String dimensionId) {
@@ -38,22 +53,26 @@ public final class RegisteredFarmExclusionSnapshot {
         }
         try {
             long generation = access.mutationGeneration();
+            var authority = access.farmAuthority();
+            if (authority == null || !authority.ready()) return unavailable();
             CachedSnapshot current = cached;
             if (current != null
                     && current.access() == access
                     && current.generation() == generation
+                    && current.snapshot().authority == authority
+                    && current.snapshot().available()
                     && Objects.equals(current.dimensionId(), dimensionId)) {
                 return current.snapshot();
             }
-            var bounded = access.boundedSnapshot(
-                    WaypointSearchService.MAX_AUTHORITATIVE_RECORDS);
+            var bounded = authority.boundedRecords();
             RegisteredFarmExclusionSnapshot snapshot =
                     !bounded.available() || !bounded.complete()
                             ? unavailable()
                             : fromRecords(dimensionId, bounded.records());
-            if (access.mutationGeneration() != generation) {
+            if (access.mutationGeneration() != generation || !authority.ready()) {
                 return unavailable();
             }
+            snapshot = new RegisteredFarmExclusionSnapshot(snapshot.available, snapshot.centers, snapshot.caneFootprints, authority);
             cached = new CachedSnapshot(access, generation, dimensionId, snapshot);
             return snapshot;
         } catch (RuntimeException storeFailure) {
@@ -68,6 +87,7 @@ public final class RegisteredFarmExclusionSnapshot {
             return unavailable();
         }
         ArrayList<BlockPos> centers = new ArrayList<>();
+        ArrayList<CaneFootprint> cane = new ArrayList<>();
         int inspected = 0;
         for (WaypointRecord record : records) {
             if (++inspected > WaypointSearchService.MAX_AUTHORITATIVE_RECORDS) {
@@ -79,8 +99,25 @@ public final class RegisteredFarmExclusionSnapshot {
                 continue;
             }
             BlockPos center = record.canonicalBlockPos();
-            if (center != null) {
+            if (center == null || !WaypointRecord.idFor(record.dimension, center).equals(record.id)) {
+                return unavailable();
+            }
+            FarmWaypointData data = record.farmData();
+            if (data != null && data.isSugarCaneTrench()) {
+                cane.add(new CaneFootprint(center.immutable(), data.direction().orElseThrow()));
+            } else if (data != null && data.isSupportedVersion()) {
                 centers.add(center.immutable());
+            } else if (record.hasInvalidFarmData()) {
+                JsonElement raw = record.invalidFarmRawData();
+                if (!isKnownCanePayload(raw)) {
+                    return unavailable();
+                }
+                for (Direction direction : List.of(
+                        Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST)) {
+                    cane.add(new CaneFootprint(center.immutable(), direction));
+                }
+            } else {
+                return unavailable();
             }
         }
         centers.sort((first, second) -> {
@@ -91,19 +128,19 @@ public final class RegisteredFarmExclusionSnapshot {
             int y = Integer.compare(first.getY(), second.getY());
             return y != 0 ? y : Integer.compare(first.getZ(), second.getZ());
         });
-        return new RegisteredFarmExclusionSnapshot(true, centers);
+        return new RegisteredFarmExclusionSnapshot(true, centers, cane);
     }
 
     public static RegisteredFarmExclusionSnapshot unavailable() {
-        return new RegisteredFarmExclusionSnapshot(false, List.of());
+        return new RegisteredFarmExclusionSnapshot(false, List.of(), List.of());
     }
 
     public boolean available() {
-        return available;
+        return available && (authority == null || authority.ready());
     }
 
     public int footprintCount() {
-        return centers.size();
+        return centers.size() + caneFootprints.size();
     }
 
     /**
@@ -112,12 +149,18 @@ public final class RegisteredFarmExclusionSnapshot {
      */
     public boolean contains(BlockPos position) {
         Objects.requireNonNull(position, "position");
-        if (!available) {
+        if (!available()) {
             return true;
         }
         for (BlockPos center : centers) {
             if (Math.abs(position.getX() - center.getX()) <= FarmPlotPolicy.HYDRATION_RADIUS
                     && Math.abs(position.getZ() - center.getZ()) <= FarmPlotPolicy.HYDRATION_RADIUS) {
+                return true;
+            }
+        }
+        for (CaneFootprint footprint : caneFootprints) {
+            if (SugarCaneFarmGeometry.containsProtectedColumn(
+                    footprint.source(), footprint.direction(), position)) {
                 return true;
             }
         }
@@ -127,6 +170,22 @@ public final class RegisteredFarmExclusionSnapshot {
     List<BlockPos> centers() {
         return centers;
     }
+
+    private static boolean isKnownCanePayload(JsonElement raw) {
+        try {
+            if (raw == null || !raw.isJsonObject()) {
+                return false;
+            }
+            JsonObject object = raw.getAsJsonObject();
+            return object.has("dataVersion") && object.get("dataVersion").getAsInt() == 3
+                    && object.has("kind")
+                    && FarmWaypointData.SUGAR_CANE_KIND.equals(object.get("kind").getAsString());
+        } catch (RuntimeException invalid) {
+            return false;
+        }
+    }
+
+    private record CaneFootprint(BlockPos source, Direction direction) {}
 
     private record CachedSnapshot(
             EllieGPSAccess access,

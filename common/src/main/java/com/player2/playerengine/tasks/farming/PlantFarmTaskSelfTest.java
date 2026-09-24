@@ -3,10 +3,15 @@ package com.player2.playerengine.tasks.farming;
 import com.player2.playerengine.agentic.elliegps.WaypointMutationResult;
 import com.player2.playerengine.agentic.elliegps.WaypointMutationStatus;
 import com.player2.playerengine.agentic.elliegps.FarmWaypointData;
+import com.player2.playerengine.agentic.elliegps.FarmWaypointService;
+import com.player2.playerengine.agentic.elliegps.FarmObservationResult;
+import com.player2.playerengine.agentic.elliegps.FarmObservationStatus;
+import com.player2.playerengine.agentic.elliegps.FarmWaypointObservation;
 import com.player2.playerengine.agentic.elliegps.WaypointRecord;
 import com.player2.playerengine.agentic.elliegps.WaypointTypes;
 import com.player2.playerengine.tasks.base.TaskSuspensionCause;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.item.Items;
 
 import java.lang.reflect.Field;
@@ -26,6 +31,8 @@ public final class PlantFarmTaskSelfTest {
         completedRequestMayFillFinalSlot();
         transientDetachPreservesDurableCursorAndReceipt();
         issuedMutationRequiresTerminalReconciliation();
+        unsettledCaneIntentCannotCommitOrCancelAsComplete();
+        caneCommitRequiresFreshValidScan();
         terminalOutcomeResolutionIsExactOnce();
     }
 
@@ -136,6 +143,61 @@ public final class PlantFarmTaskSelfTest {
                         true, true, PlantFarmPhase.COMMIT, true, true)
                         == PlantFarmTask.FailureTransition.TERMINAL,
                 "commit failure terminates instead of looping reconciliation");
+    }
+
+    private static void unsettledCaneIntentCannotCommitOrCancelAsComplete() {
+        BlockPos source = new BlockPos(40, 70, -8);
+        WaypointRecord cane = farm(source);
+        cane.data = FarmWaypointData.sugarCane(Direction.NORTH, 18, 17, List.of(),
+                new com.google.gson.JsonObject());
+        cane.stale = true;
+        FarmWaypointService.CaneMutationIntent pending = new FarmWaypointService.CaneMutationIntent(
+                "00000000-0000-0000-0000-0000000000b1",
+                "00000000-0000-0000-0000-0000000000c1", 1, "PLANT_BASE",
+                SugarCaneFarmGeometry.baseCells(source, Direction.NORTH).get(0),
+                "1".repeat(64), "2".repeat(64), 1, true);
+        PlantFarmTask commit = task(List.of(new FarmPlantingRequest("minecraft:sugar_cane", 1)));
+        invoke(commit, "freezeCandidate", new Class<?>[]{WaypointRecord.class}, cane);
+        set(commit, "pendingCaneIntent", pending);
+        set(commit, "phase", PlantFarmPhase.COMMIT);
+        invoke(commit, "tickCommit", new Class<?>[0]);
+        require(commit.isFinished() && !commit.isSuccessful()
+                        && commit.outcome().reason() == PlantFarmReason.INTERACTION_DENIED,
+                "unsettled durable planting intent cannot promote metadata");
+
+        PlantFarmTask cancelled = task(List.of(new FarmPlantingRequest("minecraft:sugar_cane", 1)));
+        invoke(cancelled, "freezeCandidate", new Class<?>[]{WaypointRecord.class}, cane);
+        set(cancelled, "pendingCaneIntent", pending);
+        invoke(cancelled, "terminalizeCancellation", new Class<?>[0]);
+        require(cancelled.isFinished() && !cancelled.isSuccessful()
+                        && cancelled.outcome().reason() == PlantFarmReason.INTERACTION_DENIED,
+                "operator cancellation retains unresolved durable planting authority");
+    }
+
+    private static void caneCommitRequiresFreshValidScan() {
+        BlockPos source = new BlockPos(40, 70, -8);
+        FarmCropScanner.ScanResult waterOrSupportLost = new FarmCropScanner.ScanResult(
+                new FarmObservationResult(FarmObservationStatus.STALE_CENTER, null,
+                        "trench or support changed"), List.of(), List.of());
+        require(PlantFarmTask.caneCommitScanFailure(waterOrSupportLost)
+                        == PlantFarmReason.STALE_FARM,
+                "fresh scanner rejects water/support loss after an earlier RESCAN");
+        var incomplete = FarmWaypointObservation.sugarCane(DIMENSION, source,
+                Direction.NORTH, 17, 17, List.of(), 0);
+        FarmCropScanner.ScanResult missingSupport = new FarmCropScanner.ScanResult(
+                new FarmObservationResult(FarmObservationStatus.OBSERVED, incomplete, ""),
+                List.of(), SugarCaneFarmGeometry.baseCells(source, Direction.NORTH)
+                        .subList(0, 17));
+        require(PlantFarmTask.caneCommitScanFailure(missingSupport)
+                        == PlantFarmReason.FARM_NEEDS_REPAIR,
+                "fresh scanner cannot promote a 17-support cane farm");
+        var complete = FarmWaypointObservation.sugarCane(DIMENSION, source,
+                Direction.NORTH, 18, 18, List.of(), 0);
+        FarmCropScanner.ScanResult unchanged = new FarmCropScanner.ScanResult(
+                new FarmObservationResult(FarmObservationStatus.OBSERVED, complete, ""),
+                List.of(), SugarCaneFarmGeometry.baseCells(source, Direction.NORTH));
+        require(PlantFarmTask.caneCommitScanFailure(unchanged) == PlantFarmReason.NONE,
+                "unchanged full structure remains eligible for exact CAS");
     }
 
     private static void terminalOutcomeResolutionIsExactOnce() {

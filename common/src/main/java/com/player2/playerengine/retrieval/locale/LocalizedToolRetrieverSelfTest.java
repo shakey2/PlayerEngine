@@ -55,9 +55,10 @@ public final class LocalizedToolRetrieverSelfTest {
         englishSchematicResumeRoutesDeterministically();
         englishLearningIsPreservedAndFallbackIsFenced();
         admittedAliasCoverageUsesAnalyzedEvidence();
+        parameterOnlyReviewedSlotEvidence();
         allAuthoredAndHeldOutPositives();
         arabicPoliteMiningRemainsConservative();
-        pairwiseInactiveLocaleIsolation();
+        productionFixtureIsolationChecks();
         sameKeyDifferentLocaleAuthority();
         genericTokenOwnerCutoffIsDeterministic();
         localizedEnglishSparseFallbackIsPreserved();
@@ -194,6 +195,8 @@ public final class LocalizedToolRetrieverSelfTest {
             throw new AssertionError("held-out positives do not cover every production locale");
         }
         Set<String> covered = new LinkedHashSet<>();
+        ArrayList<String> heldOutFailures = new ArrayList<>();
+        int heldOutFailureCount = 0;
         for (var element : cases) {
             JsonObject value = element.getAsJsonObject();
             String locale = value.get("locale").getAsString();
@@ -204,17 +207,31 @@ public final class LocalizedToolRetrieverSelfTest {
             RetrievalResult result = service(locale, owner("heldout-" + locale),
                     loaded.index(locale), null, 0).retrieveWithConfidence(
                     query, 5, null, RetrievalConfidenceThresholds.defaults());
-            RetrievalHit top = requireTop(result, expectedId, locale + " held-out positive: " + query);
-            if (!RetrievalEvidenceKind.CURATED_ALIAS.name().equals(minimumEvidence)
+            RetrievalHit top = result.hits().isEmpty() ? null : result.hits().get(0);
+            String failure = null;
+            if (top == null || !expectedId.equals(top.toolId())) {
+                failure = "wrong top expected=" + expectedId + " actual="
+                        + (top == null ? "none" : top.toolId()) + " hits=" + result.hits();
+            } else if (!RetrievalEvidenceKind.CURATED_ALIAS.name().equals(minimumEvidence)
                     || (top.rank(1) == Integer.MAX_VALUE
                     && top.evidenceKind() != RetrievalEvidenceKind.CURATED_EXACT)) {
-                throw new AssertionError("held-out positive lacked active-locale alias evidence: " + locale);
+                failure = "missing active-locale alias evidence expected=" + expectedId
+                        + " top=" + top;
+            } else if (result.confidence().empty() || result.confidence().weak()) {
+                failure = "weak confidence expected=" + expectedId + " reason="
+                        + result.confidence().reason() + " confidence=" + result.confidence()
+                        + " hits=" + result.hits();
             }
-            if (result.confidence().empty() || result.confidence().weak()) {
-                throw new AssertionError("held-out positive failed required confidence: " + locale
-                        + " reason=" + result.confidence().reason()
-                        + " confidence=" + result.confidence() + " hits=" + result.hits());
+            if (failure != null) {
+                heldOutFailureCount++;
+                if (heldOutFailures.size() < 24) {
+                    heldOutFailures.add(locale + " query=" + query + " => " + failure);
+                }
             }
+        }
+        if (heldOutFailureCount != 0) {
+            throw new AssertionError("held-out positives failed " + heldOutFailureCount
+                    + " case(s): " + heldOutFailures);
         }
         if (!covered.equals(SupportedCommandLocales.nonEnglish())) {
             throw new AssertionError("held-out locale coverage mismatch: " + covered);
@@ -239,6 +256,8 @@ public final class LocalizedToolRetrieverSelfTest {
     public static void pairwiseInactiveLocaleIsolation() {
         JsonArray cases = fixture("retrieval-wrong-locale.json").getAsJsonArray("cases");
         Set<String> pairs = new LinkedHashSet<>();
+        ArrayList<String> failures = new ArrayList<>();
+        int failureCount = 0;
         for (var element : cases) {
             JsonObject value = element.getAsJsonObject();
             String active = value.get("activeLocale").getAsString();
@@ -250,9 +269,35 @@ public final class LocalizedToolRetrieverSelfTest {
             RetrievalResult result = service(active, owner(active + ">" + inactive),
                     loaded.index(active), null, 0).retrieveWithConfidence(
                     query, 8, null, RetrievalConfidenceThresholds.defaults());
-            if (result.hits().stream().anyMatch(hit -> forbiddenId.equals(hit.toolId()))) {
-                throw new AssertionError("inactive locale leaked candidate " + forbiddenId
-                        + " into " + active + " from " + inactive);
+            RetrievalHit forbidden = result.hits().stream()
+                    .filter(hit -> forbiddenId.equals(hit.toolId())).findFirst().orElse(null);
+            if (forbidden != null) {
+                // English remains available on every localized turn. A homograph can therefore
+                // produce a canonical sparse candidate without loading the inactive pack.
+                int fanout = Math.min(english.documentCount(), 24); // production: topK=8, multiplier=3
+                List<RetrievalHit> canonical = english.retrieve(query, fanout);
+                int canonicalRank = -1;
+                for (int i = 0; i < canonical.size(); i++) {
+                    if (forbiddenId.equals(canonical.get(i).toolId())) {
+                        canonicalRank = i + 1;
+                        break;
+                    }
+                }
+                boolean canonicalOnly = forbidden.evidenceKind() == RetrievalEvidenceKind.CANONICAL_SPARSE
+                        && !forbidden.exactAuthority() && canonicalRank > 0
+                        && forbidden.rank(0) == canonicalRank
+                        && forbidden.rank(1) == Integer.MAX_VALUE
+                        && forbidden.rank(2) == Integer.MAX_VALUE
+                        && forbidden.rank(3) == Integer.MAX_VALUE;
+                if (!canonicalOnly) {
+                    failureCount++;
+                    if (failures.size() < 16) {
+                        failures.add(active + ">" + inactive + " query=" + query
+                                + " forbidden=" + forbiddenId + " hit=" + forbidden
+                                + " evidence=" + forbidden.evidenceKind()
+                                + " canonicalRank=" + canonicalRank);
+                    }
+                }
             }
         }
         Set<String> expected = new LinkedHashSet<>();
@@ -264,6 +309,27 @@ public final class LocalizedToolRetrieverSelfTest {
         // Supplemental command cases may reuse a pair; every directed pair remains mandatory.
         if (!pairs.equals(expected)) {
             throw new AssertionError("wrong-locale fixture must contain all 30 directed pairs");
+        }
+        if (failureCount != 0) {
+            throw new AssertionError("inactive locale evidence appeared in " + failureCount
+                    + " case(s): " + failures);
+        }
+    }
+
+    private static void productionFixtureIsolationChecks() {
+        ArrayList<String> failures = new ArrayList<>();
+        try {
+            pairwiseInactiveLocaleIsolation();
+        } catch (AssertionError failure) {
+            failures.add(failure.getMessage());
+        }
+        try {
+            sugarCaneProductionNonIntentsStayWeak();
+        } catch (AssertionError failure) {
+            failures.add(failure.getMessage());
+        }
+        if (!failures.isEmpty()) {
+            throw new AssertionError("production fixture isolation failed: " + failures);
         }
     }
 
@@ -546,6 +612,159 @@ public final class LocalizedToolRetrieverSelfTest {
         }
     }
 
+    public static void sugarCaneProductionNonIntentsStayWeak() {
+        JsonObject fixture = fixture("sugarcane-retrieval.json");
+        if (!fixture.has("schemaVersion") || fixture.get("schemaVersion").getAsInt() != 2) {
+            throw new AssertionError("sugar cane retrieval fixture schema mismatch");
+        }
+        JsonArray cases = fixture.getAsJsonArray("cases");
+        if (cases == null || cases.size() == 0) {
+            throw new AssertionError("sugar cane retrieval fixture has no cases");
+        }
+        int caseNumber = 0;
+        ArrayList<String> failures = new ArrayList<>();
+        int failureCount = 0;
+        for (var element : cases) {
+            caseNumber++;
+            JsonObject value = element.getAsJsonObject();
+            String locale = value.get("locale").getAsString();
+            String query = value.get("query").getAsString();
+            JsonArray forbidden = value.getAsJsonArray("forbiddenCommandIds");
+            if (!SupportedCommandLocales.isNonEnglish(locale) || query.isBlank()
+                    || forbidden == null || forbidden.size() == 0) {
+                throw new AssertionError("invalid sugar cane retrieval case " + caseNumber);
+            }
+            RetrievalResult result = service(locale, owner("sugar-cane-" + caseNumber),
+                    loaded.index(locale), null, 0).retrieveWithConfidence(
+                    query, 5, null, RetrievalConfidenceThresholds.defaults());
+            RetrievalHit top = result.hits().isEmpty() ? null : result.hits().get(0);
+            if (top == null || result.confidence().weak()) continue;
+            for (var forbiddenElement : forbidden) {
+                String forbiddenId = forbiddenElement.getAsString();
+                if (forbiddenId.equals(top.toolId())) {
+                    failureCount++;
+                    if (failures.size() < 16) {
+                        failures.add("case=" + caseNumber + " locale=" + locale
+                                + " command=" + forbiddenId + " query=" + query
+                                + " evidence=" + top.evidenceKind()
+                                + " confidence=" + result.confidence());
+                    }
+                }
+            }
+        }
+        if (failureCount != 0) {
+            throw new AssertionError("sugar cane non-intent promoted forbidden command in "
+                    + failureCount + " case(s): " + failures);
+        }
+    }
+
+    public static void parameterOnlyReviewedSlotEvidence() {
+        LocalizedAliasIndex onePhrase = LocalizedAliasIndex.build(syntheticCatalog("fr_fr", Map.of(
+                "get", new SyntheticRow(List.of("zfetch zcane zone ztwo"), List.of("zfetch detail"),
+                        Map.of("item", List.of("zcane zone ztwo"))))));
+        String bareItemQuery = "zcane zone ztwo";
+        LocalizedAliasIndex.PreparedQuery bareItem = onePhrase.prepareQuery(bareItemQuery);
+        if (onePhrase.parameterOnlyEvidence(bareItem, "get")
+                || onePhrase.parameterOnlyEvidence(onePhrase.prepareQuery("zunknown"), "get")
+                || onePhrase.parameterOnlyEvidence(onePhrase.prepareQuery("zfetch zcane zone ztwo"), "get")) {
+            throw new AssertionError("a single slot owner or unknown tokens cannot prove cross-row ambiguity");
+        }
+        RetrievalResult bare = service("fr_fr", owner("one-slot-parameter"), onePhrase, null, 0)
+                .retrieveWithConfidence(bareItemQuery, 5, null, RetrievalConfidenceThresholds.defaults());
+        requireTop(bare, "get", "one-slot parameter shortlist");
+        if (bare.confidence().weak()) {
+            throw new AssertionError("unopposed reviewed shorthand lost confidence");
+        }
+
+        SyntheticRow candidate = new SyntheticRow(List.of("zfetch zshared zmaterial"),
+                List.of("zdetail"), Map.of("item", List.of(
+                        "zshared zmaterial zslotone", "zdetail zslotthree")));
+        SyntheticRow competitor = new SyntheticRow(List.of("zotherintent"),
+                List.of("zothergloss"), Map.of("container", List.of("zshared zmaterial zslottwo")));
+        LocalizedAliasIndex twoRows = LocalizedAliasIndex.build(syntheticCatalog("fr_fr", Map.of(
+                "get", candidate, "deposit", competitor)));
+        String query = "zshared zmaterial zdetail";
+        LocalizedAliasIndex.PreparedQuery prepared = twoRows.prepareQuery(query);
+        if (twoRows.parameterOnlyEvidence(prepared, "get")
+                || twoRows.parameterOnlyEvidence(prepared, "deposit")) {
+            throw new AssertionError("a union of slot phrases cannot replace one complete K phrase");
+        }
+        RetrievalResult crossRow = service("fr_fr", owner("cross-row-parameter"), twoRows, null, 0)
+                .retrieveWithConfidence(query, 5, null, RetrievalConfidenceThresholds.defaults());
+        requireTop(crossRow, "get", "cross-row parameter shortlist");
+        if (crossRow.confidence().weak()) {
+            throw new AssertionError("split slot phrases suppressed reviewed shorthand");
+        }
+
+        SyntheticRow completeCandidate = new SyntheticRow(List.of("zfetch zshared zmaterial"),
+                List.of("zdetail"), Map.of("item", List.of("zshared zmaterial zdetail zslotone")));
+        LocalizedAliasIndex completeRows = LocalizedAliasIndex.build(syntheticCatalog("fr_fr", Map.of(
+                "get", completeCandidate, "deposit", competitor)));
+        LocalizedAliasIndex.PreparedQuery completeQuery = completeRows.prepareQuery(query);
+        if (!completeRows.parameterOnlyEvidence(completeQuery, "get")
+                || completeRows.parameterOnlyEvidence(completeQuery, "deposit")) {
+            throw new AssertionError("both reviewed slot conditions must hold for candidate raw alias support");
+        }
+        RetrievalResult complete = service("fr_fr", owner("complete-cross-row-parameter"), completeRows, null, 0)
+                .retrieveWithConfidence(query, 5, null, RetrievalConfidenceThresholds.defaults());
+        requireTop(complete, "get", "complete cross-row parameter shortlist");
+        if (!complete.confidence().weak()
+                || !RetrievalConfidence.REASON_PARAMETER_ONLY.equals(complete.confidence().reason())) {
+            throw new AssertionError("complete reviewed parameter evidence gained executable confidence");
+        }
+        SyntheticRow sameOwnerCandidate = new SyntheticRow(List.of("zfetch zshared zmaterial"),
+                List.of("zdetail"), Map.of("item", List.of(
+                        "zshared zmaterial zdetail zslotone", "zshared zmaterial zslotalternate")));
+        LocalizedAliasIndex sameOwner = LocalizedAliasIndex.build(syntheticCatalog("fr_fr", Map.of(
+                "get", sameOwnerCandidate)));
+        if (sameOwner.parameterOnlyEvidence(sameOwner.prepareQuery(query), "get")) {
+            throw new AssertionError("two matching slot phrases from one command counted as two rows");
+        }
+        RetrievalResult sameOwnerResult = service("fr_fr", owner("same-owner-slots"), sameOwner, null, 0)
+                .retrieveWithConfidence(query, 5, null, RetrievalConfidenceThresholds.defaults());
+        requireTop(sameOwnerResult, "get", "same-owner reviewed shorthand");
+        if (sameOwnerResult.confidence().weak()) {
+            throw new AssertionError("same-owner slot phrases suppressed reviewed shorthand");
+        }
+
+        LocalizedAliasIndex chinese = loaded.index("zh_cn");
+        String actionQuery = "种植甘蔗";
+        if (chinese.parameterOnlyEvidence(chinese.prepareQuery(actionQuery), "plant_farm")) {
+            throw new AssertionError("Chinese planting action was mistaken for parameter-only cane");
+        }
+        RetrievalResult action = service("zh_cn", owner("production-chinese-cane-action"), chinese, null, 0)
+                .retrieveWithConfidence(actionQuery, 5, null, RetrievalConfidenceThresholds.defaults());
+        requireTop(action, "plant_farm", "Chinese cane action");
+        if (RetrievalConfidence.REASON_PARAMETER_ONLY.equals(action.confidence().reason())) {
+            throw new AssertionError("Chinese planting action was downgraded as parameter-only: top="
+                    + action.hits().get(0) + " confidence=" + action.confidence());
+        }
+        String supportedActionQuery = "给已登记的甘蔗沟最多补种五株";
+        if (chinese.parameterOnlyEvidence(chinese.prepareQuery(supportedActionQuery), "plant_farm")) {
+            throw new AssertionError("reviewed Chinese plant request was mistaken for parameter-only cane");
+        }
+        RetrievalResult supportedAction = service("zh_cn", owner("supported-chinese-cane-action"), chinese, null, 0)
+                .retrieveWithConfidence(supportedActionQuery, 5, null, RetrievalConfidenceThresholds.defaults());
+        requireTop(supportedAction, "plant_farm", "reviewed Chinese cane action");
+        if (supportedAction.confidence().weak()) {
+            throw new AssertionError("reviewed Chinese planting action lost executable confidence: top="
+                    + supportedAction.hits().get(0) + " confidence=" + supportedAction.confidence());
+        }
+
+        String frenchParameter = "le centre de la parcelle ordinaire ou la source A de la tranchée de canne à sucre";
+        LocalizedAliasIndex french = loaded.index("fr_fr");
+        if (!french.parameterOnlyEvidence(french.prepareQuery(frenchParameter), "setup_farm")) {
+            throw new AssertionError("reviewed French source-A slot failed canonical parameter gate");
+        }
+        RetrievalResult canonical = service("fr_fr", owner("canonical-parameter"), french, null, 0)
+                .retrieveWithConfidence(frenchParameter, 5, null, RetrievalConfidenceThresholds.defaults());
+        RetrievalHit canonicalTop = requireTop(canonical, "setup_farm", "canonical parameter shortlist");
+        if (canonicalTop.evidenceKind() != RetrievalEvidenceKind.CANONICAL_SPARSE
+                || canonicalTop.rank(0) == Integer.MAX_VALUE || !canonical.confidence().weak()
+                || !RetrievalConfidence.REASON_PARAMETER_ONLY.equals(canonical.confidence().reason())) {
+            throw new AssertionError("canonical English overlap bypassed reviewed parameter evidence");
+        }
+    }
     public static void learnedCannotDisplaceExact() {
         String locale = "fr_fr";
         UUID owner = owner("learned-ceiling");

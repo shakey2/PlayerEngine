@@ -1,6 +1,7 @@
 package com.player2.playerengine.agentic.elliegps;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -15,11 +16,42 @@ public record FarmWaypointObservation(
         int farmlandCount,
         int openSlots,
         List<FarmCropCount> crops,
-        long observedGameTime
+        long observedGameTime,
+        Direction direction,
+        int supportCount
 ) {
+    public FarmWaypointObservation(
+            String dimension, BlockPos center, int radius, int farmlandCount,
+            int openSlots, List<FarmCropCount> crops, long observedGameTime) {
+        this(dimension, center, radius, farmlandCount, openSlots, crops,
+                observedGameTime, null, 0);
+    }
+
+    public static FarmWaypointObservation sugarCane(
+            String dimension, BlockPos source, Direction direction,
+            int supportCount, int openSlots, List<FarmCropCount> crops,
+            long observedGameTime) {
+        return new FarmWaypointObservation(dimension, source, 0, 0, openSlots,
+                crops, observedGameTime, direction, supportCount);
+    }
+
+    public boolean isSugarCaneTrench() {
+        return direction != null;
+    }
+
     public FarmWaypointObservation {
         dimension = FarmCropCount.requireCanonicalId(dimension, "dimension");
         center = Objects.requireNonNull(center, "center").immutable();
+        if (direction != null) {
+            FarmWaypointData.sugarCane(direction, supportCount, openSlots, crops, null);
+            if (observedGameTime < 0L) {
+                throw new IllegalArgumentException("observedGameTime must be non-negative");
+            }
+            crops = List.copyOf(crops);
+        } else {
+        if (supportCount != 0) {
+            throw new IllegalArgumentException("ordinary farm observation has cane supports");
+        }
         if (radius < 0 || radius > FarmWaypointData.MAX_HYDRATION_RADIUS) {
             throw new IllegalArgumentException("radius must be between 0 and 4");
         }
@@ -50,5 +82,6 @@ public record FarmWaypointObservation(
                     "open slots plus recognized crops cannot exceed 80");
         }
         crops = List.copyOf(sorted);
+        }
     }
 }

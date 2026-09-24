@@ -90,6 +90,9 @@ public final class EllieGPSStore {
     private static final String WAYPOINTS_FILE_NAME = "waypoints.json";
     private static final String EXPECTED_DELETE_RECEIPTS_FIELD = "expectedDeleteReceipts";
     private static final int MAX_EXPECTED_DELETE_RECEIPTS = 1024;
+    static final int MAX_UNTRUSTED_FARM_ENTRIES = 1024;
+    static final int MAX_SOURCE_JSON_BYTES = 16 * 1024 * 1024;
+    static final int MAX_UNTRUSTED_FARM_CHARS = 2_000_000;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final WaypointPersistenceBackend PRODUCTION_PERSISTENCE_BACKEND =
             EllieGPSStore::persistAtomically;
@@ -101,6 +104,13 @@ public final class EllieGPSStore {
 
     /** Server-thread-owned authoritative map. Its mutable records never leave this class. */
     private Map<String, WaypointRecord> records = new LinkedHashMap<>();
+    /** Raw farm-like entries with no trustworthy envelope; never exposed as usable waypoints. */
+    private volatile List<JsonElement> untrustedFarmEntries = List.of();
+    private volatile boolean untrustedFarmOverflow;
+    private volatile boolean sourceUnavailable;
+    private volatile com.player2.playerengine.tasks.farming.RegisteredFarmProtectionSnapshot farmProjection =
+            com.player2.playerengine.tasks.farming.RegisteredFarmProtectionSnapshot.unavailable();
+    private volatile Runnable farmPublicationListener = () -> {};
     private Map<UUID, ExpectedDeleteReceipt> expectedDeleteReceipts = new LinkedHashMap<>();
 
     /** Immutable private snapshot; accessors deep-copy its elements before returning. */
@@ -203,7 +213,7 @@ public final class EllieGPSStore {
 
     /** Package-private singleton seam for deterministic FarmWaypointService tests. */
     static AutoCloseable overrideForTest(EllieGPSStore replacement) {
-        Objects.requireNonNull(replacement, "replacement");
+        // Null explicitly exercises production registry startup without the legacy singleton.
         EllieGPSStore previous = INSTANCE;
         INSTANCE = replacement;
         return () -> {
@@ -216,6 +226,7 @@ public final class EllieGPSStore {
 
     /** Existing lifecycle API: clear memory and detach this active singleton. */
     public synchronized void clear() {
+        markFarmProjectionUnavailable();
         records = new LinkedHashMap<>();
         publishedSnapshot = List.of();
         positionTypeIndex = java.util.Set.of();
@@ -226,8 +237,27 @@ public final class EllieGPSStore {
         PlayerEngine.LOGGER.info("EllieGPS: store cleared.");
     }
 
+    /** Exact generation/identity CAS; durable intent updates use the ordinary commit/publication fence. */
+    public synchronized WaypointMutationResult updateCaneExpected(
+            long expectedGeneration, WaypointRecord expected, WaypointRecord replacement) {
+        WaypointRecord current = expected == null ? null : records.get(expected.id);
+        FarmWaypointData before = current == null ? null : current.farmData();
+        FarmWaypointData after = replacement == null ? null : replacement.farmData();
+        if (hasUntrustedFarmQuarantine() || expectedGeneration != mutationGeneration
+                || current == null || !current.semanticallyEquals(expected)
+                || before == null || after == null || !before.isSugarCaneTrench() || !after.isSugarCaneTrench()
+                || !Objects.equals(current.id, replacement.id)
+                || !Objects.equals(current.dimension, replacement.dimension)
+                || !Objects.equals(current.canonicalBlockPos(), replacement.canonicalBlockPos())
+                || !before.direction().equals(after.direction())) {
+            return result(WaypointMutationStatus.REJECTED_TARGET_CONFLICT, current, current);
+        }
+        return upsert(replacement);
+    }
+
     /** Checked insert/refresh at the candidate stable ID. */
     public synchronized WaypointMutationResult upsert(WaypointRecord candidate) {
+        if (sourceUnavailable) return result(WaypointMutationStatus.FAILED_STORE_UNAVAILABLE, null, null);
         WaypointRecord safeCandidate = validatedCopy(candidate);
         WaypointRecord previous = records.get(safeCandidate.id);
         if (previous == null && isStructureType(safeCandidate.type)
@@ -682,7 +712,13 @@ public final class EllieGPSStore {
      * defensive record copy, so hot fail-closed consumers cannot allocate an oversized snapshot.
      */
     public BoundedSnapshot boundedSnapshot(int maxRecords) {
-        return boundedSnapshot(records, maxRecords);
+        return untrustedFarmEntries.isEmpty() && !untrustedFarmOverflow && !sourceUnavailable
+                ? boundedSnapshot(records, maxRecords)
+                : new BoundedSnapshot(false, false, List.of());
+    }
+
+    public boolean hasUntrustedFarmQuarantine() {
+        return !untrustedFarmEntries.isEmpty() || untrustedFarmOverflow || sourceUnavailable;
     }
 
     static BoundedSnapshot boundedSnapshot(
@@ -825,6 +861,7 @@ public final class EllieGPSStore {
         final List<WaypointRecord> nextSnapshot;
         final java.util.Set<PositionTypeKey> nextPositionTypeIndex;
         final String json;
+        if (untrustedFarmOverflow || sourceUnavailable) return false;
         try {
             nextSnapshot = copyRecords(next.values());
             nextPositionTypeIndex = buildPositionTypeIndex(next.values());
@@ -835,9 +872,11 @@ public final class EllieGPSStore {
         }
 
         Path file = location.authoritativeFile();
+        markFarmProjectionUnavailable();
         try {
             persistenceBackend.persist(file, json);
         } catch (Exception e) {
+            sourceUnavailable = true; // Persistence may have replaced the file before throwing.
             PlayerEngine.LOGGER.warn("EllieGPS: failed to commit waypoints.json: {}", e.getMessage());
             return false;
         }
@@ -847,6 +886,7 @@ public final class EllieGPSStore {
         publishedSnapshot = nextSnapshot;
         positionTypeIndex = nextPositionTypeIndex;
         mutationGeneration++;
+        publishFarmProtection();
         return true;
     }
 
@@ -863,6 +903,9 @@ public final class EllieGPSStore {
         for (WaypointRecord record : source.values()) {
             array.add(record.toJson());
         }
+        for (JsonElement raw : untrustedFarmEntries) {
+            array.add(raw.deepCopy());
+        }
         root.add("waypoints", array);
         JsonArray deleteReceipts = new JsonArray();
         receipts.values().stream()
@@ -874,19 +917,23 @@ public final class EllieGPSStore {
     }
 
     private boolean persistReceiptMetadata(Map<UUID, ExpectedDeleteReceipt> nextReceipts) {
-        if (nextReceipts == null || nextReceipts.size() > MAX_EXPECTED_DELETE_RECEIPTS) return false;
+        if (untrustedFarmOverflow || sourceUnavailable || nextReceipts == null
+                || nextReceipts.size() > MAX_EXPECTED_DELETE_RECEIPTS) return false;
         final String json;
         try {
             json = serialize(records, nextReceipts);
         } catch (RuntimeException invalid) {
             return false;
         }
+        markFarmProjectionUnavailable();
         try {
             persistenceBackend.persist(location.authoritativeFile(), json);
         } catch (Exception unavailable) {
+            sourceUnavailable = true;
             return false;
         }
         expectedDeleteReceipts = new LinkedHashMap<>(nextReceipts);
+        publishFarmProtection();
         return true;
     }
 
@@ -1017,14 +1064,22 @@ public final class EllieGPSStore {
     }
 
     void load() {
+        markFarmProjectionUnavailable();
+        sourceUnavailable = false;
         Path file = location.authoritativeFile();
-        if (!Files.exists(file)) {
+        if (Files.notExists(file)) {
             PlayerEngine.LOGGER.info("EllieGPS: no waypoints.json found; starting empty.");
             publishCurrentSnapshot();
             return;
         }
         try {
-            String json = Files.readString(file, StandardCharsets.UTF_8);
+            final byte[] bytes;
+            try (var input = Files.newInputStream(file)) { bytes = input.readNBytes(MAX_SOURCE_JSON_BYTES + 1); }
+            if (bytes.length > MAX_SOURCE_JSON_BYTES) {
+                quarantine(file, "source byte cap");
+                return;
+            }
+            String json = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
             JsonObject root = GSON.fromJson(json, JsonObject.class);
             if (root == null) {
                 quarantine(file, "root is null");
@@ -1048,21 +1103,14 @@ public final class EllieGPSStore {
             extras.remove(EXPECTED_DELETE_RECEIPTS_FIELD);
             rootExtras = extras.size() == 0 ? null : extras;
 
-            LinkedHashMap<String, WaypointRecord> loadedRecords = new LinkedHashMap<>();
-            int loaded = 0;
-            int skipped = 0;
-            for (JsonElement element : root.getAsJsonArray("waypoints")) {
-                WaypointRecord record = WaypointRecord.fromJson(element);
-                if (record == null || record.id == null) {
-                    skipped++;
-                    continue;
-                }
-                loadedRecords.put(record.id, record);
-                loaded++;
+            int skipped = installWaypointEntries(root.getAsJsonArray("waypoints"), false);
+            if (untrustedFarmOverflow) {
+                PlayerEngine.LOGGER.warn("EllieGPS: farm quarantine bound exceeded; keeping source file and protection unavailable.");
+                return;
             }
-            records = loadedRecords;
             publishCurrentSnapshot();
-            PlayerEngine.LOGGER.info("EllieGPS: loaded {} waypoint(s), {} skipped.", loaded, skipped);
+            PlayerEngine.LOGGER.info("EllieGPS: loaded {} waypoint(s), {} skipped, {} untrusted farm entrie(s).",
+                    records.size(), skipped, untrustedFarmEntries.size());
         } catch (Exception e) {
             quarantine(file, e.getMessage());
         }
@@ -1070,6 +1118,7 @@ public final class EllieGPSStore {
 
     /** Installs a tree that was already checked by the side-effect-free migration codec. */
     private void installValidatedRoot(JsonObject root) {
+        markFarmProjectionUnavailable();
         if (root == null || !root.has("waypoints") || !root.get("waypoints").isJsonArray()) {
             throw new IllegalArgumentException("validated EllieGPS root is missing waypoints");
         }
@@ -1080,16 +1129,114 @@ public final class EllieGPSStore {
         extras.remove(EXPECTED_DELETE_RECEIPTS_FIELD);
         rootExtras = extras.size() == 0 ? null : extras;
 
-        LinkedHashMap<String, WaypointRecord> loadedRecords = new LinkedHashMap<>();
-        for (JsonElement element : root.getAsJsonArray("waypoints")) {
-            WaypointRecord record = WaypointRecord.fromJson(element);
-            if (record == null || record.id == null) {
-                throw new IllegalArgumentException("validated EllieGPS root contains an invalid waypoint");
-            }
-            loadedRecords.put(record.id, record);
+        installWaypointEntries(root.getAsJsonArray("waypoints"), true);
+        if (untrustedFarmOverflow) {
+            throw new IllegalArgumentException("validated EllieGPS root exceeds farm quarantine bound");
         }
-        records = loadedRecords;
         publishCurrentSnapshot();
+    }
+
+    /** Retain untrusted farm envelopes in their raw array shape, with a hard memory bound. */
+    private int installWaypointEntries(JsonArray entries, boolean strictNonFarm) {
+        LinkedHashMap<String, WaypointRecord> loaded = new LinkedHashMap<>();
+        java.util.Set<String> conflictingFarmIds = farmConflictIds(entries);
+        ArrayList<JsonElement> rawFarm = new ArrayList<>();
+        int rawChars = 0;
+        int skipped = 0;
+        for (JsonElement element : entries) {
+            boolean farmLike = isFarmLike(element);
+            WaypointRecord record = WaypointRecord.fromJson(element);
+            boolean conflict = conflictingFarmIds.contains(rawId(element));
+            if (conflict || (farmLike && (record == null || !trustedFarmEnvelope(element, record)))) {
+                int entryChars = element.toString().length();
+                if (rawFarm.size() >= MAX_UNTRUSTED_FARM_ENTRIES
+                        || entryChars > MAX_UNTRUSTED_FARM_CHARS - rawChars) {
+                    records = new LinkedHashMap<>();
+                    untrustedFarmEntries = List.of();
+                    untrustedFarmOverflow = true;
+                    publishedSnapshot = List.of();
+                    positionTypeIndex = java.util.Set.of();
+                    mutationGeneration++;
+                    markFarmProjectionUnavailable();
+                    return skipped;
+                }
+                rawFarm.add(element.deepCopy());
+                rawChars += entryChars;
+                continue;
+            }
+            if (record == null || record.id == null) {
+                if (strictNonFarm) {
+                    throw new IllegalArgumentException("validated EllieGPS root contains an invalid waypoint");
+                }
+                skipped++;
+                continue;
+            }
+            loaded.put(record.id, record);
+        }
+        records = loaded;
+        untrustedFarmEntries = List.copyOf(rawFarm);
+        untrustedFarmOverflow = false;
+        return skipped;
+    }
+
+    /** All entries of either-order farm ID collisions are retained raw, never usable. */
+    static java.util.Set<String> farmConflictIds(JsonArray entries) {
+        HashSet<String> seen = new HashSet<>();
+        HashSet<String> duplicates = new HashSet<>();
+        HashSet<String> farmIds = new HashSet<>();
+        for (JsonElement element : entries) {
+            String id = rawId(element);
+            if (id == null) continue;
+            if (!seen.add(id)) duplicates.add(id);
+            if (isFarmLike(element)) farmIds.add(id);
+        }
+        duplicates.retainAll(farmIds);
+        return duplicates;
+    }
+
+    private static String rawId(JsonElement element) {
+        if (element == null || !element.isJsonObject()) return null;
+        JsonElement id = element.getAsJsonObject().get("id");
+        return id != null && id.isJsonPrimitive() && id.getAsJsonPrimitive().isString()
+                ? id.getAsString() : null;
+    }
+
+    private static boolean isFarmLike(JsonElement element) {
+        if (element == null || !element.isJsonObject()) return false;
+        JsonObject envelope = element.getAsJsonObject();
+        JsonElement type = envelope.get("type");
+        if (type != null && type.isJsonPrimitive() && "farm".equals(type.getAsString())) return true;
+        JsonElement data = envelope.get("data");
+        if (data == null || !data.isJsonObject()) return false;
+        JsonObject payload = data.getAsJsonObject();
+        JsonElement kind = payload.get("kind");
+        return kind != null && kind.isJsonPrimitive()
+                && FarmWaypointData.SUGAR_CANE_KIND.equals(kind.getAsString());
+    }
+
+    static boolean trustedFarmEnvelope(JsonElement element, WaypointRecord record) {
+        if (element == null || !element.isJsonObject() || record == null
+                || record.schemaVersion != SUPPORTED_SCHEMA_VERSION
+                || !WaypointTypes.FARM.equals(record.type) || record.dimension == null
+                || !record.dimension.matches("[a-z0-9_.-]+:[a-z0-9/._-]+")) return false;
+        JsonObject raw = element.getAsJsonObject();
+        JsonElement schema = raw.get("schemaVersion");
+        if (schema == null || !schema.isJsonPrimitive()
+                || !schema.getAsJsonPrimitive().isNumber()
+                || !"1".equals(schema.getAsString())) return false;
+        JsonElement pos = raw.get("pos");
+        if (pos == null || !pos.isJsonArray() || pos.getAsJsonArray().size() != 3) return false;
+        for (JsonElement coordinate : pos.getAsJsonArray()) {
+            if (coordinate == null || !coordinate.isJsonPrimitive()
+                    || !coordinate.getAsJsonPrimitive().isNumber()
+                    || !coordinate.getAsString().matches("-?(0|[1-9][0-9]*)")) return false;
+            try { Integer.parseInt(coordinate.getAsString()); }
+            catch (NumberFormatException invalid) { return false; }
+        }
+        BlockPos anchor = record.canonicalBlockPos();
+        return (record.farmData() != null || record.hasInvalidFarmData())
+                && anchor != null && record.id != null
+                && record.id.equals(WaypointRecord.idFor(record.dimension, anchor));
     }
 
     private void installDeleteReceipts(JsonObject root) {
@@ -1114,20 +1261,11 @@ public final class EllieGPSStore {
     }
 
     private void quarantine(Path file, String reason) {
-        String quarantineName = WAYPOINTS_FILE_NAME + ".corrupt-" + System.currentTimeMillis();
-        try {
-            Path target = file.getParent().resolve(quarantineName);
-            Files.move(file, target, StandardCopyOption.REPLACE_EXISTING);
-            PlayerEngine.LOGGER.warn(
-                    "EllieGPS: quarantined corrupt waypoints.json as {} (reason: {}); starting empty.",
-                    quarantineName,
-                    reason);
-        } catch (IOException e) {
-            PlayerEngine.LOGGER.warn(
-                    "EllieGPS: could not quarantine waypoints.json (reason: {}; rename error: {}); starting empty.",
-                    reason,
-                    e.getMessage());
-        }
+        markFarmProjectionUnavailable();
+        // Keep the source in place, read-only. Renaming it would make the next startup mistake
+        // uncertainty for a genuinely absent dataset. Repair/remove this exact file while stopped.
+        sourceUnavailable = true;
+        PlayerEngine.LOGGER.warn("EllieGPS: source unavailable; retained waypoints.json for stopped-server repair: {}", reason);
         records = new LinkedHashMap<>();
         publishedSnapshot = List.of();
         positionTypeIndex = java.util.Set.of();
@@ -1141,6 +1279,30 @@ public final class EllieGPSStore {
         publishedSnapshot = copyRecords(records.values());
         positionTypeIndex = buildPositionTypeIndex(records.values());
         mutationGeneration++;
+        publishFarmProtection();
+    }
+
+    private void markFarmProjectionUnavailable() {
+        farmProjection = com.player2.playerengine.tasks.farming.RegisteredFarmProtectionSnapshot.unavailable();
+        farmPublicationListener.run();
+    }
+
+    private void publishFarmProtection() {
+        farmProjection = hasUntrustedFarmQuarantine()
+                ? com.player2.playerengine.tasks.farming.RegisteredFarmProtectionSnapshot.unavailable()
+                : com.player2.playerengine.tasks.farming.RegisteredFarmProtectionSnapshot.fromRecords(
+                        mutationGeneration, publishedSnapshot);
+        farmPublicationListener.run();
+    }
+
+    int authorityRecordCount() { return publishedSnapshot.size(); }
+
+    com.player2.playerengine.tasks.farming.RegisteredFarmProtectionSnapshot farmProjection() {
+        return farmProjection;
+    }
+
+    void onFarmPublication(Runnable listener) {
+        farmPublicationListener = Objects.requireNonNull(listener);
     }
 
     private static java.util.Set<PositionTypeKey> buildPositionTypeIndex(

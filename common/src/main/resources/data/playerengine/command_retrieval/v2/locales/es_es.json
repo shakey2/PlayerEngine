@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "es_es",
-  "resourceVersion": "2.2.0",
+  "resourceVersion": "2.3.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -1105,8 +1105,8 @@
     },
     {
       "commandId": "harvest_farm",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "f0826aca36a76b487952b5000aa0a9786d3b0ab4552a4fe9aeab3febdf7ce811",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "ced1c0672489eb01a9a6752d2123afa5b91ecc0f0e821a9bb126dc1f9728a0d5",
       "aliases": [
         {
           "text": "cosecha la granja",
@@ -1121,11 +1121,18 @@
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
           ]
+        },
+        {
+          "text": "cosecha la caña de azúcar madura y conserva las bases",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
         }
       ],
       "glosses": [
         {
-          "text": "cosechar los cultivos completamente maduros",
+          "text": "cosechar cultivos maduros o recoger solo la parte superior de la caña sin romper sus bases",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
@@ -1137,7 +1144,7 @@
           "slotId": "farm",
           "terms": [
             {
-              "text": "granja que se cosecha",
+              "text": "granja registrada que se cosecha",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -1149,7 +1156,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "coordenadas de la parcela",
+              "text": "para cosechar: centro de la parcela de cultivo o fuente de agua A de la zanja de caña de azúcar",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -1158,12 +1165,12 @@
           ]
         }
       ],
-      "reviewVersion": 1,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "es_es/harvest_farm-author.json",
-        "fluentReviewId": "es_es/harvest_farm-fluent-review.json",
-        "blindBacktranslationId": "es_es/opaque-harvest_farm-blind-backtranslation.json",
-        "adjudicationId": "es_es/harvest_farm-adjudication.json"
+        "authoringId": "es_es/sugarcane-20260923-r2-harvest_farm-author.json",
+        "fluentReviewId": "es_es/sugarcane-20260923-r2-harvest_farm-fluent-review.json",
+        "blindBacktranslationId": "es_es/sugarcane-20260923-r2-opaque-c-blind-backtranslation.json",
+        "adjudicationId": "es_es/sugarcane-20260923-r2-harvest_farm-adjudication.json"
       }
     },
     {
@@ -1661,8 +1668,8 @@
     },
     {
       "commandId": "plant_farm",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "957e032dbd89282fd00f6c208452c10ef3a436010546362f576f5aa204ba99f9",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "e5a526dae903012fdcaf190baf3a32e06e94ef9eadc3265f26d90ad9ac945ef0",
       "aliases": [
         {
           "text": "planta cultivos en la granja",
@@ -1677,11 +1684,25 @@
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
           ]
+        },
+        {
+          "text": "planta como máximo la cantidad solicitada de caña de azúcar en los huecos de la zanja",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
         }
       ],
       "glosses": [
         {
-          "text": "plantar cultivos solicitados en una granja registrada",
+          "text": "plantar los cultivos solicitados en una granja compatible, incluida la caña de azúcar solicitada",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "buscar la caña que falte dentro de los límites previstos y avisar de lo que no se consiga",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
@@ -1693,7 +1714,7 @@
           "slotId": "farm",
           "terms": [
             {
-              "text": "granja registrada",
+              "text": "granja registrada y compatible",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -1705,7 +1726,7 @@
           "slotId": "mode",
           "terms": [
             {
-              "text": "modo de plantación",
+              "text": "política de plantación existente",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -1717,7 +1738,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "coordenadas de siembra",
+              "text": "para plantar: centro de la parcela de cultivo o fuente de agua A de la zanja de caña de azúcar",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -1729,7 +1750,7 @@
           "slotId": "request",
           "terms": [
             {
-              "text": "cultivo solicitado",
+              "text": "cultivo y cantidad solicitados; para la caña de azúcar, máximo de huecos que se deben plantar",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -1738,12 +1759,12 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 4,
       "provenance": {
-        "authoringId": "es_es/plant_farm-author.json",
-        "fluentReviewId": "es_es/plant_farm-fluent-review.json",
-        "blindBacktranslationId": "es_es/opaque-plant_farm-blind-backtranslation.json",
-        "adjudicationId": "es_es/plant_farm-adjudication.json"
+        "authoringId": "es_es/sugarcane-20260923-r2-plant_farm-author.json",
+        "fluentReviewId": "es_es/sugarcane-20260923-r2-plant_farm-fluent-review.json",
+        "blindBacktranslationId": "es_es/sugarcane-20260923-r2-opaque-b-blind-backtranslation.json",
+        "adjudicationId": "es_es/sugarcane-20260923-r2-plant_farm-adjudication.json"
       }
     },
     {
@@ -2154,8 +2175,8 @@
     },
     {
       "commandId": "setup_farm",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "90ab3c6642d73421bb37adc3a6122e20d95455cc3dfe2bb545e9991c974d03c1",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "3cb9928c0de18cbe6bd4024ebd7be437cc2db3fd53a65e152d2a5cb280b23844",
       "aliases": [
         {
           "text": "prepara una granja",
@@ -2170,11 +2191,25 @@
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
           ]
+        },
+        {
+          "text": "monta una zanja de caña de azúcar a partir de una única fuente de agua",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
         }
       ],
       "glosses": [
         {
-          "text": "construir y registrar una granja fija",
+          "text": "construir y registrar una parcela de cultivo o una zanja de caña de azúcar",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "la zanja puede quedar sin caña; plantar solo la caña no reservada del inventario, sin buscar más",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
@@ -2186,7 +2221,19 @@
           "slotId": "farm",
           "terms": [
             {
-              "text": "granja que se construye",
+              "text": "granja que se prepara",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "kind",
+          "terms": [
+            {
+              "text": "tipo de granja: parcela de cultivo o zanja de caña de azúcar",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -2198,7 +2245,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "centro de la granja",
+              "text": "centro de la parcela de cultivo o coordenadas de la única fuente de agua A de la zanja de caña de azúcar",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -2207,12 +2254,12 @@
           ]
         }
       ],
-      "reviewVersion": 1,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "es_es/setup_farm-author.json",
-        "fluentReviewId": "es_es/setup_farm-fluent-review.json",
-        "blindBacktranslationId": "es_es/opaque-setup_farm-blind-backtranslation.json",
-        "adjudicationId": "es_es/setup_farm-adjudication.json"
+        "authoringId": "es_es/sugarcane-20260923-r2-setup_farm-author.json",
+        "fluentReviewId": "es_es/sugarcane-20260923-r2-setup_farm-fluent-review.json",
+        "blindBacktranslationId": "es_es/sugarcane-20260923-r2-opaque-a-blind-backtranslation.json",
+        "adjudicationId": "es_es/sugarcane-20260923-r2-setup_farm-adjudication.json"
       }
     },
     {

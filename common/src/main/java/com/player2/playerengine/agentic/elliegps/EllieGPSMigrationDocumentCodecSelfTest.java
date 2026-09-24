@@ -18,6 +18,7 @@ public final class EllieGPSMigrationDocumentCodecSelfTest {
         unknownRootsRecordsTypesAndDataSurvive();
         rejectsDuplicateMembersAndIds();
         rejectsMalformedRecords();
+        retainsMalformedFarmPayloadAndUntrustedAnchor();
         rejectsUnsupportedAndMismatchedSchemas();
         StructureWaypointDataSelfTest.runAll();
     }
@@ -100,6 +101,31 @@ public final class EllieGPSMigrationDocumentCodecSelfTest {
                         + "{\"schemaVersion\":1,\"id\":\"bad\",\"type\":\"inventory\","
                         + "\"dimension\":\"minecraft:overworld\",\"pos\":[1,2,3],\"data\":{\"secondaryPos\":\"bad\"}}]}",
                 EllieGPSMigrationDocumentCodec.FailureReason.INVALID_KNOWN_PAYLOAD);
+    }
+
+    private static void retainsMalformedFarmPayloadAndUntrustedAnchor() throws Exception {
+        EllieGPSMigrationDocumentCodec codec = new EllieGPSMigrationDocumentCodec();
+        EllieGPSMigrationDocument document = codec.decodeUtf8("""
+                {"schemaVersion":1,"waypoints":[
+                  {"schemaVersion":1,"id":"minecraft:overworld|1,64,2","type":"farm",
+                   "dimension":"minecraft:overworld","pos":[1,64,2],"data":
+                    {"dataVersion":3,"kind":"sugar_cane_trench","direction":"SIDEWAYS",
+                     "supportCount":18,"openSlots":18,"crops":[],
+                     "plantingRestrictionItemId":"minecraft:sugar_cane"}},
+                  {"schemaVersion":1,"type":"farm","dimension":"invalid dimension",
+                   "pos":"unknown","data":{"dataVersion":3,"kind":"sugar_cane_trench"}}
+                ]}
+                """);
+        assertEquals(2, document.waypointCount(), "malformed farm migration count");
+        JsonObject root = document.root();
+        assertTrue(!root.getAsJsonArray("waypoints").get(1).getAsJsonObject().has("id"),
+                "migration invented an ID in the raw untrusted envelope");
+        JsonObject merged = document.mergeTargetWins(EllieGPSMigrationDocument.absent());
+        assertEquals(root.getAsJsonArray("waypoints"), merged.getAsJsonArray("waypoints"),
+                "migration merge lost or normalized quarantined farm data");
+        EllieGPSMigrationDocument decoded = codec.decode(codec.encode(merged));
+        assertEquals(root.getAsJsonArray("waypoints"), decoded.root().getAsJsonArray("waypoints"),
+                "migration encode/decode lost quarantined farm data");
     }
 
     public static void rejectsUnsupportedAndMismatchedSchemas() throws Exception {

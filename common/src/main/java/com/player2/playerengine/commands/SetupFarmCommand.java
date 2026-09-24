@@ -9,6 +9,7 @@ import com.player2.playerengine.executor.RollbackPolicy;
 import com.player2.playerengine.tasks.farming.FarmFeedback;
 import com.player2.playerengine.tasks.farming.FarmTaskOutcome;
 import com.player2.playerengine.tasks.farming.SetupFarmTask;
+import com.player2.playerengine.tasks.farming.SugarCaneSetupTask;
 import java.util.Locale;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.player.Player;
@@ -19,7 +20,7 @@ public final class SetupFarmCommand extends Command {
     public SetupFarmCommand() throws CommandException {
         super(
                 "setup_farm",
-                "Builds and records a fixed 9x9 irrigated farm. With no argument it resumes an eligible unfinished farm or selects a nearby safe site automatically. For ordinary conversational requests such as 'make a farm here' without a precise block, use coordinate-less setup_farm; use an exact anchor only when the owner explicitly requests exact feet or coordinates. Direct bot-command aliases (not JSON step args): setup_farm bot/setup_farm here selects the exact block beneath the NPC; setup_farm owner/setup_farm player selects the exact block beneath the owner. These aliases never use player or NPC gaze, and every exact anchor retains the hard safety gates. Setup prepares the plot; plant_farm plants crops separately.",
+                "Builds and records a fixed 9x9 irrigated farm, or an eight-water sugar cane trench with 18 base positions via setup_farm sugar_cane [bot|owner|x y z]. Cane setup plants only unreserved sugar cane already on hand after water is verified; zero starters is a successful infrastructure setup. With no argument it resumes an eligible unfinished farm or selects a nearby safe site automatically. For ordinary conversational requests such as 'make a farm here' without a precise block, use coordinate-less setup_farm; use an exact anchor only when the owner explicitly requests exact feet or coordinates. Direct bot-command aliases (not JSON step args): setup_farm bot/setup_farm here selects the exact block beneath the NPC; setup_farm owner/setup_farm player selects the exact block beneath the owner. These aliases never use player or NPC gaze, and every exact anchor retains the hard safety gates. Ordinary setup prepares the plot for separate planting; cane setup plants only available unreserved starters after water is ready.",
                 new Arg<>(Integer.class, "x", (Integer) null, 0, false),
                 new Arg<>(Integer.class, "y", (Integer) null, 0, false),
                 new Arg<>(Integer.class, "z", (Integer) null, 0, false));
@@ -27,46 +28,67 @@ public final class SetupFarmCommand extends Command {
 
     @Override
     protected void call(PlayerEngineController mod, ArgParser parser) throws CommandException {
-        int arity = parser.getArgUnits().length;
-        if (arity != 0 && arity != 1 && arity != 3) {
+        String[] units = parser.getArgUnits();
+        boolean cane = units.length > 0 && "sugar_cane".equalsIgnoreCase(units[0]);
+        BlockPos surfaceAnchor = mod.getEntity().blockPosition().below().immutable();
+        Player owner = mod.getOwner();
+        BlockPos ownerSurfaceAnchor = owner != null && owner.level() == mod.getWorld()
+                ? owner.blockPosition().below().immutable() : null;
+        BlockPos exact = cane
+                ? parseCaneLocation(units, surfaceAnchor, ownerSurfaceAnchor)
+                : parseOrdinaryLocation(parser, surfaceAnchor, ownerSurfaceAnchor);
+        if (exact == INVALID_LOCATION) {
             rejectArguments(mod);
             return;
         }
-
-        BlockPos surfaceAnchor = mod.getEntity().blockPosition().below().immutable();
-        BlockPos exactCenter = null;
-        if (arity == 1) {
-            Player owner = mod.getOwner();
-            BlockPos ownerSurfaceAnchor = owner != null && owner.level() == mod.getWorld()
-                    ? owner.blockPosition().below().immutable()
-                    : null;
-            exactCenter = resolveLocationAlias(
-                    parser.getArgUnits()[0], surfaceAnchor, ownerSurfaceAnchor);
-            if (exactCenter == null) {
-                rejectArguments(mod);
-                return;
-            }
-        } else if (arity == 3) {
-            try {
-                exactCenter = new BlockPos(
-                        parser.get(Integer.class),
-                        parser.get(Integer.class),
-                        parser.get(Integer.class));
-            } catch (CommandException invalidCoordinates) {
-                rejectArguments(mod);
-                return;
-            }
-        }
         String dimension = mod.getWorld().dimension().location().toString();
-        SetupFarmTask task = new SetupFarmTask(surfaceAnchor, dimension, exactCenter, null);
-        mod.runUserTaskTracked(
-                "setup-farm",
-                "setup_farm",
-                task,
-                RollbackPolicy.NONE,
+        if (cane) {
+            SugarCaneSetupTask task = new SugarCaneSetupTask(surfaceAnchor, dimension, exact, null);
+            mod.runUserTaskTracked("setup-farm", "setup_farm", task, RollbackPolicy.NONE,
+                    () -> finishFromCaneOutcome(mod, task.outcome()));
+            return;
+        }
+        SetupFarmTask task = new SetupFarmTask(surfaceAnchor, dimension, exact, null);
+        mod.runUserTaskTracked("setup-farm", "setup_farm", task, RollbackPolicy.NONE,
                 () -> finishFromOutcome(mod, task.outcome()));
     }
 
+    private static final BlockPos INVALID_LOCATION = new BlockPos(0, Integer.MIN_VALUE, 0);
+
+    static BlockPos parseCaneLocation(String[] units, BlockPos botSurface, BlockPos ownerSurface) {
+        if (units == null || units.length == 0 || !"sugar_cane".equalsIgnoreCase(units[0])) {
+            return INVALID_LOCATION;
+        }
+        if (units.length == 1) return null;
+        if (units.length == 2) {
+            BlockPos alias = resolveLocationAlias(units[1], botSurface, ownerSurface);
+            return alias == null ? INVALID_LOCATION : alias;
+        }
+        if (units.length != 4) return INVALID_LOCATION;
+        try {
+            return new BlockPos(Integer.parseInt(units[1]), Integer.parseInt(units[2]),
+                    Integer.parseInt(units[3]));
+        } catch (NumberFormatException invalid) {
+            return INVALID_LOCATION;
+        }
+    }
+
+    private static BlockPos parseOrdinaryLocation(
+            ArgParser parser, BlockPos botSurface, BlockPos ownerSurface) {
+        String[] units = parser.getArgUnits();
+        if (units.length == 0) return null;
+        if (units.length == 1) {
+            BlockPos alias = resolveLocationAlias(units[0], botSurface, ownerSurface);
+            return alias == null ? INVALID_LOCATION : alias;
+        }
+        if (units.length != 3) return INVALID_LOCATION;
+        try {
+            return new BlockPos(parser.get(Integer.class), parser.get(Integer.class),
+                    parser.get(Integer.class));
+        } catch (CommandException invalid) {
+            return INVALID_LOCATION;
+        }
+    }
     static BlockPos resolveLocationAlias(
             String rawAlias,
             BlockPos botSurfaceAnchor,
@@ -88,9 +110,19 @@ public final class SetupFarmCommand extends Command {
                         "message.playerengine.farming.setup.invalid_arguments"),
                 true);
         this.finishWithError(
-                "invalid farm location: use setup_farm, setup_farm bot, setup_farm owner, or setup_farm x y z; here and player are aliases");
+                "invalid farm location: use setup_farm [bot|owner|x y z] or setup_farm sugar_cane [bot|owner|x y z]; here and player are aliases");
     }
 
+    private void finishFromCaneOutcome(PlayerEngineController mod, SugarCaneSetupTask.Outcome outcome) {
+        mod.reportAgenticProgress(FarmFeedback.sugarCaneSetupPlayer(outcome), true);
+        String modelFeedback = FarmFeedback.sugarCaneSetupModel(outcome);
+        if (outcome != null && outcome.success()) {
+            if (FarmFeedback.isIndexDegraded(outcome)) this.finishWithNote(modelFeedback);
+            else this.finishWithInfo(modelFeedback);
+        } else {
+            this.finishWithError(modelFeedback);
+        }
+    }
     private void finishFromOutcome(PlayerEngineController mod, FarmTaskOutcome outcome) {
         mod.reportAgenticProgress(FarmFeedback.setupPlayer(outcome), true);
         String modelFeedback = FarmFeedback.setupModel(outcome);

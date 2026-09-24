@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "de_de",
-  "resourceVersion": "2.2.0",
+  "resourceVersion": "2.3.1",
   "commands": [
     {
       "commandId": "agentic",
@@ -1380,8 +1380,8 @@
     },
     {
       "commandId": "harvest_farm",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "f0826aca36a76b487952b5000aa0a9786d3b0ab4552a4fe9aeab3febdf7ce811",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "ced1c0672489eb01a9a6752d2123afa5b91ecc0f0e821a9bb126dc1f9728a0d5",
       "aliases": [
         {
           "text": "ernte das Feld",
@@ -1398,11 +1398,35 @@
             "LATIN_DIACRITIC_FOLD",
             "GERMAN_ASCII_EQUIVALENT"
           ]
+        },
+        {
+          "text": "ernte reifes Zuckerrohr aus dem gespeicherten Graben",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "schneide das obere Zuckerrohr ab und lass die Basen stehen",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
         }
       ],
       "glosses": [
         {
           "text": "voll ausgewachsene Feldfrüchte ernten",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "reife Feldfrüchte ernten; beim Zuckerrohr nur oberen Wuchs schneiden und lebende Basen erhalten",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1421,6 +1445,14 @@
                 "LATIN_DIACRITIC_FOLD",
                 "GERMAN_ASCII_EQUIVALENT"
               ]
+            },
+            {
+              "text": "abzuerntender Zuckerrohrgraben",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD",
+                "GERMAN_ASCII_EQUIVALENT"
+              ]
             }
           ]
         },
@@ -1428,7 +1460,15 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "Koordinaten des Feldes",
+              "text": "Mittelpunkt des gespeicherten Anbaufeldes zur Ernte",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD",
+                "GERMAN_ASCII_EQUIVALENT"
+              ]
+            },
+            {
+              "text": "Wasserquellblock A des gespeicherten Zuckerrohrgrabens zur Ernte",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -1438,12 +1478,12 @@
           ]
         }
       ],
-      "reviewVersion": 3,
+      "reviewVersion": 5,
       "provenance": {
-        "authoringId": "de_de/harvest_farm-author.json",
-        "fluentReviewId": "de_de/harvest_farm-fluent-review.json",
-        "blindBacktranslationId": "de_de/opaque-harvest_farm-blind-backtranslation.json",
-        "adjudicationId": "de_de/harvest_farm-adjudication.json"
+        "authoringId": "de_de/sugarcane-20260923-r2-harvest_farm-author.json",
+        "fluentReviewId": "de_de/sugarcane-20260923-r2-harvest_farm-fluent-review.json",
+        "blindBacktranslationId": "de_de/sugarcane-20260923-r2-opaque-c-blind-backtranslation.json",
+        "adjudicationId": "de_de/sugarcane-20260923-r2-harvest_farm-adjudication.json"
       }
     },
     {
@@ -1996,8 +2036,8 @@
     },
     {
       "commandId": "plant_farm",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "957e032dbd89282fd00f6c208452c10ef3a436010546362f576f5aa204ba99f9",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "e5a526dae903012fdcaf190baf3a32e06e94ef9eadc3265f26d90ad9ac945ef0",
       "aliases": [
         {
           "text": "bepflanze das Feld",
@@ -2014,11 +2054,43 @@
             "LATIN_DIACRITIC_FOLD",
             "GERMAN_ASCII_EQUIVALENT"
           ]
+        },
+        {
+          "text": "pflanze Zuckerrohr in den gespeicherten Graben",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "pflanze höchstens die gewünschte Zahl fehlender Zuckerrohrbasen",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
         }
       ],
       "glosses": [
         {
           "text": "die verlangten Pflanzen auf einem gespeicherten Feld anbauen",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "angeforderte Pflanzen auf einem passenden gespeicherten Feld setzen; bei Zuckerrohr höchstens die verlangte Zahl fehlender Basen pflanzen",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "fehlendes Zuckerrohr im erlaubten Rahmen beschaffen; Restbedarf bei teilweiser Bepflanzung melden",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2032,6 +2104,14 @@
           "terms": [
             {
               "text": "gespeichertes Feld",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD",
+                "GERMAN_ASCII_EQUIVALENT"
+              ]
+            },
+            {
+              "text": "zu bepflanzender Zuckerrohrgraben",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -2057,7 +2137,15 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "Koordinaten der Pflanzstelle",
+              "text": "Mittelpunkt des gespeicherten Anbaufeldes zur Bepflanzung",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD",
+                "GERMAN_ASCII_EQUIVALENT"
+              ]
+            },
+            {
+              "text": "Wasserquellblock A des gespeicherten Zuckerrohrgrabens zur Bepflanzung",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -2076,16 +2164,24 @@
                 "LATIN_DIACRITIC_FOLD",
                 "GERMAN_ASCII_EQUIVALENT"
               ]
+            },
+            {
+              "text": "gewünschte Zahl fehlender Zuckerrohrbasen",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD",
+                "GERMAN_ASCII_EQUIVALENT"
+              ]
             }
           ]
         }
       ],
-      "reviewVersion": 3,
+      "reviewVersion": 5,
       "provenance": {
-        "authoringId": "de_de/plant_farm-author.json",
-        "fluentReviewId": "de_de/plant_farm-fluent-review.json",
-        "blindBacktranslationId": "de_de/opaque-plant_farm-blind-backtranslation.json",
-        "adjudicationId": "de_de/plant_farm-adjudication.json"
+        "authoringId": "de_de/sugarcane-20260923-r2-plant_farm-author.json",
+        "fluentReviewId": "de_de/sugarcane-20260923-r2-plant_farm-fluent-review.json",
+        "blindBacktranslationId": "de_de/sugarcane-20260923-r2-opaque-b-blind-backtranslation.json",
+        "adjudicationId": "de_de/sugarcane-20260923-r2-plant_farm-adjudication.json"
       }
     },
     {
@@ -2599,8 +2695,8 @@
     },
     {
       "commandId": "setup_farm",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "90ab3c6642d73421bb37adc3a6122e20d95455cc3dfe2bb545e9991c974d03c1",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "3cb9928c0de18cbe6bd4024ebd7be437cc2db3fd53a65e152d2a5cb280b23844",
       "aliases": [
         {
           "text": "richte ein festes Feld ein",
@@ -2617,11 +2713,67 @@
             "LATIN_DIACRITIC_FOLD",
             "GERMAN_ASCII_EQUIVALENT"
           ]
+        },
+        {
+          "text": "richte einen Zuckerrohrgraben ein",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "lege einen bewässerten Zuckerrohrgraben an",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "Mach mir mal einen Zuckerrohrgraben fertig",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "Leg mir einen Zuckerrohrgraben an",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
         }
       ],
       "glosses": [
         {
           "text": "ein festes bewässertes Feld anlegen und speichern",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "einen Zuckerrohrgraben mit einer einzigen Wasserquelle und Wegpunkt anlegen",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "auch ohne Zuckerrohr anlegen; nur unreserviertes Zuckerrohr aus dem Inventar pflanzen und keines beschaffen",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "einen bewässerten Zuckerrohrgraben als Farm anlegen und speichern",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2640,6 +2792,27 @@
                 "LATIN_DIACRITIC_FOLD",
                 "GERMAN_ASCII_EQUIVALENT"
               ]
+            },
+            {
+              "text": "anzulegender Zuckerrohrgraben",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD",
+                "GERMAN_ASCII_EQUIVALENT"
+              ]
+            }
+          ]
+        },
+        {
+          "slotId": "kind",
+          "terms": [
+            {
+              "text": "Art des Feldes oder Zuckerrohrgrabens",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD",
+                "GERMAN_ASCII_EQUIVALENT"
+              ]
             }
           ]
         },
@@ -2653,16 +2826,24 @@
                 "LATIN_DIACRITIC_FOLD",
                 "GERMAN_ASCII_EQUIVALENT"
               ]
+            },
+            {
+              "text": "Koordinaten des einzigen Wasserquellblocks A für den Zuckerrohrgraben",
+              "matchForms": [
+                "PRIMARY",
+                "LATIN_DIACRITIC_FOLD",
+                "GERMAN_ASCII_EQUIVALENT"
+              ]
             }
           ]
         }
       ],
-      "reviewVersion": 3,
+      "reviewVersion": 6,
       "provenance": {
-        "authoringId": "de_de/setup_farm-author.json",
-        "fluentReviewId": "de_de/setup_farm-fluent-review.json",
-        "blindBacktranslationId": "de_de/opaque-setup_farm-blind-backtranslation.json",
-        "adjudicationId": "de_de/setup_farm-adjudication.json"
+        "authoringId": "de_de/sugarcane-20260923-r3-setup_farm-author.json",
+        "fluentReviewId": "de_de/sugarcane-20260923-r3-setup_farm-fluent-review.json",
+        "blindBacktranslationId": "de_de/sugarcane-20260923-r3-opaque-x-blind-backtranslation.json",
+        "adjudicationId": "de_de/sugarcane-20260923-r3-setup_farm-adjudication.json"
       }
     },
     {
