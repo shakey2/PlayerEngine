@@ -14,6 +14,7 @@ import com.player2.playerengine.automaton.process.BuilderProcess;
 import com.player2.playerengine.automaton.utils.pathing.Favoring;
 import com.player2.playerengine.automaton.utils.BlockStateInterface;
 import net.minecraft.world.level.Level;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -40,11 +41,11 @@ public final class MinePathMaterialProbe {
     public record Result(String reason, BlockPos start, BlockPos target, BlockPos destination, int generation,
             List<BlockPos> supports, Set<BlockPos> routeFooting) {
         public Result {
-            start = start.immutable();
-            target = target.immutable();
-            destination = destination.immutable();
-            supports = List.copyOf(supports);
-            routeFooting = Set.copyOf(routeFooting);
+            start = immutableCoordinate(start);
+            target = immutableCoordinate(target);
+            destination = immutableCoordinate(destination);
+            supports = immutableCoordinates(supports);
+            routeFooting = immutableCoordinateSet(routeFooting);
         }
         public boolean complete() { return reason == null; }
         public int required() { return supports.size(); }
@@ -130,6 +131,7 @@ public final class MinePathMaterialProbe {
 
     /** Recount actual admitted paths from live blocks, rejecting unsupported/overlapping movements. */
     public static Result count(IPath path, CalculationContext context, BlockPos target, int generation) {
+        // These accumulators stay canonical because appendPlacements normalizes every inserted coordinate.
         Set<BlockPos> placements = new LinkedHashSet<>();
         Set<BlockPos> breaks = new LinkedHashSet<>();
         Set<BlockPos> footing = new LinkedHashSet<>();
@@ -150,8 +152,8 @@ public final class MinePathMaterialProbe {
             if (!appendPlacements(placements, breaks, removed, placed)) {
                 return unknown("path_material_route_uncountable", path.getSrc(), target, generation);
             }
-            footing.add(step.getSrc().below().immutable());
-            footing.add(step.getDest().below().immutable());
+            footing.add(immutableCoordinate(step.getSrc().below()));
+            footing.add(immutableCoordinate(step.getDest().below()));
             if (placements.size() > MAX_SUPPORTS) {
                 return unknown("path_material_route_too_large", path.getSrc(), target, generation);
             }
@@ -162,12 +164,30 @@ public final class MinePathMaterialProbe {
 
     static boolean appendPlacements(Set<BlockPos> placements, Set<BlockPos> breaks,
             List<BlockPos> removed, List<BlockPos> placed) {
-        if (removed.stream().anyMatch(placements::contains)
-                || placed.stream().anyMatch(breaks::contains)
-                || placed.stream().anyMatch(removed::contains)) return false;
-        breaks.addAll(removed);
-        placements.addAll(placed);
+        List<BlockPos> normalizedRemoved = immutableCoordinates(removed);
+        List<BlockPos> normalizedPlaced = immutableCoordinates(placed);
+        if (normalizedRemoved.stream().anyMatch(placements::contains)
+                || normalizedPlaced.stream().anyMatch(breaks::contains)
+                || normalizedPlaced.stream().anyMatch(normalizedRemoved::contains)) return false;
+        breaks.addAll(normalizedRemoved);
+        placements.addAll(normalizedPlaced);
         return true;
+    }
+
+    private static BlockPos immutableCoordinate(BlockPos pos) {
+        return new BlockPos(pos.getX(), pos.getY(), pos.getZ()).immutable();
+    }
+
+    private static List<BlockPos> immutableCoordinates(Iterable<BlockPos> positions) {
+        List<BlockPos> normalized = new java.util.ArrayList<>();
+        for (BlockPos pos : positions) normalized.add(immutableCoordinate(pos));
+        return List.copyOf(normalized);
+    }
+
+    private static Set<BlockPos> immutableCoordinateSet(Iterable<BlockPos> positions) {
+        Set<BlockPos> normalized = new LinkedHashSet<>();
+        for (BlockPos pos : positions) normalized.add(immutableCoordinate(pos));
+        return Collections.unmodifiableSet(normalized);
     }
 
     private static Result unknown(String reason, BlockPos start, BlockPos target, int generation) {
