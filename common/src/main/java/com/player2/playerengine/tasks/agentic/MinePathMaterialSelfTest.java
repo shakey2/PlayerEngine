@@ -32,6 +32,7 @@ public final class MinePathMaterialSelfTest {
                 "place/break reuse must not undercount");
         require(!MinePathMaterialProbe.appendPlacements(new HashSet<>(), new HashSet<>(),
                         List.of(support), List.of(support)), "same-movement replacement is uncountable");
+        coordinateHashBoundaries();
 
         ItemStack dirt = new ItemStack(Items.DIRT, 63);
         ItemStack incoming = Items.DIRT.getDefaultInstance();
@@ -68,6 +69,75 @@ public final class MinePathMaterialSelfTest {
         exactInsertionEvidence();
         terminalSettlementAndGrassYield();
         enclosedSourcesDoNotConsumeCandidateBudget();
+    }
+
+    private static void coordinateHashBoundaries() {
+        BlockPos vanilla = new BlockPos(-235, 64, -96);
+        BlockPos better = new com.player2.playerengine.automaton.api.utils.BetterBlockPos(vanilla);
+
+        var betterFirst = new java.util.LinkedHashSet<BlockPos>();
+        require(MinePathMaterialProbe.appendPlacements(betterFirst, new HashSet<>(),
+                        List.of(), List.of(better, vanilla)) && betterFirst.size() == 1,
+                "BetterBlockPos then vanilla duplicate counts once");
+        var vanillaFirst = new java.util.LinkedHashSet<BlockPos>();
+        require(MinePathMaterialProbe.appendPlacements(vanillaFirst, new HashSet<>(),
+                        List.of(), List.of(vanilla, better)) && vanillaFirst.size() == 1,
+                "vanilla then BetterBlockPos duplicate counts once");
+
+        var placedThenBroken = new HashSet<BlockPos>();
+        var broken = new HashSet<BlockPos>();
+        require(MinePathMaterialProbe.appendPlacements(placedThenBroken, broken,
+                        List.of(), List.of(vanilla)), "first cross-step support is accepted");
+        require(!MinePathMaterialProbe.appendPlacements(placedThenBroken, broken,
+                        List.of(better), List.of()), "cross-step break matches prior BetterBlockPos placement");
+        var brokenThenPlaced = new HashSet<BlockPos>();
+        require(MinePathMaterialProbe.appendPlacements(new HashSet<>(), brokenThenPlaced,
+                        List.of(better), List.of()), "first cross-step break is accepted");
+        require(!MinePathMaterialProbe.appendPlacements(new HashSet<>(), brokenThenPlaced,
+                        List.of(), List.of(vanilla)), "cross-step placement matches prior BetterBlockPos break");
+        require(!MinePathMaterialProbe.appendPlacements(new HashSet<>(), new HashSet<>(),
+                        List.of(vanilla), List.of(better)), "same-step mixed-type replacement is rejected");
+
+        var mutableSupport = new BlockPos.MutableBlockPos(1, 2, 3);
+        var supportOrder = List.of(mutableSupport, better, new BlockPos(7, 8, 9));
+        var duplicateFootingForward = new java.util.LinkedHashSet<BlockPos>();
+        duplicateFootingForward.add(vanilla);
+        duplicateFootingForward.add(better);
+        var result = new MinePathMaterialProbe.Result(null, mutableSupport, vanilla, vanilla, 0,
+                supportOrder, duplicateFootingForward);
+        mutableSupport.set(9, 9, 9);
+        require(result.start().equals(new BlockPos(1, 2, 3))
+                        && result.supports().get(0).equals(new BlockPos(1, 2, 3))
+                        && result.supports().get(1).equals(vanilla)
+                        && result.supports().get(2).equals(new BlockPos(7, 8, 9))
+                        && result.routeFooting().contains(vanilla),
+                "result snapshots mutable coordinates and normalizes mixed coordinate hashes");
+        require(result.routeFooting().size() == 1
+                        && result.routeFooting().iterator().next().getClass() == BlockPos.class
+                        && result.routeFooting().contains(new BlockPos(-235, 64, -96))
+                        && result.supports().get(0).getClass() == BlockPos.class
+                        && result.routeFooting().stream().allMatch(pos -> pos.getClass() == BlockPos.class),
+                "Result collapses the crash coordinate to one ordinary immutable BlockPos");
+        rejectsUnsupported(() -> result.routeFooting().add(new BlockPos(10, 11, 12)));
+
+        var mutableFooting = new BlockPos.MutableBlockPos(4, 5, 6);
+        var mutableFootingSet = new java.util.LinkedHashSet<BlockPos>();
+        mutableFootingSet.add(mutableFooting);
+        var mutableSnapshot = new MinePathMaterialProbe.Result(null, vanilla, vanilla, vanilla, 0,
+                List.of(), mutableFootingSet);
+        mutableFooting.set(8, 8, 8);
+        require(mutableSnapshot.routeFooting().contains(new BlockPos(4, 5, 6)),
+                "route footing owns a snapshot of mutable coordinate input");
+
+        var duplicateFootingReverse = new java.util.LinkedHashSet<BlockPos>();
+        duplicateFootingReverse.add(better);
+        duplicateFootingReverse.add(vanilla);
+        var reverseResult = new MinePathMaterialProbe.Result(null, vanilla, vanilla, vanilla, 0,
+                List.of(), duplicateFootingReverse);
+        require(reverseResult.routeFooting().size() == 1
+                        && reverseResult.routeFooting().contains(new BlockPos(-235, 64, -96))
+                        && reverseResult.routeFooting().iterator().next().getClass() == BlockPos.class,
+                "Result collapses mixed duplicate footing in reverse insertion order");
     }
 
     private static void mutationAndQuotaBoundaries() {
@@ -258,6 +328,10 @@ public final class MinePathMaterialSelfTest {
     private static void rejects(Runnable work) {
         try { work.run(); } catch (IllegalArgumentException expected) { return; }
         throw new AssertionError("invalid mine support input accepted");
+    }
+    private static void rejectsUnsupported(Runnable work) {
+        try { work.run(); } catch (UnsupportedOperationException expected) { return; }
+        throw new AssertionError("immutable route footing accepted mutation");
     }
     private static void rejectsState(Runnable work) {
         try { work.run(); } catch (IllegalStateException expected) { return; }
