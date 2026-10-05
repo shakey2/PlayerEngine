@@ -9,3 +9,6 @@ displayName = "PlayerEngine Experience GameTests"
 
 [[mixins]]
 config = "playerengine.mixins.json"
+
+[[mixins]]
+config = "playerengine-neoforge.mixins.json"

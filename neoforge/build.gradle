@@ -78,8 +78,16 @@ def generateExperienceOracleStructure = tasks.register('generateExperienceOracle
     }
 }
 
+tasks.named('compileGametestJava') {
+    // The isolated runtime excludes main.output; compile the production hook into its test mod.
+    source('src/main/java/com/player2/playerengine/mixins/neoforge/MixinNeoForgeEventHooks.java')
+}
+
 tasks.named('processGametestResources') {
     dependsOn generateExperienceOracleStructure
+    from('src/main/resources') {
+        include 'playerengine-neoforge.mixins.json'
+    }
 }
 
 loom {

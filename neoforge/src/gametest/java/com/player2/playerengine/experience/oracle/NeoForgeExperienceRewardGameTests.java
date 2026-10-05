@@ -1,5 +1,15 @@
 package com.player2.playerengine.experience.oracle;
 
+import com.player2.playerengine.automaton.api.entity.LivingEntityPlacementContext;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.phys.BlockHitResult;
+import net.neoforged.neoforge.event.EventHooks;
+import net.neoforged.neoforge.event.entity.player.PlayerDestroyItemEvent;
 import com.player2.playerengine.automaton.api.experience.CompanionExperienceRewardRequest;
 import com.player2.playerengine.automaton.api.experience.VanillaExperienceCapture;
 import com.player2.playerengine.mixins.MixinAbstractFurnaceBlockEntity;
@@ -39,6 +49,9 @@ import org.jetbrains.annotations.Nullable;
 @PrefixGameTestTemplate(false)
 public final class NeoForgeExperienceRewardGameTests {
     static final String MOD_ID = "playerengine_experience_oracle";
+    private static final AtomicInteger PLAYER_DESTROY_ITEM_EVENTS = new AtomicInteger();
+    private static final AtomicInteger NULL_DESTROY_ITEM_EVENTS = new AtomicInteger();
+    private static volatile boolean rejectNullDestroyItemEvent;
     private static final int BASE_XP = 3;
     private static final int MUTATED_XP = 7;
     private static final int RECIPE_COUNT = 2;
@@ -56,12 +69,26 @@ public final class NeoForgeExperienceRewardGameTests {
         BLOCKS.register(modEventBus);
         modEventBus.addListener(NeoForgeExperienceRewardGameTests::registerGameTests);
         NeoForge.EVENT_BUS.addListener(NeoForgeExperienceRewardGameTests::onBlockDrops);
+        NeoForge.EVENT_BUS.addListener(NeoForgeExperienceRewardGameTests::onPlayerDestroyItem);
     }
 
     private static void registerGameTests(RegisterGameTestsEvent event) {
         event.register(NeoForgeExperienceRewardGameTests.class);
     }
 
+    private static void onPlayerDestroyItem(PlayerDestroyItemEvent event) {
+        if (!event.getOriginal().is(Items.DIRT)) {
+            return;
+        }
+        if (event.getEntity() == null) {
+            NULL_DESTROY_ITEM_EVENTS.incrementAndGet();
+            if (rejectNullDestroyItemEvent) {
+                throw new NullPointerException("test observer requires a player");
+            }
+        } else {
+            PLAYER_DESTROY_ITEM_EVENTS.incrementAndGet();
+        }
+    }
     private static void onBlockDrops(BlockDropsEvent event) {
         if (!(event.getState().getBlock() instanceof OracleXpBlock block)) {
             return;
@@ -73,6 +100,57 @@ public final class NeoForgeExperienceRewardGameTests {
         }
     }
 
+    @GameTest(templateNamespace = MOD_ID, template = "empty", timeoutTicks = 100)
+    public static void nonPlayerPlacementSkipsPlayerOnlyDestroyEvent(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos support = helper.absolutePos(new BlockPos(2, 1, 2));
+        level.setBlockAndUpdate(support, Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(support.above(), Blocks.AIR.defaultBlockState());
+
+        LivingEntity placer = EntityType.PIG.create(level);
+        if (placer == null) {
+            throw new GameTestAssertException("could not create placement entity");
+        }
+        ItemStack stack = new ItemStack(Items.DIRT);
+        BlockHitResult hit = new BlockHitResult(
+                Vec3.atCenterOf(support).add(0, 0.5, 0), net.minecraft.core.Direction.UP, support, false);
+        UseOnContext context = new UseOnContext(level, null, InteractionHand.MAIN_HAND, stack, hit);
+        int playerEventsBefore = PLAYER_DESTROY_ITEM_EVENTS.get();
+        int nullEventsBefore = NULL_DESTROY_ITEM_EVENTS.get();
+
+        net.minecraft.world.InteractionResult result;
+        rejectNullDestroyItemEvent = true;
+        try {
+            result = LivingEntityPlacementContext.withEntity(placer, () -> stack.useOn(context));
+        } finally {
+            rejectNullDestroyItemEvent = false;
+        }
+
+        if (!result.consumesAction() || !stack.isEmpty()
+                || !level.getBlockState(support.above()).is(Blocks.DIRT)) {
+            throw new GameTestAssertException("one-item NPC placement did not complete: result=" + result
+                    + ", count=" + stack.getCount() + ", block=" + level.getBlockState(support.above()));
+        }
+        assertEquals(playerEventsBefore, PLAYER_DESTROY_ITEM_EVENTS.get(),
+                "NPC placement dispatched a player destroy-item event");
+        assertEquals(nullEventsBefore, NULL_DESTROY_ITEM_EVENTS.get(),
+                "NPC placement dispatched a null-player destroy-item event");
+        if (level.captureBlockSnapshots || !level.capturedBlockSnapshots.isEmpty()) {
+            throw new GameTestAssertException("placement snapshot capture was not cleaned up");
+        }
+
+        assertEquals(playerEventsBefore + 1,
+                LivingEntityPlacementContext.withEntity(placer, () -> {
+                    EventHooks.onPlayerDestroyItem(helper.makeMockPlayer(GameType.SURVIVAL),
+                            new ItemStack(Items.DIRT), InteractionHand.MAIN_HAND);
+                    return PLAYER_DESTROY_ITEM_EVENTS.get();
+                }), "real-player destroy-item event was suppressed");
+
+        EventHooks.onPlayerDestroyItem(null, new ItemStack(Items.DIRT), InteractionHand.MAIN_HAND);
+        assertEquals(nullEventsBefore + 1, NULL_DESTROY_ITEM_EVENTS.get(),
+                "null-player event outside NPC placement scope was suppressed");
+        helper.succeed();
+    }
     @GameTest(templateNamespace = MOD_ID, template = "empty", timeoutTicks = 200)
     public static void blockDropsEventMutationIsCaptured(GameTestHelper helper) {
         OracleXpBlock block = MUTATED_BLOCK.get();
