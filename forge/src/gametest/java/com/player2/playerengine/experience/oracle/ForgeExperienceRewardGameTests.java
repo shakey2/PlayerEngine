@@ -1,5 +1,6 @@
 package com.player2.playerengine.experience.oracle;
 
+import com.player2.playerengine.automaton.api.entity.LivingEntityPlacementContext;
 import com.player2.playerengine.automaton.api.experience.CompanionExperienceRewardRequest;
 import com.player2.playerengine.automaton.api.experience.VanillaExperienceCapture;
 import com.player2.playerengine.automaton.api.utils.IBucketAccessor;
@@ -14,11 +15,16 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.item.BucketItem;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -27,7 +33,11 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.core.Direction;
+import net.minecraftforge.event.ForgeEventFactory;
+import net.minecraftforge.event.entity.player.PlayerDestroyItemEvent;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraftforge.fml.common.Mod;
@@ -50,6 +60,9 @@ public final class ForgeExperienceRewardGameTests {
     private static final int RECIPE_COUNT = 2;
     private static final int RECIPE_XP = 2;
     private static final AtomicInteger SUPPLIER_BUCKET_LOOKUPS = new AtomicInteger();
+    private static final AtomicInteger PLAYER_DESTROY_ITEM_EVENTS = new AtomicInteger();
+    private static final AtomicInteger NULL_DESTROY_ITEM_EVENTS = new AtomicInteger();
+    private static volatile boolean rejectNullDestroyItemEvent;
     private static final DeferredRegister<Block> BLOCKS =
             DeferredRegister.create(ForgeRegistries.BLOCKS, MOD_ID);
     private static final DeferredRegister<Item> ITEMS =
@@ -67,8 +80,70 @@ public final class ForgeExperienceRewardGameTests {
     public ForgeExperienceRewardGameTests() {
         BLOCKS.register(FMLJavaModLoadingContext.get().getModEventBus());
         ITEMS.register(FMLJavaModLoadingContext.get().getModEventBus());
+        net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener(
+                ForgeExperienceRewardGameTests::onPlayerDestroyItem);
     }
 
+    private static void onPlayerDestroyItem(PlayerDestroyItemEvent event) {
+        if (!event.getOriginal().is(Items.DIRT)) {
+            return;
+        }
+        if (event.getEntity() == null) {
+            NULL_DESTROY_ITEM_EVENTS.incrementAndGet();
+            if (rejectNullDestroyItemEvent) {
+                throw new NullPointerException("test observer requires a player");
+            }
+        } else {
+            PLAYER_DESTROY_ITEM_EVENTS.incrementAndGet();
+        }
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 100)
+    public static void nonPlayerPlacementSkipsPlayerOnlyDestroyEvent(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos support = helper.absolutePos(new BlockPos(2, 1, 2));
+        level.setBlockAndUpdate(support, Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(support.above(), Blocks.AIR.defaultBlockState());
+        LivingEntity placer = EntityType.PIG.create(level);
+        if (placer == null) {
+            throw new GameTestAssertException("could not create placement entity");
+        }
+        ItemStack stack = new ItemStack(Items.DIRT);
+        BlockHitResult hit = new BlockHitResult(
+                Vec3.atCenterOf(support).add(0, 0.5, 0), Direction.UP, support, false);
+        UseOnContext context = new UseOnContext(level, null, InteractionHand.MAIN_HAND, stack, hit);
+        int playerEventsBefore = PLAYER_DESTROY_ITEM_EVENTS.get();
+        int nullEventsBefore = NULL_DESTROY_ITEM_EVENTS.get();
+        InteractionResult result;
+        rejectNullDestroyItemEvent = true;
+        try {
+            result = LivingEntityPlacementContext.withEntity(placer, () -> stack.useOn(context));
+        } finally {
+            rejectNullDestroyItemEvent = false;
+        }
+        if (!result.consumesAction() || !stack.isEmpty()
+                || !level.getBlockState(support.above()).is(Blocks.DIRT)) {
+            throw new GameTestAssertException("one-item NPC placement did not complete: result=" + result
+                    + ", count=" + stack.getCount() + ", block=" + level.getBlockState(support.above()));
+        }
+        assertEquals(playerEventsBefore, PLAYER_DESTROY_ITEM_EVENTS.get(),
+                "NPC placement dispatched a player destroy-item event");
+        assertEquals(nullEventsBefore, NULL_DESTROY_ITEM_EVENTS.get(),
+                "NPC placement dispatched a null-player destroy-item event");
+        if (level.captureBlockSnapshots || !level.capturedBlockSnapshots.isEmpty()) {
+            throw new GameTestAssertException("placement snapshot capture was not cleaned up");
+        }
+        assertEquals(playerEventsBefore + 1,
+                LivingEntityPlacementContext.withEntity(placer, () -> {
+                    ForgeEventFactory.onPlayerDestroyItem(helper.makeMockPlayer(),
+                            new ItemStack(Items.DIRT), InteractionHand.MAIN_HAND);
+                    return PLAYER_DESTROY_ITEM_EVENTS.get();
+                }), "real-player destroy-item event was suppressed");
+        ForgeEventFactory.onPlayerDestroyItem(null, new ItemStack(Items.DIRT), InteractionHand.MAIN_HAND);
+        assertEquals(nullEventsBefore + 1, NULL_DESTROY_ITEM_EVENTS.get(),
+                "null-player event outside NPC placement scope was suppressed");
+        helper.succeed();
+    }
     @GameTest(template = "empty", timeoutTicks = 200)
     public static void bucketFluidAccessorPreservesForgeSupplierBuckets(GameTestHelper helper) {
         assertEquals(0, SUPPLIER_BUCKET_LOOKUPS.get(),

@@ -1,2 +1,2 @@
 Manifest-Version: 1.0
-MixinConfigs: playerengine.mixins.json
+MixinConfigs: playerengine.mixins.json,playerengine-forge.mixins.json
