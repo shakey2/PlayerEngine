@@ -773,6 +773,92 @@ public final class SchematicBuildTask extends Task
     /** A finalized zero-effect debit must close this child; its intent cannot authorize a retry. */
     private boolean materialDebitNoEffectSettlement;
 
+    // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Bounded disk-only snapshots; no clocks/counters in change identity.
+    private int debugStallLines;
+    private long debugStallLastLogNanos;
+    private long debugStallStateSinceNanos;
+    private String debugStallState = "";
+    private String debugStallLoggedState = "";
+    private String debugStallRoot = "not_sampled";
+    private String debugStallKeyed = "not_sampled";
+    private String debugStallJournal = "not_sampled";
+    private String debugStallLive = "not_sampled";
+    private String debugStallDebit = "not_sampled";
+    private String debugStallGuard = "not_sampled";
+
+    /** All reads here are passive; diagnostic failure cannot change the root tick result. */
+    private void debugPlacementStallSnapshot() {
+        try {
+            if (debugStallLines >= 256 || !placementObstruction.hasState()) return;
+            long now = System.nanoTime();
+            PlaceSchematicUnitTask place = activeChild instanceof PlaceSchematicUnitTask value
+                    ? value : null;
+            String child = activeChild == null ? "none" : activeChild.getClass().getSimpleName();
+            String target = place == null ? "none" : encodePosition(place.target());
+            String physical = place == null ? "not_sampled" :
+                    "finished:" + place.isFinished() + ",stopped:" + place.stopped()
+                            + ",reason:" + debugStallText(place.controlledReason(), 96);
+            String state = "phase=" + phase + " at=" + debugStallRoot
+                    + " child=" + debugStallText(child, 64) + " target=" + target
+                    + " attempt=" + activeAttemptId + " physical=" + physical
+                    + " keyed=" + (keyedActiveChild == null ? "none" : keyedActiveChild.state())
+                    + " path=" + debugStallKeyed + " stagePresent=" + (keyedLifecycleStage != null)
+                    + " journal=" + debugStallText(debugStallJournal, 160)
+                    + " live=" + debugStallText(debugStallLive, 160)
+                    + " debit=" + debugStallText(debugStallDebit, 180)
+                    + " intent=" + (activeMaterialDebitIntent == null ? "none"
+                    : activeMaterialDebitIntent.state() + ":" + activeMaterialDebitIntent.appliedUnits())
+                    + " debitReconciled=" + activeMaterialDebitReconciled
+                    + " debitPending=" + (activeMaterialDebitPreparation != null) + ":"
+                    + (activeMaterialDebitReconciliation != null)
+                    + " obstruction=" + placementObstruction.checkpointToken()
+                    + " plannerGuard=" + debugStallText(debugStallGuard, 96)
+                    + " movement=" + (placementObstructionMovement != null)
+                    + " terminal=" + terminal + ":" + deferredTerminalStatus + ":" + deferredKeyedTerminalStatus
+                    + " suspended=" + transientCheckpointPrepared
+                    + " rootReason=" + debugStallText(reason, 96);
+            if (!state.equals(debugStallState)) {
+                debugStallState = state;
+                debugStallStateSinceNanos = now;
+            }
+            boolean changed = !state.equals(debugStallLoggedState);
+            long sinceLog = now - debugStallLastLogNanos;
+            if (debugStallLines > 0 && (sinceLog < 1_000_000_000L
+                    || (!changed && sinceLog < 5_000_000_000L))) return;
+            String details = "";
+            if (place != null) {
+                PlaceSchematicUnitTask.Receipt receipt = place.receipt().orElse(null);
+                boolean anchorLoaded = controller != null && controller.getWorld() != null
+                        && controller.getWorld().hasChunkAt(place.target());
+                String observed = anchorLoaded
+                        ? debugStallText(controller.getWorld().getBlockState(place.target()).toString(), 144)
+                        : "anchor_unloaded";
+                details = " desired=" + debugStallText(place.desired().toString(), 144)
+                        + " observed=" + observed + " attempts=" + place.attempts()
+                        + " receipt=" + (receipt == null ? "none"
+                        : "world:" + receipt.worldApplied() + ",debit:" + receipt.itemDebited()
+                        + ",units:" + receipt.itemUnits() + ",after:" + debugStallText(receipt.afterFingerprint(), 16));
+            }
+            debugStallLastLogNanos = now;
+            debugStallLoggedState = state;
+            debugStallLines++;
+            String line = "op=" + operationId + " seq=" + debugStallLines
+                    + " event=" + (debugStallLines == 256 ? "limit" : changed ? "change" : "heartbeat")
+                    + " activeTicks=" + activeTicks
+                    + " unchangedMs=" + ((now - debugStallStateSinceNanos) / 1_000_000L)
+                    + " obstructionMs=" + placementObstruction.elapsed(System.currentTimeMillis())
+                    + " " + state + details + (debugStallLines == 256 ? " LIMIT_REACHED" : "");
+            Debug.LOGGER.info("[DBG schematic-placement-stall-2026-09-13] {}", debugStallText(line, 1800));
+        } catch (RuntimeException ignored) {
+            // No logging, exception text, world mutation, or reconciliation in this failure path.
+        }
+    }
+
+    private static String debugStallText(String value, int limit) {
+        if (value == null) return "null";
+        return value.substring(0, Math.min(value.length(), limit)).replace('\r', ' ').replace('\n', ' ');
+    }
+    // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
     public SchematicBuildTask(
             SchematicCatalogEntry catalogEntry,
             OperationMode mode,
@@ -1020,7 +1106,14 @@ public final class SchematicBuildTask extends Task
     @Override
     protected Task onTick() {
         if (terminal) return null;
+        // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Capture the existing return path without changing any branch.
+        debugStallRoot = "root_entry";
+        try {
+        // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
         placementObstructionMovement = null;
+        // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Root return selector: deferred_keyed_terminal.
+        debugStallRoot = "deferred_keyed_terminal";
+        // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
         if (deferredKeyedTerminalStatus != null) {
             if (!drainDeferredKeyedTerminal()) return null;
             SchematicBuildOutcome.Status status = deferredKeyedTerminalStatus;
@@ -1030,6 +1123,9 @@ public final class SchematicBuildTask extends Task
             finish(status, deferredReason);
             return null;
         }
+        // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Root return selector: deferred_terminal.
+        debugStallRoot = "deferred_terminal";
+        // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
         if (deferredTerminalStatus != null) {
             pendingTerminalRetryClock = Math.min(Long.MAX_VALUE - 1, pendingTerminalRetryClock + 1);
             activeTicks = Math.min(Long.MAX_VALUE - 1, activeTicks + 1);
@@ -1077,10 +1173,16 @@ public final class SchematicBuildTask extends Task
             finish(SchematicBuildOutcome.Status.FOREIGN_CONFLICT, "foreign_drift");
             if (!terminal) return null;
         }
+        // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Root return selector: recovered_pending.
+        debugStallRoot = "recovered_pending";
+        // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
         if (recoveredPending != null) {
             if (!reconcileRecoveredPending()) return null;
             if (terminal) return null;
         }
+        // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Root return selector: active_child.
+        debugStallRoot = "active_child";
+        // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
         if (activeChild != null) {
             if (recoveredDescriptorState == RecoveredDescriptorState.BEFORE) {
                 if (!settleRecoveredNotAppliedBeforeScheduler()) return null;
@@ -1099,6 +1201,9 @@ public final class SchematicBuildTask extends Task
                 if (!persistCheckpoint()) return null;
                 return resumed;
             }
+            // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Root return selector: active_child_dispatch.
+            debugStallRoot = "active_child_dispatch";
+            // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
             if (childNeedsTick(activeChild)) {
                 Task admitted = keyedChildForScheduler();
                 if (admitted == null) return null;
@@ -1116,11 +1221,17 @@ public final class SchematicBuildTask extends Task
                         broken.controlledReason());
                 return null;
             }
+            // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Root return selector: settle_keyed_child.
+            debugStallRoot = "settle_keyed_child";
+            // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
             if (!settleKeyedChildBeforeRoot()) return null;
             if (keyedActiveChild != null
                     && keyedActiveChild.state() != SchematicBuildKeyedStepExecutor.State.SETTLED) {
                 return null;
             }
+            // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Root return selector: settle_root_receipt.
+            debugStallRoot = "settle_root_receipt";
+            // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
             if (materialDebitNoEffectSettlement) {
                 discardDurablyNotAppliedChild();
                 return null;
@@ -1139,6 +1250,9 @@ public final class SchematicBuildTask extends Task
             preparingRecoveredKeyedChild = false;
         }
 
+        // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Root return selector: phase_dispatch.
+        debugStallRoot = "phase_dispatch";
+        // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
         switch (phase) {
             case PREFLIGHT, FREEZE, REGISTER_BUILD_WAYPOINT, SCAFFOLD -> {
                 phase = initialMutationPhase();
@@ -1209,11 +1323,17 @@ public final class SchematicBuildTask extends Task
                 if (!scanLivePlan()) return null;
                 if (repairPlan.hasUnloaded()) return null;
                 if (!repairPlan.finalExact()) {
+                    // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Root return selector: build_next_unit.
+                    debugStallRoot = "build_next_unit";
+                    // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
                     startNextUnit();
                     if (activeChild != null) {
                         checkpoint = checkpoint(false);
                         if (!persistCheckpoint()) return null;
                     }
+                    // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Root return selector: build_child_dispatch.
+                    debugStallRoot = "build_child_dispatch";
+                    // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
                     return placementChildForScheduler();
                 }
                 phase = Phase.VERIFY;
@@ -1254,6 +1374,11 @@ public final class SchematicBuildTask extends Task
         }
         persistCheckpoint();
         return placementChildForScheduler();
+        // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Snapshot once after the tick, including every early return.
+        } finally {
+            debugPlacementStallSnapshot();
+        }
+        // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
     }
 
     /** BUILD_LAYER must dispatch the planner's self-step-away even before it creates a place child. */
@@ -1332,6 +1457,9 @@ public final class SchematicBuildTask extends Task
             keyedChildReturnedToScheduler = false;
         }
         SchematicBuildKeyedStepExecutor.State state = keyedActiveChild.state();
+        // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Record existing keyed-start state before early returns.
+        debugStallKeyed = "start_" + state;
+        // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
         if (state == SchematicBuildKeyedStepExecutor.State.NEW
                 || state == SchematicBuildKeyedStepExecutor.State.BEGIN_PENDING) {
             if (keyedLifecycleStage == null) {
@@ -1364,6 +1492,9 @@ public final class SchematicBuildTask extends Task
             return completePendingKeyedSettlement();
         }
         if (state == SchematicBuildKeyedStepExecutor.State.AUTHORIZED) {
+            // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Identify material preparation admission guard.
+            debugStallKeyed = "prepare_debit";
+            // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
             if (!ensureExactMaterialDebitPrepared()) return false;
             return keyedActiveChild.markEffectStarted()
                     || keyedActiveChild.state() == SchematicBuildKeyedStepExecutor.State.IN_FLIGHT;
@@ -1373,15 +1504,26 @@ public final class SchematicBuildTask extends Task
     }
 
     private SchematicBuildKeyedStepExecutor.JournalResult completedKeyedStage() {
+        // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Observe stage presence without extra polling.
+        debugStallKeyed = keyedLifecycleStage == null ? "stage_absent" : "stage_wait";
+        // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
         if (keyedLifecycleStage == null) return null;
         java.util.concurrent.CompletableFuture<SchematicBuildKeyedStepExecutor.JournalResult> future;
         try {
             future = keyedLifecycleStage.toCompletableFuture();
             if (!future.isDone()) return null;
             SchematicBuildKeyedStepExecutor.JournalResult result = future.join();
+            // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Capture existing journal result and retry/fence reason.
+            debugStallKeyed = "stage_completed";
+            debugStallJournal = activeAttemptId + ":" + (result == null ? "null_result"
+                    : result.status() + ":" + result.resolution() + ":" + result.reasonToken());
+            // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
             keyedLifecycleStage = null;
             return result;
         } catch (RuntimeException failure) {
+            // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Observe completion failure without exception text.
+            debugStallJournal = activeAttemptId + ":stage_failed";
+            // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
             keyedLifecycleStage = null;
             return null;
         }
@@ -1475,6 +1617,9 @@ public final class SchematicBuildTask extends Task
         }
         ClaimBackedReservationService.PreparedDebitPoll poll =
                 activeMaterialDebitPreparation.poll();
+        // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Observe existing debit preparation poll only.
+        debugStallDebit = activeAttemptId + ":prepare_poll:" + poll.status();
+        // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
         if (poll.status() == ClaimBackedReservationService.PreparedDebitPollStatus.PENDING) {
             return false;
         }
@@ -1569,6 +1714,9 @@ public final class SchematicBuildTask extends Task
         if (!ensureExactMaterialDebitPrepared()) return false;
         if (activeMaterialDebitReconciled) return true;
         long moved = exactMaterialDebitMovedUnits(evidence);
+        // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Expose unavailable exact debit movement.
+        debugStallDebit = activeAttemptId + ":moved:" + moved + ":expected:" + activeMaterialDebitUnits;
+        // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
         if (moved < 0L) return false;
         if (activeMaterialDebitIntent.state() == EffectIntent.State.RECONCILED) {
             if (activeMaterialDebitIntent.appliedUnits() != moved) return false;
@@ -1593,12 +1741,19 @@ public final class SchematicBuildTask extends Task
             activeMaterialDebitReconciliation = started.operation();
         }
         ClaimBackedReservationService.DebitPoll poll = activeMaterialDebitReconciliation.poll();
+        // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Observe existing debit reconciliation poll only.
+        debugStallDebit = activeAttemptId + ":reconcile_poll:" + poll.status() + ":moved:" + moved;
+        // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
         if (poll.status() == ClaimBackedReservationService.DebitPollStatus.PENDING) return false;
         DebitResult result = poll.result();
         EffectIntent intent = result.intent();
         boolean settled = materialDebitSettlementAccepted(
                 result.status(), intent != null, intent == null ? null : intent.state(),
                 result.appliedUnits(), moved);
+        // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Expose already-computed debit settlement acceptance.
+        debugStallDebit = activeAttemptId + ":settled:" + settled + ":result:" + result.status()
+                + ":applied:" + result.appliedUnits() + ":moved:" + moved + ":" + result.reasonToken();
+        // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
         if (!settled) {
             finish(SchematicBuildOutcome.Status.PERSISTENCE_FAILURE, result.reasonToken());
             return false;
@@ -1740,6 +1895,9 @@ public final class SchematicBuildTask extends Task
         if (state == SchematicBuildKeyedStepExecutor.State.IN_FLIGHT) {
             preparePhysicalReceiptEvidence();
             SchematicBuildRecoveryTask.ChildEvidence evidence = childReceiptEvidence(keyedActiveChild.key());
+            // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Observe receipt evidence before existing quiescence.
+            debugStallLive = activeAttemptId + ":receipt:" + (evidence == null ? "null" : evidence.kind());
+            // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
             if (evidence == null
                     || evidence.kind() == SchematicBuildRecoveryTask.ChildEvidence.Kind.UNKNOWN) {
                 keyedActiveChild.markEffectQuiesced();
@@ -6433,6 +6591,9 @@ public final class SchematicBuildTask extends Task
             SchematicPlacementObstruction.Recovery recovery = placementObstruction.tick(
                     controller, target, desired, true, this::persistPlacementObstruction,
                     this::placementEffectsPermitted);
+            // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Observe planner guard result; private publication fields are unsampled.
+            debugStallGuard = recovery.waiting() ? recovery.reason() : "clear";
+            // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
             if (!recovery.waiting()) return false;
             reason = recovery.reason();
             placementObstructionMovement = recovery.movement();
@@ -8284,6 +8445,9 @@ public final class SchematicBuildTask extends Task
     @Override
     public SchematicBuildRecoveryTask.ChildEvidence childLiveEvidence(
             SchematicBuildKeyedStepExecutor.ChildKey key) {
+        // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Observe live-evidence admission guards.
+        debugStallLive = activeAttemptId + ":key_or_reconcile_state_unavailable";
+        // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
         if (!exactInstalledChildKey(key)) return SchematicBuildRecoveryTask.ChildEvidence.unknown();
         if (keyedActiveChild == null
                 || keyedActiveChild.state() != SchematicBuildKeyedStepExecutor.State.RECONCILE_PENDING) {
@@ -8308,6 +8472,9 @@ public final class SchematicBuildTask extends Task
             }
         }
         if (!liveChildStateMatches(key)) return SchematicBuildRecoveryTask.ChildEvidence.unknown();
+        // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Record successful existing footprint/payload check.
+        debugStallLive = activeAttemptId + ":live_state_verified";
+        // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
         preparePhysicalReceiptEvidence();
         if (activeChildKind == ChildKind.GATHER
                 || activeChildKind == ChildKind.PRESTATE_TOOL) {
@@ -8355,6 +8522,9 @@ public final class SchematicBuildTask extends Task
     private SchematicBuildRecoveryTask.ChildEvidence materialDebitGatedEvidence(
             SchematicBuildKeyedStepExecutor.ChildKey key,
             SchematicBuildRecoveryTask.ChildEvidence evidence) {
+        // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Observe evidence presented to the material gate.
+        debugStallLive = activeAttemptId + ":debit_gate_evidence:" + (evidence == null ? "null" : evidence.kind());
+        // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
         if (evidence == null
                 || evidence.kind() == SchematicBuildRecoveryTask.ChildEvidence.Kind.UNKNOWN) {
             return SchematicBuildRecoveryTask.ChildEvidence.unknown();
@@ -8370,9 +8540,15 @@ public final class SchematicBuildTask extends Task
         Task physical = physicalChildForEvidence();
         try {
             if (physical instanceof PlaceSchematicUnitTask place) {
+                // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Identify failed full-footprint checks without repeating them.
+                debugStallLive = activeAttemptId + ":footprint_unloaded_or_inexact";
+                // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
                 if (!loadedFootprint(place.target(), place.desired())
                         || !VanillaPlacementRecipeResolver.footprintExact(
                         controller.getWorld(), place.target(), place.desired())) return false;
+                // [DEBUG-INSTR:schematic-placement-stall-2026-09-13] Separate exact footprint from the payload check.
+                debugStallLive = activeAttemptId + ":footprint_exact_payload_unverified";
+                // [/DEBUG-INSTR:schematic-placement-stall-2026-09-13]
                 return place.payload() == null || payloadMatches(place.payload(), place.target());
             }
             if (physical instanceof BreakSchematicBlockTask broken) {
