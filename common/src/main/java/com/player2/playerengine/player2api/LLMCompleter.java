@@ -3,6 +3,7 @@ package com.player2.playerengine.player2api;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -20,6 +21,7 @@ import com.google.gson.JsonObject;
 import com.player2.playerengine.executor.StopReason;
 
 import com.player2.playerengine.util.ExecutorShutdown;
+import com.player2.playerengine.player2api.routing.Player2Feature;
 import com.player2.playerengine.player2api.utils.Utils.ThrowingFunction;
 
 public class LLMCompleter {
@@ -310,9 +312,11 @@ public class LLMCompleter {
             Consumer<JsonObject> extOnLLMResponse,
             Consumer<String> extOnErrMsg,
             boolean isConversation,
-            AiTaskClass taskClass) {
+            AiTaskClass taskClass,
+            Player2Feature feature) {
+        Objects.requireNonNull(feature, "feature");
         return process(player2apiService, history, extOnLLMResponse, extOnErrMsg,
-                h -> player2apiService.completeConversation(h, taskClass), isConversation, null);
+                h -> player2apiService.completeConversation(h, taskClass, feature), isConversation, null);
     }
 
     /**
@@ -326,25 +330,11 @@ public class LLMCompleter {
             Consumer<JsonObject> extOnLLMResponse,
             Consumer<String> extOnErrMsg,
             boolean isConversation,
-            AiTaskClass taskClass) {
+            AiTaskClass taskClass,
+            Player2Feature feature) {
+        Objects.requireNonNull(feature, "feature");
         return process(player2apiService, history, extOnLLMResponse, extOnErrMsg,
-                h -> player2apiService.completeConversation(h, taskClass), isConversation, predecessor);
-    }
-
-    /**
-     * NPC chat / command pick. Defaults to {@link AiTaskClass#DECISION}.
-     *
-     * @deprecated Pass an explicit {@link AiTaskClass}. Kept for compatibility.
-     */
-    @Deprecated
-    public Submission processToJson(
-            Player2APIService player2apiService,
-            ConversationHistory history,
-            Consumer<JsonObject> extOnLLMResponse,
-            Consumer<String> extOnErrMsg,
-            boolean isConversation) {
-        return processToJson(player2apiService, history, extOnLLMResponse, extOnErrMsg,
-                isConversation, AiTaskClass.DECISION);
+                h -> player2apiService.completeConversation(h, taskClass, feature), isConversation, predecessor);
     }
 
     /**
@@ -358,26 +348,13 @@ public class LLMCompleter {
             Consumer<String> extOnLLMResponse,
             Consumer<String> extOnErrMsg,
             boolean isConversation,
-            AiTaskClass taskClass) {
+            AiTaskClass taskClass,
+            Player2Feature feature) {
+        Objects.requireNonNull(feature, "feature");
+        // Every shape retry is a new request through this same lambda, so it keeps the same feature.
         return process(player2apiService, history, extOnLLMResponse, extOnErrMsg,
-                h -> player2apiService.completeConversationToString(h, taskClass), isConversation, null,
+                h -> player2apiService.completeConversationToString(h, taskClass, feature), isConversation, null,
                 MAX_RESPONSE_SHAPE_RETRIES);
-    }
-
-    /**
-     * Defaults to {@link AiTaskClass#DECISION}.
-     *
-     * @deprecated Pass an explicit {@link AiTaskClass}. Kept for compatibility.
-     */
-    @Deprecated
-    public Submission processToString(
-            Player2APIService player2apiService,
-            ConversationHistory history,
-            Consumer<String> extOnLLMResponse,
-            Consumer<String> extOnErrMsg,
-            boolean isConversation) {
-        return processToString(player2apiService, history, extOnLLMResponse, extOnErrMsg,
-                isConversation, AiTaskClass.DECISION);
     }
 
     public synchronized boolean isAvailible() {

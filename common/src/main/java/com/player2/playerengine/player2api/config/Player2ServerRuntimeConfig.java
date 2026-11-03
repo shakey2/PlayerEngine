@@ -25,24 +25,47 @@ public class Player2ServerRuntimeConfig implements BudgetThresholds {
 
     // --- Phase A4: Cost-safety controls ---
 
-    /** Warn/switch profile when call count exceeds this per window; 0 = disabled. */
+    /** Pause AI requests (soft limit) when call count exceeds this per window; 0 = disabled. */
     private int softBudgetCallsPerWindow = 0;
     /** Block new AI calls when call count exceeds this per window; 0 = disabled. */
     private int hardBudgetCallsPerWindow = 0;
     /** Rolling window duration for call-count limits, in minutes [1–1440]. */
     private int budgetWindowMinutes = 60;
 
-    /** Warn/switch profile when cached Joules balance falls below this; 0 = disabled. */
+    /** Pause AI requests (soft limit) when cached Joules balance falls below this; 0 = disabled. */
     private int softJoulesThreshold = 0;
     /** Block new AI calls when cached Joules balance falls below this; 0 = disabled. */
     private int hardJoulesThreshold = 0;
     /** How often to re-poll GET /v1/joules per billing key, in seconds [60–86400]. */
     private int joulesRefreshIntervalSeconds = 300;
 
-    /** Named profile for soft-limit fallback; null means the implicit Default profile. */
+    /**
+     * Legacy read-only binding for old files (profile routing was retired). Never written: the field stays
+     * {@code null} on fresh files, and {@link LegacyProfileRoutingMigration} clears it after the one-time
+     * conversion.
+     */
+    @Deprecated
     private String fallbackProfile = null;
-    /** What to do at soft limits: SWITCH_PROFILE or HARD_STOP. */
-    private BudgetFallbackBehavior budgetFallbackBehavior = BudgetFallbackBehavior.HARD_STOP;
+    /** Legacy read-only binding, see {@link #fallbackProfile}. An unknown value binds to {@code null}. */
+    @Deprecated
+    private BudgetFallbackBehavior budgetFallbackBehavior = null;
+
+    // --- Player2 resource routing (suggested models) ---
+
+    /** JSON key of {@link #defaultSuggestionPreset}. */
+    public static final String KEY_DEFAULT_SUGGESTION_PRESET = "defaultSuggestionPreset";
+    /** JSON key of {@link #profileSwitchRetiredNoticePending} (internal; not an admin/hub setting). */
+    public static final String KEY_PROFILE_SWITCH_RETIRED_NOTICE_PENDING = "profileSwitchRetiredNoticePending";
+    /** Factory value of {@link #defaultSuggestionPreset}. */
+    public static final String DEFAULT_SUGGESTION_PRESET = "balance-a";
+
+    /**
+     * Preset for players who chose "Server default" and for unidentified payers. A preset id; an id that
+     * isn't loaded falls back as preset rule R5 says and is never rewritten.
+     */
+    private String defaultSuggestionPreset = DEFAULT_SUGGESTION_PRESET;
+    /** One-time operator notice pending after migrating a legacy {@code SWITCH_PROFILE} config (internal). */
+    private boolean profileSwitchRetiredNoticePending = false;
 
     // --- Phase B3: RAG live prompt ---
 
@@ -292,21 +315,36 @@ public class Player2ServerRuntimeConfig implements BudgetThresholds {
     public int getJoulesRefreshIntervalSeconds() { return joulesRefreshIntervalSeconds; }
     public void setJoulesRefreshIntervalSeconds(int v) { this.joulesRefreshIntervalSeconds = v; }
 
-    public String getFallbackProfile() {
-        return fallbackProfile == null || fallbackProfile.isBlank()
-                || "Default".equalsIgnoreCase(fallbackProfile.trim()) ? null : fallbackProfile;
-    }
-    public void setFallbackProfile(String v) {
-        this.fallbackProfile = v == null || v.isBlank()
-                || "Default".equalsIgnoreCase(v.trim()) ? null : v;
+    /** Legacy value as bound from an old file; read only by {@link LegacyProfileRoutingMigration}. */
+    @SuppressWarnings("deprecation")
+    String legacyFallbackProfile() {
+        return fallbackProfile;
     }
 
-    public BudgetFallbackBehavior getBudgetFallbackBehavior() {
-        return budgetFallbackBehavior == null ? BudgetFallbackBehavior.HARD_STOP : budgetFallbackBehavior;
+    /** Legacy value as bound from an old file; read only by {@link LegacyProfileRoutingMigration}. */
+    @SuppressWarnings("deprecation")
+    BudgetFallbackBehavior legacyBudgetFallbackBehavior() {
+        return budgetFallbackBehavior;
     }
-    public void setBudgetFallbackBehavior(BudgetFallbackBehavior v) {
-        this.budgetFallbackBehavior = v == null ? BudgetFallbackBehavior.HARD_STOP : v;
+
+    /** Drops both legacy fields so they are omitted on the next save. */
+    @SuppressWarnings("deprecation")
+    void clearLegacyProfileRouting() {
+        this.fallbackProfile = null;
+        this.budgetFallbackBehavior = null;
     }
+
+    /** The saved server default preset id as written; the factory value when missing or blank. */
+    public String getDefaultSuggestionPreset() {
+        return defaultSuggestionPreset == null || defaultSuggestionPreset.isBlank()
+                ? DEFAULT_SUGGESTION_PRESET : defaultSuggestionPreset;
+    }
+    public void setDefaultSuggestionPreset(String v) {
+        this.defaultSuggestionPreset = v == null || v.isBlank() ? DEFAULT_SUGGESTION_PRESET : v;
+    }
+
+    public boolean isProfileSwitchRetiredNoticePending() { return profileSwitchRetiredNoticePending; }
+    void setProfileSwitchRetiredNoticePending(boolean v) { this.profileSwitchRetiredNoticePending = v; }
 
     // --- Phase B3 getters/setters ---
 

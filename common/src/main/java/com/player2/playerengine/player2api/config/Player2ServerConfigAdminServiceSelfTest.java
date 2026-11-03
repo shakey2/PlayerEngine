@@ -20,6 +20,8 @@ public final class Player2ServerConfigAdminServiceSelfTest {
         defaultAndAccessorContract();
         retiredRetrievalControlsContract();
         snapshotAndApplyContract();
+        retiredProfileSettingsContract();
+        defaultSuggestionPresetContract();
         genericCopyAndJsonRoundTrip();
         withIsolatedPlayerEngineRoot(Player2ServerConfigAdminServiceSelfTest::productionHolderAdminRoundTrip);
     }
@@ -120,6 +122,51 @@ public final class Player2ServerConfigAdminServiceSelfTest {
         check(Player2ServerConfigAdminService.apply(config, "unknownSetting", "true")
                         == Player2ServerConfigAdminService.UpdateResult.UNSUPPORTED_SETTING,
                 "unknown setting is rejected");
+    }
+
+    /** The retired profile-routing fields are not settings any more: absent from the snapshot, never applicable. */
+    private static void retiredProfileSettingsContract() {
+        Player2ServerRuntimeConfig config = new Player2ServerRuntimeConfig();
+        for (String key : new String[]{"fallbackProfile", "budgetFallbackBehavior", "fallback_profile",
+                "fallback_behavior", "profileSwitchRetiredNoticePending"}) {
+            check(!Player2ServerConfigAdminService.snapshotOf(config).containsKey(key),
+                    "retired profile setting is absent from the admin snapshot: " + key);
+            check(Player2ServerConfigAdminService.apply(config, key, "SWITCH_PROFILE")
+                            == Player2ServerConfigAdminService.UpdateResult.UNSUPPORTED_SETTING,
+                    "retired profile setting remains unsupported: " + key);
+        }
+    }
+
+    /** The server default suggestion preset: factory value, valid id, malformed id, reserved id, removed id. */
+    private static void defaultSuggestionPresetContract() {
+        String key = Player2ServerRuntimeConfig.KEY_DEFAULT_SUGGESTION_PRESET;
+        Player2ServerRuntimeConfig config = new Player2ServerRuntimeConfig();
+        check(config.getDefaultSuggestionPreset().equals(
+                        Player2ServerConfigAdminService.snapshotOf(config).get(key)),
+                "snapshot exposes the factory server default preset");
+        java.util.function.Predicate<String> previousCheck = Player2ServerConfigAdminService.loadedPresetCheckForTest;
+        try {
+            Player2ServerConfigAdminService.loadedPresetCheckForTest = id -> id.equals("balance-a") || id.equals("cheap");
+            check(Player2ServerConfigAdminService.apply(config, key, " cheap ")
+                            == Player2ServerConfigAdminService.UpdateResult.OK,
+                    "a loaded preset id (trimmed) is accepted");
+            check("cheap".equals(config.getDefaultSuggestionPreset()), "the accepted preset id is applied");
+
+            for (String bad : new String[]{null, "", "  ", "Has Space", "UPPER", "9lives", "a/b", "../x",
+                    "x".repeat(64), "server_default"}) {
+                check(Player2ServerConfigAdminService.apply(config, key, bad)
+                                == Player2ServerConfigAdminService.UpdateResult.INVALID_VALUE,
+                        "a malformed or reserved preset id is invalid: " + bad);
+            }
+            check("cheap".equals(config.getDefaultSuggestionPreset()), "invalid ids do not change the setting");
+
+            check(Player2ServerConfigAdminService.apply(config, key, "removed-since")
+                            == Player2ServerConfigAdminService.UpdateResult.LIST_CHANGED,
+                    "a well-formed id that is no longer loaded reports a changed list");
+            check("cheap".equals(config.getDefaultSuggestionPreset()), "a changed list writes nothing");
+        } finally {
+            Player2ServerConfigAdminService.loadedPresetCheckForTest = previousCheck;
+        }
     }
 
     private static void genericCopyAndJsonRoundTrip() {

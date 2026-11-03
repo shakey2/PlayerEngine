@@ -56,20 +56,18 @@ public final class HelpCoverageVerifier {
      *       non-executable arg and the leaf rule's "every direct child is an executable arg" test
      *       fails — the walk finds no countable literal at {@code capability inspect}.</li>
      *   <li><b>Mixed arg+literal children (variant collapse, plan decision 6)</b> —
-     *       {@code rag retrieve} (direct {@code <goal>} arg PLUS a {@code --category} literal chain)
-     *       and {@code routing probe} (direct {@code <taskClass>} arg PLUS {@code --simulate-*}
-     *       literal flags): the head literal has both an executable arg child and literal children, so
-     *       neither leaf rule applies and the walk finds no countable literal at the collapsed
-     *       entry's path.</li>
+     *       {@code rag retrieve} (direct {@code <goal>} arg PLUS a {@code --category} literal chain):
+     *       the head literal has both an executable arg child and literal children, so neither leaf
+     *       rule applies and the walk finds no countable literal at the collapsed entry's path.</li>
      * </ul>
      * Listing these here keeps the no-backlog guarantee — deleting one of their {@link HelpEntry}
      * contributions still fails startup — WITHOUT distorting the structural walk, which the nested
-     * {@code --category} / {@code --simulate-joules} chains depend on for their own counted leaves
-     * (extending the leaf rule to recurse arg tails would spuriously count those nested flag literals
+     * {@code --category} chain depends on for its own counted leaves
+     * (extending the leaf rule to recurse arg tails would spuriously count that nested flag literal
      * at unregistered paths). Add any future mixed/2-hop-arg collapsed entry here.
      */
     private static final Map<String, List<String>> EXPLICIT_REQUIRED = Map.of(
-        "playerengine", List.of("capability inspect", "rag retrieve", "routing probe"));
+        "playerengine", List.of("capability inspect", "rag retrieve"));
 
     private HelpCoverageVerifier() {
     }
@@ -79,6 +77,28 @@ public final class HelpCoverageVerifier {
      * (e.g. running PlayerEngine without Player2NPC).
      */
     public static void verify(CommandDispatcher<CommandSourceStack> dispatcher) {
+        boolean strict = Boolean.getBoolean("playerengine.help.strict");
+        List<String> misses = collectMisses(dispatcher);
+
+        if (misses.isEmpty()) {
+            return;
+        }
+
+        if (strict) {
+            throw new IllegalStateException(
+                "Help coverage gaps (" + misses.size() + " undocumented leaf/leaves): " + String.join("; ", misses));
+        }
+        for (String miss : misses) {
+            Debug.logWarning("HelpCoverageVerifier: undocumented command leaf: %s", miss);
+        }
+    }
+
+    /**
+     * The coverage misses of both command roots against {@code dispatcher} (one {@code "<root> <path>"} entry
+     * per undocumented leaf), without reporting them. {@link #verify} is this plus the strict/warn reporting;
+     * offline tests call it directly.
+     */
+    public static List<String> collectMisses(CommandDispatcher<CommandSourceStack> dispatcher) {
         boolean strict = Boolean.getBoolean("playerengine.help.strict");
         List<String> misses = new ArrayList<>();
 
@@ -114,18 +134,7 @@ public final class HelpCoverageVerifier {
                 }
             }
         }
-
-        if (misses.isEmpty()) {
-            return;
-        }
-
-        if (strict) {
-            throw new IllegalStateException(
-                "Help coverage gaps (" + misses.size() + " undocumented leaf/leaves): " + String.join("; ", misses));
-        }
-        for (String miss : misses) {
-            Debug.logWarning("HelpCoverageVerifier: undocumented command leaf: %s", miss);
-        }
+        return misses;
     }
 
     /**

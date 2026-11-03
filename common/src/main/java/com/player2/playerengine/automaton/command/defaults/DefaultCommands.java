@@ -24,7 +24,8 @@ import com.player2.playerengine.executor.StepExecution;
 import com.player2.playerengine.executor.StepState;
 import com.player2.playerengine.player2api.BudgetConfigCommands;
 import com.player2.playerengine.player2api.JoulesCache;
-import com.player2.playerengine.player2api.ProfileUrlResolver;
+import com.player2.playerengine.player2api.SuggestionCommands;
+import com.player2.playerengine.player2api.routing.ModelSuggestionStore;
 import com.player2.playerengine.player2api.config.Player2PayerMode;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
 import com.player2.playerengine.player2api.network.Player2ServerNetworking;
@@ -196,11 +197,16 @@ public final class DefaultCommands {
       }
    }
 
-   private static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
+   /**
+    * Registers the {@code /playerengine} command tree (with its help entries) on {@code dispatcher}. Public so the
+    * offline help-coverage self-test can register the production tree on a fresh dispatcher.
+    */
+   public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
       // Contribute help metadata for every /playerengine player2/chain leaf, and delegate the
       // budget sub-leaves to BudgetConfigCommands. Idempotent put-by-path, safe to re-fire.
       contributePlayer2Help();
       BudgetConfigCommands.registerHelpEntries();
+      SuggestionCommands.registerHelpEntries();
       LiteralArgumentBuilder<CommandSourceStack> root = Commands.literal(PlayerEngine.MOD_ID).requires(s -> s.hasPermission(2));
       root.then(Commands.literal("player2")
             .then(Commands.literal("reload").executes(ctx -> {
@@ -208,6 +214,7 @@ public final class DefaultCommands {
                   return 0;
                }
                Player2ServerConfigHolder.load();
+               ModelSuggestionStore.reload();
                syncPlayer2ConfigToAllPlayers(ctx.getSource());
                ctx.getSource().sendSuccess(() -> Component.translatable("message.playerengine.config.reload_success"), false);
                return 1;
@@ -341,34 +348,18 @@ public final class DefaultCommands {
                            return BudgetConfigCommands.setJoulesRefresh(ctx.getSource(),
                                    IntegerArgumentType.getInteger(ctx, "seconds"));
                         })))
-                  .then(Commands.literal("fallback_profile")
-                        .then(Commands.argument("name", StringArgumentType.string()).executes(ctx -> {
-                           if (!isLogicalServer(ctx.getSource())) return 0;
-                           String raw = StringArgumentType.getString(ctx, "name");
-                           String profileName = raw.equalsIgnoreCase("none") ? null : raw;
-                           return BudgetConfigCommands.setFallbackProfile(ctx.getSource(), profileName);
-                        })))
-                  .then(Commands.literal("fallback_behavior")
-                        .then(Commands.literal("switch").executes(ctx -> {
-                           if (!isLogicalServer(ctx.getSource())) return 0;
-                           return BudgetConfigCommands.setFallbackBehaviorSwitch(ctx.getSource());
-                        }))
-                        .then(Commands.literal("stop").executes(ctx -> {
-                           if (!isLogicalServer(ctx.getSource())) return 0;
-                           return BudgetConfigCommands.setFallbackBehaviorStop(ctx.getSource());
-                        })))
                   .then(Commands.literal("reset").executes(ctx -> {
                      if (!isLogicalServer(ctx.getSource())) return 0;
                      BudgetTracker.resetAll();
                      JoulesCache.invalidateAll();
-                     ProfileUrlResolver.invalidateCache();
-                     ctx.getSource().sendSuccess(() -> Component.translatable("message.playerengine.budget.reset_success"), false);
+                     ctx.getSource().sendSuccess(() -> Component.translatable("message.playerengine.budget.reset_done"), false);
                      return 1;
                   }))
                   .then(Commands.literal("status").executes(ctx -> {
                      if (!isLogicalServer(ctx.getSource())) return 0;
                      return BudgetConfigCommands.status(ctx.getSource());
                   })))
+            .then(SuggestionCommands.node(DefaultCommands::isLogicalServer))
             .then(Commands.literal("chain")
                   .then(Commands.literal("status").executes(ctx -> {
                      if (!isLogicalServer(ctx.getSource())) return 0;
@@ -592,7 +583,7 @@ public final class DefaultCommands {
    private static void sendConsoleBaritoneFallbackHelp(CommandSourceStack source) {
       source.sendSuccess(() -> Component.translatable("message.playerengine.commands.console_help_header"), false);
       source.sendSuccess(() -> Component.translatable("message.playerengine.commands.console_help_admin"), false);
-      source.sendSuccess(() -> Component.translatable("message.playerengine.commands.console_help_budget"), false);
+      source.sendSuccess(() -> Component.translatable("message.playerengine.commands.console_help_budget_limits"), false);
       source.sendSuccess(() -> Component.translatable("message.playerengine.commands.console_help_chain"), false);
       source.sendSuccess(() -> Component.translatable("message.playerengine.commands.console_help_ingame"), false);
    }

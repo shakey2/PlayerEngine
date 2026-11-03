@@ -38,11 +38,6 @@
   "help.playerengine.rag-inspect.long": "Yürüten oyuncunun dizinindeki birleştirilmiş araç belgesinin tüm alanlarını gösterir; bir kaplama tarafından eklenen anahtar kelimeler ve örnekler [+] ile işaretlenir.",
   "help.playerengine.rag-inspect.arg.toolId": "İncelenecek araç kimliği.",
 
-  "help.playerengine.routing-probe.short": "Bir görev sınıfı için model katmanı yönlendirme kararını kuru çalıştırmayla test eder.",
-  "help.playerengine.routing-probe.long": "Yalnızca OP, salt okunur (HTTP yok). Bir görev sınıfı için yönlendirme sonucunu gösterir; isteğe bağlı olarak Joules bakiyesini veya yumuşak bütçe koşulunu simüle edebilir.",
-  "help.playerengine.routing-probe.arg.taskClass": "Test edilecek yapay zeka görev sınıfı (örn. CONVERSATION).",
-  "help.playerengine.routing-probe-simulate-soft-budget.short": "Yumuşak bütçe koşulunu simüle ederek yönlendirmeyi test eder.",
-  "help.playerengine.routing-probe-simulate-joules-soft-budget.short": "Joules bakiyesini ve yumuşak bütçe koşulunu simüle ederek yönlendirmeyi test eder.",
 
   "help.playerengine.capability-status.short": "ModIntelligence yetenek haritası durum sayaçlarını göster.",
   "help.playerengine.capability-query.short": "Metinle eşleşen konular için yetenek dizinini sorgula.",
@@ -86,10 +81,6 @@
   "help.playerengine.player2-budget-joules_hard.arg.value": "Katı Joules eşiği (0 = devre dışı).",
   "help.playerengine.player2-budget-joules_refresh.short": "Joules bakiyesinin ne sıklıkta yenileneceğini ayarlayın.",
   "help.playerengine.player2-budget-joules_refresh.arg.seconds": "Saniye cinsinden yenileme aralığı (60-86400).",
-  "help.playerengine.player2-budget-fallback-profile.short": "Yumuşak bütçede kullanılan yedek AI profilini ayarlayın (veya none).",
-  "help.playerengine.player2-budget-fallback-profile.arg.name": "Profil adı veya temizlemek için none.",
-  "help.playerengine.player2-budget-fallback-behavior-switch.short": "Yumuşak bütçede yedek profile geçin.",
-  "help.playerengine.player2-budget-fallback-behavior-stop.short": "Yumuşak bütçede AI çağrılarını durdurun.",
   "help.playerengine.player2-budget-reset.short": "Tüm bütçe sayaçlarını ve Joules önbelleklerini sıfırlayın.",
   "help.playerengine.player2-budget-status.short": "Mevcut bütçe eşiklerini ve kullanımı gösterin.",
 
@@ -101,9 +92,7 @@
   "message.playerengine.budget.hard_limit_calls": "[PlayerEngine] AI çağrı bütçesi katı sınırına ulaşıldı. Pencere sıfırlanana kadar yeni AI isteği gönderilmeyecek (~%s dk).",
   "message.playerengine.budget.hard_limit_joules": "[PlayerEngine] Joules bakiyesi devam etmek için çok düşük. Bakiye yenilenene kadar yeni AI isteği gönderilmeyecek.",
   "message.playerengine.budget.soft_limit_paused": "[PlayerEngine] AI bütçesi yumuşak sınırına ulaşıldı. AI istekleri duraklatıldı. Devam etmek için /player2npc budget reset komutunu kullanın.",
-  "message.playerengine.budget.soft_limit_switch": "[PlayerEngine] AI bütçesi yumuşak sınırına ulaşıldı. Yedek profile geçiliyor: %s.",
   "message.playerengine.budget.insufficient_joules": "Yetersiz Joules. Lütfen hesabınızı https://player2.game adresinde doldurun.",
-  "message.playerengine.budget.reset_success": "Bütçe pencereleri, Joules önbelleği ve profil önbelleği temizlendi.",
 
   "message.playerengine.budget.error.no_server": "Sunucu yok.",
   "message.playerengine.budget.error.player_only": "Bu bütçe komutunu adanmış bir sunucuda oyuncu olarak çalıştırın (oyuncu başına player-budget.json).",
@@ -112,7 +101,6 @@
   "message.playerengine.budget.status.thresholds_from": "Eşik kaynağı: %s",
   "message.playerengine.budget.status.call_limits": "Çağrı sınırları: soft=%s hard=%s window=%smin",
   "message.playerengine.budget.status.joules_thresholds": "Joules eşikleri: soft=%s hard=%s refresh=%ss",
-  "message.playerengine.budget.status.fallback": "Yedek (sunucu genelinde): profile=%s behavior=%s",
   "message.playerengine.budget.status.no_call_windows": "Etkin çağrı penceresi yok.",
   "message.playerengine.budget.status.call_window_entry": "  %s: calls=%s resets_in=%ss",
   "message.playerengine.budget.status.no_joules_data": "Önbelleğe alınmış Joules verisi yok.",
@@ -126,9 +114,6 @@
   "message.playerengine.budget.field.hard_joules": "hardJoulesThreshold=%s (0=devre dışı)",
   "message.playerengine.budget.field.window_minutes": "budgetWindowMinutes=%s (pencereler sıfırlandı)",
   "message.playerengine.budget.field.joules_refresh": "joulesRefreshIntervalSeconds=%s",
-  "message.playerengine.budget.field.fallback_profile": "fallbackProfile=%s (profil önbelleği temizlendi)",
-  "message.playerengine.budget.field.fallback_behavior_switch": "budgetFallbackBehavior=SWITCH_PROFILE",
-  "message.playerengine.budget.field.fallback_behavior_stop": "budgetFallbackBehavior=HARD_STOP",
 
   "message.playerengine.commands.queue_clear": "PlayerEngine kuyruk temizleme: %1$d konuşma kuyruğu boşaltıldı, %2$d LLM kovası kapatıldı.",
   "message.playerengine.commands.queue_clear_scoped": "PlayerEngine kuyruk temizleme (%1$s): %2$d konuşma kuyruğu boşaltıldı, %3$d LLM kovası kapatıldı.",
@@ -143,7 +128,6 @@
   "message.playerengine.commands.no_automaton_npc": "Hiçbir yüklü boyutta Automaton NPC yok — Baritone komutları dünya içi bir yürütücüye ihtiyaç duyar. Sunucu faturalandırma/proxy ayarları için /playerengine player2 ... komutunu kullanın.",
   "message.playerengine.commands.console_help_header": "=== PlayerEngine (dünyada Automaton yok) ===",
   "message.playerengine.commands.console_help_admin": "Sunucu yöneticisi: /playerengine player2 reload | payer prompter|owner | dedicated <true|false> | owner_offline_continue <true|false> | call_by_name <true|false>",
-  "message.playerengine.commands.console_help_budget": "Bütçe: /playerengine player2 budget soft|hard|window|joules_soft|joules_hard|joules_refresh|fallback_profile|fallback_behavior|reset|status",
   "message.playerengine.commands.console_help_chain": "Zincir tanılaması: /playerengine player2 chain status",
   "message.playerengine.commands.console_help_ingame": "Oyun içinde (oyuncu olarak): /playerengine help — veya tam konsol Baritone yönlendirmesi için bir Automaton yükleyin.",
 
@@ -164,7 +148,6 @@
   "message.playerengine.rag.reset_learned_console_error": "Konsol, reset_learned --all-owners kullanmalı veya oyuncu aracılığıyla sahip bağlamını belirtmelidir.",
   "message.playerengine.rag.reset_learned_success": "%1$s%2$s için öğrenilmiş katmanlar sıfırlandı (%3$d sahip dizini etkilendi).",
 
-  "message.playerengine.routing.unknown_task_class": "Bilinmeyen görev sınıfı: %s. RETRIEVAL, RERANKING, SUMMARIZATION, PLANNING veya DECISION kullanın.",
 
   "message.playerengine.capability.inspect_not_found": "%1$s %2$s için yetenek haritası bulunamadı",
   "message.playerengine.capability.rebuild_started": "ModIntelligence yeniden oluşturma başlatıldı (asenkron)",

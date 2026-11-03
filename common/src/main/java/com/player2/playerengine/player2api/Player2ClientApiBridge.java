@@ -5,17 +5,23 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.player2.playerengine.executor.StopReason;
 import com.player2.playerengine.PlayerEngine;
+import com.player2.playerengine.player2api.routing.ChatRequestRouting;
+import com.player2.playerengine.player2api.utils.Player2HTTPUtils;
 import dev.architectury.networking.NetworkManager;
+import dev.architectury.platform.Platform;
 import io.netty.buffer.Unpooled;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerPlayer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.jetbrains.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -39,6 +45,8 @@ public final class Player2ClientApiBridge {
     private static final long CHAT_COMPLETION_TIMEOUT_SECONDS = 45;
     private static final String CHAT_COMPLETION_ENDPOINT = "/v1/chat/completions";
     private static final Map<String, PendingRequest> PENDING_REQUESTS = new ConcurrentHashMap<>();
+    /** Players for whom the relay-trailer note was already logged this session (no capability is tracked). */
+    private static final Set<UUID> RELAY_NOTE_LOGGED = ConcurrentHashMap.newKeySet();
 
     private record PendingRequest(UUID playerId, CompletableFuture<JsonObject> future) {
     }
@@ -61,7 +69,17 @@ public final class Player2ClientApiBridge {
 
     public static Map<String, JsonElement> sendJson(ServerPlayer player, String clientId, String method,
             String endpoint, JsonObject requestBody, long timeoutSeconds) throws Exception {
-        JsonObject response = sendJsonObject(player, clientId, method, endpoint, requestBody, timeoutSeconds);
+        return sendJson(player, clientId, method, endpoint, requestBody, timeoutSeconds, null);
+    }
+
+    /**
+     * Routing-aware relay: the server-computed routing travels in the request packet trailer and the player's
+     * game attaches the headers. The reply packet is unchanged, so the caller cannot learn whether it did.
+     */
+    public static Map<String, JsonElement> sendJson(ServerPlayer player, String clientId, String method,
+            String endpoint, JsonObject requestBody, long timeoutSeconds, @Nullable ChatRequestRouting routing)
+            throws Exception {
+        JsonObject response = sendJsonObject(player, clientId, method, endpoint, requestBody, timeoutSeconds, routing);
         return toMap(response);
     }
 
@@ -88,8 +106,58 @@ public final class Player2ClientApiBridge {
         }
     }
 
+    /**
+     * Logs once per player per session that routing went out in the relay trailer. The server can't tell an
+     * older client, which ignores the trailer and uses the player's own default model.
+     *
+     * @return true when this call logged the note
+     */
+    static boolean noteRelayTrailer(UUID playerId, String playerName) {
+        if (playerId == null || !RELAY_NOTE_LOGGED.add(playerId)) {
+            return false;
+        }
+        LOGGER.info("Player2 routing for {} is sent in the relay trailer; clients older than PlayerEngine {} "
+                + "ignore it and use the player's own default model", playerName, modVersionForLog());
+        return true;
+    }
+
+    /** Clears the relay note for one player (call on {@code PLAYER_QUIT}). */
+    public static void onPlayerQuit(UUID playerId) {
+        if (playerId != null) {
+            RELAY_NOTE_LOGGED.remove(playerId);
+        }
+    }
+
+    /** Clears every relay note (call on server stop). */
+    public static void onServerStopped() {
+        RELAY_NOTE_LOGGED.clear();
+    }
+
+    private static String modVersionForLog() {
+        try {
+            return Platform.getMod(PlayerEngine.MOD_ID).getVersion();
+        } catch (Throwable unavailable) {
+            // Diagnostic only (and headless self-tests have no platform): fall back to a fixed phrase.
+            return "this version";
+        }
+    }
+
     public static JsonObject sendJsonObject(ServerPlayer player, String clientId, String method, String endpoint,
             JsonObject requestBody, long timeoutSeconds) throws Exception {
+        return sendJsonObject(player, clientId, method, endpoint, requestBody, timeoutSeconds, null);
+    }
+
+    /**
+     * Sends one proxy request. A non-null {@code routing} is allowed only on {@code POST /v1/chat/completions}
+     * ({@link IllegalArgumentException} otherwise). The total encoded size, trailer included, is checked
+     * against the payload ceiling before anything is sent.
+     */
+    public static JsonObject sendJsonObject(ServerPlayer player, String clientId, String method, String endpoint,
+            JsonObject requestBody, long timeoutSeconds, @Nullable ChatRequestRouting routing) throws Exception {
+        if (routing != null && !Player2HTTPUtils.isRoutableChatRequest(method, endpoint)) {
+            throw new IllegalArgumentException("Player2 routing is only allowed on POST "
+                    + Player2HTTPUtils.CHAT_COMPLETIONS_ENDPOINT);
+        }
         String requestId = UUID.randomUUID().toString();
         CompletableFuture<JsonObject> future = new CompletableFuture<>();
         PENDING_REQUESTS.put(requestId, new PendingRequest(player.getUUID(), future));
@@ -97,20 +165,17 @@ public final class Player2ClientApiBridge {
         try {
             byte[] payload = requestBody == null ? new byte[0]
                     : requestBody.toString().getBytes(StandardCharsets.UTF_8);
-            if (payload.length > MAX_PAYLOAD_BYTES) {
-                PENDING_REQUESTS.remove(requestId);
-                throw new IllegalArgumentException("Player2 proxy request too large: " + payload.length + " bytes");
-            }
 
             FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
-            buf.writeUtf(requestId);
-            buf.writeUtf(clientId);
-            buf.writeUtf(method == null ? "GET" : method);
-            buf.writeUtf(endpoint == null ? "" : endpoint);
-            buf.writeByteArray(payload);
+            boolean trailerWritten = Player2ProxyRequestCodec.encodeRequest(buf,
+                    new Player2ProxyRequestCodec.ProxyRequest(requestId, clientId, method, endpoint, payload,
+                            Optional.ofNullable(routing)));
 
             LOGGER.info("Server: Player2 proxy {} {} {} (timeout={}s) -> client {}",
                     requestId, method, endpoint, timeoutSeconds, player.getName().getString());
+            if (trailerWritten) {
+                noteRelayTrailer(player.getUUID(), player.getName().getString());
+            }
             player.connection.send(NetworkManager.toPacket(NetworkManager.Side.S2C,
                     PlayerEngine.CLIENT_PLAYER2_PROXY_REQUEST_PACKET_ID, buf));
 

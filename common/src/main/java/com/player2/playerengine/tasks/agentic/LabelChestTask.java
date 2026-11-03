@@ -6,6 +6,7 @@ import com.player2.playerengine.agentic.AgenticStorageTarget;
 import com.player2.playerengine.agentic.steps.LabelChestParams;
 import com.player2.playerengine.agentic.steps.SignLabelText;
 import com.player2.playerengine.player2api.AiTaskClass;
+import com.player2.playerengine.player2api.routing.Player2Feature;
 import com.player2.playerengine.player2api.ConversationHistory;
 import com.player2.playerengine.player2api.Player2APIService;
 import com.player2.playerengine.tasks.base.Task;
@@ -464,7 +465,8 @@ public final class LabelChestTask extends Task implements DescribesProgress {
                             + " at " + formatPos(target.pos())
                             + ". Keep it concise; first line is a heading.",
                     api);
-            String reply = api.completeConversationToString(history, AiTaskClass.SUMMARIZATION);
+            String reply = api.completeConversationToString(history, AiTaskClass.SUMMARIZATION,
+                    Player2Feature.SUMMARIES_AND_LABELS);
             if (reply == null || reply.isBlank()) {
                 return null;
             }

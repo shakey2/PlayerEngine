@@ -38,11 +38,6 @@
   "help.playerengine.rag-inspect.long": "実行したプレイヤーのインデックスにおけるマージ済みツールドキュメントの全フィールドを表示します。オーバーレイによって追加されたキーワードや例には[+]が付きます。",
   "help.playerengine.rag-inspect.arg.toolId": "検査対象のツールID。",
 
-  "help.playerengine.routing-probe.short": "タスククラスに対するモデル階層ルーティング判定をドライランで確認します。",
-  "help.playerengine.routing-probe.long": "OP専用、読み取り専用（HTTP通信なし）。タスククラスのルーティング結果を表示します。オプションでJoules残高やソフト予算の条件をシミュレートできます。",
-  "help.playerengine.routing-probe.arg.taskClass": "検証対象のAIタスククラス（例：CONVERSATION）。",
-  "help.playerengine.routing-probe-simulate-soft-budget.short": "ソフト予算の条件をシミュレートしながらルーティングを検証します。",
-  "help.playerengine.routing-probe-simulate-joules-soft-budget.short": "Joules残高とソフト予算の条件をシミュレートしながらルーティングを検証します。",
 
   "help.playerengine.capability-status.short": "ModIntelligenceのケーパビリティマップのステータスカウンターを表示します。",
   "help.playerengine.capability-query.short": "指定したテキストに一致する対象をケーパビリティインデックスから検索します。",
@@ -86,10 +81,6 @@
   "help.playerengine.player2-budget-joules_hard.arg.value": "ハードJoulesしきい値（0=無効）。",
   "help.playerengine.player2-budget-joules_refresh.short": "Joules残高の更新頻度を設定します。",
   "help.playerengine.player2-budget-joules_refresh.arg.seconds": "更新間隔（秒単位、60〜86400）。",
-  "help.playerengine.player2-budget-fallback-profile.short": "ソフト予算到達時に使用するフォールバックAIプロファイルを設定します（未設定にする場合はnone）。",
-  "help.playerengine.player2-budget-fallback-profile.arg.name": "プロファイル名。クリアするにはnoneを指定します。",
-  "help.playerengine.player2-budget-fallback-behavior-switch.short": "ソフト予算に達した場合、フォールバックプロファイルに切り替えます。",
-  "help.playerengine.player2-budget-fallback-behavior-stop.short": "ソフト予算に達した場合、AI呼び出しを停止します。",
   "help.playerengine.player2-budget-reset.short": "すべての予算カウンターとJoulesキャッシュをリセットします。",
   "help.playerengine.player2-budget-status.short": "現在の予算しきい値と使用状況を表示します。",
 
@@ -101,10 +92,8 @@
   "message.playerengine.budget.hard_limit_calls": "[PlayerEngine] AI呼び出し予算のハード上限に達しました。ウィンドウがリセットされるまで（約%s分）、新しいAIリクエストは行われません。",
   "message.playerengine.budget.hard_limit_joules": "[PlayerEngine] Joules残高が不足しているため続行できません。残高が回復するまで、新しいAIリクエストは行われません。",
   "message.playerengine.budget.soft_limit_paused": "[PlayerEngine] AI予算のソフト上限に達しました。AIリクエストを一時停止しました。再開するには /player2npc budget reset を使用してください。",
-  "message.playerengine.budget.soft_limit_switch": "[PlayerEngine] AI予算のソフト上限に達しました。フォールバックプロファイルに切り替えます：%s。",
   "message.playerengine.budget.insufficient_joules": "Joulesが不足しています。https://player2.game でアカウントにチャージしてください。",
 
-  "message.playerengine.budget.reset_success": "予算ウィンドウ、Joulesキャッシュ、プロファイルキャッシュをクリアしました。",
 
   "message.playerengine.budget.error.no_server": "サーバーがありません。",
   "message.playerengine.budget.error.player_only": "このbudgetコマンドは専用サーバー上でプレイヤーとして実行してください（プレイヤーごとのplayer-budget.json）。",
@@ -113,7 +102,6 @@
   "message.playerengine.budget.status.thresholds_from": "しきい値の取得元: %s",
   "message.playerengine.budget.status.call_limits": "呼び出し制限: soft=%s hard=%s window=%smin",
   "message.playerengine.budget.status.joules_thresholds": "Joulesしきい値: soft=%s hard=%s refresh=%ss",
-  "message.playerengine.budget.status.fallback": "フォールバック (サーバー全体): profile=%s behavior=%s",
   "message.playerengine.budget.status.no_call_windows": "アクティブな呼び出しウィンドウはありません。",
   "message.playerengine.budget.status.call_window_entry": "  %s: calls=%s resets_in=%ss",
   "message.playerengine.budget.status.no_joules_data": "キャッシュされたJoulesデータはありません。",
@@ -127,9 +115,6 @@
   "message.playerengine.budget.field.hard_joules": "hardJoulesThreshold=%s (0=無効)",
   "message.playerengine.budget.field.window_minutes": "budgetWindowMinutes=%s (ウィンドウがリセットされます)",
   "message.playerengine.budget.field.joules_refresh": "joulesRefreshIntervalSeconds=%s",
-  "message.playerengine.budget.field.fallback_profile": "fallbackProfile=%s (プロファイルキャッシュがクリアされました)",
-  "message.playerengine.budget.field.fallback_behavior_switch": "budgetFallbackBehavior=SWITCH_PROFILE",
-  "message.playerengine.budget.field.fallback_behavior_stop": "budgetFallbackBehavior=HARD_STOP",
 
   "message.playerengine.commands.queue_clear": "PlayerEngineキュークリア：会話キューを%1$d件空にし、LLMバケットを%2$d件停止しました。",
   "message.playerengine.commands.queue_clear_scoped": "PlayerEngineキュークリア (%1$s)：会話キューを%2$d件空にし、LLMバケットを%3$d件停止しました。",
@@ -144,7 +129,6 @@
   "message.playerengine.commands.no_automaton_npc": "読み込み済みのディメンションにAutomaton NPCが存在しません — Baritoneコマンドにはワールド内の実行役が必要です。サーバーの課金/プロキシ設定には/playerengine player2 ...を使用してください。",
   "message.playerengine.commands.console_help_header": "=== PlayerEngine (ワールド内にAutomatonなし) ===",
   "message.playerengine.commands.console_help_admin": "サーバー管理: /playerengine player2 reload | payer prompter|owner | dedicated <true|false> | owner_offline_continue <true|false> | call_by_name <true|false>",
-  "message.playerengine.commands.console_help_budget": "予算: /playerengine player2 budget soft|hard|window|joules_soft|joules_hard|joules_refresh|fallback_profile|fallback_behavior|reset|status",
   "message.playerengine.commands.console_help_chain": "チェーン診断: /playerengine player2 chain status",
   "message.playerengine.commands.console_help_ingame": "ゲーム内（プレイヤーとして）: /playerengine help――または、コンソールでの完全なBaritoneルーティングを利用するにはAutomatonをロードしてください。",
 
@@ -165,7 +149,6 @@
   "message.playerengine.rag.reset_learned_console_error": "コンソールではreset_learned --all-ownersを使用するか、playerでオーナーコンテキストを指定してください。",
   "message.playerengine.rag.reset_learned_success": "%1$s%2$sの学習済みオーバーレイをリセットしました（オーナーディレクトリ%3$d件が対象）。",
 
-  "message.playerengine.routing.unknown_task_class": "タスククラス「%s」は不明です。RETRIEVAL, RERANKING, SUMMARIZATION, PLANNING, or DECISION のいずれかを使用してください。",
 
   "message.playerengine.capability.inspect_not_found": "%1$s %2$s のケイパビリティマップが見つかりません",
   "message.playerengine.capability.rebuild_started": "ModIntelligenceの再構築を開始しました（非同期）",

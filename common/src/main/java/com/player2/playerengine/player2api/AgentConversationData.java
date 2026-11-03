@@ -3,6 +3,7 @@ package com.player2.playerengine.player2api;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
@@ -33,6 +34,7 @@ import com.player2.playerengine.schematics.SchematicLookupEpisode;
 import com.player2.playerengine.player2api.Event.InfoMessage;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
 import com.player2.playerengine.player2api.config.Player2ServerRuntimeConfig;
+import com.player2.playerengine.player2api.routing.Player2Feature;
 import com.player2.playerengine.player2api.status.AgentStatus;
 import com.player2.playerengine.player2api.status.StatusUtils;
 import com.player2.playerengine.player2api.status.WorldStatus;
@@ -60,6 +62,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.LivingEntity;
+import org.jetbrains.annotations.Nullable;
 
 public class AgentConversationData {
 
@@ -181,6 +184,19 @@ public class AgentConversationData {
     /** Max consecutive parse-failure re-prompts before giving up this chain and notifying the player only. */
     private static final int MAX_PARSE_RETRY = 2;
 
+    /** Model-facing re-prompt queued after a JSON parse failure (raw English; never keyed). */
+    static final String PARSE_RETRY_MESSAGE =
+            "Your previous reply could not be read because it was not valid JSON. "
+            + "Resend ONLY a single valid JSON object with the \"message\" and \"command\" fields, "
+            + "no extra text, no markdown code fences.";
+
+    /**
+     * The queued JSON parse-failure retry and the feature of the turn that failed, so the retry turn keeps that
+     * feature even when other non-player notes are batched with it. Set by {@link #recordParseRetry}; cleared when
+     * the batch holding the retry is taken ({@link #beginTurn}) and by {@link #invalidateProcessingTurn}.
+     */
+    private ParseRetryCarry pendingParseRetry = null;
+
     /**
      * Transient (no NBT): how many consecutive non-silent replies this bot has made to peer
      * (CharacterMessage) turns without an intervening human/owner turn. Drives the count-aware
@@ -252,11 +268,98 @@ public class AgentConversationData {
         return chainInitiatorUsername;
     }
 
-    /** Immutable runtime-only origin captured for one ordinary queue turn. */
-    record DispatchOrigin(boolean tagged, String username, boolean commandFeedback) {
-        static DispatchOrigin untagged() {
-            return new DispatchOrigin(false, null, false);
+    /**
+     * Immutable runtime-only origin captured for one ordinary queue turn. {@code feature} is the
+     * {@code player2-resource} key every model request of this turn carries (initial dispatch, deep-search
+     * handoff and post-decision retry alike).
+     */
+    record DispatchOrigin(boolean tagged, String username, boolean commandFeedback, Player2Feature feature) {
+        DispatchOrigin {
+            Objects.requireNonNull(feature, "feature");
         }
+
+        /** Derives the feature from {@code commandFeedback}: Doing Tasks for command feedback, else Chat. */
+        DispatchOrigin(boolean tagged, String username, boolean commandFeedback) {
+            this(tagged, username, commandFeedback, featureForCommandFeedback(commandFeedback));
+        }
+
+        static DispatchOrigin untagged() {
+            return new DispatchOrigin(false, null, false, Player2Feature.CHAT_AND_PERSONALITY);
+        }
+    }
+
+    private static Player2Feature featureForCommandFeedback(boolean commandFeedback) {
+        return commandFeedback ? Player2Feature.DOING_TASKS : Player2Feature.CHAT_AND_PERSONALITY;
+    }
+
+    /** A queued parse-failure retry and the feature of the turn whose reply could not be parsed. */
+    record ParseRetryCarry(Event.InfoMessage retryEvent, Player2Feature feature) {
+        ParseRetryCarry {
+            Objects.requireNonNull(retryEvent, "retryEvent");
+            Objects.requireNonNull(feature, "feature");
+        }
+    }
+
+    static ParseRetryCarry parseRetryCarry(Event.InfoMessage retry, DispatchOrigin failedTurn) {
+        Objects.requireNonNull(failedTurn, "failedTurn");
+        return new ParseRetryCarry(retry, failedTurn.feature());
+    }
+
+    /**
+     * The feature of one selected batch. A carried parse retry keeps the failed turn's feature when the batch
+     * holds that exact retry event and no player message (other non-player notes batched with it don't matter);
+     * otherwise command feedback is Doing Tasks and everything else Chat and Personality.
+     */
+    static Player2Feature featureForTurn(DispatchSlice slice, Collection<? extends Event> batch,
+            @Nullable ParseRetryCarry carry) {
+        Objects.requireNonNull(slice, "slice");
+        if (carry != null && batch != null && containsSameEvent(batch, carry.retryEvent())
+                && batch.stream().noneMatch(event -> event instanceof Event.UserMessage)) {
+            return carry.feature();
+        }
+        return featureForCommandFeedback(slice.commandFeedback());
+    }
+
+    /** One selected turn: the head slice, the events taken for it, its frozen origin, and whether it took the carry. */
+    record TurnSelection(DispatchSlice slice, Deque<Event> events, DispatchOrigin origin, boolean carryConsumed) {
+    }
+
+    /**
+     * Today's selection steps on a plain deque: select the head slice, take it, freeze its origin with the
+     * feature from {@link #featureForTurn}. Returns {@code null} (queue untouched) when nothing is selectable.
+     */
+    static @Nullable TurnSelection selectTurn(Deque<Event> queue, String chainInitiator,
+            @Nullable ParseRetryCarry carry) {
+        DispatchSlice slice = selectDispatchSlice(queue, chainInitiator);
+        if (slice.count() <= 0) {
+            return null;
+        }
+        Deque<Event> events = takeDispatchSlice(queue, slice.count());
+        DispatchOrigin origin = freezeSelectedTurnOrigin(slice, featureForTurn(slice, events, carry));
+        boolean carryConsumed = carry != null && containsSameEvent(events, carry.retryEvent());
+        return new TurnSelection(slice, events, origin, carryConsumed);
+    }
+
+    /** The feature every model request of the active turn carries. */
+    static Player2Feature featureForDispatch(DispatchOrigin activeOrigin) {
+        return activeOrigin == null ? Player2Feature.CHAT_AND_PERSONALITY : activeOrigin.feature();
+    }
+
+    private static boolean containsSameEvent(Iterable<? extends Event> events, Event target) {
+        for (Event event : events) {
+            if (event == target) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The started turn returned by {@link #beginTurn}. {@code consumedCarry} is the parse-retry carry this batch
+     * took (or {@code null}); a history-admission retry hands it back so the re-selected batch keeps its feature.
+     */
+    record TurnStart(long ticket, DispatchSlice slice, Deque<Event> events, DispatchOrigin origin,
+            @Nullable ParseRetryCarry consumedCarry) {
     }
 
     /** Pure head-slice result shared by dispatcher billing preview and process. */
@@ -309,9 +412,15 @@ public class AgentConversationData {
      */
     static DispatchOrigin freezeSelectedTurnOrigin(DispatchSlice slice) {
         Objects.requireNonNull(slice, "slice");
+        return freezeSelectedTurnOrigin(slice, featureForCommandFeedback(slice.commandFeedback()));
+    }
+
+    /** As {@link #freezeSelectedTurnOrigin(DispatchSlice)} with the feature chosen by {@link #featureForTurn}. */
+    static DispatchOrigin freezeSelectedTurnOrigin(DispatchSlice slice, Player2Feature feature) {
+        Objects.requireNonNull(slice, "slice");
         return new DispatchOrigin(true,
                 slice.tagged() ? slice.originUsername() : slice.relayInitiator(),
-                slice.commandFeedback());
+                slice.commandFeedback(), feature);
     }
 
     /** True only while dispatching a model response whose selected event is command feedback. */
@@ -555,84 +664,21 @@ public class AgentConversationData {
             Consumer<String> extOnErrMsg,
             LLMCompleter completer) {
 
-        final long turnTicket;
-        final DispatchSlice turnSlice;
-        final DispatchOrigin turnOrigin;
-        final Deque<Event> turnEvents;
-        synchronized (this) {
-            if (isProcessing) {
-                LOGGER.warn("Called queueData.process even though it was already processing! this should not happen");
-                return;
-            }
-            turnSlice = selectDispatchSlice(eventQueue, chainInitiatorUsername);
-            if (turnSlice.count() <= 0) {
-                LOGGER.warn("queueData.process called on empty event queue! this should not happen");
-                return;
-            }
-            turnTicket = conversationTurnGate.issueTicket();
-            activeTurnTicket = turnTicket;
-            isProcessing = true;
-            turnEvents = takeDispatchSlice(eventQueue, turnSlice.count());
-            turnOrigin = freezeSelectedTurnOrigin(turnSlice);
-            activeTurnOrigin = turnOrigin;
+        final TurnStart turnStart = beginTurn();
+        if (turnStart == null) {
+            return;
         }
+        final long turnTicket = turnStart.ticket();
+        final DispatchSlice turnSlice = turnStart.slice();
+        final DispatchOrigin turnOrigin = turnStart.origin();
+        final Deque<Event> turnEvents = turnStart.events();
 
         // A passive note can add context to a real turn, but can never create a turn. Prepending keeps
         // the independently dispatchable event last so reminder, RAG, payer and provenance selection
         // continue to describe the event that actually caused this request.
         mergeDeferredInfoForProcessing(turnEvents, deferredInfoQueue);
 
-        Consumer<String> onErrMsg = errMsg -> {
-            synchronized (this) {
-                if (!conversationTurnGate.accepts(turnTicket)) {
-                    LOGGER.info("Discarding stale model error after authenticated owner stop for bot={}", getName());
-                    releaseProcessing(turnTicket);
-                    return;
-                }
-                try {
-                    // DESIGN.md §3: a model JSON parse failure must reach BOTH audiences, each tailored.
-                    //   - Model: reflect "your last reply was unparseable; re-send valid JSON" into the
-                    //     conversation feedback (an InfoMessage) so it retries truthfully next round.
-                    //   - Player: a concise human line — NEVER the raw com.google.gson exception string.
-                    // The raw payload is already logged in Utils.parseCleanedJson; do not surface it here.
-                    if (isJsonRetrySignal(errMsg)) {
-                        consecutiveParseFailures++;
-                        if (consecutiveParseFailures <= MAX_PARSE_RETRY) {
-                            LOGGER.warn("[AICommandBridge]: LLM reply failed to parse as JSON for bot={} "
-                                    + "(attempt {}/{}); asking model to resend valid JSON and notifying player.",
-                                    getName(), consecutiveParseFailures, MAX_PARSE_RETRY);
-                            addEventToQueue(new InfoMessage(
-                                    "Your previous reply could not be read because it was not valid JSON. "
-                                    + "Resend ONLY a single valid JSON object with the \"message\" and \"command\" fields, "
-                                    + "no extra text, no markdown code fences."));
-                            extOnErrMsg.accept(getName() + " had trouble understanding that — let me try again.");
-                        } else {
-                            // Repeated unparseable output: stop re-prompting and tell the player plainly.
-                            LOGGER.error("[AICommandBridge]: LLM reply still unparseable after {} retries for bot={}; "
-                                    + "giving up this chain.", MAX_PARSE_RETRY, getName());
-                            consecutiveParseFailures = 0;
-                            // Give-up aborts before a model response can acknowledge this finish round.
-                            commandAwaitingFinishAck = null;
-                            resetSchematicLookupAfterJsonRetryGiveUp(schematicLookupEpisode);
-                            extOnErrMsg.accept(getName() + " couldn't respond clearly just now. Please try again.");
-                        }
-                        return;
-                    }
-                    if (Player2FailureMessages.isFailureSignal(errMsg)) {
-                        consecutiveParseFailures = resetParseRetryState(
-                                consecutiveParseFailures, schematicLookupEpisode);
-                        deferInfo(new InfoMessage(Player2FailureMessages.modelFeedback(errMsg)));
-                        extOnErrMsg.accept(errMsg);
-                        return;
-                    }
-                    consecutiveParseFailures = resetParseRetryState(
-                            consecutiveParseFailures, schematicLookupEpisode);
-                    extOnErrMsg.accept(errMsg);
-                } finally {
-                    releaseProcessing(turnTicket);
-                }
-            }
-        };
+        Consumer<String> onErrMsg = errMsg -> handleModelErrorForTurn(turnTicket, turnOrigin, errMsg, extOnErrMsg);
 
         this.lastProcessTime = System.nanoTime();
         resetB5TurnState();
@@ -686,6 +732,7 @@ public class AgentConversationData {
             // unconsumed suffix at the head and retry it on a later turn; do not call the model without it.
             synchronized (this) {
                 restoreDispatchSliceForRetry(eventQueue, turnEvents);
+                restoreParseRetryCarryForAdmissionRetry(turnTicket, turnStart.consumedCarry());
             }
             LOGGER.warn("Deferring model turn because conversation-history admission is retry-pending");
             releaseProcessing(turnTicket);
@@ -748,6 +795,120 @@ public class AgentConversationData {
                 historyWithWrappedStatus, ragUserMsg, false, false, turnTicket);
         submitDecisionIfCurrent(turnTicket, completer, historyWithWrappedStatus,
                 onLLMResponse, onErrMsg, "initial", false);
+    }
+
+    /**
+     * Starts one turn: the "already processing" and "empty queue" early returns, {@link #selectTurn} on the live
+     * queue with the pending parse-retry carry, the ticket, and the active-turn state. Clears the carry when this
+     * batch took it (and drops a carry whose retry event is no longer queued). {@code null} when no turn starts.
+     */
+    synchronized @Nullable TurnStart beginTurn() {
+        if (isProcessing) {
+            LOGGER.warn("Called queueData.process even though it was already processing! this should not happen");
+            return null;
+        }
+        ParseRetryCarry carry = pendingParseRetry;
+        TurnSelection selection = selectTurn(eventQueue, chainInitiatorUsername, carry);
+        if (selection == null) {
+            LOGGER.warn("queueData.process called on empty event queue! this should not happen");
+            return null;
+        }
+        long turnTicket = conversationTurnGate.issueTicket();
+        activeTurnTicket = turnTicket;
+        isProcessing = true;
+        activeTurnOrigin = selection.origin();
+        ParseRetryCarry consumed = null;
+        if (selection.carryConsumed()) {
+            consumed = carry;
+            pendingParseRetry = null;
+        } else if (carry != null && !containsSameEvent(eventQueue, carry.retryEvent())) {
+            pendingParseRetry = null;
+        }
+        return new TurnStart(turnTicket, selection.slice(), selection.events(), selection.origin(), consumed);
+    }
+
+    /** History admission put the batch back: give back the carry it took, unless the turn was cancelled since. */
+    private void restoreParseRetryCarryForAdmissionRetry(long turnTicket, @Nullable ParseRetryCarry consumed) {
+        if (consumed != null && pendingParseRetry == null && conversationTurnGate.accepts(turnTicket)
+                && containsSameEvent(eventQueue, consumed.retryEvent())) {
+            pendingParseRetry = consumed;
+        }
+    }
+
+    /**
+     * The model-error path of one turn ({@code process()}'s {@code onErrMsg}): stale-ticket discard, the bounded
+     * JSON parse-failure retry, the failure-signal branch and the plain error, always releasing processing.
+     */
+    void handleModelErrorForTurn(long turnTicket, DispatchOrigin turnOrigin, String errMsg,
+            Consumer<String> extOnErrMsg) {
+        synchronized (this) {
+            if (!conversationTurnGate.accepts(turnTicket)) {
+                LOGGER.info("Discarding stale model error after authenticated owner stop for bot={}", getName());
+                releaseProcessing(turnTicket);
+                return;
+            }
+            try {
+                // DESIGN.md §3: a model JSON parse failure must reach BOTH audiences, each tailored.
+                //   - Model: reflect "your last reply was unparseable; re-send valid JSON" into the
+                //     conversation feedback (an InfoMessage) so it retries truthfully next round.
+                //   - Player: a concise human line — NEVER the raw com.google.gson exception string.
+                // The raw payload is already logged in Utils.parseCleanedJson; do not surface it here.
+                if (isJsonRetrySignal(errMsg)) {
+                    consecutiveParseFailures++;
+                    if (consecutiveParseFailures <= MAX_PARSE_RETRY) {
+                        LOGGER.warn("[AICommandBridge]: LLM reply failed to parse as JSON for bot={} "
+                                + "(attempt {}/{}); asking model to resend valid JSON and notifying player.",
+                                getName(), consecutiveParseFailures, MAX_PARSE_RETRY);
+                        recordParseRetry(turnTicket, turnOrigin);
+                        extOnErrMsg.accept(getName() + " had trouble understanding that — let me try again.");
+                    } else {
+                        // Repeated unparseable output: stop re-prompting and tell the player plainly.
+                        LOGGER.error("[AICommandBridge]: LLM reply still unparseable after {} retries for bot={}; "
+                                + "giving up this chain.", MAX_PARSE_RETRY, getName());
+                        consecutiveParseFailures = 0;
+                        // Give-up aborts before a model response can acknowledge this finish round.
+                        commandAwaitingFinishAck = null;
+                        resetSchematicLookupAfterJsonRetryGiveUp(schematicLookupEpisode);
+                        extOnErrMsg.accept(getName() + " couldn't respond clearly just now. Please try again.");
+                    }
+                    return;
+                }
+                if (Player2FailureMessages.isFailureSignal(errMsg)) {
+                    consecutiveParseFailures = resetParseRetryState(
+                            consecutiveParseFailures, schematicLookupEpisode);
+                    deferInfo(new InfoMessage(Player2FailureMessages.modelFeedback(errMsg)));
+                    extOnErrMsg.accept(errMsg);
+                    return;
+                }
+                consecutiveParseFailures = resetParseRetryState(
+                        consecutiveParseFailures, schematicLookupEpisode);
+                extOnErrMsg.accept(errMsg);
+            } finally {
+                releaseProcessing(turnTicket);
+            }
+        }
+    }
+
+    /**
+     * Enqueues the parse-failure retry and remembers it with the failed turn's feature, only while
+     * {@code turnTicket} is still current; a stale ticket enqueues nothing and sets no carry.
+     */
+    synchronized boolean recordParseRetry(long turnTicket, DispatchOrigin turnOrigin) {
+        if (!conversationTurnGate.accepts(turnTicket)) {
+            return false;
+        }
+        InfoMessage retry = new InfoMessage(PARSE_RETRY_MESSAGE);
+        addEventToQueue(retry);
+        // An identical retry already at the tail is kept instead of the new one; carry the queued instance.
+        Event queued = eventQueue.peekLast();
+        InfoMessage carried = queued instanceof InfoMessage tail && tail.equals(retry) ? tail : retry;
+        pendingParseRetry = parseRetryCarry(carried, turnOrigin);
+        return true;
+    }
+
+    /** Self-test read accessor for the pending parse-retry carry. */
+    synchronized @Nullable ParseRetryCarry pendingParseRetryForSelfTest() {
+        return pendingParseRetry;
     }
 
     /**
@@ -1130,6 +1291,7 @@ public class AgentConversationData {
         activeTurnTicket = NO_ACTIVE_TURN;
         isProcessing = false;
         activeTurnOrigin = DispatchOrigin.untagged();
+        pendingParseRetry = null;
         if (completer != null && submission != null) {
             return completer.cancel(submission);
         }
@@ -1184,11 +1346,15 @@ public class AgentConversationData {
             retrievalTurn.seal();
         }
         traceRetrieval("dispatch_" + phase, null);
+        // Initial dispatch, deep-search handoff (C2) and post-decision retry (C3) all keep the turn's feature.
+        Player2Feature feature = featureForDispatch(activeTurnOrigin);
         LLMCompleter.Submission submission = handoffFromActiveRequest
                 ? completer.processToJsonAfter(activeLlmSubmission,
-                        mod.getPlayer2APIService(), history, onResponse, onError, true, AiTaskClass.DECISION)
+                        mod.getPlayer2APIService(), history, onResponse, onError, true, AiTaskClass.DECISION,
+                        feature)
                 : completer.processToJson(
-                        mod.getPlayer2APIService(), history, onResponse, onError, true, AiTaskClass.DECISION);
+                        mod.getPlayer2APIService(), history, onResponse, onError, true, AiTaskClass.DECISION,
+                        feature);
         if (!submission.accepted()) {
             LOGGER.warn("Model request submission was rejected for bot={} phase={}", getName(), phase);
             releaseProcessing(turnTicket);

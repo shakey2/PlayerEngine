@@ -41,9 +41,9 @@ import java.util.Optional;
  * {@code AuthenticationManager.invalidateToken} on 401 and the one-shot 402 reauth-retry +
  * {@code JoulesCache.invalidate}. This provider maps the resulting typed status to a bounded token
  * <b>only</b> — it must NOT re-run those side effects, and must NEVER call
- * {@code setProfileBaseUrlOverride} / {@code sendChatCompletionRequest} (that path is profile-routed +
- * chat-billing shaped). The call uses the ABSOLUTE {@code "/v1/embeddings"} path at the default
- * discovery URL (explicit-model form, never profile-routed — ties the vector space to a user profile).
+ * {@code sendChatCompletionRequest} (that path is chat-billing shaped and carries chat routing headers).
+ * The call uses the ABSOLUTE {@code "/v1/embeddings"} path at the default discovery URL (explicit-model
+ * form, no {@code player2-resource} / suggestion headers: those belong to chat completions only).
  */
 public final class EmbeddingProvider {
 

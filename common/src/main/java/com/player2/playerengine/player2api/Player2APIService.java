@@ -8,19 +8,24 @@ import com.player2.playerengine.player2api.auth.TokenStorage;
 import com.player2.playerengine.player2api.config.BudgetThresholds;
 import com.player2.playerengine.player2api.config.Player2PayerMode;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
-import com.player2.playerengine.player2api.config.Player2ServerRuntimeConfig;
 import com.player2.playerengine.player2api.manager.HeartbeatManager;
 import com.player2.playerengine.player2api.network.TtsClientPreferenceStore;
-import com.player2.playerengine.player2api.utils.Player2HTTPUtils;
+import com.player2.playerengine.player2api.routing.ChatRequestRouting;
+import com.player2.playerengine.player2api.routing.ModelSuggestionResolver;
+import com.player2.playerengine.player2api.routing.Player2Feature;
+import com.player2.playerengine.player2api.routing.SuggestionContext;
+import com.player2.playerengine.player2api.routing.SuggestionPick;
 import com.player2.playerengine.player2api.utils.Utils;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -33,8 +38,10 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.storage.LevelResource;
 import org.apache.logging.log4j.Logger;
 import org.apache.logging.log4j.LogManager;
+import org.jetbrains.annotations.Nullable;
 
    public class Player2APIService {
    private static final Logger LOGGER = LogManager.getLogger();
@@ -80,25 +87,44 @@ import org.apache.logging.log4j.LogManager;
    }
 
    private Map<String, JsonElement> api(String method, String endpoint, JsonObject body) throws Exception {
-      return Player2ApiDispatcher.route(controller, clientId, method, endpoint, body, billingOrFallback());
+      return dispatch(billingOrFallback(), method, endpoint, body, null);
    }
 
    /**
-    * NPC chat / command pick — uses {@link AiTaskClass#DECISION} (default tier).
-    *
-    * @deprecated Call {@link #completeConversation(ConversationHistory, AiTaskClass)} with an
-    *             explicit task class. Kept for legacy/test call sites.
+    * Seam: every Player2 send of this service for an already captured {@code billing}. Tests in this package
+    * override it to capture the account, endpoint and routing without any network.
     */
-   @Deprecated
-   public JsonObject completeConversation(ConversationHistory conversationHistory) throws Exception {
-      return completeConversation(conversationHistory, AiTaskClass.DECISION);
+   Map<String, JsonElement> dispatch(Player2PayerResolution.ApiBillingContext billing, String method,
+         String endpoint, JsonObject body, @Nullable ChatRequestRouting routing) throws Exception {
+      return Player2ApiDispatcher.route(controller, clientId, method, endpoint, body, billing, routing);
+   }
+
+   /** Seam: budget thresholds for the captured payer. */
+   BudgetThresholds resolveThresholds(MinecraftServer server, Player2PayerResolution.ApiBillingContext billing) {
+      return BudgetThresholdsResolver.resolve(server, billing);
    }
 
    /**
-    * Complete a conversation and parse the response JSON, routing to the appropriate Player2
-    * profile based on {@code taskClass} (B3) and the A4 budget guard.
+    * Seam: the world root that holds the payer's {@code owners/<uuid>/user-settings.json}: the payer's server
+    * (online payer, else this controller's server) {@code getWorldPath(LevelResource.ROOT)}; {@code null} when
+    * there is no server.
     */
-   public JsonObject completeConversation(ConversationHistory conversationHistory, AiTaskClass taskClass) throws Exception {
+   @Nullable Path settingsWorldRoot(Player2PayerResolution.ApiBillingContext billing) {
+      MinecraftServer server = billing != null && billing.onlinePayer() != null
+            ? billing.onlinePayer().getServer() : null;
+      if (server == null && controller != null && controller.getPlayer() != null) {
+         server = controller.getPlayer().level().getServer();
+      }
+      return server != null ? server.getWorldPath(LevelResource.ROOT) : null;
+   }
+
+   /**
+    * Complete a conversation and parse the response JSON. {@code taskClass} shapes the body ({@code json_object}
+    * for DECISION) and labels the logs; {@code feature} is the {@code player2-resource} key the request carries.
+    */
+   public JsonObject completeConversation(ConversationHistory conversationHistory, AiTaskClass taskClass,
+         Player2Feature feature) throws Exception {
+      Objects.requireNonNull(feature, "feature");
       JsonObject requestBody = new JsonObject();
       JsonArray messagesArray = conversationHistory.getCappedMessages("Player2APIService.completeConversation");
       requestBody.add("messages", messagesArray);
@@ -108,29 +134,35 @@ import org.apache.logging.log4j.LogManager;
       LogEgressGuard.applyChatCompletionRequestCaps(requestBody, "Player2APIService.completeConversation");
       LOGGER.info("Player2 chat completion started taskClass={} messages={} responseMode=json",
             taskClass, messagesArray.size());
-      Map<String, JsonElement> responseMap = sendChatCompletionRequest(requestBody, taskClass);
-      String content = extractResponseContent(responseMap, taskClass, "json");
-      JsonObject parsed = Utils.parseCleanedJson(content);
-      LOGGER.info("Player2 chat completion finished taskClass={} responseMode=json outcome=success",
-            taskClass);
-      return parsed;
+      Map<String, JsonElement> responseMap = sendChatCompletionRequest(requestBody, taskClass, feature);
+       String content = extractResponseContent(responseMap, taskClass, "json");
+       JsonObject parsed = Utils.parseCleanedJson(content);
+       LOGGER.info("Player2 chat completion finished taskClass={} responseMode=json outcome=success",
+             taskClass);
+       return parsed;
    }
 
    /**
-    * Complete a conversation and return the raw text content, routing to the appropriate
-    * Player2 profile based on {@code taskClass} (B3) and the A4 budget guard.
+    * Complete a conversation and return the raw text content. {@code taskClass} labels the logs;
+    * {@code feature} is the {@code player2-resource} key the request carries.
     */
-   public String completeConversationToString(ConversationHistory conversationHistory, AiTaskClass taskClass) throws Exception {
-      return completeConversationToString(conversationHistory, taskClass, false);
+   public String completeConversationToString(ConversationHistory conversationHistory, AiTaskClass taskClass,
+         Player2Feature feature) throws Exception {
+      return completeConversationToString(conversationHistory, taskClass, feature, false);
    }
 
-   /** History compaction has a JSON contract; other text/SUMMARIZATION callers may require prose. */
+   /**
+    * History compaction has a JSON contract; other text/SUMMARIZATION callers may require prose.
+    * Always {@link Player2Feature#SUMMARIES_AND_LABELS}.
+    */
    public String completeConversationSummaryToString(ConversationHistory conversationHistory) throws Exception {
-      return completeConversationToString(conversationHistory, AiTaskClass.SUMMARIZATION, true);
+      return completeConversationToString(conversationHistory, AiTaskClass.SUMMARIZATION,
+            Player2Feature.SUMMARIES_AND_LABELS, true);
    }
 
-   private String completeConversationToString(
-         ConversationHistory conversationHistory, AiTaskClass taskClass, boolean jsonObject) throws Exception {
+   private String completeConversationToString(ConversationHistory conversationHistory, AiTaskClass taskClass,
+         Player2Feature feature, boolean jsonObject) throws Exception {
+      Objects.requireNonNull(feature, "feature");
       JsonObject requestBody = new JsonObject();
       JsonArray messagesArray = conversationHistory.getCappedMessages("Player2APIService.completeConversationToString");
 
@@ -141,9 +173,9 @@ import org.apache.logging.log4j.LogManager;
       LogEgressGuard.applyChatCompletionRequestCaps(requestBody, "Player2APIService.completeConversationToString");
       LOGGER.info("Player2 chat completion started taskClass={} messages={} responseMode=text",
             taskClass, messagesArray.size());
-      Map<String, JsonElement> responseMap = sendChatCompletionRequest(requestBody, taskClass);
-      return extractTextResponse(responseMap, taskClass);
-   }
+      Map<String, JsonElement> responseMap = sendChatCompletionRequest(requestBody, taskClass, feature);
+       return extractTextResponse(responseMap, taskClass);
+    }
 
    private static void requestJsonObject(JsonObject requestBody) {
       JsonObject responseFormat = new JsonObject();
@@ -239,36 +271,27 @@ import org.apache.logging.log4j.LogManager;
    }
 
    /**
-    * History summarization — uses {@link AiTaskClass#SUMMARIZATION} (Default profile).
-    *
-    * @deprecated Call {@link #completeConversationToString(ConversationHistory, AiTaskClass)}
-    *             with an explicit task class. Kept for legacy/test call sites.
+    * The one chat-completion send of this service. The billing is captured once, on the first line, and that same
+    * context drives every payer step: thresholds, call count, the {@code /v1/joules} refresh (account and cache key),
+    * the Joules check, the suggestion's patron column and settings, and the completion dispatch. Nothing after the
+    * capture reads live billing. The suggestion is resolved only after the budget guard passed.
     */
-   @Deprecated
-   public String completeConversationToString(ConversationHistory conversationHistory) throws Exception {
-      return completeConversationToString(conversationHistory, AiTaskClass.SUMMARIZATION);
-   }
-
-   static boolean canUseNamedFallback(JoulesCache.JoulesSnapshot snapshot, BudgetThresholds thresholds) {
-      return JoulesCache.isFreshPatronSnapshot(snapshot, thresholds);
-   }
-
-   Map<String, JsonElement> sendChatCompletionRequest(JsonObject requestBody, AiTaskClass taskClass) throws Exception {
-      Player2PayerResolution.ApiBillingContext billing = billingOrFallback();
+   Map<String, JsonElement> sendChatCompletionRequest(JsonObject requestBody, AiTaskClass taskClass,
+         Player2Feature feature) throws Exception {
+      Objects.requireNonNull(feature, "feature");
+      final Player2PayerResolution.ApiBillingContext billing = billingOrFallback();
       String billingKey = billing != null ? billing.billingKey() : null;
-      Player2ServerRuntimeConfig config = Player2ServerConfigHolder.get();
 
       ServerPlayer payerToNotify = billing != null ? billing.onlinePayer() : null;
 
       // --- Phase A4: budget guard ---
       // Per-player thresholds (call-count + Joules limits) come from the player's own config in
-      // PROMPTER_PAYS mode. Profile routing decisions always come from the server config.
+      // PROMPTER_PAYS mode.
       MinecraftServer budgetServer = payerToNotify != null ? payerToNotify.getServer() : null;
-      BudgetThresholds thresholds = BudgetThresholdsResolver.resolve(budgetServer, billing);
+      BudgetThresholds thresholds = resolveThresholds(budgetServer, billing);
 
       BudgetTracker.BudgetCheckResult callResult = BudgetTracker.checkAndRecord(billingKey, thresholds);
-      JoulesCache.maybeRefresh(this, billingKey, thresholds);
-      JoulesCache.JoulesSnapshot joulesSnap = JoulesCache.get(billingKey).orElse(null);
+      JoulesCache.JoulesSnapshot joulesSnap = JoulesCache.maybeRefresh(this, billing, thresholds);
       BudgetTracker.BudgetCheckResult joulesResult = JoulesCache.checkJoulesThreshold(joulesSnap, thresholds);
       BudgetTracker.BudgetCheckResult result = BudgetTracker.stricter(callResult, joulesResult);
 
@@ -293,75 +316,20 @@ import org.apache.logging.log4j.LogManager;
       }
 
       if (result == BudgetTracker.BudgetCheckResult.SOFT_LIMIT) {
-         // Profile routing is always a server-level decision regardless of payer mode
-         String fallbackProfile = config.getFallbackProfile();
-         boolean implicitDefaultFallback = fallbackProfile == null || fallbackProfile.isBlank();
-         boolean isDedicatedProxy = config.isDedicatedClientProxy();
-
-         if (config.getBudgetFallbackBehavior() == BudgetFallbackBehavior.HARD_STOP) {
-            throw softLimitHardStop(billingKey, payerToNotify);
-         }
-
-         // SWITCH_PROFILE + no named target means an explicit step-down to the implicit Default
-         // profile. Return before B3 so task-class routing cannot promote this call back to named.
-         if (implicitDefaultFallback) {
-            boolean shouldMsg = BudgetTracker.shouldSendSoftMessage(billingKey)
-                    || JoulesCache.shouldSendSoftMessage(billingKey);
-            if (shouldMsg && payerToNotify != null) {
-               payerToNotify.sendSystemMessage(Component.translatable(
-                       "message.playerengine.budget.soft_limit_switch",
-                       Component.translatable("message.playerengine.profile.default")
-               ).withStyle(ChatFormatting.YELLOW));
-            }
-            return api("POST", "/v1/chat/completions", requestBody);
-         }
-
-         // A named fallback is allowed only for a fresh patron snapshot, using the same gate as B3.
-         // Named URL rewriting is unavailable in dedicated client-proxy mode.
-         if (isDedicatedProxy || !canUseNamedFallback(joulesSnap, thresholds)) {
-            throw softLimitHardStop(billingKey, payerToNotify);
-         }
-
-         java.util.Optional<String> profileUrl = ProfileUrlResolver.resolve(this, fallbackProfile);
-         if (profileUrl.isEmpty()) {
-            LOGGER.warn("sendChatCompletionRequest: configured named fallback could not be resolved; stopping at soft limit");
-            throw softLimitHardStop(billingKey, payerToNotify);
-         }
-         boolean shouldMsg = BudgetTracker.shouldSendSoftMessage(billingKey)
-                 || JoulesCache.shouldSendSoftMessage(billingKey);
-         if (shouldMsg && payerToNotify != null) {
-            payerToNotify.sendSystemMessage(Component.translatable(
-                    "message.playerengine.budget.soft_limit_switch",
-                    fallbackProfile
-            ).withStyle(ChatFormatting.YELLOW));
-         }
-         Player2HTTPUtils.setProfileBaseUrlOverride(profileUrl.get());
-         try {
-            return api("POST", "/v1/chat/completions", requestBody);
-         } finally {
-            Player2HTTPUtils.clearProfileBaseUrlOverride();
-         }
+         // Profile switching was retired: every chat completion stops at the soft limit, exactly as HARD_STOP did.
+         throw softLimitHardStop(billingKey, payerToNotify);
       }
       // --- end budget guard ---
 
-      // --- Phase B3: task-class routing (only runs when A4 did not already set a profile override) ---
-      RoutingDecision routing = ModelTierRouter.resolve(taskClass, this, joulesSnap, thresholds, config);
-      if (routing.isOnDevice()) {
-         // Caller passed RETRIEVAL to an HTTP path — bug on the caller side.
-         LOGGER.error("ModelTierRouter: RETRIEVAL task class reached sendChatCompletionRequest — caller bug; using Default");
-         return api("POST", "/v1/chat/completions", requestBody);
-      }
-      if (routing.profileBaseUrlOverride().isPresent()) {
-         Player2HTTPUtils.setProfileBaseUrlOverride(routing.profileBaseUrlOverride().get());
-         try {
-            return api("POST", "/v1/chat/completions", requestBody);
-         } finally {
-            Player2HTTPUtils.clearProfileBaseUrlOverride();
-         }
-      }
-      // --- end B3 routing ---
+      // Feature key + suggestion for this one request, from the captured payer's settings and Joules snapshot.
+      SuggestionPick pick = pickSuggestion(feature,
+            SuggestionContext.from(settingsWorldRoot(billing), billing, joulesSnap, thresholds));
+      return dispatch(billing, "POST", "/v1/chat/completions", requestBody, pick.routing());
+   }
 
-      return api("POST", "/v1/chat/completions", requestBody);
+   /** Seam: the suggestion pick for one chat request (one preset snapshot and one clock read). */
+   SuggestionPick pickSuggestion(Player2Feature feature, SuggestionContext context) {
+      return ModelSuggestionResolver.resolve(feature, context);
    }
 
    private static Exception softLimitHardStop(String billingKey, ServerPlayer payerToNotify) {

@@ -1,15 +1,16 @@
 package com.player2.playerengine.player2api;
 
-import com.player2.playerengine.executor.BudgetFallbackBehavior;
 import com.player2.playerengine.executor.BudgetTracker;
 import com.player2.playerengine.player2api.config.BudgetThresholds;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
 import com.player2.playerengine.player2api.config.Player2ServerRuntimeConfig;
 import com.player2.playerengine.player2api.config.PlayerBudgetConfig;
+import com.player2.playerengine.player2api.config.ProfileSwitchNotice;
 import com.player2.playerengine.help.ArgNote;
 import com.player2.playerengine.help.HelpEntry;
 import com.player2.playerengine.help.HelpRegistry;
 import java.util.List;
+import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -57,18 +58,6 @@ public final class BudgetConfigCommands {
                 "player2 budget joules_refresh <seconds>",
                 "help.playerengine.player2-budget-joules_refresh.short", null,
                 List.of(new ArgNote("seconds", "help.playerengine.player2-budget-joules_refresh.arg.seconds")), 2, null, "budget"));
-        HelpRegistry.register(new HelpEntry("playerengine", "player2 budget fallback_profile",
-                "player2 budget fallback_profile <name>",
-                "help.playerengine.player2-budget-fallback-profile.short", null,
-                List.of(new ArgNote("name", "help.playerengine.player2-budget-fallback-profile.arg.name")), 2, null, "budget"));
-        HelpRegistry.register(new HelpEntry("playerengine", "player2 budget fallback_behavior switch",
-                "player2 budget fallback_behavior switch",
-                "help.playerengine.player2-budget-fallback-behavior-switch.short", null,
-                List.of(), 2, null, "budget"));
-        HelpRegistry.register(new HelpEntry("playerengine", "player2 budget fallback_behavior stop",
-                "player2 budget fallback_behavior stop",
-                "help.playerengine.player2-budget-fallback-behavior-stop.short", null,
-                List.of(), 2, null, "budget"));
         HelpRegistry.register(new HelpEntry("playerengine", "player2 budget reset", "player2 budget reset",
                 "help.playerengine.player2-budget-reset.short", null,
                 List.of(), 2, null, "budget"));
@@ -139,36 +128,6 @@ public final class BudgetConfigCommands {
         return 1;
     }
 
-    public static int setFallbackProfile(CommandSourceStack source, String profileName) {
-        var c = Player2ServerConfigHolder.get();
-        c.setFallbackProfile(profileName);
-        Player2ServerConfigHolder.validateAndFix(c);
-        Player2ServerConfigHolder.save();
-        ProfileUrlResolver.invalidateCache();
-        String display = profileName == null ? "none" : profileName;
-        Component fieldLabel = Component.translatable("message.playerengine.budget.field.fallback_profile", display);
-        sendSaved(source, fieldLabel, SERVER_FILE);
-        return 1;
-    }
-
-    public static int setFallbackBehaviorSwitch(CommandSourceStack source) {
-        var c = Player2ServerConfigHolder.get();
-        c.setBudgetFallbackBehavior(BudgetFallbackBehavior.SWITCH_PROFILE);
-        Player2ServerConfigHolder.validateAndFix(c);
-        Player2ServerConfigHolder.save();
-        sendSaved(source, Component.translatable("message.playerengine.budget.field.fallback_behavior_switch"), SERVER_FILE);
-        return 1;
-    }
-
-    public static int setFallbackBehaviorStop(CommandSourceStack source) {
-        var c = Player2ServerConfigHolder.get();
-        c.setBudgetFallbackBehavior(BudgetFallbackBehavior.HARD_STOP);
-        Player2ServerConfigHolder.validateAndFix(c);
-        Player2ServerConfigHolder.save();
-        sendSaved(source, Component.translatable("message.playerengine.budget.field.fallback_behavior_stop"), SERVER_FILE);
-        return 1;
-    }
-
     public static int status(CommandSourceStack source) {
         MinecraftServer server = source.getServer();
         if (server == null) {
@@ -198,10 +157,18 @@ public final class BudgetConfigCommands {
                 thresholds.getSoftJoulesThreshold(),
                 thresholds.getHardJoulesThreshold(),
                 thresholds.getJoulesRefreshIntervalSeconds()), false);
-        source.sendSuccess(() -> Component.translatable(
-                "message.playerengine.budget.status.fallback",
-                serverCfg.getFallbackProfile(),
-                serverCfg.getBudgetFallbackBehavior()), false);
+        source.sendSuccess(() -> Component.translatable("message.playerengine.budget.status.soft_limit_behavior"), false);
+        if (serverCfg.isProfileSwitchRetiredNoticePending()) {
+            // On demand, not a repeat: showing it here does not clear it.
+            source.sendSuccess(() -> Component.translatable(ProfileSwitchNotice.NOTICE_KEY)
+                    .withStyle(ChatFormatting.YELLOW), false);
+        }
+        if (Player2ServerConfigHolder.freshLoadResult().loadFailed()) {
+            source.sendSuccess(() -> Component.translatable("message.playerengine.suggestions.settings_unreadable")
+                    .withStyle(ChatFormatting.YELLOW), false);
+        }
+        source.sendSuccess(() -> Component.translatable("message.playerengine.budget.status.suggestions",
+                serverCfg.getDefaultSuggestionPreset()), false);
 
         var windows = BudgetTracker.statusSnapshot(serverCfg);
         if (windows.isEmpty()) {

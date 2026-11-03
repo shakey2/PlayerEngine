@@ -38,11 +38,6 @@
   "help.playerengine.rag-inspect.long": "Menampilkan semua kolom dokumen alat gabungan pada indeks milik pemain yang menjalankan perintah ini; kata kunci dan contoh yang ditambahkan oleh overlay ditandai dengan [+].",
   "help.playerengine.rag-inspect.arg.toolId": "Id alat yang akan diperiksa.",
 
-  "help.playerengine.routing-probe.short": "Lakukan simulasi (dry-run) atas keputusan perutean tingkat model untuk suatu kelas tugas.",
-  "help.playerengine.routing-probe.long": "Khusus OP, hanya-baca (tanpa HTTP). Menampilkan hasil perutean untuk suatu kelas tugas, dengan opsi mensimulasikan saldo Joules atau kondisi soft-budget.",
-  "help.playerengine.routing-probe.arg.taskClass": "Kelas tugas AI yang akan diuji (misalnya CONVERSATION).",
-  "help.playerengine.routing-probe-simulate-soft-budget.short": "Uji perutean sambil mensimulasikan kondisi soft-budget.",
-  "help.playerengine.routing-probe-simulate-joules-soft-budget.short": "Uji perutean sambil mensimulasikan saldo Joules dan kondisi soft-budget.",
 
   "help.playerengine.capability-status.short": "Tampilkan penghitung status peta kapabilitas ModIntelligence.",
   "help.playerengine.capability-query.short": "Cari indeks kapabilitas untuk subjek yang cocok dengan teks.",
@@ -86,10 +81,6 @@
   "help.playerengine.player2-budget-joules_hard.arg.value": "Ambang Joules keras (0 = dinonaktifkan).",
   "help.playerengine.player2-budget-joules_refresh.short": "Atur seberapa sering saldo Joules diperbarui.",
   "help.playerengine.player2-budget-joules_refresh.arg.seconds": "Interval pembaruan dalam detik (60-86400).",
-  "help.playerengine.player2-budget-fallback-profile.short": "Atur profil AI cadangan yang digunakan saat batas lunak anggaran tercapai (atau none).",
-  "help.playerengine.player2-budget-fallback-profile.arg.name": "Nama profil, atau none untuk menghapus.",
-  "help.playerengine.player2-budget-fallback-behavior-switch.short": "Saat batas lunak anggaran tercapai, beralih ke profil cadangan.",
-  "help.playerengine.player2-budget-fallback-behavior-stop.short": "Saat batas lunak anggaran tercapai, hentikan panggilan AI.",
   "help.playerengine.player2-budget-reset.short": "Atur ulang semua penghitung anggaran dan cache joules.",
   "help.playerengine.player2-budget-status.short": "Tampilkan ambang batas dan penggunaan anggaran saat ini.",
 
@@ -101,10 +92,8 @@
   "message.playerengine.budget.hard_limit_calls": "[PlayerEngine] Batas keras anggaran panggilan AI tercapai. Tidak ada permintaan AI baru hingga jendela waktu direset (~%s menit).",
   "message.playerengine.budget.hard_limit_joules": "[PlayerEngine] Saldo Joules terlalu rendah untuk melanjutkan. Tidak ada permintaan AI baru hingga saldo dipulihkan.",
   "message.playerengine.budget.soft_limit_paused": "[PlayerEngine] Batas lunak anggaran AI tercapai. Permintaan AI dijeda. Gunakan /player2npc budget reset untuk melanjutkan.",
-  "message.playerengine.budget.soft_limit_switch": "[PlayerEngine] Batas lunak anggaran AI tercapai. Beralih ke profil cadangan: %s.",
   "message.playerengine.budget.insufficient_joules": "Joules tidak mencukupi. Silakan isi ulang akun Anda di https://player2.game",
 
-  "message.playerengine.budget.reset_success": "Jendela anggaran, cache Joules, dan cache profil telah dihapus.",
 
   "message.playerengine.budget.error.no_server": "Tidak ada server.",
   "message.playerengine.budget.error.player_only": "Jalankan perintah anggaran ini sebagai pemain di server khusus (player-budget.json per pemain).",
@@ -113,7 +102,6 @@
   "message.playerengine.budget.status.thresholds_from": "Ambang batas dari: %s",
   "message.playerengine.budget.status.call_limits": "Batas panggilan: soft=%s hard=%s window=%smin",
   "message.playerengine.budget.status.joules_thresholds": "Ambang batas Joules: soft=%s hard=%s refresh=%ss",
-  "message.playerengine.budget.status.fallback": "Cadangan (seluruh server): profile=%s behavior=%s",
   "message.playerengine.budget.status.no_call_windows": "Tidak ada jendela panggilan aktif.",
   "message.playerengine.budget.status.call_window_entry": "  %s: calls=%s resets_in=%ss",
   "message.playerengine.budget.status.no_joules_data": "Tidak ada data Joules dalam cache.",
@@ -127,9 +115,6 @@
   "message.playerengine.budget.field.hard_joules": "hardJoulesThreshold=%s (0=nonaktif)",
   "message.playerengine.budget.field.window_minutes": "budgetWindowMinutes=%s (jendela direset)",
   "message.playerengine.budget.field.joules_refresh": "joulesRefreshIntervalSeconds=%s",
-  "message.playerengine.budget.field.fallback_profile": "fallbackProfile=%s (cache profil dibersihkan)",
-  "message.playerengine.budget.field.fallback_behavior_switch": "budgetFallbackBehavior=SWITCH_PROFILE",
-  "message.playerengine.budget.field.fallback_behavior_stop": "budgetFallbackBehavior=HARD_STOP",
 
   "message.playerengine.commands.queue_clear": "Pembersihan antrean PlayerEngine: mengosongkan %1$d antrean percakapan, mematikan %2$d bucket LLM.",
   "message.playerengine.commands.queue_clear_scoped": "Pembersihan antrean PlayerEngine (%1$s): mengosongkan %2$d antrean percakapan, mematikan %3$d bucket LLM.",
@@ -144,7 +129,6 @@
   "message.playerengine.commands.no_automaton_npc": "Tidak ada Automaton NPC di dimensi mana pun yang dimuat — perintah Baritone memerlukan eksekutor di dalam dunia. Gunakan /playerengine player2 ... untuk pengaturan penagihan/proxy server.",
   "message.playerengine.commands.console_help_header": "=== PlayerEngine (tidak ada Automaton di dalam dunia) ===",
   "message.playerengine.commands.console_help_admin": "Admin server: /playerengine player2 reload | payer prompter|owner | dedicated <true|false> | owner_offline_continue <true|false> | call_by_name <true|false>",
-  "message.playerengine.commands.console_help_budget": "Anggaran: /playerengine player2 budget soft|hard|window|joules_soft|joules_hard|joules_refresh|fallback_profile|fallback_behavior|reset|status",
   "message.playerengine.commands.console_help_chain": "Diagnostik rantai: /playerengine player2 chain status",
   "message.playerengine.commands.console_help_ingame": "Dalam game (sebagai pemain): /playerengine help — atau muat Automaton untuk perutean Baritone konsol penuh.",
 
@@ -165,7 +149,6 @@
   "message.playerengine.rag.reset_learned_console_error": "Konsol harus menggunakan reset_learned --all-owners atau menentukan konteks pemilik melalui pemain.",
   "message.playerengine.rag.reset_learned_success": "Overlay yang dipelajari untuk %1$s%2$s telah direset (%3$d direktori pemilik disentuh).",
 
-  "message.playerengine.routing.unknown_task_class": "Kelas tugas tidak dikenal: %s. Gunakan RETRIEVAL, RERANKING, SUMMARIZATION, PLANNING, atau DECISION.",
 
   "message.playerengine.capability.inspect_not_found": "Tidak ada peta kapabilitas untuk %1$s %2$s",
   "message.playerengine.capability.rebuild_started": "Pembangunan ulang ModIntelligence dimulai (async)",

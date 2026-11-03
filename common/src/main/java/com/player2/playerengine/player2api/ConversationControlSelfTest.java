@@ -9,11 +9,14 @@ import com.player2.playerengine.agentic.elliegps.WaypointReportFormatter;
 import com.player2.playerengine.commands.ScanStorageCommand;
 import com.player2.playerengine.commands.WithdrawFromStorageCommand;
 import com.player2.playerengine.commands.base.CommandException;
+import com.player2.playerengine.player2api.routing.Player2Feature;
+import com.player2.playerengine.player2api.utils.LlmJsonParseException;
 import com.player2.playerengine.retrieval.RagDeepSearchCommands;
 import com.player2.playerengine.retrieval.SeedToolMetadata;
 import com.player2.playerengine.retrieval.ToolDocument;
 import com.player2.playerengine.schematics.SchematicLookupEpisode;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.UUID;
@@ -35,6 +38,10 @@ public final class ConversationControlSelfTest {
         commandCompletionCallbacksRespectCancellationFence();
         automaticRecoveryCompletionSurvivesOrdinaryChat();
         informationalCommandResultUsesOneOriginTurn();
+        parseRetryCarryIsConsumedOnceAndKeepsTaskFeature();
+        parseRetryCarryIsClearedByOperatorStop();
+        parseRetryCarryIsClearedByPlayerMessageDuringRecovery();
+        parseRetryGiveUpSetsNoCarry();
         callbackDrivenLlmFollowUpUsesAuthorizedHandoff();
         cancelledLlmRequestCannotHoldOrReleaseReplacementBucket();
         retiredWorkerQuarantineIsBounded();
@@ -313,6 +320,159 @@ public final class ConversationControlSelfTest {
                 "ordinary chat must replace queued automatic feedback instead of resurrecting its reply");
     }
 
+    private static final String COMMAND_FEEDBACK =
+            "Command feedback: @build finished running. What shall we do next?";
+    private static final String PARSE_FAILURE = LlmJsonParseException.SENTINEL + ": model reply was not valid JSON";
+
+    /**
+     * Production transitions only: beginTurn() -> handleModelErrorForTurn(parse failure) sets the carry; the next
+     * beginTurn() takes the retry batch (batched with another non-player note) as Doing Tasks and clears the carry;
+     * a later user turn is Chat and Personality with no carry.
+     */
+    private static void parseRetryCarryIsConsumedOnceAndKeepsTaskFeature() {
+        AgentConversationData data = detachedCallbackFixture();
+        Deque<Event> queue = dispatchableEvents(data);
+        List<String> playerNotes = new ArrayList<>();
+        data.onEvent(Event.InfoMessage.originTagged(COMMAND_FEEDBACK, "owner"));
+
+        AgentConversationData.TurnStart feedbackTurn = data.beginTurn();
+        require(feedbackTurn != null && feedbackTurn.origin().commandFeedback()
+                        && feedbackTurn.origin().feature() == Player2Feature.DOING_TASKS,
+                "a command-feedback turn must be Doing Tasks");
+        require(data.beginTurn() == null, "a second turn must not start while one is processing");
+
+        data.handleModelErrorForTurn(feedbackTurn.ticket(), feedbackTurn.origin(), PARSE_FAILURE, playerNotes::add);
+        require(queue.size() == 1 && queue.peekFirst() instanceof Event.InfoMessage retry
+                        && AgentConversationData.PARSE_RETRY_MESSAGE.equals(retry.message())
+                        && !retry.dispatchOriginTagged(),
+                "a parse failure within the cap must enqueue exactly one untagged retry note");
+        AgentConversationData.ParseRetryCarry carry = data.pendingParseRetryForSelfTest();
+        require(carry != null && carry.retryEvent() == queue.peekFirst()
+                        && carry.feature() == Player2Feature.DOING_TASKS,
+                "the retry must be remembered with the failed turn's feature");
+        require(playerNotes.equals(List.of("callback-fixture had trouble understanding that — let me try again.")),
+                "the player notification must be unchanged");
+        require(parseFailureCount(data) == 1, "the parse-retry counter must count this failure");
+        require(!processing(data), "the error path must release processing");
+
+        // Another non-player note queued after the retry is batched with it and must not break the carry.
+        data.onEvent(new Event.InfoMessage("Note: the chest was already labelled."));
+        AgentConversationData.TurnStart retryTurn = data.beginTurn();
+        require(retryTurn != null && retryTurn.events().size() == 2
+                        && retryTurn.events().contains(carry.retryEvent()),
+                "the retry and the other note must be one batch");
+        require(retryTurn.origin().feature() == Player2Feature.DOING_TASKS,
+                "the retry batch of a task turn must stay Doing Tasks");
+        require(data.pendingParseRetryForSelfTest() == null && retryTurn.consumedCarry() == carry,
+                "taking the batch must consume the carry exactly once");
+
+        data.handleModelErrorForTurn(retryTurn.ticket(), retryTurn.origin(), "ordinary transport error",
+                playerNotes::add);
+        require(!processing(data) && parseFailureCount(data) == 0,
+                "an ordinary error must release the turn and reset the parse counter");
+        data.onEvent(new Event.UserMessage("what are you doing?", "owner"));
+        AgentConversationData.TurnStart chatTurn = data.beginTurn();
+        require(chatTurn != null && chatTurn.origin().feature() == Player2Feature.CHAT_AND_PERSONALITY
+                        && chatTurn.consumedCarry() == null && data.pendingParseRetryForSelfTest() == null,
+                "a later player turn must get its own feature and no carry");
+        data.handleModelErrorForTurn(chatTurn.ticket(), chatTurn.origin(), "done", ignored -> { });
+    }
+
+    private static void parseRetryCarryIsClearedByOperatorStop() {
+        AgentConversationData data = detachedCallbackFixture();
+        Deque<Event> queue = dispatchableEvents(data);
+        data.onEvent(Event.InfoMessage.originTagged(COMMAND_FEEDBACK, "owner"));
+        AgentConversationData.TurnStart turn = data.beginTurn();
+        data.handleModelErrorForTurn(turn.ticket(), turn.origin(), PARSE_FAILURE, ignored -> { });
+        require(data.pendingParseRetryForSelfTest() != null, "fixture must start with a carry");
+
+        data.cancelPendingModelActionsForOperatorStop();
+        require(data.pendingParseRetryForSelfTest() == null, "an operator stop must clear the carry");
+        require(!data.recordParseRetry(turn.ticket(), turn.origin()) && queue.isEmpty()
+                        && data.pendingParseRetryForSelfTest() == null,
+                "a stale ticket must neither enqueue a retry nor restore the carry");
+    }
+
+    private static void parseRetryCarryIsClearedByPlayerMessageDuringRecovery() {
+        // Active automatic (command-feedback) recovery turn: a new player message cancels it and the carry.
+        AgentConversationData recovery = detachedCallbackFixture();
+        Deque<Event> recoveryQueue = dispatchableEvents(recovery);
+        recovery.onEvent(Event.InfoMessage.originTagged(COMMAND_FEEDBACK, "owner"));
+        AgentConversationData.TurnStart recoveryTurn = recovery.beginTurn();
+        require(recovery.activeTurnIsAutomaticRecovery(), "fixture turn must be an automatic recovery");
+        require(recovery.recordParseRetry(recoveryTurn.ticket(), recoveryTurn.origin())
+                        && recovery.pendingParseRetryForSelfTest() != null,
+                "a current ticket must set the carry");
+        recovery.onEvent(new Event.UserMessage("never mind, come here", "owner"));
+        require(recovery.pendingParseRetryForSelfTest() == null,
+                "a player message during automatic recovery must clear the carry");
+        require(!recovery.recordParseRetry(recoveryTurn.ticket(), recoveryTurn.origin())
+                        && recovery.pendingParseRetryForSelfTest() == null,
+                "the cancelled recovery's stale ticket must not restore the carry");
+        AgentConversationData.TurnStart next = recovery.beginTurn();
+        require(next != null && next.events().stream().anyMatch(e -> e instanceof Event.UserMessage)
+                        && next.origin().feature() == Player2Feature.CHAT_AND_PERSONALITY
+                        && recoveryQueue.isEmpty(),
+                "the player's batch must be Chat and Personality");
+
+        // Any other active turn: a player message does not cancel it, so the carry stays; the batch rule
+        // still gives the batch holding the player message Chat and Personality.
+        AgentConversationData chat = detachedCallbackFixture();
+        chat.onEvent(new Event.UserMessage("build a house", "owner"));
+        AgentConversationData.TurnStart chatTurn = chat.beginTurn();
+        require(chat.recordParseRetry(chatTurn.ticket(), chatTurn.origin()), "a current ticket must set the carry");
+        chat.onEvent(new Event.UserMessage("make it bigger", "owner"));
+        require(chat.pendingParseRetryForSelfTest() != null,
+                "a player message must not cancel an ordinary (non-recovery) turn or its carry");
+        chat.handleModelErrorForTurn(chatTurn.ticket(), chatTurn.origin(), "done", ignored -> { });
+        AgentConversationData.TurnStart merged = chat.beginTurn();
+        require(merged != null && merged.consumedCarry() != null
+                        && merged.origin().feature() == Player2Feature.CHAT_AND_PERSONALITY
+                        && chat.pendingParseRetryForSelfTest() == null,
+                "a retry batched with a player message must be Chat and Personality and consume the carry");
+    }
+
+    private static void parseRetryGiveUpSetsNoCarry() {
+        AgentConversationData data = detachedCallbackFixture();
+        Deque<Event> queue = dispatchableEvents(data);
+        List<String> playerNotes = new ArrayList<>();
+        data.onEvent(Event.InfoMessage.originTagged(COMMAND_FEEDBACK, "owner"));
+        for (int failure = 1; failure <= 2; failure++) {
+            AgentConversationData.TurnStart turn = data.beginTurn();
+            require(turn.origin().feature() == Player2Feature.DOING_TASKS,
+                    "every retry of a task turn must stay Doing Tasks");
+            data.handleModelErrorForTurn(turn.ticket(), turn.origin(), PARSE_FAILURE, playerNotes::add);
+            require(parseFailureCount(data) == failure && data.pendingParseRetryForSelfTest() != null,
+                    "each failure within the cap must count and carry");
+        }
+        AgentConversationData.TurnStart last = data.beginTurn();
+        data.handleModelErrorForTurn(last.ticket(), last.origin(), PARSE_FAILURE, playerNotes::add);
+        require(queue.isEmpty() && data.pendingParseRetryForSelfTest() == null && parseFailureCount(data) == 0,
+                "past the cap the chain gives up: no retry, no carry, counter reset");
+        require(playerNotes.size() == 3
+                        && "callback-fixture couldn't respond clearly just now. Please try again.".equals(playerNotes.get(2)),
+                "the give-up notification must be unchanged");
+        require(!processing(data), "give-up must release processing");
+    }
+
+    private static int parseFailureCount(AgentConversationData data) {
+        return (int) privateField(data, "consecutiveParseFailures");
+    }
+
+    private static boolean processing(AgentConversationData data) {
+        return (boolean) privateField(data, "isProcessing");
+    }
+
+    private static Object privateField(AgentConversationData data, String name) {
+        try {
+            Field field = AgentConversationData.class.getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(data);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("unable to inspect " + name, failure);
+        }
+    }
+
     private static int dispatchableEventCount(AgentConversationData data) {
         return dispatchableEvents(data).size();
     }
@@ -521,7 +681,8 @@ public final class ConversationControlSelfTest {
             CountDownLatch oldCallback = new CountDownLatch(1);
             LLMCompleter.Submission old = completer.processToJson(
                     oldService, new ConversationHistory("system"), ignored -> oldCallback.countDown(),
-                    ignored -> oldCallback.countDown(), true, AiTaskClass.DECISION);
+                    ignored -> oldCallback.countDown(), true, AiTaskClass.DECISION,
+                    Player2Feature.CHAT_AND_PERSONALITY);
             require(old.accepted(), "first LLM request must be accepted");
             await(oldService.started, "first LLM worker must start");
             require(completer.cancel(old) == LLMCompleter.CancellationOutcome.CANCELLED_AND_RETIRED,
@@ -532,7 +693,8 @@ public final class ConversationControlSelfTest {
             CountDownLatch replacementCallback = new CountDownLatch(1);
             LLMCompleter.Submission replacement = completer.processToJson(
                     replacementService, new ConversationHistory("system"), ignored -> replacementCallback.countDown(),
-                    ignored -> replacementCallback.countDown(), true, AiTaskClass.DECISION);
+                    ignored -> replacementCallback.countDown(), true, AiTaskClass.DECISION,
+                    Player2Feature.CHAT_AND_PERSONALITY);
             require(replacement.accepted(), "replacement request must run on a fresh worker");
             await(replacementService.started, "replacement LLM worker must start");
 
@@ -572,9 +734,11 @@ public final class ConversationControlSelfTest {
                         followUpRef.set(completer.processToJsonAfter(
                                 firstRef.get(), followUpService, new ConversationHistory("system"),
                                 ignoredFollowUp -> followUpCallback.countDown(),
-                                ignoredError -> followUpCallback.countDown(), true, AiTaskClass.DECISION));
+                                ignoredError -> followUpCallback.countDown(), true, AiTaskClass.DECISION,
+                    Player2Feature.CHAT_AND_PERSONALITY));
                         firstCallback.countDown();
-                    }, ignored -> firstCallback.countDown(), true, AiTaskClass.DECISION);
+                    }, ignored -> firstCallback.countDown(), true, AiTaskClass.DECISION,
+                    Player2Feature.CHAT_AND_PERSONALITY);
             firstRef.set(first);
             await(firstService.started, "first handoff request must start");
             firstService.release.countDown();
@@ -609,7 +773,8 @@ public final class ConversationControlSelfTest {
                 LLMCompleter.Submission submission = completer.processToJson(
                         services[i], new ConversationHistory("system"),
                         ignored -> callbacks[index].countDown(), ignored -> callbacks[index].countDown(),
-                        true, AiTaskClass.DECISION);
+                        true, AiTaskClass.DECISION,
+                    Player2Feature.CHAT_AND_PERSONALITY);
                 require(submission.accepted(), "quarantine test request " + i + " must be accepted");
                 await(services[i].started, "quarantine test request " + i + " must start");
                 LLMCompleter.CancellationOutcome outcome = completer.cancel(submission);
@@ -657,11 +822,13 @@ public final class ConversationControlSelfTest {
             LLMCompleter.Submission predecessor = completer.processToJson(
                     predecessorService, new ConversationHistory("system"), ignored -> predecessorReturned.countDown(),
                     ignored -> predecessorReturned.countDown(),
-                    true, AiTaskClass.DECISION);
+                    true, AiTaskClass.DECISION,
+                    Player2Feature.CHAT_AND_PERSONALITY);
             await(predecessorService.started, "shutdown-race predecessor must start");
             LLMCompleter.Submission queued = completer.processToJsonAfter(
                     predecessor, queuedService, new ConversationHistory("system"), ignored -> { }, ignored -> { },
-                    true, AiTaskClass.DECISION);
+                    true, AiTaskClass.DECISION,
+                    Player2Feature.CHAT_AND_PERSONALITY);
             require(queued.accepted(), "shutdown-race continuation must be queued");
             require(completer.cancel(queued) == LLMCompleter.CancellationOutcome.CANCELLED_QUEUED,
                     "queued continuation cancellation must not rotate a worker");
@@ -727,7 +894,8 @@ public final class ConversationControlSelfTest {
         }
 
         @Override
-        public JsonObject completeConversation(ConversationHistory history, AiTaskClass taskClass) throws Exception {
+        public JsonObject completeConversation(ConversationHistory history, AiTaskClass taskClass,
+                Player2Feature feature) throws Exception {
             started.countDown();
             while (true) {
                 try {

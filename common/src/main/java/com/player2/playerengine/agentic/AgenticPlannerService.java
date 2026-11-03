@@ -5,6 +5,7 @@ import com.player2.playerengine.PlayerEngineSettings;
 import com.player2.playerengine.agentic.AgenticToolContextBuilder.AgenticToolContext;
 import com.player2.playerengine.executor.StopReason;
 import com.player2.playerengine.player2api.AiTaskClass;
+import com.player2.playerengine.player2api.routing.Player2Feature;
 import com.player2.playerengine.player2api.ConversationHistory;
 import com.player2.playerengine.player2api.Player2APIService;
 import com.player2.playerengine.retrieval.RagIndex;
@@ -233,7 +234,8 @@ public final class AgenticPlannerService {
         history.addUserMessage(AgenticPlannerPrompt.userPrompt(goalText, context), api);
 
         try {
-            String content = api.completeConversationToString(history, AiTaskClass.PLANNING);
+            String content = api.completeConversationToString(history, AiTaskClass.PLANNING,
+                    Player2Feature.PLANNING_TASKS);
             AgenticPlan raw = AgenticPlanParser.parseOrNull(content);
             if (raw == null) {
                 LOGGER.warn("[Agentic] malformed planner JSON");

@@ -56,7 +56,7 @@ public final class MemoryGate {
      * <ol>
      *   <li>{@code enableGraphRagMemory} off → {@link SkipReason#MEMORY_DISABLED}</li>
      *   <li>{@code dedicatedClientProxy} mode → {@link SkipReason#CLIENT_PROXY_UNSUPPORTED}
-     *       (server has no outbound path; {@code ModelTierRouter.java:69-72})</li>
+     *       (the server opens no outbound connection in that mode)</li>
      *   <li>null owner billing / billingKey → {@link SkipReason#NO_BILLING}</li>
      *   <li>owner-snapshot PEEK; primary (W9) arm admits non-patrons and substitutes a
      *       {@linkplain JoulesCache#emptyNonPatron() zero-headroom non-patron snapshot} when the cache

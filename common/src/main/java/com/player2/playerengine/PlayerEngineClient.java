@@ -1,9 +1,9 @@
 package com.player2.playerengine;
 
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.player2.playerengine.client.ClientTtsPlaybackQueue;
+import com.player2.playerengine.player2api.Player2ProxyClientHandler;
+import com.player2.playerengine.player2api.Player2ProxyRequestCodec;
+import com.player2.playerengine.player2api.utils.TokenSubject;
 import com.player2.playerengine.client.PlayerEngineClientConfigCache;
 import com.player2.playerengine.player2api.network.Player2ServerNetworking;
 import com.player2.playerengine.player2api.network.CommandLocaleHintClientLifecycle;
@@ -36,7 +36,6 @@ import java.util.UUID;
 @KeepName
 public final class PlayerEngineClient {
    public static final Logger LOGGER = LogManager.getLogger(PlayerEngine.MOD_NAME);
-   private static final int MAX_PAYLOAD_BYTES = 1_048_576;
    private static final ClientTtsPlaybackQueue TTS_PLAYBACK_QUEUE = new ClientTtsPlaybackQueue();
    private static UUID localeHintPlayerId;
    private static ClientLevel lastEnchantingLevel;
@@ -124,13 +123,25 @@ public final class PlayerEngineClient {
 
       NetworkManager.registerReceiver(NetworkManager.Side.S2C,
             PlayerEngine.CLIENT_PLAYER2_PROXY_REQUEST_PACKET_ID,
-            (buf, context) -> {
-               String requestId = buf.readUtf();
-               String clientId = buf.readUtf();
-               String method = buf.readUtf();
-               String endpoint = buf.readUtf();
-               byte[] payload = buf.readByteArray(MAX_PAYLOAD_BYTES);
-                CompletableFuture.runAsync(() -> handlePlayer2ProxyRequest(requestId, clientId, method, endpoint, payload));
+             (buf, context) -> {
+               // Decode synchronously (the buffer is released when the receiver returns) and never let a
+               // malformed packet throw out of the receiver: Fabric API rethrows, which disconnects the player.
+               Player2ProxyRequestCodec.ProxyRequest request;
+               try {
+                  request = Player2ProxyRequestCodec.decodeRequest(buf);
+               } catch (Player2ProxyRequestCodec.MalformedProxyRequestException e) {
+                  if (e.requestId() != null) {
+                     sendProxyResponse(e.requestId(), false, "Malformed Player2 proxy request");
+                  } else {
+                     LOGGER.warn("Client: dropped a malformed Player2 proxy request");
+                  }
+                  return;
+               } catch (RuntimeException e) {
+                  LOGGER.warn("Client: dropped a Player2 proxy request that could not be decoded ({})",
+                        e.getClass().getSimpleName());
+                  return;
+               }
+               CompletableFuture.runAsync(() -> handlePlayer2ProxyRequest(request));
              });
 
       NetworkManager.registerReceiver(NetworkManager.Side.S2C,
@@ -248,29 +259,21 @@ public final class PlayerEngineClient {
       }
    }
 
-   private static void handlePlayer2ProxyRequest(String requestId, String clientId, String method, String endpoint,
-         byte[] payload) {
+   private static void handlePlayer2ProxyRequest(Player2ProxyRequestCodec.ProxyRequest request) {
       Minecraft client = Minecraft.getInstance();
       if (client.player == null || client.getConnection() == null) {
-         sendProxyResponse(requestId, false, "Client player connection is not ready");
+         sendProxyResponse(request.requestId(), false, "Client player connection is not ready");
          return;
       }
 
+      Player2ProxyClientHandler.Outcome outcome;
       try {
-         JsonObject body = null;
-         if (payload != null && payload.length > 0) {
-            body = JsonParser.parseString(new String(payload, StandardCharsets.UTF_8)).getAsJsonObject();
-         }
-         LOGGER.info("Client: Player2 proxy {} {} {}", requestId, method, endpoint);
-         JsonObject response = new JsonObject();
-         java.util.Map<String, JsonElement> map = Player2HTTPUtils.sendRequest(client.player, clientId, endpoint,
-               method, body);
-         map.forEach(response::add);
-         sendProxyResponse(requestId, true, response.toString());
-      } catch (Exception e) {
-         LOGGER.warn("Client: Player2 proxy {} failed: {}", requestId, e.getMessage());
-         sendProxyResponse(requestId, false, e.getMessage() == null ? e.toString() : e.getMessage());
+         outcome = Player2ProxyClientHandler.execute(request, TokenSubject.of(client.player));
+      } catch (RuntimeException e) {
+         // execute() never throws; this only guards TokenSubject.of against a player that went away.
+         outcome = new Player2ProxyClientHandler.Outcome(false, "Client player connection is not ready");
       }
+      sendProxyResponse(request.requestId(), outcome.success(), outcome.payloadText());
    }
 
    // Bodylang marker pause beat (ms) and gapless-prefetch toggle are server runtime config

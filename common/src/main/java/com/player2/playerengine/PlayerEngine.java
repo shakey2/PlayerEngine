@@ -15,6 +15,8 @@ import com.player2.playerengine.automaton.entity.CustomFishingBobberEntity;
 import com.player2.playerengine.player2api.Player2ClientApiBridge;
 import com.player2.playerengine.modintelligence.ModIntelligenceService;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
+import com.player2.playerengine.player2api.config.ProfileSwitchNotice;
+import com.player2.playerengine.player2api.routing.ModelSuggestionStore;
 import com.player2.playerengine.player2api.network.Player2DisconnectHandler;
 import com.player2.playerengine.player2api.network.Player2ServerNetworking;
 import com.player2.playerengine.player2api.network.TtsClientPreferenceStore;
@@ -197,8 +199,21 @@ public final class PlayerEngine {
 
    public static void onInitialize() {
       Player2ServerConfigHolder.load();
+      // Model suggestions: initial load of the built-in presets, the preset folder and the surge file, plus the
+      // reference copies in suggestion_presets_examples/. Never registered with ConfigHelper.registerReload;
+      // `/playerengine player2 reload` reloads it explicitly.
+      ModelSuggestionStore.reload();
+      ModelSuggestionStore.writeReferenceCopies();
       PlayerEvent.PLAYER_QUIT.register(Player2DisconnectHandler::onPlayerQuit);
-      PlayerEvent.PLAYER_JOIN.register(Player2ServerNetworking::sendConfigSync);
+      PlayerEvent.PLAYER_QUIT.register(player -> Player2ClientApiBridge.onPlayerQuit(player.getUUID()));
+      LifecycleEvent.SERVER_STOPPED.register(server -> Player2ClientApiBridge.onServerStopped());
+      PlayerEvent.PLAYER_JOIN.register(sp -> {
+         Player2ServerNetworking.sendConfigSync(sp);
+         MinecraftServer joinServer = sp.getServer();
+         boolean canManage = sp.hasPermissions(2)
+               || (joinServer != null && joinServer.isSingleplayerOwner(sp.getGameProfile()));
+         ProfileSwitchNotice.onJoin(canManage, sp::sendSystemMessage);
+      });
       // Respect-player-structures (WS2): record real-player block placements and prune them on
       // break, common-side via Architectury BlockEvent.PLACE/BREAK. No-op when the
       // respectStructuresEnabled toggle is off; never cancels placement/break.

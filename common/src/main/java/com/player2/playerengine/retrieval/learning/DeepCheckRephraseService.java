@@ -3,6 +3,7 @@ package com.player2.playerengine.retrieval.learning;
 import com.google.gson.JsonObject;
 import com.player2.playerengine.commands.base.CommandExecutor;
 import com.player2.playerengine.player2api.AiTaskClass;
+import com.player2.playerengine.player2api.routing.Player2Feature;
 import com.player2.playerengine.player2api.ConversationHistory;
 import com.player2.playerengine.player2api.Player2APIService;
 import com.player2.playerengine.player2api.Player2PayerResolution;
@@ -57,7 +58,8 @@ public final class DeepCheckRephraseService {
         history.addUserMessage(prompt, apiService);
 
         try {
-            String content = apiService.completeConversationToString(history, AiTaskClass.RERANKING);
+            String content = apiService.completeConversationToString(history, AiTaskClass.RERANKING,
+                    Player2Feature.FINDING_ACTIONS);
             JsonObject json = DeepCheckJsonParser.parseOrExtract(content);
             if (json == null) {
                 LOGGER.warn("[B5] deep-check malformed_json");
