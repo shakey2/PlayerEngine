@@ -4,27 +4,33 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.player2.playerengine.executor.BudgetTracker;
-import com.player2.playerengine.player2api.AiTaskClass;
 import com.player2.playerengine.player2api.JoulesCache;
 import com.player2.playerengine.player2api.LogEgressGuard;
-import com.player2.playerengine.player2api.ModelTierRouter;
 import com.player2.playerengine.player2api.Player2PayerResolution;
 import com.player2.playerengine.player2api.Player2ResponseModelLogger;
-import com.player2.playerengine.player2api.RoutingDecision;
 import com.player2.playerengine.player2api.config.BudgetThresholds;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
 import com.player2.playerengine.player2api.config.Player2ServerRuntimeConfig;
 import com.player2.playerengine.player2api.BudgetThresholdsResolver;
+import com.player2.playerengine.player2api.routing.ChatRequestRouting;
+import com.player2.playerengine.player2api.routing.ModelSuggestionResolver;
+import com.player2.playerengine.player2api.routing.Player2Feature;
+import com.player2.playerengine.player2api.routing.SuggestionContext;
 import com.player2.playerengine.player2api.utils.HTTPUtils;
 import com.player2.playerengine.player2api.utils.Player2HTTPUtils;
+import com.player2.playerengine.player2api.utils.Player2SendResult;
+import com.player2.playerengine.player2api.utils.TokenSubject;
 import com.player2.playerengine.player2api.ConversationHistory;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.storage.LevelResource;
 
+import java.nio.file.Path;
 import java.util.Map;
 
 /**
- * Server-side enrichment HTTP client (Default profile / SUMMARIZATION routing).
+ * Server-side enrichment HTTP client. Every completion carries {@link Player2Feature#MOD_KNOWLEDGE} and the
+ * suggestion resolved from the billed player's settings, on the normal endpoint (no profile URL).
  */
 public final class ModIntelligenceEnrichmentClient {
     private ModIntelligenceEnrichmentClient() {}
@@ -62,8 +68,16 @@ public final class ModIntelligenceEnrichmentClient {
     }
 
     public static String complete(MinecraftServer server, ConversationHistory history) throws Exception {
-        Player2PayerResolution.ApiBillingContext billing = resolveBilling(server);
-        if (billing.billingKey() == null) {
+        return complete(server, resolveBilling(server), history);
+    }
+
+    /**
+     * One mod-knowledge completion billed to {@code billing} (production passes {@link #resolveBilling}: the
+     * earliest-joined online player, or a saved login). The billing is used for every payer step.
+     */
+    public static String complete(MinecraftServer server, Player2PayerResolution.ApiBillingContext billing,
+            ConversationHistory history) throws Exception {
+        if (billing == null || billing.billingKey() == null) {
             throw new IllegalStateException("billing_unavailable");
         }
 
@@ -73,8 +87,7 @@ public final class ModIntelligenceEnrichmentClient {
 
         BudgetTracker.BudgetCheckResult callResult =
                 BudgetTracker.checkAndRecord(billing.billingKey(), thresholds);
-        JoulesCache.maybeRefresh(null, billing.billingKey(), thresholds);
-        JoulesCache.JoulesSnapshot joulesSnap = JoulesCache.get(billing.billingKey()).orElse(null);
+        JoulesCache.JoulesSnapshot joulesSnap = JoulesCache.maybeRefresh(null, billing, thresholds);
         BudgetTracker.BudgetCheckResult joulesResult =
                 JoulesCache.checkJoulesThreshold(joulesSnap, thresholds);
         if (BudgetTracker.stricter(callResult, joulesResult) == BudgetTracker.BudgetCheckResult.HARD_LIMIT) {
@@ -91,26 +104,20 @@ public final class ModIntelligenceEnrichmentClient {
         responseFormat.addProperty("type", "json_object");
         requestBody.add("response_format", responseFormat);
 
-        RoutingDecision routing = ModelTierRouter.resolve(
-                AiTaskClass.SUMMARIZATION, null, joulesSnap, thresholds, cfg);
+        // Feature key + suggestion from the billed player's settings (the resolver's INFO line names that payer:
+        // the online player's name or token:<username>) and the same Joules snapshot the budget check used.
+        ChatRequestRouting routing = ModelSuggestionResolver.resolve(Player2Feature.MOD_KNOWLEDGE,
+                SuggestionContext.from(worldRoot(server), billing, joulesSnap, thresholds)).routing();
 
-        Map<String, JsonElement> response;
         long completionStartedNanos = System.nanoTime();
-        if (routing.profileBaseUrlOverride().isPresent()) {
-            Player2HTTPUtils.setProfileBaseUrlOverride(routing.profileBaseUrlOverride().get());
-            try {
-                response = dispatchCompletion(billing, clientId, requestBody);
-            } finally {
-                Player2HTTPUtils.clearProfileBaseUrlOverride();
-            }
-        } else {
-            response = dispatchCompletion(billing, clientId, requestBody);
-        }
+        Player2SendResult sent = dispatchCompletion(billing, clientId, requestBody, routing);
+        Map<String, JsonElement> response = sent.response();
         Player2ResponseModelLogger.logSuccessfulResponse("POST", "/v1/chat/completions", response,
                 Player2ResponseModelLogger.elapsedMillisSince(completionStartedNanos),
                 billing.useStoredToken() && billing.storedTokenUsername() != null
                         ? Player2ResponseModelLogger.Transport.STORED_TOKEN
-                        : Player2ResponseModelLogger.Transport.DIRECT);
+                        : Player2ResponseModelLogger.Transport.DIRECT,
+                sent.routingUsed());
 
         validateCompletionModel(server, response);
 
@@ -149,22 +156,28 @@ public final class ModIntelligenceEnrichmentClient {
         return Player2PayerResolution.resolveForServer(server, cfg.getHeartbeatClientId());
     }
 
-    private static Map<String, JsonElement> dispatchCompletion(
+    /** The world root for the payer's {@code user-settings.json}; {@code null} without a server (defaults apply). */
+    private static Path worldRoot(MinecraftServer server) {
+        return server != null ? server.getWorldPath(LevelResource.ROOT) : null;
+    }
+
+    private static Player2SendResult dispatchCompletion(
             Player2PayerResolution.ApiBillingContext billing,
             String clientId,
-            JsonObject requestBody) throws Exception {
+            JsonObject requestBody,
+            ChatRequestRouting routing) throws Exception {
         // Background ingestion: use the extended read timeout so slow local models can finish.
         // This is a production ceiling (not tied to the debug flag) — see HTTPUtils.INGESTION_READ_TIMEOUT_MS.
         if (billing.useStoredToken() && billing.storedTokenUsername() != null) {
             return Player2HTTPUtils.sendRequestWithStoredToken(
                     billing.storedTokenUsername(), clientId, "/v1/chat/completions", "POST", requestBody,
-                    HTTPUtils.INGESTION_READ_TIMEOUT_MS);
+                    HTTPUtils.INGESTION_READ_TIMEOUT_MS, routing);
         }
         ServerPlayer payer = billing.onlinePayer();
         if (payer != null) {
-            return Player2HTTPUtils.sendRequest(
-                    payer, clientId, "/v1/chat/completions", "POST", requestBody,
-                    HTTPUtils.INGESTION_READ_TIMEOUT_MS);
+            return Player2HTTPUtils.sendAs(
+                    TokenSubject.of(payer), clientId, "/v1/chat/completions", "POST", requestBody,
+                    HTTPUtils.INGESTION_READ_TIMEOUT_MS, routing);
         }
         throw new IllegalStateException("billing_unavailable");
     }

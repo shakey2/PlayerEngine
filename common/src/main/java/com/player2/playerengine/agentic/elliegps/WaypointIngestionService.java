@@ -5,6 +5,7 @@ import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.containeraccess.ContainerSnapshot;
 import com.player2.playerengine.containeraccess.ItemCount;
 import com.player2.playerengine.player2api.AiTaskClass;
+import com.player2.playerengine.player2api.routing.Player2Feature;
 import com.player2.playerengine.player2api.ConversationHistory;
 import com.player2.playerengine.player2api.Player2APIService;
 import net.minecraft.core.BlockPos;
@@ -292,7 +293,8 @@ public final class WaypointIngestionService {
                 ConversationHistory history = new ConversationHistory(WaypointIngestionPrompt.systemPrompt());
                 history.addUserMessage(
                         WaypointIngestionPrompt.userPrompt(deterministicDesc, kwSnapshot), api);
-                String reply = api.completeConversationToString(history, AiTaskClass.SUMMARIZATION);
+                String reply = api.completeConversationToString(history, AiTaskClass.SUMMARIZATION,
+                        Player2Feature.SUMMARIES_AND_LABELS);
                 polished = WaypointIngestionValidator.validate(reply);
             } catch (IllegalArgumentException valEx) {
                 PlayerEngine.LOGGER.warn(

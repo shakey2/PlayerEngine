@@ -18,21 +18,11 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 
 import com.player2.playerengine.commands.ChainTicketCommands;
-import com.player2.playerengine.executor.BudgetFallbackBehavior;
-import com.player2.playerengine.executor.BudgetTracker;
-import com.player2.playerengine.player2api.AiTaskClass;
-import com.player2.playerengine.player2api.JoulesCache;
-import com.player2.playerengine.player2api.ModelTierRouter;
 import com.player2.playerengine.player2api.Player2PayerResolution;
-import com.player2.playerengine.player2api.ProfileUrlResolver;
-import com.player2.playerengine.player2api.RoutingResult;
 import com.player2.playerengine.player2api.auth.AuthenticationManager;
 import com.player2.playerengine.player2api.Player2APIService;
-import com.player2.playerengine.player2api.config.BudgetThresholds;
-import com.player2.playerengine.player2api.config.Player2PayerMode;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
 import com.player2.playerengine.player2api.config.Player2ServerRuntimeConfig;
-import com.player2.playerengine.player2api.BudgetThresholdsResolver;
 import com.player2.playerengine.modintelligence.enrich.ModIntelligenceEnrichmentClient;
 import com.player2.playerengine.modintelligence.enrich.ModIntelligenceSpendSafety;
 import com.player2.playerengine.modintelligence.enrich.ModelBlacklist;
@@ -267,7 +257,11 @@ public class MCCommands {
         registerFromDispatch(dispatcher);
     }
 
-    private static void registerFromDispatch(CommandDispatcher<CommandSourceStack> dispatcher) {
+    /**
+     * Registers the {@code /playerengine} tree owned by this class and then runs the help-coverage verifier on
+     * {@code dispatcher}. Public so offline tests can register the production tree on a fresh dispatcher.
+     */
+    public static void registerFromDispatch(CommandDispatcher<CommandSourceStack> dispatcher) {
         contributeHelpEntries();
         dispatcher.register(
                 Commands.literal("playerengine")
@@ -275,7 +269,6 @@ public class MCCommands {
                          .then(registerSummon())
                          .then(registerQueueClear())
                          .then(registerRag())
-                         .then(registerRouting())
                          .then(registerCapability())
                          .then(registerResolve())
                          .then(registerMemory())
@@ -473,21 +466,6 @@ public class MCCommands {
         HelpRegistry.register(new HelpEntry("playerengine", "rag inspect", "rag inspect <toolId>",
                 "help.playerengine.rag-inspect.short", "help.playerengine.rag-inspect.long",
                 List.of(new ArgNote("toolId", "help.playerengine.rag-inspect.arg.toolId")), 2, null, "rag"));
-
-        // routing
-        HelpRegistry.register(new HelpEntry("playerengine", "routing probe",
-                "routing probe <TASK_CLASS> [--simulate-joules <n>] [--simulate-soft-budget]",
-                "help.playerengine.routing-probe.short", "help.playerengine.routing-probe.long",
-                List.of(new ArgNote("taskClass", "help.playerengine.routing-probe.arg.taskClass")), 2, null, "routing"));
-        HelpRegistry.register(new HelpEntry("playerengine", "routing probe --simulate-soft-budget",
-                "routing probe --simulate-soft-budget <TASK_CLASS>",
-                "help.playerengine.routing-probe-simulate-soft-budget.short", null,
-                List.of(), 2, null, "routing"));
-        HelpRegistry.register(new HelpEntry("playerengine",
-                "routing probe --simulate-joules --simulate-soft-budget",
-                "routing probe --simulate-joules <n> --simulate-soft-budget <TASK_CLASS>",
-                "help.playerengine.routing-probe-simulate-joules-soft-budget.short", null,
-                List.of(), 2, null, "routing"));
 
         // capability / mod intelligence
         HelpRegistry.register(new HelpEntry("playerengine", "capability status", "capability status",
@@ -730,179 +708,6 @@ public class MCCommands {
      * Resolves the appropriate {@link ToolRetriever} for a command source.
      * Uses the executing player's per-owner retriever if available; falls back to global.
      */
-    /**
-     * {@code /playerengine routing probe <TASK_CLASS>} — OP-only (permission 2).
-     * Optional {@code --simulate-joules <n>} and {@code --simulate-soft-budget} (read-only; no HTTP).
-     */
-    private static LiteralArgumentBuilder<CommandSourceStack> registerRouting() {
-        return Commands.literal("routing")
-                .requires(src -> src.hasPermission(2))
-                .then(buildRoutingProbeCommand());
-    }
-
-    private static ArgumentBuilder<CommandSourceStack, ?> buildRoutingProbeCommand() {
-        LiteralArgumentBuilder<CommandSourceStack> probe = Commands.literal("probe");
-
-        probe.then(routingProbeTaskClassArg(null, false));
-
-        probe.then(Commands.literal("--simulate-soft-budget")
-                .then(routingProbeTaskClassArg(null, true)));
-
-        probe.then(Commands.literal("--simulate-joules")
-                .then(Commands.argument("joules", IntegerArgumentType.integer(0))
-                        .then(routingProbeTaskClassArg("joules", false))));
-
-        probe.then(Commands.literal("--simulate-joules")
-                .then(Commands.argument("joules", IntegerArgumentType.integer(0))
-                        .then(Commands.literal("--simulate-soft-budget")
-                                .then(routingProbeTaskClassArg("joules", true)))));
-
-        return probe;
-    }
-
-    private static ArgumentBuilder<CommandSourceStack, ?> routingProbeTaskClassArg(
-            String joulesArgName, boolean simulateSoftBudget) {
-        return Commands.argument("taskClass", StringArgumentType.word())
-                .suggests(ROUTING_TASK_CLASS_SUGGEST)
-                .executes(ctx -> {
-                    Integer simJoules = joulesArgName != null
-                            ? IntegerArgumentType.getInteger(ctx, joulesArgName)
-                            : null;
-                    return executeRoutingProbe(ctx, simJoules, simulateSoftBudget);
-                });
-    }
-
-    private static final SuggestionProvider<CommandSourceStack> ROUTING_TASK_CLASS_SUGGEST = (ctx, builder) -> {
-        for (AiTaskClass c : AiTaskClass.values()) {
-            builder.suggest(c.name());
-        }
-        return builder.buildFuture();
-    };
-
-    private static int executeRoutingProbe(CommandContext<CommandSourceStack> ctx,
-            Integer simulateJoules,
-            boolean simulateSoftBudget) {
-        CommandSourceStack src = ctx.getSource();
-        String taskClassRaw = StringArgumentType.getString(ctx, "taskClass");
-        AiTaskClass taskClass;
-        try {
-            taskClass = AiTaskClass.valueOf(taskClassRaw.toUpperCase());
-        } catch (IllegalArgumentException e) {
-            src.sendFailure(Component.translatable("message.playerengine.routing.unknown_task_class", taskClassRaw));
-            return 0;
-        }
-
-        if (PlayerEngineController.staticAPIServices.isEmpty()) {
-            src.sendFailure(Component.translatable("message.playerengine.commands.no_active_bots"));
-            return 0;
-        }
-        Player2APIService apiService = PlayerEngineController.staticAPIServices.values().iterator().next();
-        PlayerEngineController controller = apiService.getController();
-
-        String initiatorName = null;
-        try {
-            initiatorName = src.getPlayerOrException().getName().getString();
-        } catch (Exception ignored) {
-        }
-
-        Player2PayerResolution.ApiBillingContext billing =
-                Player2PayerResolution.resolve(controller, initiatorName, apiService.getClientId());
-        String billingKey = billing.billingKey();
-
-        MinecraftServer probeServer = src.getServer();
-        BudgetThresholds thresholds = BudgetThresholdsResolver.resolve(probeServer, billing);
-        Player2ServerRuntimeConfig serverConfig = Player2ServerConfigHolder.get();
-
-        JoulesCache.JoulesSnapshot liveSnap = billingKey != null
-                ? JoulesCache.get(billingKey).orElse(null)
-                : null;
-        JoulesCache.JoulesSnapshot snap = liveSnap;
-        if (simulateJoules != null) {
-            String tier = liveSnap != null ? liveSnap.patronTier : "";
-            snap = JoulesCache.snapshotForProbe(simulateJoules, tier);
-        }
-
-        BudgetTracker.BudgetCheckResult callBudget = simulateSoftBudget
-                ? BudgetTracker.BudgetCheckResult.SOFT_LIMIT
-                : BudgetTracker.peek(billingKey, thresholds);
-        BudgetTracker.BudgetCheckResult joulesBudget =
-                JoulesCache.checkJoulesThreshold(snap, thresholds);
-        BudgetTracker.BudgetCheckResult combined =
-                BudgetTracker.stricter(callBudget, joulesBudget);
-
-        boolean a4WouldSupersede = false;
-        String a4Note = "no";
-        if (combined == BudgetTracker.BudgetCheckResult.SOFT_LIMIT) {
-            String fallback = serverConfig.getFallbackProfile();
-            boolean dedicated = serverConfig.isDedicatedClientProxy();
-            if (serverConfig.getBudgetFallbackBehavior() == BudgetFallbackBehavior.SWITCH_PROFILE
-                    && fallback != null && !fallback.isBlank() && !dedicated) {
-                a4WouldSupersede = ProfileUrlResolver.resolve(apiService, fallback).isPresent();
-                a4Note = a4WouldSupersede
-                        ? "yes — A4 SWITCH_PROFILE would use fallback '" + fallback + "' (B3 skipped)"
-                        : "soft budget active but fallback profile '" + fallback + "' not resolved";
-            } else if (simulateSoftBudget) {
-                a4Note = "simulated soft budget — "
-                        + (serverConfig.getBudgetFallbackBehavior() == BudgetFallbackBehavior.HARD_STOP
-                        ? "HARD_STOP would block"
-                        : "no SWITCH_PROFILE / missing fallback / dedicated proxy");
-            } else {
-                a4Note = "soft budget active — "
-                        + serverConfig.getBudgetFallbackBehavior().name();
-            }
-        } else if (combined == BudgetTracker.BudgetCheckResult.HARD_LIMIT) {
-            a4Note = "hard budget — all AI calls blocked (B3 not reached)";
-        }
-
-        RoutingResult routing = ModelTierRouter.resolveWithRule(
-                taskClass,
-                ProfileUrlResolver.getSoleNamedProfileBaseUrl(apiService),
-                snap,
-                thresholds,
-                serverConfig);
-
-        StringBuilder sb = new StringBuilder();
-        sb.append("Routing probe — ").append(taskClass.name()).append('\n');
-        sb.append("  B3 outcome: ").append(ModelTierRouter.describeOutcome(routing.decision())).append('\n');
-        sb.append("  B3 matched rule: ").append(routing.matchedRule()).append('\n');
-        sb.append("  on-device: ").append(routing.decision().isOnDevice()).append('\n');
-        if (snap != null) {
-            sb.append("  joules: ").append(snap.joulesDisplay());
-            if (simulateJoules != null) {
-                sb.append(" (simulated)");
-            }
-            sb.append('\n');
-            sb.append("  patron_tier: ").append(snap.patronTier.isEmpty() ? "(none)" : snap.patronTier).append('\n');
-            long ageMs = System.currentTimeMillis() - snap.refreshedAtMs;
-            sb.append("  joules cache age: ").append(ageMs / 1000).append("s\n");
-        } else {
-            sb.append("  joules: (no cached snapshot)\n");
-        }
-        sb.append("  softJoulesThreshold: ").append(thresholds.getSoftJoulesThreshold()).append('\n');
-        sb.append("  hardJoulesThreshold: ").append(thresholds.getHardJoulesThreshold()).append('\n');
-        sb.append("  call budget (peek): ").append(callBudget.name());
-        if (simulateSoftBudget) {
-            sb.append(" (simulated soft)");
-        }
-        sb.append('\n');
-        sb.append("  joules budget: ").append(joulesBudget.name()).append('\n');
-        sb.append("  combined budget: ").append(combined.name()).append('\n');
-        sb.append("  A4 would supersede B3: ").append(a4Note).append('\n');
-        sb.append("  fallbackProfile: ")
-                .append(serverConfig.getFallbackProfile() != null ? serverConfig.getFallbackProfile() : "(none)")
-                .append('\n');
-        sb.append("  budgetFallbackBehavior: ").append(serverConfig.getBudgetFallbackBehavior().name()).append('\n');
-        sb.append("  dedicatedClientProxy: ").append(serverConfig.isDedicatedClientProxy()).append('\n');
-        sb.append("  cached ai_profiles: ").append(ProfileUrlResolver.getProfileNames(apiService)).append('\n');
-        sb.append("  sole named profile URL: ")
-                .append(ProfileUrlResolver.getSoleNamedProfileBaseUrl(apiService).orElse("(none)")).append('\n');
-        sb.append("  billingKey: ").append(billingKey != null ? billingKey : "(none)").append('\n');
-
-        LOGGER.info(sb.toString());
-        src.sendSuccess(() -> Component.literal(sb.toString()), false);
-        return 1;
-    }
-
     private static int executeRagAuditTail(CommandContext<CommandSourceStack> ctx, int n) {
         MinecraftServer server = ctx.getSource().getServer();
         List<String> lines = AliasLearningService.auditTail(server, n);

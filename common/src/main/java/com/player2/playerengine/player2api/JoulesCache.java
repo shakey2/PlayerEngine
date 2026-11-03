@@ -5,6 +5,7 @@ import com.player2.playerengine.executor.BudgetTracker;
 import com.player2.playerengine.player2api.config.BudgetThresholds;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Map;
 import java.util.Optional;
@@ -67,17 +68,6 @@ public final class JoulesCache {
         }
     }
 
-    /**
-     * Synthetic snapshot for routing probe / self-tests (does not touch the live cache).
-     */
-    public static JoulesSnapshot snapshotForProbe(long joulesDisplay, String patronTier) {
-        return new JoulesSnapshot(joulesDisplay, patronTier != null ? patronTier : "", "probe");
-    }
-
-    static JoulesSnapshot snapshotForProbe(long joulesDisplay, String patronTier, long refreshedAtMs) {
-        return new JoulesSnapshot(joulesDisplay, patronTier != null ? patronTier : "", "probe", refreshedAtMs);
-    }
-
     static boolean isFreshPatronSnapshot(JoulesSnapshot snapshot, BudgetThresholds config) {
         if (snapshot == null || config == null || !snapshot.isPatron()) {
             return false;
@@ -111,16 +101,27 @@ public final class JoulesCache {
     }
 
     /**
-     * Refresh the Joules balance for the billing key synchronously by calling {@code GET /v1/joules}.
-     * Stores the result in the cache and returns it.
+     * Public wrapper of {@link #isFreshPatronSnapshot}: true only for a fresh patron snapshot. Callers pass the
+     * snapshot {@link #maybeRefresh} returned for the captured billing, never a second lookup by key.
      */
-    public static JoulesSnapshot refresh(Player2APIService apiService, String billingKey) {
+    public static boolean isConfirmedPatron(@Nullable JoulesSnapshot snap, BudgetThresholds thresholds) {
+        return isFreshPatronSnapshot(snap, thresholds);
+    }
+
+    /**
+     * Refresh the Joules balance for the captured billing synchronously by calling {@code GET /v1/joules}
+     * through {@code service.dispatch(billing, ...)} (the same account), and cache it under
+     * {@code billing.billingKey()}. Never reads live billing. On failure returns the stale entry for the same
+     * key, or {@code null}.
+     */
+    public static @Nullable JoulesSnapshot refresh(Player2APIService service,
+            Player2PayerResolution.ApiBillingContext billing) {
+        String billingKey = billing != null ? billing.billingKey() : null;
+        if (service == null || billingKey == null) {
+            return billingKey == null ? null : CACHE.get(billingKey);
+        }
         try {
-            Map<String, JsonElement> response = Player2ApiDispatcher.route(
-                    apiService.getController(),
-                    apiService.getClientId(),
-                    "GET", JOULES_ENDPOINT, null,
-                    apiService.billingOrFallback());
+            Map<String, JsonElement> response = service.dispatch(billing, "GET", JOULES_ENDPOINT, null, null);
 
             long joulesRaw = response.containsKey("joules") ? response.get("joules").getAsLong() : 0L;
             JsonElement patronTierElement = response.get("patron_tier");
@@ -146,17 +147,22 @@ public final class JoulesCache {
     }
 
     /**
-     * Refresh the cache if the current snapshot is stale (older than
-     * {@link BudgetThresholds#getJoulesRefreshIntervalSeconds()}).
+     * Refresh the cache for the captured billing if the current snapshot is missing or stale (older than
+     * {@link BudgetThresholds#getJoulesRefreshIntervalSeconds()}), and return the snapshot this request must
+     * use (fresh, cached, or {@code null}). Key = {@code billing.billingKey()}. A {@code null} service only
+     * peeks (no {@code /v1/joules} call). Never reads live billing.
      */
-    public static void maybeRefresh(Player2APIService apiService, String billingKey,
-            BudgetThresholds config) {
-        if (billingKey == null || apiService == null) return;
+    public static @Nullable JoulesSnapshot maybeRefresh(@Nullable Player2APIService service,
+            Player2PayerResolution.ApiBillingContext billing, BudgetThresholds thresholds) {
+        String billingKey = billing != null ? billing.billingKey() : null;
+        if (billingKey == null) return null;
         JoulesSnapshot existing = CACHE.get(billingKey);
-        long refreshIntervalMs = (long) config.getJoulesRefreshIntervalSeconds() * 1_000L;
+        if (service == null) return existing;
+        long refreshIntervalMs = (long) thresholds.getJoulesRefreshIntervalSeconds() * 1_000L;
         if (existing == null || System.currentTimeMillis() > existing.refreshedAtMs + refreshIntervalMs) {
-            refresh(apiService, billingKey);
+            return refresh(service, billing);
         }
+        return existing;
     }
 
     /**

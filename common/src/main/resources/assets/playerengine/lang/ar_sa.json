@@ -38,11 +38,6 @@
   "help.playerengine.rag-inspect.long": "يعرض جميع حقول مستند الأداة المدمَج الخاص بفهرس اللاعب المنفّذ للأمر؛ تُميَّز الكلمات المفتاحية والأمثلة المضافة عبر تراكب بالعلامة [+].",
   "help.playerengine.rag-inspect.arg.toolId": "معرّف الأداة المطلوب فحصها.",
 
-  "help.playerengine.routing-probe.short": "إجراء تشغيل تجريبي لقرار توجيه مستوى النموذج لفئة مهمة معيّنة.",
-  "help.playerengine.routing-probe.long": "مخصص للمشغّلين (OP) فقط، للقراءة فقط (بدون HTTP). يعرض نتيجة التوجيه لفئة مهمة معيّنة، مع إمكانية محاكاة رصيد Joules أو حالة ميزانية مرنة (soft budget) اختياريًا.",
-  "help.playerengine.routing-probe.arg.taskClass": "فئة مهمة الذكاء الاصطناعي (AI) المراد فحصها (مثال: CONVERSATION).",
-  "help.playerengine.routing-probe-simulate-soft-budget.short": "فحص التوجيه مع محاكاة حالة ميزانية مرنة (soft budget).",
-  "help.playerengine.routing-probe-simulate-joules-soft-budget.short": "فحص التوجيه مع محاكاة رصيد Joules وحالة ميزانية مرنة (soft budget).",
 
   "help.playerengine.capability-status.short": "عرض عدادات حالة خريطة قدرات ModIntelligence.",
   "help.playerengine.capability-query.short": "الاستعلام في فهرس القدرات عن مواضيع تطابق النص.",
@@ -86,10 +81,6 @@
   "help.playerengine.player2-budget-joules_hard.arg.value": "العتبة الصارمة لاستهلاك Joules (0 = معطّل).",
   "help.playerengine.player2-budget-joules_refresh.short": "تحديد وتيرة تحديث رصيد Joules.",
   "help.playerengine.player2-budget-joules_refresh.arg.seconds": "الفاصل الزمني للتحديث بالثواني (60-86400).",
-  "help.playerengine.player2-budget-fallback-profile.short": "تعيين ملف تعريف الذكاء الاصطناعي الاحتياطي الذي يُستخدم عند بلوغ الحد اللين للميزانية (أو 'none' لإلغائه).",
-  "help.playerengine.player2-budget-fallback-profile.arg.name": "اسم ملف التعريف، أو 'none' للإلغاء.",
-  "help.playerengine.player2-budget-fallback-behavior-switch.short": "عند بلوغ الحد اللين للميزانية، يتم التبديل إلى ملف التعريف الاحتياطي.",
-  "help.playerengine.player2-budget-fallback-behavior-stop.short": "عند بلوغ الحد اللين للميزانية، يتم إيقاف طلبات الذكاء الاصطناعي.",
   "help.playerengine.player2-budget-reset.short": "إعادة تعيين جميع عدادات الميزانية وذاكرة Joules المؤقتة.",
   "help.playerengine.player2-budget-status.short": "عرض حدود الميزانية الحالية واستخدامها الحالي.",
 
@@ -101,10 +92,8 @@
   "message.playerengine.budget.hard_limit_calls": "[PlayerEngine] تم بلوغ الحد الأقصى لعدد طلبات الذكاء الاصطناعي المسموح بها. لن تُقبل طلبات ذكاء اصطناعي جديدة حتى تتم إعادة تعيين النافذة الزمنية (~%s دقيقة).",
   "message.playerengine.budget.hard_limit_joules": "[PlayerEngine] رصيد Joules منخفض جدًا للمتابعة. لن تُقبل طلبات ذكاء اصطناعي جديدة حتى تتم استعادة الرصيد.",
   "message.playerengine.budget.soft_limit_paused": "[PlayerEngine] تم بلوغ الحد اللين لميزانية الذكاء الاصطناعي. تم إيقاف طلبات الذكاء الاصطناعي مؤقتًا. استخدم الأمر /player2npc budget reset لاستئنافها.",
-  "message.playerengine.budget.soft_limit_switch": "[PlayerEngine] تم بلوغ الحد اللين لميزانية الذكاء الاصطناعي. جارٍ التبديل إلى ملف التعريف الاحتياطي: %s.",
   "message.playerengine.budget.insufficient_joules": "رصيد Joules غير كافٍ. يرجى شحن رصيد حسابك عبر https://player2.game",
 
-  "message.playerengine.budget.reset_success": "تمت إعادة تعيين نوافذ الميزانية، وذاكرة Joules المؤقتة، وذاكرة ملفات التعريف المؤقتة.",
 
   "message.playerengine.budget.error.no_server": "لا يوجد خادم.",
   "message.playerengine.budget.error.player_only": "نفّذ أمر الميزانية هذا بصفتك لاعبًا على خادم مخصص (ملف player-budget.json الخاص بكل لاعب).",
@@ -113,7 +102,6 @@
   "message.playerengine.budget.status.thresholds_from": "الحدود من: %s",
   "message.playerengine.budget.status.call_limits": "حدود الاستدعاءات: soft=%s hard=%s window=%smin",
   "message.playerengine.budget.status.joules_thresholds": "عتبات Joules: soft=%s hard=%s refresh=%ss",
-  "message.playerengine.budget.status.fallback": "الاحتياطي (على مستوى الخادم): profile=%s behavior=%s",
   "message.playerengine.budget.status.no_call_windows": "لا توجد نوافذ استدعاء نشطة.",
   "message.playerengine.budget.status.call_window_entry": "  %s: calls=%s resets_in=%ss",
   "message.playerengine.budget.status.no_joules_data": "لا توجد بيانات Joules مخزّنة مؤقتًا.",
@@ -127,9 +115,6 @@
   "message.playerengine.budget.field.hard_joules": "hardJoulesThreshold=%s (0=معطّل)",
   "message.playerengine.budget.field.window_minutes": "budgetWindowMinutes=%s (يُعاد ضبط النوافذ)",
   "message.playerengine.budget.field.joules_refresh": "joulesRefreshIntervalSeconds=%s",
-  "message.playerengine.budget.field.fallback_profile": "fallbackProfile=%s (تم مسح ذاكرة التخزين المؤقت للملف الشخصي)",
-  "message.playerengine.budget.field.fallback_behavior_switch": "budgetFallbackBehavior=SWITCH_PROFILE",
-  "message.playerengine.budget.field.fallback_behavior_stop": "budgetFallbackBehavior=HARD_STOP",
 
   "message.playerengine.commands.queue_clear": "مسح طابور PlayerEngine: تم تفريغ %1$d من طوابير المحادثة، وإيقاف تشغيل %2$d من حاويات LLM.",
   "message.playerengine.commands.queue_clear_scoped": "مسح طابور PlayerEngine (%1$s): تم تفريغ %2$d من طوابير المحادثة، وإيقاف تشغيل %3$d من حاويات LLM.",
@@ -144,7 +129,6 @@
   "message.playerengine.commands.no_automaton_npc": "لا يوجد Automaton NPC في أي بُعد محمّل — تحتاج أوامر Baritone إلى منفّذ داخل العالم. استخدم /playerengine player2 ... لإعدادات الفوترة/الوسيط الخاصة بالخادم.",
   "message.playerengine.commands.console_help_header": "=== PlayerEngine (لا يوجد Automaton داخل العالم) ===",
   "message.playerengine.commands.console_help_admin": "إدارة الخادم: /playerengine player2 reload | payer prompter|owner | dedicated <true|false> | owner_offline_continue <true|false> | call_by_name <true|false>",
-  "message.playerengine.commands.console_help_budget": "الميزانية: /playerengine player2 budget soft|hard|window|joules_soft|joules_hard|joules_refresh|fallback_profile|fallback_behavior|reset|status",
   "message.playerengine.commands.console_help_chain": "تشخيص السلسلة: /playerengine player2 chain status",
   "message.playerengine.commands.console_help_ingame": "داخل اللعبة (كلاعب): /playerengine help — أو قم بتحميل Automaton للحصول على توجيه Baritone الكامل عبر وحدة التحكم.",
 
@@ -175,7 +159,6 @@
   "message.playerengine.command_locale.kill_switch": "عطّل الخادم إرشادات الأوامر المترجمة. ستُستخدم الإرشادات الإنجليزية لهذه المهمة بدلًا من %s.",
   "message.playerengine.command_locale.retrieval_blocked": "أصبحت إرشادات الأوامر للغة %1$s غير متاحة (%2$s). أُوقف التخطيط الوكيلي قبل إرسال طلب إلى النموذج.",
 
-  "message.playerengine.routing.unknown_task_class": "فئة المهمة غير معروفة: '%s'. استخدم RETRIEVAL, RERANKING, SUMMARIZATION, PLANNING, أو DECISION.",
 
   "message.playerengine.capability.inspect_not_found": "لا توجد خريطة قدرات لـ %1$s %2$s",
   "message.playerengine.capability.rebuild_started": "بدأت إعادة بناء ModIntelligence (غير متزامن)",

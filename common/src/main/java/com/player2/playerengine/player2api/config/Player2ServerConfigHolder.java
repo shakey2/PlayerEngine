@@ -28,6 +28,12 @@ public final class Player2ServerConfigHolder {
 
     private static volatile Player2ServerRuntimeConfig cached = defaultConfig();
 
+    /**
+     * TEST ONLY: makes {@link #saveChecked()} and {@link #setAndSaveChecked} fail as if the disk refused the
+     * write. Checked first; every test that sets it resets it in a {@code finally}.
+     */
+    static volatile boolean failSavesForTest = false;
+
     private Player2ServerConfigHolder() {
     }
 
@@ -78,15 +84,38 @@ public final class Player2ServerConfigHolder {
         if (fresh == null) {
             fresh = defaultConfig();
         }
+        // In memory only (a fresh read never saves): an admin edit made after a failed conversion save then
+        // writes the converted form, never the legacy keys again.
+        LegacyProfileRoutingMigration.apply(fresh);
         validateAndFix(fresh);
         return new FreshLoadResult(fresh, loadFailed);
     }
 
-    public static void load() {
+    /**
+     * The one ordered load transaction (also run by {@code /playerengine player2 reload}): bind the file,
+     * migrate the retired profile settings once, normalise, publish, then save the published object.
+     */
+    public static synchronized void load() {
+        // 1. Bind. getConfig's own pre-return save still writes the legacy keys (nothing is converted yet);
+        //    that is harmless, and a crash here just repeats the conversion on the next start.
         Player2ServerRuntimeConfig next = ConfigHelper.getConfig(CONFIG_PATH, Player2ServerConfigHolder::defaultConfig,
                 Player2ServerRuntimeConfig.class);
+        // 2. Migrate once. This is the only call in the load path; validateAndFix does not call it.
+        LegacyProfileRoutingMigration.MigrationOutcome outcome = LegacyProfileRoutingMigration.apply(next);
+        // 3. Normalise.
         validateAndFix(next);
+        // 4. Publish the intended object.
         cached = next;
+        // 5. Persist exactly the published object, so the legacy keys leave the file.
+        if (outcome.changed()) {
+            boolean saved = saveChecked();
+            if (outcome.switchConverted()) {
+                LOGGER.warn("Player2 config: budget profile switching was removed; budgetFallbackBehavior SWITCH_PROFILE is now stop-at-limit. Soft limits pause AI requests until the window resets.");
+            }
+            if (!saved) {
+                LOGGER.warn("Player2 config: legacy profile routing converted in memory but not saved; it will be converted again on the next start.");
+            }
+        }
         LOGGER.info("Player2 server config: payerMode={} dedicated={} ownerOfflineContinue={} callByNameChat={} maxSpawnedCompanions={} maxStoredCharacterIds={}",
                 cached.getPayerMode(), cached.isDedicatedClientProxy(), cached.isOwnerOfflineServerContinuation(),
                 cached.isCallByNameChat(), cached.getMaxSpawnedCompanionsPerPlayer(), cached.getMaxStoredCharacterIdsPerPlayer());
@@ -113,6 +142,9 @@ public final class Player2ServerConfigHolder {
     }
 
     public static synchronized boolean saveChecked() {
+        if (failSavesForTest) {
+            return false;
+        }
         Player2ServerRuntimeConfig current = cached;
         if (!hasValidBudgetThresholdPairs(current) || freshLoadResult().loadFailed()) {
             return false;
@@ -129,9 +161,15 @@ public final class Player2ServerConfigHolder {
     }
 
     public static synchronized boolean setAndSaveChecked(Player2ServerRuntimeConfig cfg) {
+        if (failSavesForTest) {
+            return false;
+        }
         if (cfg == null || !hasValidBudgetThresholdPairs(cfg) || freshLoadResult().loadFailed()) {
             return false;
         }
+        // The notice flag is holder-owned: an admin copy can neither resurrect a delivered notice nor clear a
+        // pending one.
+        cfg.setProfileSwitchRetiredNoticePending(cached.isProfileSwitchRetiredNoticePending());
         validateAndFix(cfg);
         if (!ConfigHelper.saveConfigChecked(CONFIG_PATH, cfg)) {
             return false;
@@ -140,10 +178,26 @@ public final class Player2ServerConfigHolder {
         return true;
     }
 
+    /**
+     * Clears the pending retired-profile-switch notice and persists that. Returns the save result; on a failed
+     * save the flag stays cleared in memory (no repeat this session) and the file may still say pending, which
+     * costs at most one repeat on a later start.
+     */
+    public static synchronized boolean markProfileSwitchNoticeDelivered() {
+        cached.setProfileSwitchRetiredNoticePending(false);
+        boolean saved = saveChecked();
+        if (!saved) {
+            LOGGER.warn("Player2 config: could not save that the profile-switch notice was delivered; the operator may see it once more after a restart.");
+        }
+        return saved;
+    }
+
     public static void validateAndFix(Player2ServerRuntimeConfig c) {
         if (c == null) {
             return;
         }
+        // Missing or blank -> factory preset; any other value is kept as written (R5: resolution falls back).
+        c.setDefaultSuggestionPreset(c.getDefaultSuggestionPreset());
         // Gson may assign null directly, bypassing the null-normalising enum setters.
         c.setPayerMode(c.getPayerMode());
         c.setBotKeepInventoryOverride(c.getBotKeepInventoryOverride());

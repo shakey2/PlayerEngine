@@ -1,0 +1,156 @@
+{
+  "schemaVersion": 1,
+  "catalogSource": "player2-model-catalog-2026-10-29.json",
+  "presets": [
+    { "id": "budget-a",
+      "features": {
+        "chat-and-personality": { "nonPatron": "gpt_6_luna", "patron": "gpt_6_luna" },
+        "doing-tasks": { "nonPatron": "gpt_6_luna", "patron": "gpt_6_luna" },
+        "planning-tasks": { "nonPatron": "gpt_6_luna", "patron": "gpt_6_luna" },
+        "summaries-and-labels": { "nonPatron": "gpt_6_luna", "patron": "gpt_6_luna" },
+        "long-term-memory": { "nonPatron": "gpt_6_luna", "patron": "gpt_6_luna" },
+        "finding-actions": { "nonPatron": "gpt_6_luna", "patron": "gpt_6_luna" },
+        "mod-knowledge": { "nonPatron": "gpt_6_luna", "patron": "gpt_6_luna" }
+      } },
+    { "id": "budget-b",
+      "features": {
+        "chat-and-personality": { "nonPatron": "deepseek_v4_1_flash", "patron": "deepseek_v4_1_flash" },
+        "doing-tasks": { "nonPatron": "deepseek_v4_1_flash", "patron": "deepseek_v4_1_flash" },
+        "planning-tasks": { "nonPatron": "deepseek_v4_1_flash", "patron": "glm_5_3" },
+        "summaries-and-labels": { "nonPatron": "claude-haiku-5-5", "patron": "claude-haiku-5-5" },
+        "long-term-memory": { "nonPatron": "claude-haiku-5-5", "patron": "claude-haiku-5-5" },
+        "finding-actions": { "nonPatron": "claude-haiku-5-5", "patron": "claude-haiku-5-5" },
+        "mod-knowledge": { "nonPatron": "claude-haiku-5-5", "patron": "claude-haiku-5-5" }
+      } },
+    { "id": "budget-c",
+      "features": {
+        "chat-and-personality": { "nonPatron": "gpt_6_luna", "patron": "gpt_6_luna" },
+        "doing-tasks": { "nonPatron": "gpt_6_luna", "patron": "gpt_6_luna" },
+        "planning-tasks": { "nonPatron": "gpt_6_luna", "patron": "glm_5_3" },
+        "summaries-and-labels": { "nonPatron": "claude-haiku-5-5", "patron": "claude-haiku-5-5" },
+        "long-term-memory": { "nonPatron": "claude-haiku-5-5", "patron": "claude-haiku-5-5" },
+        "finding-actions": { "nonPatron": "claude-haiku-5-5", "patron": "claude-haiku-5-5" },
+        "mod-knowledge": { "nonPatron": "claude-haiku-5-5", "patron": "claude-haiku-5-5" }
+      } },
+    { "id": "balance-a",
+      "features": {
+        "chat-and-personality": { "nonPatron": "deepseek_v3_2", "patron": "deepseek_v3_2" },
+        "doing-tasks": { "nonPatron": "deepseek_v4_1_flash", "patron": "deepseek_v4_1_flash" },
+        "planning-tasks": { "nonPatron": "deepseek_v3_2", "patron": "glm_5_3" },
+        "summaries-and-labels": { "nonPatron": "gpt_6_luna", "patron": "gpt_6_luna" },
+        "long-term-memory": { "nonPatron": "deepseek_v3_2", "patron": "glm_5_3" },
+        "finding-actions": { "nonPatron": "gpt_6_luna", "patron": "gpt_6_luna" },
+        "mod-knowledge": { "nonPatron": "deepseek_v4_1_flash", "patron": "deepseek_v4_1_flash" }
+      } },
+    { "id": "balance-b",
+      "features": {
+        "chat-and-personality": { "nonPatron": "deepseek_v3_2", "patron": "deepseek_v4_pro" },
+        "doing-tasks": { "nonPatron": "deepseek_v4_1_flash", "patron": "deepseek_v4_1_flash" },
+        "planning-tasks": { "nonPatron": "deepseek_v3_2", "patron": "deepseek_v4_pro" },
+        "summaries-and-labels": { "nonPatron": "claude-haiku-5-5", "patron": "claude-haiku-5-5" },
+        "long-term-memory": { "nonPatron": "deepseek_v4_1_flash", "patron": "glm_5_3" },
+        "finding-actions": { "nonPatron": "claude-haiku-5-5", "patron": "claude-haiku-5-5" },
+        "mod-knowledge": { "nonPatron": "deepseek_v4_1_flash", "patron": "deepseek_v4_1_flash" }
+      } },
+    { "id": "balance-c",
+      "features": {
+        "chat-and-personality": { "nonPatron": "deepseek_v3_2", "patron": "deepseek_v3_2" },
+        "doing-tasks": { "nonPatron": "gpt_6_luna", "patron": "gpt_6_luna" },
+        "planning-tasks": { "nonPatron": "deepseek_v3_2", "patron": "deepseek_v4_pro" },
+        "summaries-and-labels": { "nonPatron": "claude-haiku-5-5", "patron": "claude-haiku-5-5" },
+        "long-term-memory": { "nonPatron": "deepseek_v3_2", "patron": "glm_5_3" },
+        "finding-actions": { "nonPatron": "claude-haiku-5-5", "patron": "claude-haiku-5-5" },
+        "mod-knowledge": { "nonPatron": "claude-haiku-5-5", "patron": "claude-haiku-5-5" }
+      } },
+    { "id": "performance-a",
+      "features": {
+        "chat-and-personality": { "nonPatron": "deepseek_v3_2", "patron": "glm_5_3" },
+        "doing-tasks": { "nonPatron": "deepseek_v4_1_flash", "patron": "deepseek_v4_pro" },
+        "planning-tasks": { "nonPatron": "deepseek_v3_2", "patron": "deepseek_v4_pro" },
+        "summaries-and-labels": { "nonPatron": "deepseek_v4_1_flash", "patron": "deepseek_v4_1_flash" },
+        "long-term-memory": { "nonPatron": "deepseek_v3_2", "patron": "deepseek_v4_pro" },
+        "finding-actions": { "nonPatron": "deepseek_v4_1_flash", "patron": "deepseek_v4_1_flash" },
+        "mod-knowledge": { "nonPatron": "deepseek_v3_2", "patron": "glm_5_3" }
+      } },
+    { "id": "performance-b",
+      "features": {
+        "chat-and-personality": { "nonPatron": "deepseek_v3_2", "patron": "claude-sonnet-5-5" },
+        "doing-tasks": { "nonPatron": "deepseek_v3_2", "patron": "deepseek_v4_pro" },
+        "planning-tasks": { "nonPatron": "deepseek_v3_2", "patron": "gpt_6_1_sol" },
+        "summaries-and-labels": { "nonPatron": "claude-haiku-5-5", "patron": "claude-haiku-5-5" },
+        "long-term-memory": { "nonPatron": "deepseek_v3_2", "patron": "deepseek_v4_pro" },
+        "finding-actions": { "nonPatron": "deepseek_v4_1_flash", "patron": "mimo_v2_6_pro" },
+        "mod-knowledge": { "nonPatron": "deepseek_v4_1_flash", "patron": "deepseek_v4_pro" }
+      } },
+    { "id": "performance-c",
+      "features": {
+        "chat-and-personality": { "nonPatron": "deepseek_v3_2", "patron": "deepseek_v4_pro" },
+        "doing-tasks": { "nonPatron": "deepseek_v3_2", "patron": "deepseek_v4_pro" },
+        "planning-tasks": { "nonPatron": "deepseek_v3_2", "patron": "gpt_6_1_sol" },
+        "summaries-and-labels": { "nonPatron": "claude-haiku-5-5", "patron": "claude-haiku-5-5" },
+        "long-term-memory": { "nonPatron": "deepseek_v3_2", "patron": "deepseek_v4_pro" },
+        "finding-actions": { "nonPatron": "claude-haiku-5-5", "patron": "claude-haiku-5-5" },
+        "mod-knowledge": { "nonPatron": "claude-haiku-5-5", "patron": "glm_5_3" }
+      } }
+  ],
+  "surge": {
+    "rules": [
+      { "model": "deepseek_v4_1_flash", "multiplier": 2.0, "target": "deepseek_v4_1_flash__atlascloud",
+        "windowsUtc": [
+          { "days": ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"], "start": "01:00", "end": "04:00" },
+          { "days": ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"], "start": "06:00", "end": "10:00" }
+        ] },
+      { "model": "deepseek_v4_pro", "multiplier": 2.0, "target": null,
+        "windowsUtc": [
+          { "days": ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"], "start": "01:00", "end": "04:00" },
+          { "days": ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"], "start": "06:00", "end": "10:00" }
+        ] }
+    ]
+  },
+  "patronOnlyIds": [
+    "gpt_6_astra",
+    "claude-fable-5-1",
+    "claude-fable-5",
+    "claude-opus-5",
+    "claude-opus-4-8",
+    "claude-opus-4-7",
+    "gpt_5_5",
+    "gpt_5_6_sol",
+    "claude-opus-5-5",
+    "kimi_k3",
+    "claude-4-6-sonnet",
+    "gpt_5_4",
+    "claude-sonnet-5",
+    "grok_4_6",
+    "gpt_5_6_terra",
+    "gemini_3_1_pro",
+    "gpt_6_1_sol",
+    "claude-sonnet-5-5",
+    "gpt_6_sol",
+    "grok_4_7",
+    "grok_4_3",
+    "grok_4_20",
+    "glm_5_1",
+    "muse_spark_open",
+    "glm_5",
+    "kimi_2_6",
+    "gpt_5_4_mini",
+    "deepseek_v4_pro",
+    "kimi_k2_5",
+    "mimo_v2_6_pro",
+    "glm_4_7",
+    "glm_5_2",
+    "glm_5_3"
+  ],
+  "frontierIds": [
+    "gpt_6_astra",
+    "claude-fable-5-1",
+    "claude-fable-5",
+    "claude-opus-5",
+    "claude-opus-4-8",
+    "claude-opus-4-7",
+    "gpt_5_5",
+    "gpt_5_6_sol",
+    "claude-opus-5-5"
+  ]
+}

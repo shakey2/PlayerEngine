@@ -7,49 +7,158 @@ import com.player2.playerengine.player2api.auth.AuthenticationManager;
 import com.player2.playerengine.player2api.auth.TokenStorage;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.player2.playerengine.player2api.routing.ChatRequestRouting;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.jetbrains.annotations.Nullable;
 
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class Player2HTTPUtils {
     private static final Logger LOGGER = LogManager.getLogger();
 
     private static final String WEB_API_URL = "https://api.player2.game";
 
-    /**
-     * Per-thread base URL override for profile-switched calls (Phase A4).
-     * When set, overrides the default discovery-based URL for the duration of one completion call.
-     * Always cleared in a {@code finally} block in {@link com.player2.playerengine.player2api.Player2APIService}.
-     */
-    private static final ThreadLocal<String> PROFILE_BASE_URL_OVERRIDE = new ThreadLocal<>();
+    /** Default read ceiling for Player2 sends (same value as {@link HTTPUtils}'s package default). */
+    public static final int DEFAULT_READ_TIMEOUT_MS = HTTPUtils.DEFAULT_READ_TIMEOUT_MS;
 
-    /** Override the API base URL for the current thread (for profile-switched completions). */
-    public static void setProfileBaseUrlOverride(String url) {
-        if (url == null) {
-            PROFILE_BASE_URL_OVERRIDE.remove();
-        } else {
-            PROFILE_BASE_URL_OVERRIDE.set(url);
+    /** The production transport: interactive auth, token storage, discovery and the real HTTP client. */
+    private static final Player2Transport REAL_TRANSPORT = new Player2Transport() {
+        @Override
+        public String token(TokenSubject subject, String clientId) throws Exception {
+            if (subject.player() == null) {
+                throw new IllegalStateException("Player2 token lookup needs a player");
+            }
+            return AuthenticationManager.getInstance().authenticate(subject.player(), clientId).get();
         }
+
+        @Override
+        public void invalidateToken(TokenSubject subject, String clientId) {
+            if (subject.player() != null) {
+                AuthenticationManager.getInstance().invalidateToken(subject.player(), clientId);
+            }
+        }
+
+        @Override
+        public String storedToken(String username, String clientId) {
+            return TokenStorage.getToken(username, clientId);
+        }
+
+        @Override
+        public String baseUrl() {
+            return LocalAPIDiscovery.getPreferredApiUrl(WEB_API_URL);
+        }
+
+        @Override
+        public Map<String, JsonElement> send(String baseUrl, String endpoint, String method, JsonObject body,
+                Map<String, String> headers, int readTimeoutMs) throws Exception {
+            return HTTPUtils.sendRequest(baseUrl, endpoint, method, body, headers, readTimeoutMs);
+        }
+    };
+
+    /** System property that puts every Player2 send into refusal mode unless a test transport is installed. */
+    public static final String SELFTEST_OFFLINE_PROPERTY = "playerengine.selftest.offline";
+    /** Message of the {@link IllegalStateException} every refused transport operation throws. */
+    public static final String SELFTEST_REFUSAL = "player2_network_refused_in_selftest";
+
+    /** Self-test mode with no fake installed: every operation throws before any token, discovery or socket. */
+    private static final Player2Transport REFUSING_TRANSPORT = new Player2Transport() {
+        @Override
+        public String token(TokenSubject subject, String clientId) {
+            throw new IllegalStateException(SELFTEST_REFUSAL);
+        }
+
+        @Override
+        public void invalidateToken(TokenSubject subject, String clientId) {
+            throw new IllegalStateException(SELFTEST_REFUSAL);
+        }
+
+        @Override
+        public String storedToken(String username, String clientId) {
+            throw new IllegalStateException(SELFTEST_REFUSAL);
+        }
+
+        @Override
+        public String baseUrl() {
+            throw new IllegalStateException(SELFTEST_REFUSAL);
+        }
+
+        @Override
+        public Map<String, JsonElement> send(String baseUrl, String endpoint, String method, JsonObject body,
+                Map<String, String> headers, int readTimeoutMs) {
+            throw new IllegalStateException(SELFTEST_REFUSAL);
+        }
+    };
+
+    private static final Object TEST_TRANSPORT_LOCK = new Object();
+    private static volatile Player2Transport installedTestTransport;
+
+    /**
+     * The transport every Player2 send goes through: the installed test transport if there is one; otherwise,
+     * when {@code playerengine.selftest.offline} is true, a transport that refuses every operation
+     * ({@link #SELFTEST_REFUSAL}); otherwise the real transport.
+     */
+    public static Player2Transport transport() {
+        Player2Transport installed = installedTestTransport;
+        if (installed != null) {
+            return installed;
+        }
+        if (Boolean.getBoolean(SELFTEST_OFFLINE_PROPERTY)) {
+            return REFUSING_TRANSPORT;
+        }
+        return REAL_TRANSPORT;
     }
 
-    /** Clear any active profile base URL override for the current thread. */
-    public static void clearProfileBaseUrlOverride() {
-        PROFILE_BASE_URL_OVERRIDE.remove();
+    /** Restores the previously installed transport on {@link #close()}; never throws a checked exception. */
+    public interface TestTransportInstall extends AutoCloseable {
+        @Override
+        void close();
     }
 
-    /** Returns the best base URL: profile override if active, otherwise local app or web API. */
-    private static String getApiUrl() {
-        String override = PROFILE_BASE_URL_OVERRIDE.get();
-        return override != null ? override : LocalAPIDiscovery.getPreferredApiUrl(WEB_API_URL);
+    /**
+     * TEST ONLY. Installs {@code fake} as {@link #transport()} until the returned handle is closed, which
+     * restores the previous one. Never call from production code. Closing twice is a no-op.
+     */
+    public static TestTransportInstall installTestTransport(Player2Transport fake) {
+        Objects.requireNonNull(fake, "fake");
+        final Player2Transport previous;
+        synchronized (TEST_TRANSPORT_LOCK) {
+            previous = installedTestTransport;
+            installedTestTransport = fake;
+        }
+        AtomicBoolean closed = new AtomicBoolean();
+        return () -> {
+            if (closed.compareAndSet(false, true)) {
+                synchronized (TEST_TRANSPORT_LOCK) {
+                    installedTestTransport = previous;
+                }
+            }
+        };
+    }
+
+    /** Routing headers belong only on this endpoint (with {@code POST}). */
+    public static final String CHAT_COMPLETIONS_ENDPOINT = "/v1/chat/completions";
+
+    /** True only for {@code POST /v1/chat/completions}, the one request that may carry routing headers. */
+    public static boolean isRoutableChatRequest(@Nullable String method, @Nullable String endpoint) {
+        return method != null && "POST".equalsIgnoreCase(method) && CHAT_COMPLETIONS_ENDPOINT.equals(endpoint);
+    }
+
+    /** Server-side guard: routing on any other request is a programming error. */
+    private static void requireRoutingAllowed(String method, String endpoint, @Nullable ChatRequestRouting routing) {
+        if (routing != null && !isRoutableChatRequest(method, endpoint)) {
+            throw new IllegalArgumentException("Player2 routing is only allowed on POST "
+                    + CHAT_COMPLETIONS_ENDPOINT);
+        }
     }
 
     // Track players who have already attempted reauth for 402 errors (retry once only)
@@ -73,17 +182,47 @@ public class Player2HTTPUtils {
      */
     public static Map<String, JsonElement> sendRequest(Player player, String clientId, String endpoint,
             String method, JsonObject requestBody, int readTimeoutMs) throws Exception {
-        String token = awaitToken(player, clientId);
-        Map<String, String> headers = getHeaders(clientId, token);
+        return sendRequest(player, clientId, endpoint, method, requestBody, readTimeoutMs, null);
+    }
+
+    /**
+     * Routing-aware online-payer send. Compatibility wrapper over {@link #sendAs} for callers that don't need
+     * the attempt metadata.
+     */
+    public static Map<String, JsonElement> sendRequest(Player player, String clientId, String endpoint,
+            String method, JsonObject requestBody, int readTimeoutMs, @Nullable ChatRequestRouting routing)
+            throws Exception {
+        return sendAs(TokenSubject.of(player), clientId, endpoint, method, requestBody, readTimeoutMs, routing)
+                .response();
+    }
+
+    /**
+     * The single subject-based send entry point: holds the only copy of the auth + 401/402 logic. Token, base
+     * URL and sender come from {@link #transport()}.
+     *
+     * <p>A non-null {@code routing} is allowed only on {@code POST /v1/chat/completions}
+     * ({@link IllegalArgumentException} otherwise, before any transport operation). A changed-token 402 resend
+     * carries {@code routing.forAccountSwitch()} (the non-patron suggestion); {@link Player2SendResult#routingUsed()}
+     * is the routing of the attempt that succeeded.
+     */
+    public static Player2SendResult sendAs(TokenSubject subject, String clientId, String endpoint, String method,
+            @Nullable JsonObject requestBody, int readTimeoutMs, @Nullable ChatRequestRouting routing)
+            throws Exception {
+        requireRoutingAllowed(method, endpoint, routing);
+        Player2Transport transport = transport();
+        String token = transport.token(subject, clientId);
+        Map<String, String> headers = buildHeaders(clientId, token, routing);
 
         try {
-            return HTTPUtils.sendRequest(getApiUrl(), endpoint, method, requestBody, headers, readTimeoutMs);
+            return new Player2SendResult(
+                    transport.send(transport.baseUrl(), endpoint, method, requestBody, headers, readTimeoutMs),
+                    routing);
         } catch (HttpApiException e) {
-            AuthKey authKey = new AuthKey(player.getUUID(), clientId);
+            AuthKey authKey = new AuthKey(subject.playerUuid(), clientId);
 
             if (e.getStatusCode() == 401) {
                 LOGGER.warn("Received 401 Unauthorized for {}. Invalidating token.", authKey);
-                AuthenticationManager.getInstance().invalidateToken(player, clientId);
+                transport.invalidateToken(subject, clientId);
                 throw new Exception("Token expired, re-authentication started.", e);
             }
 
@@ -92,22 +231,26 @@ public class Player2HTTPUtils {
                 LOGGER.warn("Received 402 insufficient credits for {}. Attempting reauth.", authKey);
                 energyRetryAttempted.add(authKey);
                 String oldToken = token;
-                AuthenticationManager.getInstance().invalidateToken(player, clientId);
+                transport.invalidateToken(subject, clientId);
 
                 // Wait for reauth to complete
-                String newToken = awaitToken(player, clientId);
+                String newToken = transport.token(subject, clientId);
 
-                // If token changed (different account), retry the request
+                // If token changed (different account), retry the request once. The new account may not be a
+                // patron, so a routed chat request carries its non-patron suggestion; null and feature-only
+                // routings stay exactly as they were.
                 if (!oldToken.equals(newToken)) {
                     LOGGER.info("Token changed after reauth for {}, retrying request.", authKey);
-                    Map<String, String> newHeaders = getHeaders(clientId, newToken);
-                    return HTTPUtils.sendRequest(getApiUrl(), endpoint, method, requestBody, newHeaders, readTimeoutMs);
+                    ChatRequestRouting resendRouting = routing == null ? null : routing.forAccountSwitch();
+                    Map<String, String> newHeaders = buildHeaders(clientId, newToken, resendRouting);
+                    return new Player2SendResult(transport.send(transport.baseUrl(), endpoint, method, requestBody,
+                            newHeaders, readTimeoutMs), resendRouting);
                 }
 
                 // Same token = same account, Joules exhausted — show error and invalidate Joules cache
-                LOGGER.warn("User {} is out of Joules (same account after reauth)", player.getName().getString());
+                LOGGER.warn("User {} is out of Joules (same account after reauth)", subject.playerName());
                 JoulesCache.invalidate(authKey.playerUuid().toString());
-                if (player instanceof ServerPlayer serverPlayer) {
+                if (subject.player() instanceof ServerPlayer serverPlayer) {
                     serverPlayer.sendSystemMessage(Component.translatable("message.playerengine.budget.insufficient_joules").withStyle(ChatFormatting.RED));
                 }
                 throw new Exception(StopReason.USER_ACTION_REQUIRED.name() + ":insufficient_joules_402");
@@ -117,15 +260,24 @@ public class Player2HTTPUtils {
         }
     }
 
-    private static Map<String, String> getHeaders(String clientId, String token) {
-        Map<String, String> headers = new HashMap<>();
+    /**
+     * A fresh header map per request: game key and {@code Authorization} first, then the routing headers
+     * ({@code player2-resource}, and {@code player2-suggested-model} when the routing has a suggestion). Only
+     * builds; the endpoint guard lives in the send entry points.
+     */
+    static Map<String, String> buildHeaders(String clientId, String token, @Nullable ChatRequestRouting routing) {
+        Map<String, String> headers = new LinkedHashMap<>();
         headers.put("player2-game-key", clientId);
         headers.put("Authorization", "Bearer " + token);
+        if (routing != null) {
+            headers.putAll(routing.headers());
+        }
         return headers;
     }
 
-    public static String awaitToken(Player player, String clientId) throws ExecutionException, InterruptedException {
-        return AuthenticationManager.getInstance().authenticate(player, clientId).get();
+    /** Interactive token for {@code player}, through {@link #transport()} (refused in self-test mode). */
+    public static String awaitToken(Player player, String clientId) throws Exception {
+        return transport().token(TokenSubject.of(player), clientId);
     }
 
     /**
@@ -143,32 +295,27 @@ public class Player2HTTPUtils {
      */
     public static Map<String, JsonElement> sendRequestWithStoredToken(String username, String clientId, String endpoint,
             String method, JsonObject requestBody, int readTimeoutMs) throws Exception {
-        String token = TokenStorage.getToken(username, clientId);
-        if (token == null || token.isEmpty()) {
-            throw new IllegalStateException("No stored Player2 token for user " + username);
-        }
-        Map<String, String> headers = getHeaders(clientId, token);
-        return HTTPUtils.sendRequest(getApiUrl(), endpoint, method, requestBody, headers, readTimeoutMs);
+        return sendRequestWithStoredToken(username, clientId, endpoint, method, requestBody, readTimeoutMs, null)
+                .response();
     }
 
     /**
-     * Like {@link #sendRequest} but returns a raw {@link JsonElement} (object or array).
-     * Used for endpoints such as {@code GET /v1/ai_profiles} that return JSON arrays.
+     * Routing-aware stored-token send (no resend). Token, base URL and sender come from {@link #transport()}.
+     * A non-null {@code routing} is allowed only on {@code POST /v1/chat/completions}
+     * ({@link IllegalArgumentException} otherwise, before any transport operation).
      */
-    public static JsonElement sendRequestElement(Player player, String clientId, String endpoint,
-            String method, JsonObject requestBody) throws Exception {
-        String token = awaitToken(player, clientId);
-        Map<String, String> headers = getHeaders(clientId, token);
-        try {
-            return HTTPUtils.sendRequestElement(getApiUrl(), endpoint, method, requestBody, headers);
-        } catch (HttpApiException e) {
-            AuthKey authKey = new AuthKey(player.getUUID(), clientId);
-            if (e.getStatusCode() == 401) {
-                LOGGER.warn("Received 401 Unauthorized for {} on element request.", authKey);
-                AuthenticationManager.getInstance().invalidateToken(player, clientId);
-                throw new Exception("Token expired, re-authentication started.", e);
-            }
-            throw e;
+    public static Player2SendResult sendRequestWithStoredToken(String username, String clientId, String endpoint,
+            String method, @Nullable JsonObject requestBody, int readTimeoutMs, @Nullable ChatRequestRouting routing)
+            throws Exception {
+        requireRoutingAllowed(method, endpoint, routing);
+        Player2Transport transport = transport();
+        String token = transport.storedToken(username, clientId);
+        if (token == null || token.isEmpty()) {
+            throw new IllegalStateException("No stored Player2 token for user " + username);
         }
+        Map<String, String> headers = buildHeaders(clientId, token, routing);
+        return new Player2SendResult(
+                transport.send(transport.baseUrl(), endpoint, method, requestBody, headers, readTimeoutMs), routing);
     }
+
 }

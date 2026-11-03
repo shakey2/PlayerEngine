@@ -38,11 +38,6 @@
   "help.playerengine.rag-inspect.long": "Показывает все поля объединённого документа инструмента для индекса игрока, выполнившего команду; ключевые слова и примеры, добавленные оверлеем, отмечены знаком [+].",
   "help.playerengine.rag-inspect.arg.toolId": "Идентификатор инструмента для просмотра.",
 
-  "help.playerengine.routing-probe.short": "Тестовый расчёт решения о маршрутизации по уровню модели для класса задач.",
-  "help.playerengine.routing-probe.long": "Только для операторов, без изменений (без HTTP-запросов). Показывает результат маршрутизации для класса задач, при необходимости — с симуляцией баланса Joules или состояния мягкого лимита.",
-  "help.playerengine.routing-probe.arg.taskClass": "Класс задач ИИ для проверки (например, CONVERSATION).",
-  "help.playerengine.routing-probe-simulate-soft-budget.short": "Проверить маршрутизацию с симуляцией состояния мягкого лимита.",
-  "help.playerengine.routing-probe-simulate-joules-soft-budget.short": "Проверить маршрутизацию с симуляцией баланса Joules и состояния мягкого лимита.",
 
   "help.playerengine.capability-status.short": "Показать счётчики состояния карты возможностей ModIntelligence.",
   "help.playerengine.capability-query.short": "Найти в индексе возможностей объекты, соответствующие тексту.",
@@ -86,10 +81,6 @@
   "help.playerengine.player2-budget-joules_hard.arg.value": "Жёсткий порог Joules (0 = отключено).",
   "help.playerengine.player2-budget-joules_refresh.short": "Задаёт частоту обновления баланса Joules.",
   "help.playerengine.player2-budget-joules_refresh.arg.seconds": "Интервал обновления в секундах (60-86400).",
-  "help.playerengine.player2-budget-fallback-profile.short": "Задать резервный профиль ИИ, используемый при мягком лимите бюджета (или none).",
-  "help.playerengine.player2-budget-fallback-profile.arg.name": "Имя профиля либо none для сброса.",
-  "help.playerengine.player2-budget-fallback-behavior-switch.short": "При мягком лимите бюджета переключаться на резервный профиль.",
-  "help.playerengine.player2-budget-fallback-behavior-stop.short": "При мягком лимите бюджета прекращать запросы к ИИ.",
   "help.playerengine.player2-budget-reset.short": "Сбросить все счётчики бюджета и кэш Joules.",
   "help.playerengine.player2-budget-status.short": "Показать текущие пороги и расход бюджета.",
 
@@ -101,10 +92,8 @@
   "message.playerengine.budget.hard_limit_calls": "[PlayerEngine] Достигнут жёсткий лимит запросов к ИИ. Новые запросы будут недоступны до сброса окна (~%s мин).",
   "message.playerengine.budget.hard_limit_joules": "[PlayerEngine] Баланс Joules слишком низкий для продолжения. Новые запросы к ИИ будут недоступны до пополнения баланса.",
   "message.playerengine.budget.soft_limit_paused": "[PlayerEngine] Достигнут мягкий лимит бюджета ИИ. Запросы к ИИ приостановлены. Используйте /player2npc budget reset, чтобы возобновить.",
-  "message.playerengine.budget.soft_limit_switch": "[PlayerEngine] Достигнут мягкий лимит бюджета ИИ. Переключение на резервный профиль: %s.",
   "message.playerengine.budget.insufficient_joules": "Недостаточно Joules. Пополните счёт на https://player2.game",
 
-  "message.playerengine.budget.reset_success": "Окна бюджета, кэш Joules и кэш профилей очищены.",
 
   "message.playerengine.budget.error.no_server": "Нет сервера.",
   "message.playerengine.budget.error.player_only": "Выполните эту команду бюджета от имени игрока на выделенном сервере (файл player-budget.json для каждого игрока).",
@@ -113,7 +102,6 @@
   "message.playerengine.budget.status.thresholds_from": "Источник порогов: %s",
   "message.playerengine.budget.status.call_limits": "Лимиты вызовов: soft=%s hard=%s window=%smin",
   "message.playerengine.budget.status.joules_thresholds": "Пороги Joules: soft=%s hard=%s refresh=%ss",
-  "message.playerengine.budget.status.fallback": "Резерв (общесерверный): profile=%s behavior=%s",
   "message.playerengine.budget.status.no_call_windows": "Нет активных окон вызовов.",
   "message.playerengine.budget.status.call_window_entry": "  %s: calls=%s resets_in=%ss",
   "message.playerengine.budget.status.no_joules_data": "Нет кэшированных данных Joules.",
@@ -127,9 +115,6 @@
   "message.playerengine.budget.field.hard_joules": "hardJoulesThreshold=%s (0=отключено)",
   "message.playerengine.budget.field.window_minutes": "budgetWindowMinutes=%s (окна сбрасываются)",
   "message.playerengine.budget.field.joules_refresh": "joulesRefreshIntervalSeconds=%s",
-  "message.playerengine.budget.field.fallback_profile": "fallbackProfile=%s (кэш профиля очищен)",
-  "message.playerengine.budget.field.fallback_behavior_switch": "budgetFallbackBehavior=SWITCH_PROFILE",
-  "message.playerengine.budget.field.fallback_behavior_stop": "budgetFallbackBehavior=HARD_STOP",
 
   "message.playerengine.commands.queue_clear": "PlayerEngine: очистка очереди — очищено %1$d очередей диалога, остановлено %2$d LLM-бакетов.",
   "message.playerengine.commands.queue_clear_scoped": "PlayerEngine: очистка очереди (%1$s) — очищено %2$d очередей диалога, остановлено %3$d LLM-бакетов.",
@@ -144,7 +129,6 @@
   "message.playerengine.commands.no_automaton_npc": "Нет ни одного Automaton NPC ни в одном загруженном измерении — командам Baritone нужен исполнитель в мире. Используйте /playerengine player2 ... для настроек оплаты/прокси сервера.",
   "message.playerengine.commands.console_help_header": "=== PlayerEngine (нет Automaton в мире) ===",
   "message.playerengine.commands.console_help_admin": "Администрирование сервера: /playerengine player2 reload | payer prompter|owner | dedicated <true|false> | owner_offline_continue <true|false> | call_by_name <true|false>",
-  "message.playerengine.commands.console_help_budget": "Бюджет: /playerengine player2 budget soft|hard|window|joules_soft|joules_hard|joules_refresh|fallback_profile|fallback_behavior|reset|status",
   "message.playerengine.commands.console_help_chain": "Диагностика цепочки: /playerengine player2 chain status",
   "message.playerengine.commands.console_help_ingame": "В игре (от имени игрока): /playerengine help — либо загрузите Automaton для полной маршрутизации команд Baritone через консоль.",
 
@@ -175,7 +159,6 @@
   "message.playerengine.command_locale.kill_switch": "Локализованные подсказки команд отключены на сервере. Для этой задачи вместо %s используются подсказки на английском.",
   "message.playerengine.command_locale.retrieval_blocked": "Подсказки команд для %1$s стали недоступны (%2$s). Агентное планирование остановлено до отправки запроса модели.",
 
-  "message.playerengine.routing.unknown_task_class": "Неизвестный класс задачи: %s. Используйте RETRIEVAL, RERANKING, SUMMARIZATION, PLANNING или DECISION.",
 
   "message.playerengine.capability.inspect_not_found": "Карта возможностей для %1$s %2$s не найдена.",
   "message.playerengine.capability.rebuild_started": "ModIntelligence: запущено перестроение (асинхронно)",

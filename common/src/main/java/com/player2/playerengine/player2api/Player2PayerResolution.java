@@ -7,13 +7,38 @@ import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.UUID;
 
 /**
  * Resolves which Player2 account bills an API call for a controller.
  */
 public final class Player2PayerResolution {
 
-    public record ApiBillingContext(ServerPlayer onlinePayer, String storedTokenUsername) {
+    /**
+     * @param storedTokenOwnerUuid for a stored-token payer chosen by {@link #resolve}: the companion owner's
+     *                             UUID, so the payer's settings are found without a name lookup. {@code null}
+     *                             for online payers and for {@link #resolveForServer} stored tokens (unidentified).
+     */
+    public record ApiBillingContext(ServerPlayer onlinePayer, String storedTokenUsername,
+            @Nullable UUID storedTokenOwnerUuid) {
+
+        public ApiBillingContext(ServerPlayer onlinePayer, String storedTokenUsername) {
+            this(onlinePayer, storedTokenUsername, null);
+        }
+
+        /**
+         * The paying player's UUID: the online payer's, or the stored-token owner's; {@code null} when the payer
+         * can't be identified. Never resolved by name (no {@code GameProfileCache} lookup).
+         */
+        public @Nullable UUID payerUuid() {
+            if (onlinePayer != null) {
+                return onlinePayer.getUUID();
+            }
+            return useStoredToken() ? storedTokenOwnerUuid : null;
+        }
+
         /** Use server-stored token for HTTP when non-null and {@code onlinePayer} is null. */
         public boolean useStoredToken() {
             return onlinePayer == null && storedTokenUsername != null && !storedTokenUsername.isEmpty();
@@ -54,7 +79,9 @@ public final class Player2PayerResolution {
             if (cfg.isOwnerOfflineServerContinuation() && !cfg.isDedicatedClientProxy()
                     && owner != null
                     && !TokenStorage.getToken(ownerName, clientId).isEmpty()) {
-                return new ApiBillingContext(null, ownerName);
+                UUID companionOwnerUuid = mod.getCompanionOwnerUuid();
+                UUID storedOwnerUuid = companionOwnerUuid != null ? companionOwnerUuid : owner.getUUID();
+                return new ApiBillingContext(null, ownerName, storedOwnerUuid);
             }
             return new ApiBillingContext(null, null);
         }

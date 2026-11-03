@@ -1,11 +1,16 @@
 package com.player2.playerengine.executor;
 
 /**
- * What to do when the soft budget limit (call-count or Joules-balance) is reached (Phase A4).
+ * Legacy config binding only. Soft budget limits (call-count or Joules-balance) now always stop new AI
+ * requests until the window resets; nothing reads this value any more. The enum survives so that
+ * {@code server_player2.json} files written by older versions still bind, and
+ * {@code LegacyProfileRoutingMigration} can convert them once.
  */
 public enum BudgetFallbackBehavior {
-    /** Continue at the soft limit using the configured named profile, or implicit Default when unset. */
+    /** Legacy: continued at the soft limit on a different profile. Converted to stop-at-limit on load. */
+    @Deprecated
     SWITCH_PROFILE,
-    /** Block new AI calls as if the hard limit were reached. */
+    /** Legacy: block new AI calls at the soft limit. This is now the only behavior. */
+    @Deprecated
     HARD_STOP
 }

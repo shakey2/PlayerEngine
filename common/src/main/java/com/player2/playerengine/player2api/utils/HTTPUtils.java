@@ -47,58 +47,6 @@ public class HTTPUtils {
         return sendRequest(baseUrl, endpoint, postRequest ? "POST" : "GET", requestBody, extraHeaders);
     }
 
-    /**
-     * Like {@link #sendRequest} but returns a {@link JsonElement} (object or array) instead of a
-     * pre-parsed map. Use this for endpoints that return a JSON array (e.g., {@code /v1/ai_profiles}).
-     */
-    public static JsonElement sendRequestElement(String baseUrl, String endpoint, String method,
-                                                 JsonObject requestBody,
-                                                 @Nullable Map<String, String> extraHeaders)
-            throws Exception {
-        return sendRequestElement(baseUrl, endpoint, method, requestBody, extraHeaders, DEFAULT_READ_TIMEOUT_MS);
-    }
-
-    /**
-     * Like {@link #sendRequestElement(String, String, String, JsonObject, Map)} but with an explicit
-     * read timeout. Use only for calls that require a non-default ceiling (e.g., background ingestion
-     * against a slow local model — see {@link #INGESTION_READ_TIMEOUT_MS}).
-     * All other callers must use the no-timeout-param overload.
-     */
-    public static JsonElement sendRequestElement(String baseUrl, String endpoint, String method,
-                                                 JsonObject requestBody,
-                                                 @Nullable Map<String, String> extraHeaders,
-                                                 int readTimeoutMs)
-            throws Exception {
-        URL url = new URI(baseUrl + endpoint).toURL();
-        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-        connection.setConnectTimeout(DEFAULT_CONNECT_TIMEOUT_MS);
-        connection.setReadTimeout(readTimeoutMs);
-        connection.setRequestMethod(method);
-        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-        connection.setRequestProperty("Accept", "application/json; charset=utf-8");
-        if (extraHeaders != null) {
-            for (Map.Entry<String, String> entry : extraHeaders.entrySet()) {
-                connection.setRequestProperty(entry.getKey(), entry.getValue());
-            }
-        }
-        if ((method.equals("POST") || method.equals("PUT")) && requestBody != null) {
-            connection.setDoOutput(true);
-            try (OutputStream os = connection.getOutputStream()) {
-                byte[] input = requestBody.toString().getBytes(StandardCharsets.UTF_8);
-                os.write(input, 0, input.length);
-            } catch (Throwable ignored) {
-            }
-        }
-        int responseCode = connection.getResponseCode();
-        if (responseCode >= 400) {
-            HttpApiException failure = HttpApiException.fromResponse(responseCode, readBoundedErrorBody(connection));
-            connection.disconnect();
-            throw failure;
-        }
-        String response = readBoundedResponseBody(connection);
-        return JsonParser.parseString(response);
-    }
-
     public static Map<String, JsonElement> sendRequest(String baseUrl, String endpoint, String method, JsonObject requestBody,
                                                        @Nullable Map<String, String> extraHeaders)
             throws Exception {

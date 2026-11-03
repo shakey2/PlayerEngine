@@ -1,7 +1,8 @@
 package com.player2.playerengine.player2api.config;
 
-import com.player2.playerengine.player2api.ProfileUrlResolver;
 import com.player2.playerengine.player2api.network.Player2ServerNetworking;
+import com.player2.playerengine.player2api.routing.ModelSuggestionStore;
+import com.player2.playerengine.player2api.routing.SuggestionContext;
 import net.minecraft.server.MinecraftServer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -13,6 +14,7 @@ import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.DoubleConsumer;
 import java.util.function.IntConsumer;
+import java.util.function.Predicate;
 
 /**
  * Permission-neutral service boundary for the server-wide Player2 config UI.
@@ -27,8 +29,13 @@ public final class Player2ServerConfigAdminService {
         UNSUPPORTED_SETTING,
         LOAD_FAILED,
         SAVED_LIVE_APPLY_FAILED,
-        SAVE_FAILED
+        SAVE_FAILED,
+        /** A suggestion preset id is not in the current loaded list (it may have been removed); nothing was written. */
+        LIST_CHANGED
     }
+
+    /** TEST ONLY: replaces the loaded-preset check (the store's published list) when non-null. */
+    static volatile Predicate<String> loadedPresetCheckForTest = null;
 
     public record SnapshotResult(Map<String, String> values, boolean loadFailed) {
     }
@@ -107,6 +114,7 @@ public final class Player2ServerConfigAdminService {
         fields.put("freeBuilding", bool(cfg.isFreeBuilding()));
         fields.put("ignoreBuildReach", bool(cfg.isIgnoreBuildReach()));
         fields.put("botKeepInventoryOverride", cfg.getBotKeepInventoryOverride().name());
+        fields.put(Player2ServerRuntimeConfig.KEY_DEFAULT_SUGGESTION_PRESET, cfg.getDefaultSuggestionPreset());
         return Collections.unmodifiableMap(fields);
     }
 
@@ -170,16 +178,9 @@ public final class Player2ServerConfigAdminService {
             MinecraftServer server,
             Player2ServerRuntimeConfig previous,
             Player2ServerRuntimeConfig current) {
-        boolean cacheRequired = previous == null || previous.getPayerMode() != current.getPayerMode();
-        boolean cacheSucceeded = !cacheRequired;
-        if (cacheRequired) {
-            try {
-                ProfileUrlResolver.invalidateCache();
-                cacheSucceeded = true;
-            } catch (RuntimeException e) {
-                LOGGER.warn("Unable to invalidate the Player2 profile cache after a config update; continuing.", e);
-            }
-        }
+        // No profile cache any more: only the client sync remains to publish.
+        boolean cacheRequired = false;
+        boolean cacheSucceeded = true;
 
         boolean syncRequired = clientSyncFieldsChanged(previous, current);
         Player2ServerNetworking.ConfigSyncResult syncResult = null;
@@ -264,6 +265,7 @@ public final class Player2ServerConfigAdminService {
             case "freeBuilding" -> setBoolean(value, cfg::setFreeBuilding);
             case "ignoreBuildReach" -> setBoolean(value, cfg::setIgnoreBuildReach);
             case "botKeepInventoryOverride" -> setKeepInventoryOverride(cfg, value);
+            case Player2ServerRuntimeConfig.KEY_DEFAULT_SUGGESTION_PRESET -> setDefaultSuggestionPreset(cfg, value);
             default -> UpdateResult.UNSUPPORTED_SETTING;
         };
     }
@@ -279,6 +281,22 @@ public final class Player2ServerConfigAdminService {
         } catch (IllegalArgumentException ignored) {
             return UpdateResult.INVALID_VALUE;
         }
+    }
+
+    /** A malformed or reserved id is an invalid value; a well-formed id that is not loaded is a changed list. */
+    private static UpdateResult setDefaultSuggestionPreset(Player2ServerRuntimeConfig cfg, String raw) {
+        String value = normalize(raw);
+        if (value == null || !ModelSuggestionStore.PRESET_ID.matcher(value).matches()
+                || SuggestionContext.SERVER_DEFAULT.equals(value)) {
+            return UpdateResult.INVALID_VALUE;
+        }
+        Predicate<String> override = loadedPresetCheckForTest;
+        boolean loaded = override != null ? override.test(value) : ModelSuggestionStore.snapshot().isLoaded(value);
+        if (!loaded) {
+            return UpdateResult.LIST_CHANGED;
+        }
+        cfg.setDefaultSuggestionPreset(value);
+        return UpdateResult.OK;
     }
 
     private static UpdateResult setOwnerOfflineContinuation(Player2ServerRuntimeConfig cfg, String raw) {

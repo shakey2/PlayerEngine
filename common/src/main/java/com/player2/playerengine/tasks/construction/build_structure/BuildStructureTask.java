@@ -26,6 +26,7 @@ import com.mojang.datafixers.util.Either;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.commands.CompanionBlockObservationBridge;
 import com.player2.playerengine.player2api.AiTaskClass;
+import com.player2.playerengine.player2api.routing.Player2Feature;
 import com.player2.playerengine.player2api.ConversationHistory;
 import com.player2.playerengine.player2api.LLMCompleter;
 import com.player2.playerengine.player2api.Player2APIService;
@@ -139,7 +140,7 @@ public class BuildStructureTask extends Task {
             }, errStr -> {
                 LOGGER.info("LLM Transport Error={}", errStr);
                 finished = true;
-            }, false, AiTaskClass.PLANNING);
+            }, false, AiTaskClass.PLANNING, Player2Feature.PLANNING_TASKS);
         }
 
         private static <T extends Enum<T> & StringRepresentable & Comparable<T>> BlockState setEnumProp(EnumProperty<T> enumProp, BlockState blockState, String value) {
@@ -287,7 +288,7 @@ public class BuildStructureTask extends Task {
             }, errStr -> {
                 LOGGER.info("LLM Transport Error={}", errStr);
                 llmResult = Optional.of(Either.right(errStr));
-            }, false, AiTaskClass.PLANNING);
+            }, false, AiTaskClass.PLANNING, Player2Feature.PLANNING_TASKS);
         }
 
         @Override

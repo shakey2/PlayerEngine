@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.lang.reflect.Field;
+import com.player2.playerengine.player2api.routing.Player2Feature;
 import java.util.ArrayList;
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -438,21 +439,29 @@ public final class ConversationHistoryRetentionSelfTest {
     private static void jsonFormatAndBillingSnapshotChecks() {
         List<JsonObject> requests = new ArrayList<>();
         List<AiTaskClass> classes = new ArrayList<>();
+        List<Player2Feature> features = new ArrayList<>();
         Player2APIService capturedTransport = new Player2APIService(null, "request-shape-self-test") {
             @Override
-            Map<String, JsonElement> sendChatCompletionRequest(JsonObject body, AiTaskClass taskClass) {
+            Map<String, JsonElement> sendChatCompletionRequest(JsonObject body, AiTaskClass taskClass,
+                    Player2Feature feature) {
                 requests.add(body.deepCopy());
                 classes.add(taskClass);
+                features.add(feature);
                 return responseMap("[{\"message\":{\"content\":\"{}\"}}]");
             }
         };
         try {
             ConversationHistory request = new ConversationHistory("Output the requested JSON object.");
-            capturedTransport.completeConversation(request, AiTaskClass.DECISION);
+            capturedTransport.completeConversation(request, AiTaskClass.DECISION, Player2Feature.CHAT_AND_PERSONALITY);
             capturedTransport.completeConversationSummaryToString(request);
-            capturedTransport.completeConversationToString(request, AiTaskClass.SUMMARIZATION);
+            capturedTransport.completeConversationToString(request, AiTaskClass.SUMMARIZATION,
+                    Player2Feature.PLANNING_TASKS);
             require(classes.equals(List.of(AiTaskClass.DECISION, AiTaskClass.SUMMARIZATION, AiTaskClass.SUMMARIZATION)),
-                    "JSON format hints must retain DECISION and SUMMARIZATION task routing");
+                    "JSON format hints must retain DECISION and SUMMARIZATION task classes");
+            // C4: history compaction always carries summaries-and-labels; the other builders pass the caller's feature.
+            require(features.equals(List.of(Player2Feature.CHAT_AND_PERSONALITY, Player2Feature.SUMMARIES_AND_LABELS,
+                            Player2Feature.PLANNING_TASKS)),
+                    "compaction must be summaries-and-labels and callers' features must reach the send unchanged");
             for (JsonObject structured : requests.subList(0, 2)) {
                 require("json_object".equals(structured.getAsJsonObject("response_format").get("type").getAsString()),
                         "decision and structured summary requests must request the documented json_object format");

@@ -172,6 +172,50 @@ def experienceRewardSelfTest = tasks.register('experienceRewardSelfTest') {
     dependsOn experienceRewardSelfTests
 }
 
+// Player2 resource routing (feature key + model suggestion) self-tests. All run offline: the transport hook
+// refuses any real Player2 call (playerengine.selftest.offline, set on every self-test task below), and
+// strictPieces turns the cross-piece PENDING groups into real assertions now that every piece has landed.
+def player2RoutingSelfTestClasses = [
+        player2TransportHeadersSelfTest       : 'com.player2.playerengine.player2api.utils.Player2TransportHeadersSelfTest',
+        player2ProxyRequestCodecSelfTest      : 'com.player2.playerengine.player2api.Player2ProxyRequestCodecSelfTest',
+        turnFeatureSelfTest                   : 'com.player2.playerengine.player2api.TurnFeatureSelfTest',
+        payerSnapshotSelfTest                 : 'com.player2.playerengine.player2api.PayerSnapshotSelfTest',
+        builtinSuggestionDataSelfTest         : 'com.player2.playerengine.player2api.routing.BuiltinSuggestionDataSelfTest',
+        modelChoiceChecksSelfTest             : 'com.player2.playerengine.player2api.routing.ModelChoiceChecksSelfTest',
+        suggestionPresetFolderSelfTest        : 'com.player2.playerengine.player2api.routing.SuggestionPresetFolderSelfTest',
+        surgeScheduleFileSelfTest             : 'com.player2.playerengine.player2api.routing.SurgeScheduleFileSelfTest',
+        surgeRouterSelfTest                   : 'com.player2.playerengine.player2api.routing.SurgeRouterSelfTest',
+        modelSuggestionStoreSelfTest          : 'com.player2.playerengine.player2api.routing.ModelSuggestionStoreSelfTest',
+        modelSuggestionResolverSelfTest       : 'com.player2.playerengine.player2api.routing.ModelSuggestionResolverSelfTest',
+        legacyProfileRoutingMigrationSelfTest : 'com.player2.playerengine.player2api.config.LegacyProfileRoutingMigrationSelfTest',
+        budgetSoftLimitStopSelfTest           : 'com.player2.playerengine.player2api.BudgetSoftLimitStopSelfTest',
+        settingsFailOpenSelfTest              : 'com.player2.playerengine.player2api.SettingsFailOpenSelfTest',
+        playerEngineHelpCoverageSelfTest      : 'com.player2.playerengine.help.PlayerEngineHelpCoverageSelfTest'
+]
+
+def player2RoutingSelfTests = []
+player2RoutingSelfTestClasses.each { String taskName, String mainClassName ->
+    player2RoutingSelfTests << tasks.register(taskName, JavaExec) {
+        group = 'verification'
+        description = "Runs the deterministic offline Player2 routing self-test ${mainClassName.tokenize('.').last()}."
+        dependsOn tasks.named('testClasses')
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass.set(mainClassName)
+        enableAssertions = true
+        systemProperty 'playerengine.selftest.strictPieces', 'true'
+        if (taskName == 'playerEngineHelpCoverageSelfTest') {
+            systemProperty 'playerengine.help.strict', 'true'
+        }
+    }
+}
+
+// No self-test may reach the Player2 API or app: the transport hook refuses every send when this is set.
+tasks.withType(JavaExec).configureEach {
+    if (name.contains('SelfTest')) {
+        systemProperty 'playerengine.selftest.offline', 'true'
+    }
+}
+
 def ellieGpsAtomicCallerFiles = files(
         'src/main/java/com/player2/playerengine/commands/CreateWaypointCommand.java',
         'src/main/java/com/player2/playerengine/commands/AuditWaypointCommand.java',
@@ -352,4 +396,5 @@ tasks.named('check') {
     dependsOn memoryRetrieverSelfTest
     dependsOn enchantingSelfTest
     dependsOn experienceRewardSelfTest
+    dependsOn player2RoutingSelfTests
 }

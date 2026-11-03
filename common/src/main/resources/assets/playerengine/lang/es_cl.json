@@ -38,11 +38,6 @@
   "help.playerengine.rag-inspect.long": "Muestra todos los campos del documento de herramienta combinado para el índice del jugador que ejecuta el comando; las palabras clave y ejemplos agregados por un overlay se marcan con [+].",
   "help.playerengine.rag-inspect.arg.toolId": "El ID de herramienta a inspeccionar.",
 
-  "help.playerengine.routing-probe.short": "Simula (sin ejecutar) la decisión de enrutamiento de nivel de modelo para una clase de tarea.",
-  "help.playerengine.routing-probe.long": "Solo OP, de solo lectura (sin HTTP). Muestra el resultado del enrutamiento para una clase de tarea, simulando opcionalmente un saldo de Joules o una condición de presupuesto reducido (soft budget).",
-  "help.playerengine.routing-probe.arg.taskClass": "La clase de tarea de IA a probar (por ejemplo, CONVERSATION).",
-  "help.playerengine.routing-probe-simulate-soft-budget.short": "Prueba el enrutamiento simulando una condición de presupuesto reducido (soft budget).",
-  "help.playerengine.routing-probe-simulate-joules-soft-budget.short": "Prueba el enrutamiento simulando un saldo de Joules y una condición de presupuesto reducido (soft budget).",
 
   "help.playerengine.capability-status.short": "Muestra los contadores de estado del mapa de capacidades de ModIntelligence.",
   "help.playerengine.capability-query.short": "Consulta el índice de capacidades en busca de sujetos que coincidan con el texto.",
@@ -86,10 +81,6 @@
   "help.playerengine.player2-budget-joules_hard.arg.value": "Umbral estricto de Joules (0 = desactivado).",
   "help.playerengine.player2-budget-joules_refresh.short": "Establecer con qué frecuencia se actualiza el saldo de Joules.",
   "help.playerengine.player2-budget-joules_refresh.arg.seconds": "Intervalo de actualización en segundos (60-86400).",
-  "help.playerengine.player2-budget-fallback-profile.short": "Establecer el perfil de IA de respaldo usado en el presupuesto blando (o none).",
-  "help.playerengine.player2-budget-fallback-profile.arg.name": "Nombre del perfil, o none para borrarlo.",
-  "help.playerengine.player2-budget-fallback-behavior-switch.short": "En el presupuesto blando, cambiar al perfil de respaldo.",
-  "help.playerengine.player2-budget-fallback-behavior-stop.short": "En el presupuesto blando, dejar de hacer llamadas de IA.",
   "help.playerengine.player2-budget-reset.short": "Reiniciar todos los contadores de presupuesto y las cachés de Joules.",
   "help.playerengine.player2-budget-status.short": "Mostrar los umbrales y el uso actual del presupuesto.",
 
@@ -101,10 +92,8 @@
   "message.playerengine.budget.hard_limit_calls": "[PlayerEngine] Se alcanzó el límite duro del presupuesto de llamadas de IA. No se realizarán nuevas solicitudes de IA hasta que se reinicie la ventana (~%s min).",
   "message.playerengine.budget.hard_limit_joules": "[PlayerEngine] El saldo de Joules es demasiado bajo para continuar. No se realizarán nuevas solicitudes de IA hasta que se restablezca el saldo.",
   "message.playerengine.budget.soft_limit_paused": "[PlayerEngine] Se alcanzó el límite blando del presupuesto de IA. Solicitudes de IA pausadas. Usa /player2npc budget reset para reanudar.",
-  "message.playerengine.budget.soft_limit_switch": "[PlayerEngine] Se alcanzó el límite blando del presupuesto de IA. Cambiando al perfil de respaldo: %s.",
   "message.playerengine.budget.insufficient_joules": "Joules insuficientes. Por favor, recarga tu cuenta en https://player2.game",
 
-  "message.playerengine.budget.reset_success": "Ventanas de presupuesto, caché de Joules y caché de perfil borradas.",
 
   "message.playerengine.budget.error.no_server": "No hay server.",
   "message.playerengine.budget.error.player_only": "Ejecuta este comando de presupuesto como jugador en un server dedicado (player-budget.json por jugador).",
@@ -113,7 +102,6 @@
   "message.playerengine.budget.status.thresholds_from": "Umbrales desde: %s",
   "message.playerengine.budget.status.call_limits": "Límites de llamadas: soft=%s hard=%s window=%smin",
   "message.playerengine.budget.status.joules_thresholds": "Umbrales de Joules: soft=%s hard=%s refresh=%ss",
-  "message.playerengine.budget.status.fallback": "Fallback (en todo el server): profile=%s behavior=%s",
   "message.playerengine.budget.status.no_call_windows": "No hay ventanas de llamadas activas.",
   "message.playerengine.budget.status.call_window_entry": "  %s: calls=%s resets_in=%ss",
   "message.playerengine.budget.status.no_joules_data": "No hay datos de Joules en caché.",
@@ -127,9 +115,6 @@
   "message.playerengine.budget.field.hard_joules": "hardJoulesThreshold=%s (0=desactivado)",
   "message.playerengine.budget.field.window_minutes": "budgetWindowMinutes=%s (las ventanas se reinician)",
   "message.playerengine.budget.field.joules_refresh": "joulesRefreshIntervalSeconds=%s",
-  "message.playerengine.budget.field.fallback_profile": "fallbackProfile=%s (caché de perfil borrado)",
-  "message.playerengine.budget.field.fallback_behavior_switch": "budgetFallbackBehavior=SWITCH_PROFILE",
-  "message.playerengine.budget.field.fallback_behavior_stop": "budgetFallbackBehavior=HARD_STOP",
 
   "message.playerengine.commands.queue_clear": "PlayerEngine queue clear: se vaciaron %1$d cola(s) de conversación, se cerraron %2$d bucket(s) de LLM.",
   "message.playerengine.commands.queue_clear_scoped": "PlayerEngine queue clear (%1$s): se vaciaron %2$d cola(s) de conversación, se cerraron %3$d bucket(s) de LLM.",
@@ -144,7 +129,6 @@
   "message.playerengine.commands.no_automaton_npc": "No hay ningún NPC Automaton en ninguna dimensión cargada — los comandos de Baritone necesitan un ejecutor dentro del mundo. Usa /playerengine player2 ... para la configuración de facturación/proxy del server.",
   "message.playerengine.commands.console_help_header": "=== PlayerEngine (sin Automaton dentro del mundo) ===",
   "message.playerengine.commands.console_help_admin": "Administración del server: /playerengine player2 reload | payer prompter|owner | dedicated <true|false> | owner_offline_continue <true|false> | call_by_name <true|false>",
-  "message.playerengine.commands.console_help_budget": "Presupuesto: /playerengine player2 budget soft|hard|window|joules_soft|joules_hard|joules_refresh|fallback_profile|fallback_behavior|reset|status",
   "message.playerengine.commands.console_help_chain": "Diagnóstico de cadena: /playerengine player2 chain status",
   "message.playerengine.commands.console_help_ingame": "En el juego (como jugador): /playerengine help — o invoca un Automaton para el enrutamiento completo de Baritone por consola.",
 
@@ -165,7 +149,6 @@
   "message.playerengine.rag.reset_learned_console_error": "La consola debe usar reset_learned --all-owners o especificar el contexto del propietario mediante un jugador.",
   "message.playerengine.rag.reset_learned_success": "Se reiniciaron las superposiciones aprendidas para %1$s%2$s (%3$d directorio(s) de propietario modificado(s)).",
 
-  "message.playerengine.routing.unknown_task_class": "Clase de tarea desconocida: %s. Debe ser una de: RETRIEVAL, RERANKING, SUMMARIZATION, PLANNING o DECISION.",
 
   "message.playerengine.capability.inspect_not_found": "No hay mapa de capacidades para %1$s %2$s",
   "message.playerengine.capability.rebuild_started": "Reconstrucción de ModIntelligence iniciada (asíncrono)",

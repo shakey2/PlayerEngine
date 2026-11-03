@@ -2,6 +2,8 @@ package com.player2.playerengine.player2api;
 
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import com.player2.playerengine.player2api.routing.ChatRequestRouting;
+import com.player2.playerengine.player2api.routing.Player2Feature;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -16,7 +18,65 @@ public final class Player2ResponseModelLoggerSelfTest {
         extractionAndSentinels();
         sanitizationAndBounds();
         elapsedAndTransportSafety();
+        routingFieldsAndModelFromReplyOnly();
         System.out.println("Player2ResponseModelLoggerSelfTest: PASS");
+    }
+
+    /**
+     * A relayed request prints {@code suggestionComputed=} and never {@code suggested=}; every direct path prints
+     * {@code suggested=}; {@code model=} comes only from the reply.
+     */
+    private static void routingFieldsAndModelFromReplyOnly() {
+        ChatRequestRouting routing = ChatRequestRouting.of(Player2Feature.DOING_TASKS, "gpt_6_astra", "glm_4_7");
+        Map<String, com.google.gson.JsonElement> reply = new HashMap<>();
+        reply.put("model", new com.google.gson.JsonPrimitive("grok-4.3"));
+        reply.put("id", new com.google.gson.JsonPrimitive("chat-9"));
+
+        String proxied = Player2ResponseModelLogger.formatResponseLine(reply, 12L,
+                Player2ResponseModelLogger.Transport.DEDICATED_PROXY, routing);
+        require(proxied.contains("model=grok-4.3"), "proxied line keeps the reply model: " + proxied);
+        require(proxied.contains("feature=doing-tasks"), "proxied line names the feature: " + proxied);
+        require(proxied.contains("suggestionComputed=gpt_6_astra"), "proxied line: suggestionComputed=" + proxied);
+        require(!proxied.contains(" suggested="), "proxied line must never say suggested=: " + proxied);
+
+        for (Player2ResponseModelLogger.Transport direct : new Player2ResponseModelLogger.Transport[] {
+                Player2ResponseModelLogger.Transport.DIRECT, Player2ResponseModelLogger.Transport.STORED_TOKEN,
+                Player2ResponseModelLogger.Transport.UNKNOWN}) {
+            String line = Player2ResponseModelLogger.formatResponseLine(reply, 12L, direct, routing);
+            require(line.contains("model=grok-4.3 ") && line.contains(" suggested=gpt_6_astra")
+                            && !line.contains("suggestionComputed"),
+                    direct + " line prints suggested= beside the reply model: " + line);
+        }
+
+        Map<String, com.google.gson.JsonElement> noModel = new HashMap<>();
+        noModel.put("id", new com.google.gson.JsonPrimitive("chat-10"));
+        String missing = Player2ResponseModelLogger.formatResponseLine(noModel, 1L,
+                Player2ResponseModelLogger.Transport.DIRECT, routing);
+        require(missing.contains("model=" + Player2ResponseModelLogger.MISSING_SENTINEL),
+                "a reply without model logs <missing>: " + missing);
+        require(missing.indexOf("gpt_6_astra") == missing.lastIndexOf("gpt_6_astra")
+                        && missing.contains("suggested=gpt_6_astra"),
+                "the suggestion appears only under suggested=: " + missing);
+
+        String unrouted = Player2ResponseModelLogger.formatResponseLine(reply, 1L,
+                Player2ResponseModelLogger.Transport.DIRECT, null);
+        require(unrouted.endsWith("feature=none suggested=none"), "no routing logs none: " + unrouted);
+        String unroutedProxy = Player2ResponseModelLogger.formatResponseLine(reply, 1L,
+                Player2ResponseModelLogger.Transport.DEDICATED_PROXY, null);
+        require(unroutedProxy.endsWith("feature=none suggestionComputed=none"),
+                "no relay routing logs none: " + unroutedProxy);
+
+        ChatRequestRouting featureOnly = ChatRequestRouting.of(Player2Feature.LONG_TERM_MEMORY, null, null);
+        String featureOnlyLine = Player2ResponseModelLogger.formatResponseLine(reply, 1L,
+                Player2ResponseModelLogger.Transport.STORED_TOKEN, featureOnly);
+        require(featureOnlyLine.endsWith("feature=long-term-memory suggested=none"),
+                "feature-only routing logs no suggestion: " + featureOnlyLine);
+
+        String longId = "m".repeat(128);
+        String longLine = Player2ResponseModelLogger.formatResponseLine(reply, 1L,
+                Player2ResponseModelLogger.Transport.DIRECT,
+                ChatRequestRouting.of(Player2Feature.CHAT_AND_PERSONALITY, longId, null));
+        require(longLine.endsWith("suggested=" + longId), "a 128-byte id is logged whole");
     }
 
     private static void endpointFiltering() {
