@@ -26,7 +26,9 @@ import java.util.function.BiFunction;
  * @param payerUuid          the payer's UUID ({@code billing.payerUuid()}), or {@code null} when unidentified
  * @param payerLabel         who pays, for logs and status (never a model surface)
  * @param payerMode          the server payer mode at capture time
- * @param confirmedPatron    {@link JoulesCache#isConfirmedPatron} for the captured snapshot
+ * @param confirmedPatron    {@link JoulesCache#isConfirmedPatron} for the captured snapshot; always {@code false}
+ *                           for an unidentified payer, who gets the non-patron choice even when the snapshot of the
+ *                           stored token's account shows a patron
  * @param savedPresetId      the payer's saved {@code suggestionPreset} as read ({@link #SERVER_DEFAULT} when
  *                           unidentified, no world root, missing or unreadable)
  * @param surgeRouting       the payer's saved {@code surgeRouting} as read ({@code true} by default)
@@ -91,8 +93,10 @@ public record SuggestionContext(@Nullable UUID payerUuid, String payerLabel, Pla
         }
         String savedPreset = settings.suggestionPreset() == null || settings.suggestionPreset().isBlank()
                 ? SERVER_DEFAULT : settings.suggestionPreset();
+        // An unidentified payer gets the non-patron choice, even when the stored token's account is a fresh patron.
+        boolean patron = payerUuid != null && JoulesCache.isConfirmedPatron(joulesSnap, thresholds);
         return new SuggestionContext(payerUuid, payerLabel(billing), Player2ServerConfigHolder.get().getPayerMode(),
-                JoulesCache.isConfirmedPatron(joulesSnap, thresholds), savedPreset, settings.surgeRouting(),
+                patron, savedPreset, settings.surgeRouting(),
                 settings.unreadable());
     }
 
