@@ -174,6 +174,19 @@ public final class ModelSuggestionResolverSelfTest {
             check(storedNoOwner.payerUuid() == null && storedNoOwner.surgeRouting(), "unidentified, surge on");
             checkEquals("token:dave", storedNoOwner.payerLabel(), "the log line still names the payer's account");
             checkEquals("balance-b", pick(Player2Feature.MOD_KNOWLEDGE, storedNoOwner, plain, OUTSIDE).presetId(), "server default");
+            // The stored token's account may be a patron with a fresh snapshot (the Joules cache is keyed by token and
+            // username); the payer is still unidentified, so the non-patron choice applies.
+            SuggestionContext storedPatron = SuggestionContext.from(Path.of("unused"),
+                    new Player2PayerResolution.ApiBillingContext(null, "dave"), JoulesSnapshotFixtures.snapshot(100, "Patron"),
+                    RoutingTestSupport.thresholds(60));
+            check(!storedPatron.confirmedPatron(), "an unidentified payer is never a confirmed patron");
+            SuggestionPick storedChat = pick(Player2Feature.CHAT_AND_PERSONALITY, storedPatron, plain, OUTSIDE);
+            checkEquals(V3, storedChat.routing().suggestedModel(), "fresh patron snapshot, unidentified payer: non-patron chat");
+            check(!storedChat.patronColumn(), "non-patron column");
+            // The resolver applies the same rule to a context built by any other caller.
+            SuggestionPick builtAsPatron = pick(Player2Feature.CHAT_AND_PERSONALITY, ctx(null, true, null, true), plain, OUTSIDE);
+            checkEquals(V3, builtAsPatron.routing().suggestedModel(), "unidentified context marked patron: non-patron chat");
+            check(!builtAsPatron.patronColumn(), "non-patron column for an unidentified context");
 
             // A saved value on an unidentified context is ignored: the payer is unknown, the server default applies.
             SuggestionContext ignored = ctx(null, false, "budget-a", true);

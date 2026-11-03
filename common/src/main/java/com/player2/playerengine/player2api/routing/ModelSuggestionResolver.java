@@ -86,7 +86,8 @@ public final class ModelSuggestionResolver {
         }
 
         SuggestionPreset.Choice choice = preset.choice(feature);
-        boolean patronColumn = ctx.confirmedPatron();
+        // An unidentified payer always gets the non-patron choice, however the context was built.
+        boolean patronColumn = ctx.payerUuid() != null && ctx.confirmedPatron();
         SurgeSchedule schedule = snapshot.schedule();
         SurgeRouter.Applied selected = SurgeRouter.evaluate(choice.select(patronColumn), schedule, ctx.surgeRouting(), now);
         // The single 402 resend after an account switch uses the non-patron choice; same instant, same schedule.
