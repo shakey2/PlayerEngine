@@ -34,6 +34,7 @@ import com.player2.playerengine.player2api.utils.SttLogging;
 import com.player2.playerengine.player2api.Event.UserMessage;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
 import com.player2.playerengine.player2api.status.StatusUtils;
+import com.player2.playerengine.gate.CompanionWorkGate;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.network.chat.Component;
@@ -172,24 +173,79 @@ public class ConversationManager {
         }
     }
 
+    /**
+     * Range check and server lookup of ordinary chat routing. Only headless self-tests (which have no world)
+     * replace the live rules; production always uses {@link #LIVE_CHAT_ROUTING}.
+     */
+    public interface ChatRoutingRules {
+        boolean isNearby(AgentConversationData data, String userName);
+
+        MinecraftServer serverOf(List<AgentConversationData> nearby);
+    }
+
+    private static final ChatRoutingRules LIVE_CHAT_ROUTING = new ChatRoutingRules() {
+        @Override
+        public boolean isNearby(AgentConversationData data, String userName) {
+            return isCloseToPlayer(data, userName);
+        }
+
+        @Override
+        public MinecraftServer serverOf(List<AgentConversationData> nearby) {
+            return nearby.stream()
+                    .map(d -> d.getMod().getPlayer().getServer())
+                    .filter(Objects::nonNull)
+                    .findFirst()
+                    .orElse(null);
+        }
+    };
+
+    private static volatile ChatRoutingRules chatRoutingRules = LIVE_CHAT_ROUTING;
+
+    /** Headless self-test seam; returns the previous rules. {@code null} restores the live rules. */
+    public static ChatRoutingRules installChatRoutingRulesForSelfTest(ChatRoutingRules rules) {
+        ChatRoutingRules previous = chatRoutingRules;
+        chatRoutingRules = rules == null ? LIVE_CHAT_ROUTING : rules;
+        return previous;
+    }
+
     // register when a user sends a chat message
     public static void onUserChatMessage(UserMessage msg) {
         LOGGER.info("User message event={}", msg);
+        // Work gate (staging-only feature): while a reservation is held, admission runs on the server thread before ordinary
+        // stop handling, recipient fan-out, history and memory. Captured, busy and refused input stops here.
+        // Off-thread input hops to the server thread only when it may concern a reservation; unrelated input keeps
+        // its original path and order.
+        if (CompanionWorkGate.redispatchOnServerThread(msg, () -> onUserChatMessage(msg))) {
+            return;
+        }
+        UUID captureStrippedBody = null;
+        if (CompanionWorkGate.admitsOnThisThread()) {
+            CompanionWorkGate.ChatAdmission admission = admitToCapture(msg);
+            if (admission.consumed()) {
+                return;
+            }
+            captureStrippedBody = admission.strippedBody();
+        }
         if (handleAuthenticatedOwnerStop(msg)) {
             return;
         }
+        final UUID strippedBody = captureStrippedBody;
+        ChatRoutingRules routing = chatRoutingRules;
         boolean callByName = Player2ServerConfigHolder.get().isCallByNameChat();
-        List<AgentConversationData> nearby = filterQueueData(d -> isCloseToPlayer(d, msg.userName()))
+        List<AgentConversationData> nearby = filterQueueData(d -> (strippedBody == null
+                || !strippedBody.equals(d.getUUID())) && routing.isNearby(d, msg.userName()))
                 .collect(Collectors.toList());
         if (nearby.isEmpty()) {
             logMessageNotDelivered(msg, callByName, "no_nearby_companion", nearby, null);
             return;
         }
-        MinecraftServer server = nearby.stream()
-                .map(d -> d.getMod().getPlayer().getServer())
-                .filter(Objects::nonNull)
-                .findFirst()
-                .orElse(null);
+        // Work gate (staging-only feature) (off-to-arm race): a reservation taken while this off-thread input was being routed sends
+        // it through server-thread capture admission instead of ordinary fan-out; nothing was delivered yet. So does a
+        // reserved recipient that the live range rule routed but the last published snapshot missed (R2).
+        if (CompanionWorkGate.redispatchOnServerThread(msg, nearby, () -> onUserChatMessage(msg))) {
+            return;
+        }
+        MinecraftServer server = routing.serverOf(nearby);
         if (!callByName) {
             int queued = 0;
             for (AgentConversationData data : nearby) {
@@ -238,6 +294,34 @@ public class ConversationManager {
         if (queued == 0) {
             logMessageNotDelivered(msg, true, "call_by_name_all_targets_blocked", nearby, resolved);
         }
+    }
+
+    /**
+     * Applies the same pure range, mention and blacklist rules as the ordinary path (without delivering) and asks
+     * the capture gate whether this input belongs to the reserved companion.
+     */
+    private static CompanionWorkGate.ChatAdmission admitToCapture(UserMessage msg) {
+        ChatRoutingRules routing = chatRoutingRules;
+        boolean callByName = Player2ServerConfigHolder.get().isCallByNameChat();
+        List<AgentConversationData> nearby = filterQueueData(d -> routing.isNearby(d, msg.userName()))
+                .collect(Collectors.toList());
+        Collection<AgentConversationData> addressed = nearby;
+        String instruction = msg.message();
+        if (callByName) {
+            CallByNameMentionRouter.ResolvedTargets resolved = nearby.isEmpty() ? null
+                    : CallByNameMentionRouter.resolveTargets(msg, msg.userName(), nearby);
+            boolean usable = resolved != null && resolved.targets() != null && !resolved.targets().isEmpty()
+                    && resolved.cleanedMessage() != null;
+            addressed = usable ? resolved.targets() : List.of();
+            if (usable) {
+                instruction = resolved.cleanedMessage().message();
+            }
+        }
+        MinecraftServer server = routing.serverOf(nearby);
+        return CompanionWorkGate.admitChat(msg, instruction, addressed,
+                data -> server == null || (!BotBlacklistPolicy.isBlocked(server, msg.userName(), data)
+                        && !UserBlacklistPolicy.isBlocked(server, msg.userName(), data)),
+                List.copyOf(queueData.values()));
     }
 
     private record StableCompanionKey(UUID ownerUuid, String characterId) {
@@ -498,6 +582,7 @@ public class ConversationManager {
         AgentConversationData removed = queueData.remove(id);
         if (removed != null) {
             removed.resetForClear();
+            CompanionWorkGate.onBodyRemoved(id);
         }
     }
 

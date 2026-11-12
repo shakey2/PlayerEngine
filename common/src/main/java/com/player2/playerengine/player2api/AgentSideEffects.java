@@ -9,6 +9,7 @@ import com.player2.playerengine.agentic.AgenticSchemas;
 import com.player2.playerengine.commands.base.CommandExecutor;
 import com.player2.playerengine.commands.base.UnknownCommandException;
 import com.player2.playerengine.retrieval.RagDeepSearchCommands;
+import com.player2.playerengine.gate.CompanionWorkGate;
 import com.player2.playerengine.retrieval.learning.AliasLearningService;
 import com.player2.playerengine.player2api.manager.ConversationManager;
 import com.player2.playerengine.player2api.manager.TTSManager;
@@ -69,6 +70,11 @@ public class AgentSideEffects {
     public static void onEntityMessage(MinecraftServer server, Event.CharacterMessage characterMessage) {
         // message part:
         AgentConversationData sendingCharacterData = characterMessage.sendingCharacterData();
+        if (!CompanionWorkGate.allowsInFlightWork(sendingCharacterData)) {
+            // A late model response for a companion held by the work gate: no chat, speech, peer fan-out or command.
+            LOGGER.info("Dropping model response for companion held by the work gate");
+            return;
+        }
         boolean hasText = characterMessage.message() != null && !characterMessage.message().isBlank();
         // A marker-only message ("[bl:greeting]") strips to empty text (decision 2) but still carries
         // pending gesture boundaries that MUST dispatch via the TTS/segment path — otherwise the gesture
@@ -204,6 +210,14 @@ public class AgentSideEffects {
         if (shouldRejectProtectedRecoveryMine(
                 modelRoute, automaticRecovery, commandWithPrefix, cmdExecutor.getCommandPrefix())) {
             rejectProtectedRecoveryMine(mod, onStop);
+            return;
+        }
+        if (!CompanionWorkGate.allowsInFlightWork(mod)) {
+            // Work gate (staging-only feature) reserves this companion: the command is not run; its callback resolves once.
+            LOGGER.info("Command not run: companion held by the work gate");
+            onStop.accept(new CommandExecutionStopReason.Cancelled(
+                    com.player2.playerengine.commands.base.Command.boundFeedbackLabel(commandWithPrefix),
+                    StopReason.CANCELLED_OPERATOR));
             return;
         }
         if (commandWithPrefix.equals("@stop")) {

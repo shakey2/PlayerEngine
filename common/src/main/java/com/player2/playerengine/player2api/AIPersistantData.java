@@ -294,6 +294,11 @@ public class AIPersistantData {
         conversationHistory.invalidatePendingCompaction();
     }
 
+    /** True while a background conversation summary (auxiliary model call) is still in flight. */
+    public boolean hasPendingCompaction() {
+        return conversationHistory != null && !conversationHistory.pendingCompactionCompletion().isDone();
+    }
+
     public void addAssistantMessage(String llmMessage, Player2APIService player2apiService){
         this.conversationHistory.addAssistantMessage(llmMessage, player2apiService);
     }

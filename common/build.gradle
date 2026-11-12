@@ -398,3 +398,32 @@ tasks.named('check') {
     dependsOn experienceRewardSelfTest
     dependsOn player2RoutingSelfTests
 }
+
+// Staging-only code (mod backlog M12): the debug and Jev features live in ../staging-only, a separate private
+// repository the public repository ignores. Only script-tools/build-staging.ps1 passes -Pplayerengine.staging=true;
+// any other build (plain Gradle, build-production.ps1) compiles the public code alone.
+def playerEngineStaging = providers.gradleProperty('playerengine.staging').map { it.equalsIgnoreCase('true') }.getOrElse(false)
+if (playerEngineStaging) {
+    File stagingRoot = rootProject.file('staging-only')
+    if (!new File(stagingRoot, 'common/src/main/java').isDirectory() || !new File(stagingRoot, 'staging.gradle').isFile()) {
+        throw new GradleException("playerengine.staging=true but ${stagingRoot} has no staging-only sources")
+    }
+    sourceSets.main.java.srcDir(new File(stagingRoot, 'common/src/main/java'))
+    sourceSets.main.resources.srcDir(new File(stagingRoot, 'common/src/main/resources'))
+    apply from: new File(stagingRoot, 'staging.gradle')
+}
+
+// The public work gate allows everything with nothing installed, and the staging entry is present only in staging
+// builds (mod backlog M12).
+def companionWorkGateSelfTest = tasks.register('companionWorkGateSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs the public companion work gate self-test (allow-all defaults, installed hooks, staging entry).'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.gate.CompanionWorkGateSelfTest')
+    systemProperty 'companionWorkGateSelfTest.expectStaging', playerEngineStaging.toString()
+    enableAssertions = true
+}
+tasks.named('check') {
+    dependsOn companionWorkGateSelfTest
+}

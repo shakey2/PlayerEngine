@@ -1,5 +1,7 @@
 package com.player2.playerengine;
 
+import com.player2.playerengine.gate.CompanionWorkGate;
+import com.player2.playerengine.gate.StagingExtensions;
 import com.player2.playerengine.automaton.AdditionalBaritoneSettings;
 import com.player2.playerengine.chains.FoodChain;
 import com.player2.playerengine.chains.MLGBucketFallChain;
@@ -160,6 +162,9 @@ public class PlayerEngineController {
    /** Registry of all active PlayerEngineController instances by bot entity UUID. Used by server admin commands. */
    public static final ConcurrentHashMap<UUID, PlayerEngineController> staticControllers = new ConcurrentHashMap<>();
    static {
+      // Staging-only extensions (none in public builds) register their lifecycle listeners first, so they are
+      // invalidated before controllers close.
+      StagingExtensions.initialize();
       LifecycleEvent.SERVER_STOPPING.register(PlayerEngineController::closeControllersForServer);
    }
    /** PlayerEngine-owned additions, keyed by the identity of Baritone's shared mutable setting list. */
@@ -410,6 +415,8 @@ public class PlayerEngineController {
 
    public static void staticServerTick(MinecraftServer server) {
       com.player2.playerengine.util.time.TimerGame.incrementServerTick();
+      // Work gate first (staging-only feature; nothing runs here in public builds), before ordinary dispatch.
+      CompanionWorkGate.onServerTick();
       ConversationManager.injectOnTick(server);
       com.player2.playerengine.agentic.resume.minecraft.TaskChainRecoveryRuntimeManager.tickServer(server);
       if (server != null && server.getTickCount() % 200 == 0) {
@@ -438,6 +445,7 @@ public class PlayerEngineController {
    }
 
    private static void unregisterFromGlobalRegistry(UUID entityUuid, PlayerEngineController expected) {
+      CompanionWorkGate.onBodyRemoved(entityUuid);
       disposeExpectedRegistryAuthority(
             entityUuid, expected, expected == null ? null : expected.player2apiService,
             staticAPIServices, staticControllers,
@@ -468,6 +476,7 @@ public class PlayerEngineController {
       PlayerEngineController removed = staticControllers.remove(entityUuid);
       if (removed != null) {
          removed.closeBlockScanner();
+         CompanionWorkGate.onBodyRemoved(entityUuid);
       }
       staticAPIServices.remove(entityUuid);
       AgenticRunRegistry.clear(entityUuid);

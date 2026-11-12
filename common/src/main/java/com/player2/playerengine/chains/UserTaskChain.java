@@ -4,6 +4,7 @@ import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.agentic.resume.OperationGatedTask;
 import com.player2.playerengine.executor.StopReason;
 import com.player2.playerengine.player2api.AgentSideEffects;
+import com.player2.playerengine.gate.CompanionWorkGate;
 import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.tasks.ResourceTask;
 import com.player2.playerengine.tasks.agentic.GatherLooseItemsTask;
@@ -470,6 +471,18 @@ public class UserTaskChain extends SingleTaskChain {
          Runnable rejectedOnFinish = once(onFinish);
          if (rejectedOnFinish != null) {
             finishCallback(rejectedOnFinish, StopReason.CANCELLED_SUPERSEDED);
+         }
+         return;
+      }
+      // Work gate (staging-only feature) reserved this companion after quiescence was proven: no task starts. The task is
+      // terminalized and its callback resolves once as an operator cancellation, never as a success.
+      if (!CompanionWorkGate.allowsInFlightWork(mod)) {
+         task.controller = mod;
+         task.reset();
+         task.stop(null);
+         Runnable rejectedOnFinish = once(onFinish);
+         if (rejectedOnFinish != null) {
+            finishCallback(rejectedOnFinish, StopReason.CANCELLED_OPERATOR);
          }
          return;
       }

@@ -58,6 +58,7 @@ import com.player2.playerengine.retrieval.learning.DeepCheckRephraseService;
 import com.player2.playerengine.retrieval.RagDeepSearchCommands;
 import com.player2.playerengine.retrieval.learning.RagDeepCheckCoordinator;
 import com.player2.playerengine.retrieval.learning.RagDeepCheckPipeline;
+import com.player2.playerengine.gate.CompanionWorkGate;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.network.chat.Component;
@@ -570,6 +571,10 @@ public class AgentConversationData {
         if (!enabled || isProcessing || !hasDispatchableEvents(eventQueue)) {
             return 0;
         }
+        // Work gate (staging-only feature): a reserved companion starts no new model turn.
+        if (!CompanionWorkGate.allowsOrdinaryWork(this)) {
+            return 0;
+        }
         // Self-pace: don't start a new LLM round while this bot's last response is still
         // being spoken client-side.
         if (System.nanoTime() < ttsCooldownUntilNanos) {
@@ -842,6 +847,14 @@ public class AgentConversationData {
     void handleModelErrorForTurn(long turnTicket, DispatchOrigin turnOrigin, String errMsg,
             Consumer<String> extOnErrMsg) {
         synchronized (this) {
+            if (LLMCompleter.CAPTURE_RESERVED_SIGNAL.equals(errMsg) || !CompanionWorkGate.allowsInFlightWork(this)) {
+                // Work gate (staging-only feature) reserves this companion: the completer refused the send, or a late error of an
+                // older turn arrived. No parse retry, model note or "trying again" line may follow, because no
+                // retry will run; only the turn slot is released.
+                LOGGER.info("Model error not followed up: companion held by the work gate bot={}", getName());
+                releaseProcessing(turnTicket);
+                return;
+            }
             if (!conversationTurnGate.accepts(turnTicket)) {
                 LOGGER.info("Discarding stale model error after authenticated owner stop for bot={}", getName());
                 releaseProcessing(turnTicket);
@@ -1120,6 +1133,11 @@ public class AgentConversationData {
     }
 
     private synchronized void addEventToQueue(Event event) {
+        if (!CompanionWorkGate.allowsInFlightWork(this)) {
+            LOGGER.info("[EventQueueData]: event not queued, companion held by the work gate companion={} type={}",
+                    getName(), event == null ? "null" : event.getClass().getSimpleName());
+            return;
+        }
         if (isEventDuplicateOfLastMessage(event)) {
             return; // skip
         }
@@ -1154,6 +1172,9 @@ public class AgentConversationData {
      * into a later prompt through this path.
      */
     public boolean deferInfo(Event.InfoMessage message) {
+        if (!CompanionWorkGate.allowsInFlightWork(this)) {
+            return false;
+        }
         return addDeferredInfo(deferredInfoQueue, message);
     }
 
@@ -1321,6 +1342,11 @@ public class AgentConversationData {
         if (activeTurnTicket != turnTicket || !conversationTurnGate.accepts(turnTicket)) {
             LOGGER.info("Skipping stale {} model request after authenticated owner stop for bot={}",
                     phase, getName());
+            releaseProcessing(turnTicket);
+            return false;
+        }
+        if (!CompanionWorkGate.allowsInFlightWork(this)) {
+            LOGGER.info("Skipping {} model request: companion held by the work gate bot={}", phase, getName());
             releaseProcessing(turnTicket);
             return false;
         }
@@ -1604,6 +1630,13 @@ public class AgentConversationData {
         final boolean greetingResponse;
         final DispatchOrigin responseOrigin;
         synchronized (this) {
+            if (!CompanionWorkGate.allowsInFlightWork(this)) {
+                // Work gate (staging-only feature) proved this companion quiescent: a late or duplicate success must not touch mood,
+                // history, memory, learning or side effects. (A continuation during ARMING is still allowed.)
+                LOGGER.info("Discarding model response: companion held by the work gate bot={}", getName());
+                releaseProcessing(turnTicket);
+                return;
+            }
             if (!conversationTurnGate.accepts(turnTicket)) {
                 LOGGER.info("Discarding stale model response after authenticated owner stop for bot={}", getName());
                 releaseProcessing(turnTicket);
@@ -1728,6 +1761,12 @@ public class AgentConversationData {
         synchronized (this) {
             if (!conversationTurnGate.accepts(turnTicket)) {
                 LOGGER.info("Discarding stale model side effects after authenticated owner stop for bot={}", getName());
+                releaseProcessing(turnTicket);
+                return;
+            }
+            if (!CompanionWorkGate.allowsInFlightWork(this)) {
+                // Work gate (staging-only feature): checked again right before history, memory and side effects are committed.
+                LOGGER.info("Discarding model side effects: companion held by the work gate bot={}", getName());
                 releaseProcessing(turnTicket);
                 return;
             }
@@ -2219,6 +2258,13 @@ public class AgentConversationData {
     // --- end B3 ---
 
     public synchronized void onEvent(Event event) {
+        // Work gate (staging-only feature): a new user message is a new admission; other events continue in-flight work.
+        if (event instanceof Event.UserMessage ? !CompanionWorkGate.allowsOrdinaryWork(this)
+                : !CompanionWorkGate.allowsInFlightWork(this)) {
+            LOGGER.info("[EventQueueData]: event not admitted, companion held by the work gate companion={} type={}",
+                    getName(), event == null ? "null" : event.getClass().getSimpleName());
+            return;
+        }
         if (event instanceof Event.UserMessage) {
             purgeQueuedCommandFeedback(eventQueue);
             invalidateAutomaticRecoveryTurnAndKeepEvents();
@@ -2245,20 +2291,49 @@ public class AgentConversationData {
         if (comingFromThisCharacter) {
             return;
         }
+        if (!CompanionWorkGate.allowsOrdinaryWork(this)) {
+            return;
+        }
         eventQueue.add(msg);
     }
 
     public void onGreeting() {
+        if (!CompanionWorkGate.allowsOrdinaryWork(this)) {
+            return;
+        }
         // queue up greeting
         addEventToQueue(mod.getAIPersistantData().getGreetingEvent());
     }
 
     public void onReturn(String ownerName) {
+        if (!CompanionWorkGate.allowsOrdinaryWork(this)) {
+            return;
+        }
         addEventToQueue(mod.getAIPersistantData().getReturnEvent(ownerName));
     }
 
     public void onDeathRevival(String deathCause) {
+        if (!CompanionWorkGate.allowsOrdinaryWork(this)) {
+            return;
+        }
         addEventToQueue(mod.getAIPersistantData().getDeathRevivalEvent(deathCause));
+    }
+
+    /**
+     * Quiescence check (server thread, used by the staging-only work gate): no active or queued turn, model submission, parse retry or
+     * command awaiting its finish acknowledgement. Deferred passive notes do not create work and are ignored.
+     */
+    public synchronized boolean isQuiescent() {
+        return !isProcessing && eventQueue.isEmpty() && activeLlmSubmission == null && pendingParseRetry == null
+                && commandAwaitingFinishAck == null;
+    }
+
+    /**
+     * Capture proved this companion quiescent (server thread): completion authority issued before that proof is made
+     * obsolete, so a delayed or duplicate response carrying the last issued turn ticket is stale.
+     */
+    public synchronized void fenceCompletionsForCapture() {
+        conversationTurnGate.invalidate();
     }
 
     /** All bounded command-feedback events are automatic-follow-up provenance, including failures. */

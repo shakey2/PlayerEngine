@@ -18,17 +18,24 @@ import org.apache.logging.log4j.Logger;
 
 import com.google.gson.JsonObject;
 
+import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.executor.StopReason;
 
 import com.player2.playerengine.util.ExecutorShutdown;
 import com.player2.playerengine.player2api.routing.Player2Feature;
 import com.player2.playerengine.player2api.utils.Utils.ThrowingFunction;
+import com.player2.playerengine.gate.CompanionWorkGate;
 
 public class LLMCompleter {
     private static final long NO_REQUEST_ID = 0L;
     private static final int MAX_RETIRED_WORKERS = 2;
     /** Plain-text response-shape retries after the initial request; never applied to transport errors. */
     static final int MAX_RESPONSE_SHAPE_RETRIES = 2;
+    /**
+     * Bounded error signal for a request that was not sent because its companion is held by the work gate
+     * (a staging-only feature). The conversation releases its turn silently on it; it carries no request or response text.
+     */
+    public static final String CAPTURE_RESERVED_SIGNAL = StopReason.CANCELLED_OPERATOR.name() + ":capture_reserved";
 
     /** Identity returned to the submitting conversation so only its own request can be cancelled. */
     public record Submission(long requestId, boolean accepted) {
@@ -131,6 +138,10 @@ public class LLMCompleter {
             LOGGER.warn("Called llmcompleter.process after shutdown; ignoring.");
             return Submission.rejected();
         }
+        if (!CompanionWorkGate.allowsInFlightWork(controllerOf(player2apiService))) {
+            LOGGER.info("LLM request refused: companion held by the work gate");
+            return Submission.rejected();
+        }
         boolean authorizedHandoff = predecessor != null && predecessor.accepted()
                 && activeRequestId == predecessor.requestId();
         if ((activeRequestId != NO_REQUEST_ID && !authorizedHandoff)
@@ -176,6 +187,15 @@ public class LLMCompleter {
         try {
             activeFuture = llmThread.submit(() -> {
                 if (!beginRequest(requestId)) {
+                    return;
+                }
+                if (!CompanionWorkGate.allowsInFlightWork(controllerOf(player2apiService))) {
+                    // Send trap: the companion became held by the work gate after acceptance. Nothing is sent.
+                    try {
+                        onErrMsg.accept(CAPTURE_RESERVED_SIGNAL);
+                    } finally {
+                        markRequestFinished(requestId);
+                    }
                     return;
                 }
                 Thread workerThread = Thread.currentThread();
@@ -291,6 +311,10 @@ public class LLMCompleter {
     private synchronized void markRequestFinished(long requestId) {
         runningRequestIds.remove(requestId);
         retiredExecutors.removeIf(ExecutorService::isTerminated);
+    }
+
+    private static PlayerEngineController controllerOf(Player2APIService service) {
+        return service == null ? null : service.getController();
     }
 
     private static ExecutorService newWorkerExecutor() {

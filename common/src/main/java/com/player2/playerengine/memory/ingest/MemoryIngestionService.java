@@ -15,6 +15,7 @@ import com.player2.playerengine.memory.reflection.ReflectionService;
 import com.player2.playerengine.memory.reflection.ReflectionTrigger;
 import com.player2.playerengine.memory.retrieval.MemoryRetriever;
 import com.player2.playerengine.retrieval.RetrievalHit;
+import com.player2.playerengine.memory.AuxiliaryWork;
 import com.player2.playerengine.player2api.AiTaskClass;
 import com.player2.playerengine.player2api.Character;
 import com.player2.playerengine.player2api.ConversationHistory;
@@ -159,6 +160,10 @@ public final class MemoryIngestionService {
             if (controller == null || newTurns == null || newTurns.isEmpty()) {
                 return;
             }
+            // Work gate (staging-only feature): no memory write or extraction for a companion reserved past arming.
+            if (AuxiliaryWork.fenced(controller)) {
+                return;
+            }
 
             // (1) Patron gate FIRST. Resolve the OWNER's billing context (never the prompter's).
             MinecraftServer server = resolveServer(controller);
@@ -259,8 +264,14 @@ public final class MemoryIngestionService {
     public static void ingestMoodEventDirectly(PlayerEngineController controller,
                                                CompanionMood prevMood,
                                                CompanionMood newMood) {
+        AuxiliaryWork.Ticket ticket = null;
         try {
             if (controller == null || prevMood == null || newMood == null) {
+                return;
+            }
+            // Work gate (staging-only feature): tracked until its server-thread apply; fenced for a companion reserved past arming.
+            ticket = AuxiliaryWork.admit(controller, AuxiliaryWork.Kind.MOOD_EVENT);
+            if (ticket == null) {
                 return;
             }
 
@@ -336,7 +347,7 @@ public final class MemoryIngestionService {
                     .build();
 
             // (5) Apply on the server thread; dispatch reflection if threshold crossed.
-            server.execute(() -> {
+            AuxiliaryWork.handOff(ticket, server, () -> {
                 try {
                     MemoryStore applyStore = lookupStore(server, scope);
                     if (applyStore == null) {
@@ -359,6 +370,8 @@ public final class MemoryIngestionService {
             // Defensive: must never crash the server thread. Bounded, distilled reason only.
             PlayerEngine.LOGGER.warn("Mood memory: ingestMoodEventDirectly failed ({})",
                     e.getClass().getSimpleName());
+        } finally {
+            AuxiliaryWork.finishUnlessHandedOff(ticket);
         }
     }
 
@@ -375,85 +388,110 @@ public final class MemoryIngestionService {
         if (api == null) {
             return;
         }
+        // Work gate (staging-only feature): the extraction is tracked while queued, running and awaiting its apply.
+        final AuxiliaryWork.Ticket ticket =
+                AuxiliaryWork.admit(controller, AuxiliaryWork.Kind.EXTRACTION);
+        if (ticket == null) {
+            return;
+        }
         final List<String> turns = List.copyOf(batch);
         final long nowTick = server.getTickCount();
 
-        INGESTION_EXECUTOR.submit(() -> {
-            try {
-                // W7 budget preflight + slot reservation at FIRE time (two-phase with the gate peek).
-                if (MemoryExtractionBudgetGate.peekCap(ownerBilling)
-                        == com.player2.playerengine.memory.budget.MemoryBudgetResult.CAP_REACHED) {
-                    return; // window cap reached between schedule and fire
-                }
-                if (!MemoryExtractionBudgetGate.reserveSlot(ownerBilling)) {
-                    return; // lost the reservation race → do not fire
-                }
+        try {
+            INGESTION_EXECUTOR.submit(() -> runExtraction(controller, server, ownerBilling, scope, turns, nowTick, api,
+                    ticket));
+        } catch (RuntimeException rejected) {
+            ticket.finish();
+            throw rejected;
+        }
+    }
 
-                // Build the prompt history from the BATCHED CURATED TURNS ONLY. addUserMessage(...,api)
-                // routes through LogEgressGuard; MemoryLlmClient re-caps every element again at the edge.
-                ConversationHistory history = new ConversationHistory(MemoryExtractionPrompt.systemPrompt());
-                for (String turn : turns) {
-                    history.addUserMessage(turn, api);
-                }
-                history.addUserMessage(MemoryExtractionPrompt.extractionInstruction(), api);
-
-                String reply = MemoryLlmClient.completeConversationToString(
-                        server, ownerBilling, history, AiTaskClass.SUMMARIZATION);
-
-                MemoryExtractionResponse validated = MemoryExtractionValidator.validate(reply);
-                if (validated == null) {
-                    return; // malformed / nothing durable — keep graph unchanged (no false success)
-                }
-                MemoryExtractionResponse enriched = MemoryEmotionEnricher.enrich(validated);
-                MergePlan plan = MemoryMergePlanBuilder.build(enriched, nowTick);
-                if (plan == null || plan.isEmpty()) {
-                    return;
-                }
-
-                // Marshal the store mutation back onto the server thread (Decision: mutations are
-                // server-thread only). The store is looked up again at apply time (world may unload).
-                server.execute(() -> {
-                    try {
-                        MemoryStore store = lookupStore(server, scope);
-                        if (store == null) {
-                            return; // world unloaded between dispatch and apply
-                        }
-                        store.mergeCandidates(plan); // applies plan, marks dirty, republishes (token bump)
-
-                        // (W8c) On-ingest embed: enqueue an off-tick embed job for nodes this merge
-                        // created/updated (now vectorless or stale-model). Batched, on MEMORY_EXECUTOR.
-                        // On-ingest embed failure is CONSOLE-ONLY (no live turn to attach feedback to —
-                        // plan A.8 async-no-turn carve-out).
-                        enqueueEmbedBackfill(controller, server, ownerBilling, scope);
-
-                        // Bounded INFO (disk/console only — never model-facing): record the merge size +
-                        // resulting graph dimensions. Only counts and the scope token are logged; no
-                        // entity/relation content or reply text (egress hard rule).
-                        com.player2.playerengine.memory.MemoryStore.Snapshot snap = store.snapshot();
-                        int nodes = (snap != null && snap.graph() != null) ? snap.graph().nodeCount() : 0;
-                        int edges = (snap != null && snap.graph() != null) ? snap.graph().edgeCount() : 0;
-                        PlayerEngine.LOGGER.info(
-                                "Memory: merged {} entities / {} relations; nodes={} edges={} cumImportance={} for {}.",
-                                plan.upserts().size(), plan.edges().size(), nodes, edges,
-                                store.cumulativeImportanceSinceLastReflection(), scope);
-
-                        // (W6) Mid-session reflection dispatch. On the SERVER THREAD, the owner was
-                        // already patron-confirmed for this batch, and the merge just bumped the
-                        // cumulative-importance counter. If it crossed the configured threshold, fire
-                        // exactly one off-tick reflection — fully fail-closed behind the owner gate.
-                        maybeDispatchReflection(controller, server, ownerBilling, scope, store);
-                    } catch (RuntimeException applyEx) {
-                        PlayerEngine.LOGGER.warn("Memory ingestion: merge apply failed ({})",
-                                applyEx.getClass().getSimpleName());
-                    }
-                });
-            } catch (Exception e) {
-                // Budget hard-limit / network / invalid response — bounded, distilled reason only.
-                // NEVER the raw reply, message, or stack (DESIGN.md §3 egress hard rule).
-                PlayerEngine.LOGGER.warn("Memory ingestion: extraction failed ({})",
-                        e.getClass().getSimpleName());
+    private static void runExtraction(PlayerEngineController controller,
+                                      MinecraftServer server,
+                                      Player2PayerResolution.ApiBillingContext ownerBilling,
+                                      MemoryScope scope,
+                                      List<String> turns,
+                                      long nowTick,
+                                      Player2APIService api,
+                                      AuxiliaryWork.Ticket ticket) {
+        ticket.running();
+        try {
+            // W7 budget preflight + slot reservation at FIRE time (two-phase with the gate peek).
+            if (MemoryExtractionBudgetGate.peekCap(ownerBilling)
+                    == com.player2.playerengine.memory.budget.MemoryBudgetResult.CAP_REACHED) {
+                return; // window cap reached between schedule and fire
             }
-        });
+            if (!MemoryExtractionBudgetGate.reserveSlot(ownerBilling)) {
+                return; // lost the reservation race → do not fire
+            }
+
+            // Build the prompt history from the BATCHED CURATED TURNS ONLY. addUserMessage(...,api)
+            // routes through LogEgressGuard; MemoryLlmClient re-caps every element again at the edge.
+            ConversationHistory history = new ConversationHistory(MemoryExtractionPrompt.systemPrompt());
+            for (String turn : turns) {
+                history.addUserMessage(turn, api);
+            }
+            history.addUserMessage(MemoryExtractionPrompt.extractionInstruction(), api);
+
+            String reply = MemoryLlmClient.completeConversationToString(
+                    server, ownerBilling, history, AiTaskClass.SUMMARIZATION);
+
+            MemoryExtractionResponse validated = MemoryExtractionValidator.validate(reply);
+            if (validated == null) {
+                return; // malformed / nothing durable — keep graph unchanged (no false success)
+            }
+            MemoryExtractionResponse enriched = MemoryEmotionEnricher.enrich(validated);
+            MergePlan plan = MemoryMergePlanBuilder.build(enriched, nowTick);
+            if (plan == null || plan.isEmpty()) {
+                return;
+            }
+
+            // Marshal the store mutation back onto the server thread (Decision: mutations are
+            // server-thread only). The store is looked up again at apply time (world may unload).
+            AuxiliaryWork.handOff(ticket, server, () -> {
+                try {
+                    MemoryStore store = lookupStore(server, scope);
+                    if (store == null) {
+                        return; // world unloaded between dispatch and apply
+                    }
+                    store.mergeCandidates(plan); // applies plan, marks dirty, republishes (token bump)
+
+                    // (W8c) On-ingest embed: enqueue an off-tick embed job for nodes this merge
+                    // created/updated (now vectorless or stale-model). Batched, on MEMORY_EXECUTOR.
+                    // On-ingest embed failure is CONSOLE-ONLY (no live turn to attach feedback to —
+                    // plan A.8 async-no-turn carve-out).
+                    enqueueEmbedBackfill(controller, server, ownerBilling, scope);
+
+                    // Bounded INFO (disk/console only — never model-facing): record the merge size +
+                    // resulting graph dimensions. Only counts and the scope token are logged; no
+                    // entity/relation content or reply text (egress hard rule).
+                    com.player2.playerengine.memory.MemoryStore.Snapshot snap = store.snapshot();
+                    int nodes = (snap != null && snap.graph() != null) ? snap.graph().nodeCount() : 0;
+                    int edges = (snap != null && snap.graph() != null) ? snap.graph().edgeCount() : 0;
+                    PlayerEngine.LOGGER.info(
+                            "Memory: merged {} entities / {} relations; nodes={} edges={} cumImportance={} for {}.",
+                            plan.upserts().size(), plan.edges().size(), nodes, edges,
+                            store.cumulativeImportanceSinceLastReflection(), scope);
+
+                    // (W6) Mid-session reflection dispatch. On the SERVER THREAD, the owner was
+                    // already patron-confirmed for this batch, and the merge just bumped the
+                    // cumulative-importance counter. If it crossed the configured threshold, fire
+                    // exactly one off-tick reflection — fully fail-closed behind the owner gate.
+                    maybeDispatchReflection(controller, server, ownerBilling, scope, store);
+                } catch (RuntimeException applyEx) {
+                    PlayerEngine.LOGGER.warn("Memory ingestion: merge apply failed ({})",
+                            applyEx.getClass().getSimpleName());
+                }
+            });
+        } catch (Exception e) {
+            // Budget hard-limit / network / invalid response — bounded, distilled reason only.
+            // NEVER the raw reply, message, or stack (DESIGN.md §3 egress hard rule).
+            PlayerEngine.LOGGER.warn("Memory ingestion: extraction failed ({})",
+                    e.getClass().getSimpleName());
+        } finally {
+            // Unless the merge was handed to the server thread (whose apply finishes it), the work ends here.
+            AuxiliaryWork.finishUnlessHandedOff(ticket);
+        }
     }
 
     private static void applyMerge(PlayerEngineController controller,
@@ -552,7 +590,8 @@ public final class MemoryIngestionService {
             // (7) nowTick from the server thread.
             long nowTick = server.getTickCount();
 
-            ReflectionService.scheduleReflection(
+            // The controller overload admits the reflection as tracked auxiliary work (or fences it).
+            ReflectionService.scheduleReflection(controller,
                     server, store, layer3Context, inFlight, retriever, nowTick,
                     onSummaryUpdated, degradation);
         } catch (RuntimeException e) {
@@ -646,15 +685,29 @@ public final class MemoryIngestionService {
         if (!EMBED_IN_FLIGHT.add(scope)) {
             return; // a pass is already running for this scope
         }
-        MemoryLlmClient.MEMORY_EXECUTOR.submit(() -> {
-            try {
-                runEmbedPass(controller, server, ownerBilling, scope);
-            } catch (RuntimeException e) {
-                PlayerEngine.LOGGER.warn("Memory embed: pass failed ({})", e.getClass().getSimpleName());
-            } finally {
-                EMBED_IN_FLIGHT.remove(scope);
-            }
-        });
+        // Work gate (staging-only feature): the pass is tracked while queued, running and awaiting its vector apply.
+        AuxiliaryWork.Ticket ticket = AuxiliaryWork.admit(controller, AuxiliaryWork.Kind.EMBEDDING);
+        if (ticket == null) {
+            EMBED_IN_FLIGHT.remove(scope);
+            return;
+        }
+        try {
+            MemoryLlmClient.MEMORY_EXECUTOR.submit(() -> {
+                ticket.running();
+                try {
+                    runEmbedPass(controller, server, ownerBilling, scope, ticket);
+                } catch (RuntimeException e) {
+                    PlayerEngine.LOGGER.warn("Memory embed: pass failed ({})", e.getClass().getSimpleName());
+                } finally {
+                    EMBED_IN_FLIGHT.remove(scope);
+                    AuxiliaryWork.finishUnlessHandedOff(ticket);
+                }
+            });
+        } catch (RuntimeException rejected) {
+            EMBED_IN_FLIGHT.remove(scope);
+            ticket.finish();
+            throw rejected;
+        }
     }
 
     /**
@@ -664,7 +717,8 @@ public final class MemoryIngestionService {
     private static void runEmbedPass(PlayerEngineController controller,
                                      MinecraftServer server,
                                      Player2PayerResolution.ApiBillingContext ownerBilling,
-                                     MemoryScope scope) {
+                                     MemoryScope scope,
+                                     AuxiliaryWork.Ticket ticket) {
         // (1) Collect candidate ids + their embeddable text on the SERVER THREAD (graph reads are
         //     server-thread; run() blocks this executor thread until the collection completes).
         java.util.concurrent.CompletableFuture<List<String[]>> collected =
@@ -726,7 +780,7 @@ public final class MemoryIngestionService {
         // (3) Apply vectors back on the SERVER THREAD, then re-enqueue if a full batch was consumed
         //     (there may be more vectorless nodes).
         final boolean maybeMore = batch.size() >= EMBED_BATCH_MAX;
-        server.execute(() -> {
+        AuxiliaryWork.handOff(ticket, server, () -> {
             try {
                 MemoryStore store = lookupStore(server, scope);
                 if (store == null) return;

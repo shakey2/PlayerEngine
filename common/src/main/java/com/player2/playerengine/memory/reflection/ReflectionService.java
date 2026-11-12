@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.player2.playerengine.PlayerEngine;
+import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.memory.MemoryCaps;
 import com.player2.playerengine.memory.MemoryNode;
 import com.player2.playerengine.memory.MemoryNodeType;
@@ -17,6 +18,7 @@ import com.player2.playerengine.memory.budget.MemoryLlmClient;
 import com.player2.playerengine.player2api.AiTaskClass;
 import com.player2.playerengine.player2api.ConversationHistory;
 import com.player2.playerengine.player2api.Player2PayerResolution;
+import com.player2.playerengine.memory.AuxiliaryWork;
 import net.minecraft.server.MinecraftServer;
 
 import java.util.ArrayList;
@@ -130,24 +132,82 @@ public final class ReflectionService {
                                           long nowTick,
                                           Consumer<String> onSummaryUpdated,
                                           DegradationSink degradation) {
+        scheduleTracked(server, store, layer3Context, inFlight, retriever, nowTick, onSummaryUpdated, degradation, null);
+    }
+
+    /**
+     * {@link #scheduleReflection(MinecraftServer, MemoryStore, Layer3Context, AtomicBoolean, Retriever, long, Consumer,
+     * DegradationSink)} for a known companion: the reflection is admitted as tracked auxiliary work ({@link com.player2.playerengine.memory.AuxiliaryWork}),
+     * and nothing is scheduled while the work gate (a staging-only feature) holds the companion.
+     */
+    public static void scheduleReflection(PlayerEngineController companion,
+                                          MinecraftServer server,
+                                          MemoryStore store,
+                                          Layer3Context layer3Context,
+                                          AtomicBoolean inFlight,
+                                          Retriever retriever,
+                                          long nowTick,
+                                          Consumer<String> onSummaryUpdated,
+                                          DegradationSink degradation) {
+        AuxiliaryWork.Ticket ticket = null;
+        if (companion != null) {
+            ticket = AuxiliaryWork.admit(companion, AuxiliaryWork.Kind.REFLECTION);
+            if (ticket == null) {
+                return;
+            }
+        }
+        scheduleTracked(server, store, layer3Context, inFlight, retriever, nowTick, onSummaryUpdated, degradation,
+                ticket);
+    }
+
+    private static void scheduleTracked(MinecraftServer server,
+                                        MemoryStore store,
+                                        Layer3Context layer3Context,
+                                        AtomicBoolean inFlight,
+                                        Retriever retriever,
+                                        long nowTick,
+                                        Consumer<String> onSummaryUpdated,
+                                        DegradationSink degradation,
+                                        AuxiliaryWork.Ticket ticket) {
+        boolean submitted = false;
+        try {
+            submitted = submitReflection(server, store, layer3Context, inFlight, retriever, nowTick,
+                    onSummaryUpdated, degradation, ticket);
+        } finally {
+            if (!submitted) {
+                AuxiliaryWork.finish(ticket);
+            }
+        }
+    }
+
+    /** @return true when the reflection job was queued (the job then owns the capture ticket). */
+    private static boolean submitReflection(MinecraftServer server,
+                                            MemoryStore store,
+                                            Layer3Context layer3Context,
+                                            AtomicBoolean inFlight,
+                                            Retriever retriever,
+                                            long nowTick,
+                                            Consumer<String> onSummaryUpdated,
+                                            DegradationSink degradation,
+                                            AuxiliaryWork.Ticket ticket) {
         if (server == null || store == null) {
-            return;
+            return false;
         }
 
         // Fail-closed gate: no LLM unless the owner-scoped gate allowed it.
         if (layer3Context == null || !layer3Context.layer3Enabled()) {
             reportClosedGate(layer3Context, degradation);
-            return;
+            return false;
         }
         Player2PayerResolution.ApiBillingContext ownerBilling = layer3Context.ownerBilling();
         if (ownerBilling == null || ownerBilling.billingKey() == null) {
             reportClosedGate(layer3Context, degradation);
-            return;
+            return false;
         }
 
         // One reflection at a time per store — drop (retry next trigger) if one is in flight.
         if (inFlight != null && !inFlight.compareAndSet(false, true)) {
-            return;
+            return false;
         }
 
         // Capture the bounded inputs we need off-thread (no graph access on the executor thread).
@@ -155,17 +215,20 @@ public final class ReflectionService {
         final String recentDigest = buildRecentDigest(store);
 
         MemoryLlmClient.MEMORY_EXECUTOR.submit(() -> {
+            AuxiliaryWork.running(ticket);
             try {
                 runReflection(server, store, ownerBilling, retriever, nowTick,
-                        currentSummary, recentDigest, onSummaryUpdated, degradation);
+                        currentSummary, recentDigest, onSummaryUpdated, degradation, ticket);
             } catch (Exception e) {
                 // Bounded WARN — class name only (egress). A failed reflection simply retries next trigger.
                 PlayerEngine.LOGGER.warn("Memory reflection failed (reason: {}); will retry next trigger.",
                         e.getClass().getSimpleName());
             } finally {
                 if (inFlight != null) inFlight.set(false);
+                AuxiliaryWork.finishUnlessHandedOff(ticket);
             }
         });
+        return true;
     }
 
     // -------------------------------------------------------------------------
@@ -180,7 +243,8 @@ public final class ReflectionService {
                                       String currentSummary,
                                       String recentDigest,
                                       Consumer<String> onSummaryUpdated,
-                                      DegradationSink degradation) throws Exception {
+                                      DegradationSink degradation,
+                                      AuxiliaryWork.Ticket ticket) throws Exception {
 
         // Each LLM step reserves its memory-window slot immediately before its HTTP dispatch (inside
         // the step method), so "slot reserved ⟺ a real completion was dispatched" holds exactly — a
@@ -219,13 +283,13 @@ public final class ReflectionService {
         if (rawSummary == null) { // budget cap reached before the call — no slot spent
             reportBudgetSkip(degradation);
             // We may still write the insight nodes even if the summary call is budget-capped.
-            applyOnServerThread(server, store, plan, null, onSummaryUpdated);
+            applyOnServerThread(server, store, plan, null, onSummaryUpdated, ticket);
             return;
         }
         RelationshipSummary summary = RelationshipSummary.of(rawSummary);
 
         // Marshal all writes back to the server thread (graph + summary + counter reset).
-        applyOnServerThread(server, store, plan, summary, onSummaryUpdated);
+        applyOnServerThread(server, store, plan, summary, onSummaryUpdated, ticket);
     }
 
     // -------------------------------------------------------------------------
@@ -313,8 +377,9 @@ public final class ReflectionService {
                                             MemoryStore store,
                                             MergePlan plan,
                                             RelationshipSummary summary,
-                                            Consumer<String> onSummaryUpdated) {
-        server.execute(() -> {
+                                            Consumer<String> onSummaryUpdated,
+                                            AuxiliaryWork.Ticket ticket) {
+        AuxiliaryWork.handOff(ticket, server, () -> {
             if (plan != null && !plan.isEmpty()) {
                 store.mergeCandidates(plan);
             }
