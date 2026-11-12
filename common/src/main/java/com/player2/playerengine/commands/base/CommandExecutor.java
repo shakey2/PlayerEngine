@@ -3,6 +3,7 @@ package com.player2.playerengine.commands.base;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.chains.UserTaskChain;
 import com.player2.playerengine.executor.StopReason;
+import com.player2.playerengine.gate.CompanionWorkGate;
 import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.util.helpers.FuzzySearchHelper;
 import java.util.Collection;
@@ -75,6 +76,10 @@ public class CommandExecutor {
          Consumer<StopReason> onCancelled,
          Consumer<CommandException> getException) {
       StopReason cancellation = cancellationSince(dispatchContext);
+      if (index > 0 && cancellation == null && !CompanionWorkGate.allowsInFlightWork(this.mod)) {
+         // Work gate (staging-only feature) reserved this companion between parts: no further part runs.
+         cancellation = StopReason.CANCELLED_OPERATOR;
+      }
       if (index > 0 && cancellation != null) {
          // Stop the old command sequence before another part can run asynchronously. A fresh
          // command dispatched inside this callback captured this same context and remains valid.
@@ -198,6 +203,11 @@ public class CommandExecutor {
          Consumer<StopReason> onCancelled,
          Consumer<CommandException> getException) {
       if (!this.isClientCommand(line)) {
+         return;
+      }
+      if (!CompanionWorkGate.allowsInFlightWork(this.mod)) {
+         // Work gate (staging-only feature) reserved this companion: nothing is parsed or run; the caller is told it was cancelled.
+         onCancelled.accept(StopReason.CANCELLED_OPERATOR);
          return;
       }
       line = line.substring(this.getCommandPrefix().length());
