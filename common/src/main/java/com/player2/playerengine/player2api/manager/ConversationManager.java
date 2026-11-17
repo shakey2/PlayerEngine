@@ -38,6 +38,7 @@ import com.player2.playerengine.gate.CompanionWorkGate;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import java.util.Collection;
 import java.util.Collections;
@@ -192,14 +193,26 @@ public class ConversationManager {
         @Override
         public MinecraftServer serverOf(List<AgentConversationData> nearby) {
             return nearby.stream()
-                    .map(d -> d.getMod().getPlayer().getServer())
+                    .map(ConversationManager::serverOfBody)
                     .filter(Objects::nonNull)
                     .findFirst()
                     .orElse(null);
         }
     };
 
+    /** Server of a companion's live body; null when it has no controller or no body (for example a despawn race). */
+    private static MinecraftServer serverOfBody(AgentConversationData data) {
+        PlayerEngineController mod = data == null ? null : data.getMod();
+        LivingEntity body = mod == null ? null : mod.getPlayer();
+        return body == null ? null : body.getServer();
+    }
+
     private static volatile ChatRoutingRules chatRoutingRules = LIVE_CHAT_ROUTING;
+
+    /** Headless self-test seam: the live rules themselves, for driving them with companions that have no body. */
+    public static ChatRoutingRules liveChatRoutingForSelfTest() {
+        return LIVE_CHAT_ROUTING;
+    }
 
     /** Headless self-test seam; returns the previous rules. {@code null} restores the live rules. */
     public static ChatRoutingRules installChatRoutingRulesForSelfTest(ChatRoutingRules rules) {
@@ -575,7 +588,12 @@ public class ConversationManager {
         // blocks or another dimension. Event-driven recall/return/revival are unaffected (they do not
         // route through onUserChatMessage).
         LOGGER.info("Passing msg btw {} <-> {}", data.getName(), userName);
-        return StatusUtils.getDistanceToUsername(data.getMod(), userName) < messagePassingMaxDistance;
+        PlayerEngineController mod = data.getMod();
+        if (mod == null || mod.getPlayer() == null || mod.getWorld() == null) {
+            // A companion without a live body (for example a despawn race) is in nobody's range.
+            return false;
+        }
+        return StatusUtils.getDistanceToUsername(mod, userName) < messagePassingMaxDistance;
     }
 
     public static void despwnCompanion(UUID id) {

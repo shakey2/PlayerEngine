@@ -24,6 +24,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 
 /**
  * Per-owner-aware holder for {@link ToolRetriever} instances.
@@ -48,9 +50,11 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <h3>Thread safety</h3>
  * {@link #initialize()} and {@link #reloadGlobal()} are {@code synchronized} to avoid
- * duplicate builds. {@link #getForOwner} uses {@code ConcurrentHashMap.computeIfAbsent}
- * which guarantees at-most-one build per key (may build twice in a race but both results
- * are equivalent).
+ * duplicate builds. {@link #getForOwner} builds outside the map and publishes with
+ * {@code putIfAbsent}, so no caller ever waits on another thread's owner build; a race may
+ * build twice but both results are equivalent and only one is published.
+ * {@link #prepareForOwner} lets a non-server lane pay that build before the server thread
+ * needs it.
  */
 public final class RagIndex {
 
@@ -64,6 +68,11 @@ public final class RagIndex {
      * Evicted on reload; lazy rebuilt on next access.
      */
     private static final Map<UUID, ToolRetriever> perOwnerCache = new ConcurrentHashMap<>();
+    /**
+     * Bumped by every owner-cache eviction. A build that started before the bump is never published, so an
+     * invalidation can not be overwritten by an in-flight build that read the pre-eviction overlay.
+     */
+    private static final AtomicLong ownerCacheGeneration = new AtomicLong();
     private static final LearnedAliasIndexCache learnedAliasCache = new LearnedAliasIndexCache();
     private static final UUID GLOBAL_DIAGNOSTIC_OWNER = new UUID(0L, 0L);
 
@@ -110,15 +119,66 @@ public final class RagIndex {
      */
     public static ToolRetriever getForOwner(MinecraftServer server, UUID ownerUuid) {
         if (ownerUuid == null || server == null) return getGlobal();
-        return perOwnerCache.computeIfAbsent(ownerUuid, uuid -> {
-            try {
-                return buildForOwner(server, uuid);
-            } catch (Exception e) {
-                LOGGER.warn("RAG: per-owner build failed for {} — falling back to global: {}",
-                        uuid, e.getMessage());
-                return globalInstance;
-            }
-        });
+        return getForOwner(ownerUuid, () -> buildForOwner(server, ownerUuid));
+    }
+
+    /**
+     * Same production cache path with an offline loader for the capture threading fixture.
+     *
+     * <p>The build runs <em>outside</em> the map computation and is then published with
+     * {@code putIfAbsent}, so a caller that finds the owner cold never blocks on another thread's
+     * build the way {@code computeIfAbsent} did. Two cold callers for one owner may each build; both
+     * results are equivalent and only the first published instance is kept, so every caller still
+     * observes one retriever.
+     */
+    static ToolRetriever getForOwner(UUID ownerUuid, Supplier<ToolRetriever> loader) {
+        ToolRetriever cached = perOwnerCache.get(ownerUuid);
+        if (cached != null) return cached;
+        long generation = ownerCacheGeneration.get();
+        ToolRetriever built;
+        try {
+            built = loader.get();
+        } catch (Exception e) {
+            LOGGER.warn("RAG: per-owner build failed for {} — falling back to global: {}",
+                    ownerUuid, e.getMessage());
+            built = globalInstance;
+        }
+        if (built == null) return null;
+        // Evicted while this build ran: hand the caller a usable retriever without reviving stale state.
+        if (ownerCacheGeneration.get() != generation) return built;
+        ToolRetriever published = perOwnerCache.putIfAbsent(ownerUuid, built);
+        if (published != null) return published;
+        if (ownerCacheGeneration.get() != generation) perOwnerCache.remove(ownerUuid, built);
+        return built;
+    }
+
+    /**
+     * Preparation lane: build and publish {@code ownerUuid}'s retriever on the calling thread so a later
+     * server-thread pass finds it warm. Must not be called on the server thread — that would reintroduce the
+     * cold build this exists to move off it. Best effort: a failure leaves the owner cold and the server
+     * thread resolves it on demand, exactly as before.
+     */
+    public static void prepareForOwner(MinecraftServer server, UUID ownerUuid) {
+        if (server == null) return;
+        prepareForOwner(ownerUuid, () -> buildForOwner(server, ownerUuid));
+    }
+
+    /** Same preparation path with an offline loader for the capture threading fixture. */
+    static void prepareForOwner(UUID ownerUuid, Supplier<ToolRetriever> loader) {
+        if (ownerUuid == null || perOwnerCache.containsKey(ownerUuid)) return;
+        try {
+            getForOwner(ownerUuid, loader);
+        } catch (RuntimeException unavailable) {
+            LOGGER.debug("RAG: off-thread preparation skipped for {}: {}", ownerUuid, unavailable.getMessage());
+        }
+    }
+
+    /**
+     * Thread-safe: true when {@code ownerUuid}'s retriever is already published, so a server-thread pass reads it
+     * without building. A concurrent invalidation may make it cold again right after this returns.
+     */
+    public static boolean isPreparedForOwner(UUID ownerUuid) {
+        return ownerUuid != null && perOwnerCache.containsKey(ownerUuid);
     }
 
     /** Resolves one immutable locale/revision fence for a new production retrieval turn. */
@@ -240,6 +300,7 @@ public final class RagIndex {
      * (global or per-owner) can affect any owner's merged view.
      */
     public static void invalidateOwnerCache() {
+        ownerCacheGeneration.incrementAndGet();
         int count = perOwnerCache.size();
         perOwnerCache.clear();
         learnedAliasCache.clear();
@@ -254,6 +315,7 @@ public final class RagIndex {
      */
     public static void invalidateOwner(UUID ownerUuid) {
         if (ownerUuid != null) {
+            ownerCacheGeneration.incrementAndGet();
             boolean removed = perOwnerCache.remove(ownerUuid) != null;
             learnedAliasCache.invalidateOwner(ownerUuid);
             if (removed) LOGGER.debug("RAG: evicted per-owner retriever for {}.", ownerUuid);
