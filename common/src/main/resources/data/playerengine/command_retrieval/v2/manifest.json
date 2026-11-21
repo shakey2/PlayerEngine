@@ -6,9 +6,9 @@
     {
       "locale": "fr_fr",
       "path": "locales/fr_fr.json",
-      "resourceVersion": "2.3.1",
-      "sha256": "80fc23c47ea7b1877b5f0fa0b652ec982b7fd2e66fb984f6f96eeefe865e0e9d",
-      "reviewBundleId": "fr_fr/sugarcane-20260923-r3-review-bundle.json",
+      "resourceVersion": "2.3.2",
+      "sha256": "079f651074d07d53f7ac0f8337f7ca545cd5179f15609c13523ce01e2b349e2e",
+      "reviewBundleId": "fr_fr/woodcut-20261120-harvest_farm-review-bundle.json",
       "normalizationProfileId": "fr_fr.v1"
     },
     {
