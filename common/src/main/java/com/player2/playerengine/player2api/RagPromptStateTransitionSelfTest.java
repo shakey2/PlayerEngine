@@ -46,6 +46,7 @@ public final class RagPromptStateTransitionSelfTest {
             ambiguousAndMultipleIntent(canonical, executor);
             budgetAndMissingCommands(registry, liveCommands());
             localeAndLearnedBoundaries(canonical, executor);
+            frenchWoodcuttingRegression(canonical, executor);
             finalRequestEnvelope(canonical, executor);
             RetrievalTraceLoggerSelfTest.runAll();
             require(RagPromptBuilder.hasSubstantiveGoalText("собери древесину пожалуйста", 10)
@@ -311,6 +312,65 @@ public final class RagPromptStateTransitionSelfTest {
         require(result.hits().stream().noneMatch(hit -> hit.evidenceKind() == RetrievalEvidenceKind.LEARNED),
                 "pack fallback retained learned locale authority");
         assertRenderedState(active(result, true, "locale_fallback", canonical.getRegistry(), executor), executor);
+    }
+
+    private static void frenchWoodcuttingRegression(ToolRetriever canonical, CommandExecutor executor) {
+        var catalog = ProductionLocaleCatalogLoader.load(RagPromptStateTransitionSelfTest.class.getClassLoader());
+        LocalizedAliasIndex french = catalog.index("fr_fr");
+        require(french != null, "French production pack unavailable to woodcutting regression");
+        RetrievalTurnSnapshot localized = RetrievalTurnSnapshot.available(englishSnapshot(0).ownerUuid(),
+                "fr_fr", "fr_fr", french.contentHash(), CanonicalCommandContracts.canonicalCommandSetHash(), 0, false);
+        ComposedToolRetriever service = new ComposedToolRetriever(canonical, french, null, localized);
+
+        for (String query : List.of(
+                "helveta coupe du bois stp", "kali coupe du bois stp", "sally coupe du bois stp")) {
+            RetrievalResult result = service.retrieveWithConfidence(query, 12, null,
+                    RetrievalConfidenceThresholds.defaults(), localized);
+            RagPromptStateTransition state = active(result, true, "french_woodcutting", canonical.getRegistry(), executor);
+            boolean soleStrongHarvest = result.hits().size() == 1
+                    && "harvest_farm".equals(result.hits().get(0).toolId())
+                    && !result.confidence().weak();
+            require(!soleStrongHarvest, "French wood request became a strong sole harvest_farm match");
+            require(state.activePromptToolIds().contains("get"),
+                    "French wood request did not expose get through prompt-state selection");
+            assertRenderedState(state, executor);
+            printFrenchWoodcuttingCase(query, result, state);
+        }
+
+        String harvestQuery = "récolte les cultures mûres";
+        RetrievalResult harvest = service.retrieveWithConfidence(harvestQuery, 12, null,
+                RetrievalConfidenceThresholds.defaults(), localized);
+        RagPromptStateTransition harvestState = active(
+                harvest, true, "french_harvest", canonical.getRegistry(), executor);
+        boolean strongHarvestConfidence = !harvest.confidence().weak()
+                && (RetrievalConfidence.REASON_STRONG.equals(harvest.confidence().reason())
+                || RetrievalConfidence.REASON_CURATED_EXACT.equals(harvest.confidence().reason()));
+        require(!harvest.hits().isEmpty() && "harvest_farm".equals(harvest.hits().get(0).toolId())
+                        && strongHarvestConfidence,
+                "French mature-crops request lost strong harvest_farm retrieval");
+        require(harvestState.mode() == RagPromptStateTransition.Mode.REDUCED_SUBSET
+                        && harvestState.activePromptToolIds().contains("harvest_farm"),
+                "French mature-crops shortlist did not expose harvest_farm");
+        assertRenderedState(harvestState, executor);
+        printFrenchWoodcuttingCase(harvestQuery, harvest, harvestState);
+
+        String formerAliasQuery = "coupe le haut des cannes à sucre";
+        RetrievalResult formerAlias = service.retrieveWithConfidence(formerAliasQuery, 12, null,
+                RetrievalConfidenceThresholds.defaults(), localized);
+        RagPromptStateTransition formerAliasState = active(
+                formerAlias, true, "french_former_harvest_alias", canonical.getRegistry(), executor);
+        assertRenderedState(formerAliasState, executor);
+        printFrenchWoodcuttingCase(formerAliasQuery, formerAlias, formerAliasState);
+    }
+
+    private static void printFrenchWoodcuttingCase(
+            String query, RetrievalResult result, RagPromptStateTransition state) {
+        String hits = result.hits().stream().map(hit -> hit.toolId() + ":" + hit.evidenceKind())
+                .collect(Collectors.joining(","));
+        System.out.println("FRENCH_WOODCUTTING_CASE query=\"" + query + "\" hits=[" + hits
+                + "] confidence=" + result.confidence().reason() + "/weak=" + result.confidence().weak()
+                + " mode=" + state.mode() + " exposed=" + state.activePromptToolIds().stream().sorted()
+                        .collect(Collectors.joining(",")));
     }
 
     private static RetrievalTurnSnapshot englishSnapshot(long revision) {

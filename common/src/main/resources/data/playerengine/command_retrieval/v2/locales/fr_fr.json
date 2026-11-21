@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "fr_fr",
-  "resourceVersion": "2.3.1",
+  "resourceVersion": "2.3.2",
   "commands": [
     {
       "commandId": "agentic",
@@ -1302,13 +1302,6 @@
           ]
         },
         {
-          "text": "coupe uniquement le haut des cannes à sucre",
-          "matchForms": [
-            "PRIMARY",
-            "LATIN_DIACRITIC_FOLD"
-          ]
-        },
-        {
           "text": "récolte les parties supérieures des cannes à sucre en laissant les bases en place",
           "matchForms": [
             "PRIMARY",
@@ -1372,12 +1365,12 @@
           ]
         }
       ],
-      "reviewVersion": 4,
+      "reviewVersion": 5,
       "provenance": {
-        "authoringId": "fr_fr/sugarcane-20260923-r3-harvest_farm-author.json",
-        "fluentReviewId": "fr_fr/sugarcane-20260923-r3-harvest_farm-fluent-review.json",
+        "authoringId": "fr_fr/woodcut-20261120-harvest_farm-author.json",
+        "fluentReviewId": "fr_fr/woodcut-20261120-harvest_farm-fluent-review.json",
         "blindBacktranslationId": "fr_fr/sugarcane-20260923-r3-opaque-x-blind-backtranslation.json",
-        "adjudicationId": "fr_fr/sugarcane-20260923-r3-harvest_farm-adjudication.json"
+        "adjudicationId": "fr_fr/woodcut-20261120-harvest_farm-adjudication.json"
       }
     },
     {
