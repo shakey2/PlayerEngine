@@ -1,0 +1,76 @@
+{
+  "schema": "tel-id-vectors/1",
+  "frozen": "2026-11-22",
+  "source": "masterplan/user-telemetry-plan.md section 4.2 (owner changes 2026-11-22 applied)",
+  "notes": [
+    "N(u): trim ASCII whitespace only (space, tab, CR, LF) at both ends -> lowercase -> if exactly 32 hex chars insert hyphens 8-4-4-4-12 -> must match ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$, else invalid (null).",
+    "Other Unicode whitespace (e.g. U+00A0) is NOT trimmed, so such input is invalid. Java must not use String.strip(); JavaScript must not use String.prototype.trim().",
+    "eligible: N(u) valid and its character at 0-based index 14 is '4'. Offline (name-derived) UUIDs are version 3 and not eligible.",
+    "iid and bundle_id use the same N(); the receiver requires them to be version 4 as well (400 otherwise).",
+    "player_id = 'p1-' + hex(HMAC-SHA256(PID_KEY, 'player2-telemetry/pid/v1|' + N(u)))[0:32]",
+    "ikey = 'i1-' + hex(HMAC-SHA256(PID_KEY, 'player2-telemetry/iid/v1|' + N(u) + '|' + N(iid)))[0:16]",
+    "distinct_id = player_id + ':' + ikey",
+    "fence_hash = hex(SHA-256('player2-telemetry/fence/v1|' + N(bundle_id)))[0:16] (no key)",
+    "HMAC message and hash input are UTF-8 bytes of the string; hex is lowercase.",
+    "The test key below is for tests only and must never be used as a real PID_KEY."
+  ],
+  "test_pid_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "normalization": [
+    {"id": "n01-canonical-v4", "input": "f81d4fae-7dec-41d0-a765-00a0c91e6bf6", "normalized": "f81d4fae-7dec-41d0-a765-00a0c91e6bf6", "version_char": "4", "eligible": true},
+    {"id": "n02-uppercase", "input": "F81D4FAE-7DEC-41D0-A765-00A0C91E6BF6", "normalized": "f81d4fae-7dec-41d0-a765-00a0c91e6bf6", "version_char": "4", "eligible": true},
+    {"id": "n03-no-hyphens", "input": "f81d4fae7dec41d0a76500a0c91e6bf6", "normalized": "f81d4fae-7dec-41d0-a765-00a0c91e6bf6", "version_char": "4", "eligible": true},
+    {"id": "n04-ascii-whitespace", "input": " \tf81d4fae-7dec-41d0-a765-00a0c91e6bf6\r\n", "normalized": "f81d4fae-7dec-41d0-a765-00a0c91e6bf6", "version_char": "4", "eligible": true},
+    {"id": "n05-no-hyphens-uppercase", "input": "2C1F7D2B9E8A4F3BB6D5A1E0C4F98B77", "normalized": "2c1f7d2b-9e8a-4f3b-b6d5-a1e0c4f98b77", "version_char": "4", "eligible": true},
+    {"id": "n06-offline-v3-steve", "input": "5627dd98-e6be-3c21-b8a8-e92344183641", "normalized": "5627dd98-e6be-3c21-b8a8-e92344183641", "version_char": "3", "eligible": false, "note": "UUIDUtil.createOfflinePlayerUUID(\"Steve\") = UUID.nameUUIDFromBytes(\"OfflinePlayer:Steve\")"},
+    {"id": "n07-v1-time-based", "input": "c232ab00-9414-11ec-b3c8-9f6bdeced846", "normalized": "c232ab00-9414-11ec-b3c8-9f6bdeced846", "version_char": "1", "eligible": false},
+    {"id": "n08-nil", "input": "00000000-0000-0000-0000-000000000000", "normalized": "00000000-0000-0000-0000-000000000000", "version_char": "0", "eligible": false},
+    {"id": "n09-braces", "input": "{f81d4fae-7dec-41d0-a765-00a0c91e6bf6}", "normalized": null, "eligible": false},
+    {"id": "n10-too-short", "input": "f81d4fae-7dec-41d0-a765-00a0c91e6bf", "normalized": null, "eligible": false},
+    {"id": "n11-non-hex", "input": "f81d4fae-7dec-41d0-a765-00a0c91e6bfg", "normalized": null, "eligible": false},
+    {"id": "n12-hyphen-misplaced", "input": "f81d4fae7-dec-41d0-a765-00a0c91e6bf6", "normalized": null, "eligible": false},
+    {"id": "n13-empty", "input": "", "normalized": null, "eligible": false},
+    {"id": "n14-nbsp-not-trimmed", "input": " f81d4fae-7dec-41d0-a765-00a0c91e6bf6", "normalized": null, "eligible": false}
+  ],
+  "player_id": [
+    {"id": "p01", "uuid": "f81d4fae-7dec-41d0-a765-00a0c91e6bf6", "player_id": "p1-2237cc420cd3aa5906d455940e2b972c"},
+    {"id": "p02-from-unnormalized", "uuid": "F81D4FAE7DEC41D0A76500A0C91E6BF6", "player_id": "p1-2237cc420cd3aa5906d455940e2b972c"},
+    {"id": "p03", "uuid": "2c1f7d2b-9e8a-4f3b-b6d5-a1e0c4f98b77", "player_id": "p1-2d049703a3bacf4e8ba9412ef890a4f5"},
+    {"id": "p04", "uuid": "5b0e3c1a-6d2f-4e8b-9a7c-3f1d2e4b5c6a", "player_id": "p1-253c74db1346c204ad05cf9e57712c97"}
+  ],
+  "instance_key": [
+    {"id": "i01", "uuid": "f81d4fae-7dec-41d0-a765-00a0c91e6bf6", "iid": "9a3e1f20-5c4b-4d6e-8f7a-1b2c3d4e5f60", "ikey": "i1-f513dbf03eb1e407", "distinct_id": "p1-2237cc420cd3aa5906d455940e2b972c:i1-f513dbf03eb1e407"},
+    {"id": "i02-same-account-other-instance", "uuid": "f81d4fae-7dec-41d0-a765-00a0c91e6bf6", "iid": "0e7d6c5b-4a39-4281-b0f1-e2d3c4b5a697", "ikey": "i1-9f942ced3737d9e5", "distinct_id": "p1-2237cc420cd3aa5906d455940e2b972c:i1-9f942ced3737d9e5"},
+    {"id": "i03-other-account-same-instance", "uuid": "2c1f7d2b-9e8a-4f3b-b6d5-a1e0c4f98b77", "iid": "9a3e1f20-5c4b-4d6e-8f7a-1b2c3d4e5f60", "ikey": "i1-ca7e45489636f6ca", "distinct_id": "p1-2d049703a3bacf4e8ba9412ef890a4f5:i1-ca7e45489636f6ca"},
+    {"id": "i04", "uuid": "5b0e3c1a-6d2f-4e8b-9a7c-3f1d2e4b5c6a", "iid": "0e7d6c5b-4a39-4281-b0f1-e2d3c4b5a697", "ikey": "i1-d8ad628831f85d74", "distinct_id": "p1-253c74db1346c204ad05cf9e57712c97:i1-d8ad628831f85d74"}
+  ],
+  "fence_hash": [
+    {"id": "f01", "bundle_id": "3d6f0a2e-8b1c-4e5f-9a7d-2c4b6e8f0a1c", "fence_hash": "bf8e2d4bcf94dd3b"}
+  ],
+  "b2_file_name": [
+    {
+      "id": "b01",
+      "test": false,
+      "uuid": "f81d4fae-7dec-41d0-a765-00a0c91e6bf6",
+      "iid": "9a3e1f20-5c4b-4d6e-8f7a-1b2c3d4e5f60",
+      "session_id": "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "bundle_id": "3d6f0a2e-8b1c-4e5f-9a7d-2c4b6e8f0a1c",
+      "start_at": "2026-11-20T18:40:49.165Z",
+      "received_at": "2026-11-22T09:00:00.000Z",
+      "name": "t1/p1-2237cc420cd3aa5906d455940e2b972c/i1-f513dbf03eb1e407/2026/11/20/7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d-3d6f0a2e-8b1c-4e5f-9a7d-2c4b6e8f0a1c.tel.gz",
+      "length": 150
+    },
+    {
+      "id": "b02-implausible-start-date",
+      "test": true,
+      "uuid": "f81d4fae-7dec-41d0-a765-00a0c91e6bf6",
+      "iid": "9a3e1f20-5c4b-4d6e-8f7a-1b2c3d4e5f60",
+      "session_id": "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "bundle_id": "3d6f0a2e-8b1c-4e5f-9a7d-2c4b6e8f0a1c",
+      "start_at": "2020-01-01T00:00:00.000Z",
+      "received_at": "2026-11-22T09:00:00.000Z",
+      "name": "test/p1-2237cc420cd3aa5906d455940e2b972c/i1-f513dbf03eb1e407/0000/00/00/7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d-3d6f0a2e-8b1c-4e5f-9a7d-2c4b6e8f0a1c.tel.gz",
+      "length": 152,
+      "note": "start_at outside [received_at - 400 d, received_at + 1 d] -> date path 0000/00/00 (section 4.3)"
+    }
+  ]
+}

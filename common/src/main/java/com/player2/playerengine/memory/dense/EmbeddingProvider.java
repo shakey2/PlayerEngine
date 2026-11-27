@@ -8,6 +8,7 @@ import com.player2.playerengine.player2api.Player2ApiDispatcher;
 import com.player2.playerengine.player2api.Player2PayerResolution;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
 import com.player2.playerengine.player2api.utils.HttpApiException;
+import com.player2.playerengine.telemetry.record.TelemetryCallContext;
 import com.player2.playerengine.util.Debug;
 
 import java.nio.ByteBuffer;
@@ -105,7 +106,7 @@ public final class EmbeddingProvider {
 
         String clientId = Player2ServerConfigHolder.get().getHeartbeatClientId();
 
-        try {
+        try (TelemetryCallContext ignored = TelemetryCallContext.openEmbedding(billing.payerUuid())) {
             // route(...) takes the ABSOLUTE path incl. "/v1" (no double-prefix). The shared
             // Player2HTTPUtils.sendRequest underneath ALREADY handles 401 invalidateToken +
             // 402 reauth-retry + JoulesCache.invalidate — do NOT re-implement any of that here.

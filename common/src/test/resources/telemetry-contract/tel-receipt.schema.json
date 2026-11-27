@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://player2-telemetry.invalid/contract/tel-receipt.schema.json",
+  "title": "tel-receipt/1 receipt member (prepended by the receiver to every stored bundle)",
+  "description": "Frozen 2026-11-22 (plan section 7.1). Written only by the receiver, never sent to the game. Times: received_at is the receiver clock at the admission batch (= B2 file info recv); sent_at is the X-Tel-Sent-At header (player clock).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "player_id", "ikey", "received_at", "sent_at", "clock_skew_ms", "receiver_version", "ph_state", "clock_implausible"],
+  "properties": {
+    "schema": {"const": "tel-receipt/1"},
+    "player_id": {"type": "string", "pattern": "^p1-[0-9a-f]{32}$"},
+    "ikey": {"type": "string", "pattern": "^i1-[0-9a-f]{16}$"},
+    "received_at": {"$ref": "#/$defs/instant"},
+    "sent_at": {"$ref": "#/$defs/instant"},
+    "clock_skew_ms": {"type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991},
+    "receiver_version": {"type": "string", "maxLength": 32},
+    "ph_state": {"enum": ["claimed", "held", "skipped", "quota", "none"], "description": "planned forwarding disposition at save time (the receipt is written before the B2 save, so it cannot record later results; the forward claim and its outcome exist only in D1, which is authoritative): claimed = forwarding planned, the claim is attempted in D1 after the B2 save; held = held_deletion or held_until_deletion; skipped = own budget; quota = quota flag set; none = no events or test without forwarding"},
+    "clock_implausible": {"type": "array", "maxItems": 24, "items": {"$ref": "#/$defs/uuid4"}, "description": "event uuids kept B2-only by the plausibility window (section 4.3)"}
+  },
+  "$defs": {
+    "uuid4": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "instant": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"}
+  }
+}

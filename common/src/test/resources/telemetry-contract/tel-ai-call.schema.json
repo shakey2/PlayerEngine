@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://player2-telemetry.invalid/contract/tel-ai-call.schema.json",
+  "title": "tel-ai-call/1: one line of ai_calls.jsonl (item A1)",
+  "description": "Frozen 2026-11-22 (plan sections 3 A1, 6.7). One JSON object per line; <= 1,500 lines per bundle (7.2). Never contains messages, bodies, headers, prompts or replies.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["t", "seq", "call_kind", "ai_task_class", "feature", "transport", "model", "prompt_tokens", "completion_tokens", "total_tokens", "usage_available", "latency_ms", "outcome", "http_status", "exception_class", "json_mode"],
+  "properties": {
+    "t": {"$ref": "#/$defs/instant"},
+    "seq": {"type": "integer", "minimum": 0},
+    "call_kind": {"enum": ["chat", "embedding"]},
+    "ai_task_class": {"enum": ["RETRIEVAL", "RERANKING", "SUMMARIZATION", "PLANNING", "DECISION", null], "description": "null for embedding calls"},
+    "feature": {"type": ["string", "null"], "maxLength": 64, "pattern": "^[A-Z0-9_]{1,64}$", "description": "Player2Feature enum name"},
+    "transport": {"enum": ["direct", "stored_token", "dedicated_proxy"]},
+    "model": {"type": ["string", "null"], "maxLength": 128},
+    "prompt_tokens": {"type": ["integer", "null"], "minimum": 0},
+    "completion_tokens": {"type": ["integer", "null"], "minimum": 0},
+    "total_tokens": {"type": ["integer", "null"], "minimum": 0},
+    "usage_available": {"type": "boolean"},
+    "latency_ms": {"type": "integer", "minimum": 0, "maximum": 3600000},
+    "outcome": {"enum": ["ok", "http_4xx", "http_5xx", "timeout", "io_error", "budget_refused", "exception"]},
+    "http_status": {"type": ["integer", "null"], "minimum": 100, "maximum": 599},
+    "exception_class": {"type": ["string", "null"], "maxLength": 64, "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$", "description": "simple class name only"},
+    "json_mode": {"type": ["boolean", "null"]}
+  },
+  "$defs": {
+    "instant": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"}
+  }
+}

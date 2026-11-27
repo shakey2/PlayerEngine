@@ -1,0 +1,45 @@
+---- Minecraft Crash Report ----
+// Hi. I'm Minecraft, and I'm a crashaholic.
+
+Time: 2026-11-22 11:30:00
+Description: Rendering screen
+
+java.lang.ArrayIndexOutOfBoundsException: Index 5 out of bounds for length 3
+	at com.goodbird.player2npc.client.gui.telemetry.ExampleScreen.render(ExampleScreen.java:55)
+	at net.minecraft.client.gui.screens.Screen.renderWithTooltip(Screen.java:100)
+	at net.minecraft.client.renderer.GameRenderer.render(GameRenderer.java:800)
+	at net.minecraft.client.Minecraft.runTick(Minecraft.java:1200)
+	at net.minecraft.client.main.Main.main(Main.java:250)
+
+
+A detailed walkthrough of the error, its code path and all known details is as follows:
+---------------------------------------------------------------------------------------
+
+-- Head --
+Thread: Render thread
+Stacktrace:
+	at com.goodbird.player2npc.client.gui.telemetry.ExampleScreen.render(ExampleScreen.java:55)
+
+-- Screen render details --
+Details:
+	Screen name: com.goodbird.player2npc.client.gui.telemetry.ExampleScreen
+	Mouse location: Scaled: (10, 10). Absolute: (20, 20)
+
+-- System Details --
+Details:
+	Minecraft Version: 1.21.1
+	Minecraft Version ID: 1.21.1
+	Operating System: Linux (amd64) version 6.1
+	Java Version: 21.0.4, Eclipse Adoptium
+	Memory: 100 bytes (0 MiB) / 200 bytes (0 MiB) up to 300 bytes (0 MiB)
+	CPUs: 4
+	Launched Version: fabric-loader-0.17.2-1.21.1
+	Fabric Mods:
+		fabric-api: Fabric API 0.116.6+1.21.1
+			fabric-api-base: Fabric API Base 0.4.42
+		fabricloader: Fabric Loader 0.17.2
+		minecraft: Minecraft 1.21.1
+		player2npc: Player2NPC 1.4.0
+		playerengine: PlayerEngine 1.4.0
+	Suspected Mods: Player2NPC (player2npc)
+	Loaded Shaderpack: (off)

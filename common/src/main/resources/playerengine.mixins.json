@@ -8,7 +8,11 @@
     "defaultRequire": 1
   },
   "client": [
-    "client.EnchantingTableBlockEntityMixin"
+    "client.ClientPlayerInfoTelemetryMixin",
+    "client.EnchantingTableBlockEntityMixin",
+    "client.PlayerListTelemetryMixin",
+    "client.ServerLoginNameTelemetryMixin",
+    "client.SystemReportRunTagMixin"
   ],
   "mixins": [
     "MinecraftServerReloadGenerationMixin",

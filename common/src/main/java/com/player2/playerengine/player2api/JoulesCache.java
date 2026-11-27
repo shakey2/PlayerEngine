@@ -3,6 +3,8 @@ package com.player2.playerengine.player2api;
 import com.google.gson.JsonElement;
 import com.player2.playerengine.executor.BudgetTracker;
 import com.player2.playerengine.player2api.config.BudgetThresholds;
+import com.player2.playerengine.telemetry.record.TelemetryRecorder;
+import com.player2.playerengine.telemetry.record.records.SummaryContributionRecord;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.Nullable;
@@ -11,6 +13,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.UUID;
+import java.util.function.BiConsumer;
 
 /**
  * Coarse-polling cache for the Player2 Joules balance (Phase A4).
@@ -24,6 +29,16 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class JoulesCache {
     private static final Logger LOGGER = LogManager.getLogger();
     private static final String JOULES_ENDPOINT = "/v1/joules";
+    private static final CopyOnWriteArrayList<BiConsumer<UUID, JoulesSnapshot>> SNAPSHOT_LISTENERS =
+            new CopyOnWriteArrayList<>();
+    private static final BiConsumer<UUID, JoulesSnapshot> TELEMETRY_SNAPSHOT_LISTENER = (subjectUuid, snapshot) -> {
+        if (subjectUuid != null) TelemetryRecorder.record(subjectUuid, SummaryContributionRecord.joulesSnapshot(
+                snapshot.joulesRaw, snapshot.refreshedAtMs));
+    };
+
+    static {
+        SNAPSHOT_LISTENERS.add(TELEMETRY_SNAPSHOT_LISTENER);
+    }
 
     private JoulesCache() {
     }
@@ -160,9 +175,32 @@ public final class JoulesCache {
         if (service == null) return existing;
         long refreshIntervalMs = (long) thresholds.getJoulesRefreshIntervalSeconds() * 1_000L;
         if (existing == null || System.currentTimeMillis() > existing.refreshedAtMs + refreshIntervalMs) {
-            return refresh(service, billing);
+            JoulesSnapshot refreshed = refresh(service, billing);
+            if (refreshed != null && refreshed != existing) {
+                try {
+                    notifySnapshotListeners(billing.payerUuid(), refreshed);
+                } catch (Throwable ignored) {
+                    // Snapshot observation is best-effort and cannot change this refresh result.
+                }
+            }
+            return refreshed;
         }
         return existing;
+    }
+
+    /** Register an in-process observer of newly fetched snapshots; this never triggers a fetch. */
+    public static void addSnapshotListener(BiConsumer<UUID, JoulesSnapshot> listener) {
+        if (listener != null && SNAPSHOT_LISTENERS.size() < 8) SNAPSHOT_LISTENERS.addIfAbsent(listener);
+    }
+
+    private static void notifySnapshotListeners(@Nullable UUID subjectUuid, JoulesSnapshot snapshot) {
+        for (BiConsumer<UUID, JoulesSnapshot> listener : SNAPSHOT_LISTENERS) {
+            try {
+                listener.accept(subjectUuid, snapshot);
+            } catch (Throwable ignored) {
+                // A listener cannot affect the cached value or request result.
+            }
+        }
     }
 
     /**

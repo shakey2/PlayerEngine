@@ -13,6 +13,7 @@ import com.player2.playerengine.gate.CompanionWorkGate;
 import com.player2.playerengine.retrieval.learning.AliasLearningService;
 import com.player2.playerengine.player2api.manager.ConversationManager;
 import com.player2.playerengine.player2api.manager.TTSManager;
+import com.player2.playerengine.telemetry.record.TaskOutcomeTelemetry;
 import com.player2.playerengine.util.helpers.AutomaticMiningSourcePolicy;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -383,10 +384,13 @@ public class AgentSideEffects {
 
         };
 
+        // a captured model command executes, wherever this lands, in its own telemetry dispatch scope, so a run it
+        // starts belongs to it and to no other command (plan 3 F2, ZAR-669 S5); other callers run unchanged
+        Runnable dispatched = TaskOutcomeTelemetry.inDispatch(TaskOutcomeTelemetry.commandOf(onStop), runExecute);
         if (server != null && !server.isSameThread()) {
-            server.execute(runExecute);
+            server.execute(dispatched);
         } else {
-            runExecute.run();
+            dispatched.run();
         }
     }
 

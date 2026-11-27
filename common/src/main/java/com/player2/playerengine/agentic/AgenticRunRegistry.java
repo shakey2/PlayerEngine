@@ -1,6 +1,7 @@
 package com.player2.playerengine.agentic;
 
 import com.player2.playerengine.automaton.api.experience.CompanionExperienceRewardFeedback;
+import com.player2.playerengine.telemetry.record.TaskOutcomeTelemetry;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
@@ -17,6 +18,8 @@ public final class AgenticRunRegistry {
     public static void register(UUID botUuid, AgenticRunState state) {
         if (botUuid != null && state != null) {
             RUNS.put(botUuid, state);
+            // the run belongs to the captured command whose dispatch registers it (plan 3 F2, ZAR-669 S5)
+            TaskOutcomeTelemetry.runStarted(botUuid, state);
         }
     }
 
@@ -30,7 +33,12 @@ public final class AgenticRunRegistry {
 
     public static void clear(UUID botUuid) {
         if (botUuid != null) {
-            RUNS.remove(botUuid);
+            AgenticRunState ended = RUNS.remove(botUuid);
+            if (ended != null) {
+                // every terminal path clears the run: its typed degradation levels are handed to the telemetry outcome
+                // of the command that started this run, exactly once (plan 3 F2, ZAR-669 S5)
+                TaskOutcomeTelemetry.runEnded(botUuid, ended, AgenticDegradationSummary.degradationCodes(ended));
+            }
         }
     }
 
