@@ -82,7 +82,7 @@ public final class TelemetryTranslationProbe {
     public static List<TelemetryRecord> languageProbe(ResourceManager resourceManager, String selectedLocale,
                                                       @Nullable HostRetrieval host) {
         String locale = safeLocale(selectedLocale);
-        if (resourceManager == null) {
+        if (resourceManager == null || locale == null) {
             return List.of(new TranslationProbeRecord(locale, 0, List.of(), Instant.now()),
                     languageState(locale, false, host));
         }
@@ -151,6 +151,6 @@ public final class TelemetryTranslationProbe {
 
     private static String safeLocale(String locale) {
         if (locale != null && locale.matches("[a-z]{2,3}_[a-z0-9]{2,4}")) return locale;
-        return "en_us";
+        return null;
     }
 }

@@ -33,7 +33,7 @@ public final class SummaryContributionRecord implements TelemetryRecord {
         this.snapshotAtMs = snapshotAtMs;
         this.resolution = resolution;
         this.gameLanguage = gameLanguage;
-        this.consentTranslationReviewed = consentTranslationReviewed;
+        this.consentTranslationReviewed = gameLanguage != null && consentTranslationReviewed;
     }
 
     public static SummaryContributionRecord commandFamily(String name) {
@@ -122,7 +122,7 @@ public final class SummaryContributionRecord implements TelemetryRecord {
         return value != null && value.matches("(en_us|fr_fr|es_es|de_de|ru_ru|zh_cn|ar_sa)") ? value : "en_us";
     }
     private static String safeGameLocale(String value) {
-        return value != null && value.matches("[a-z]{2,3}_[a-z0-9]{2,4}") ? value : "en_us";
+        return value != null && value.matches("[a-z]{2,3}_[a-z0-9]{2,4}") ? value : null;
     }
     private static String safeResolution(String value) {
         return value != null && value.matches("(follow_minecraft|explicit|fallback_en)") ? value : null;

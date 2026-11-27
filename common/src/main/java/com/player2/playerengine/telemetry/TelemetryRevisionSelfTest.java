@@ -946,6 +946,41 @@ public final class TelemetryRevisionSelfTest {
                     && !lang2.get("consent_translation_reviewed").getAsBoolean()
                     && lang2.get("translation_missing_n").getAsLong() == 4, "after enabling and a change: " + lang2);
             require("fr_fr".equals(envelopeOf(b.body()).get("game_lang").getAsString()), "envelope game_lang follows");
+            // F10: unavailable game language never guesses English or changes opt-in.
+            for (String unknown : new String[] {null, "not_a_locale"}) {
+                rx.clear();
+                var choices = r.consent().choices(A);
+                r.onJoin("singleplayer", unknown, () -> TelemetryTranslationProbe.languageProbe(rm, unknown));
+                r.awaitIdle();
+                TelemetryRecorder.record(ACCOUNT_A, com.player2.playerengine.telemetry.record.records.SummaryContributionRecord
+                        .retrieval("de_de", "matched", 3, "explicit"));
+                r.awaitIdle();
+                quit(r);
+                Req unknownRequest = rx.requests("/v1/bundle").get(0);
+                JsonObject unknownSummary = JsonParser.parseString(member(unknownRequest.body(), "summary.json"))
+                        .getAsJsonObject();
+                require(validate(contractJson("tel-summary.schema.json"), unknownSummary).isEmpty(), "unknown summary valid");
+                JsonObject unknownLanguage = unknownSummary.getAsJsonObject("language");
+                require(!unknownLanguage.has("game_lang") && !unknownLanguage.has("consent_translation_reviewed")
+                        && !unknownLanguage.has("translation_missing_n") && !unknownLanguage.has("translation_missing_keys"),
+                        "unknown language must not make translation claims: " + unknownLanguage);
+                require(unknownLanguage.getAsJsonObject("by_locale").getAsJsonObject("de_de")
+                        .get("understood").getAsLong() == 1, "valid retrieval counts survive unknown game language");
+                JsonObject unknownEnvelope = envelopeOf(unknownRequest.body());
+                require(!unknownEnvelope.has("game_lang")
+                        && "send".equals(unknownEnvelope.getAsJsonObject("categories").get("language").getAsString()),
+                        "unknown envelope preserves Language Send");
+                for (var event : unknownEnvelope.getAsJsonArray("events")) {
+                    JsonObject ev = event.getAsJsonObject();
+                    require(!"translation_missing".equals(ev.get("event").getAsString()), "no guessed probe event");
+                    if ("session_summary".equals(ev.get("event").getAsString())) {
+                        require(ev.getAsJsonObject("properties").get("understood").getAsLong() == 1,
+                                "retrieval counts reach forwarded summary");
+                    }
+                }
+                require(choices.equals(r.consent().choices(A)), "all opt-in choices unchanged");
+            }
+
         } finally {
             r.haltForSelfTest();
         }

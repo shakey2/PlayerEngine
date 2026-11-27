@@ -62,7 +62,7 @@
       }
     },
     "server_kind": {"enum": ["singleplayer", "lan_host", "remote", "none"]},
-    "game_lang": {"type": "string", "pattern": "^[a-z]{2,3}_[a-z0-9]{2,4}$", "description": "present only when Language is Send"},
+    "game_lang": {"type": "string", "pattern": "^[a-z]{2,3}_[a-z0-9]{2,4}$", "description": "present only when Language is Send and the game language is known; unknown is omitted, never null or guessed"},
     "test": {"type": "boolean"},
     "members": {
       "type": "array",

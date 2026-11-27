@@ -73,7 +73,8 @@
     "language": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["game_lang", "retrieval_locale", "locale_resolution", "consent_translation_reviewed", "by_locale", "translation_missing_n", "translation_missing_keys"],
+      "description": "Unknown game_lang is omitted, never null or guessed. Translation review and missing-key fields are omitted when game language is unknown; valid retrieval counts remain.",
+      "required": ["retrieval_locale", "locale_resolution", "by_locale"],
       "properties": {
         "game_lang": {"type": "string", "pattern": "^[a-z]{2,3}_[a-z0-9]{2,4}$"},
         "retrieval_locale": {"enum": ["en_us", "fr_fr", "es_es", "de_de", "ru_ru", "zh_cn", "ar_sa", "unavailable"]},

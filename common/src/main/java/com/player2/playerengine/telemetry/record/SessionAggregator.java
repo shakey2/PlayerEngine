@@ -265,19 +265,22 @@ public final class SessionAggregator {
     }
 
     private JsonObject languageSection() {
-        if (gameLanguage == null || retrievalLocale == null || localeResolution == null) return null;
+        if (gameLanguage == null && retrievalLocale == null && byLocale.isEmpty()) return null;
         JsonObject language = new JsonObject();
-        language.addProperty("game_lang", gameLanguage);
-        language.addProperty("retrieval_locale", retrievalLocale);
-        language.addProperty("locale_resolution", localeResolution);
-        language.addProperty("consent_translation_reviewed", consentTranslationReviewed);
+        // Unknown game language is omitted (F10); independently known retrieval facts survive.
+        if (gameLanguage != null) language.addProperty("game_lang", gameLanguage);
+        language.addProperty("retrieval_locale", retrievalLocale == null ? SummaryContributionRecord.UNAVAILABLE : retrievalLocale);
+        language.addProperty("locale_resolution", localeResolution == null ? SummaryContributionRecord.UNAVAILABLE : localeResolution);
+        if (gameLanguage != null) language.addProperty("consent_translation_reviewed", consentTranslationReviewed);
         JsonObject locales = new JsonObject();
         byLocale.forEach((key, stats) -> locales.add(key, stats.toJson()));
         language.add("by_locale", locales);
-        language.addProperty("translation_missing_n", missingTranslations);
-        JsonArray keys = new JsonArray();
-        missingKeys.forEach(keys::add);
-        language.add("translation_missing_keys", keys);
+        if (gameLanguage != null && gameLanguage.equals(probeLocale)) {
+            language.addProperty("translation_missing_n", missingTranslations);
+            JsonArray keys = new JsonArray();
+            missingKeys.forEach(keys::add);
+            language.add("translation_missing_keys", keys);
+        }
         return language;
     }
 
