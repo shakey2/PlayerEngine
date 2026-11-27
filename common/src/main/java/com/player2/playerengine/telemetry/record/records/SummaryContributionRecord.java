@@ -31,7 +31,7 @@ public final class SummaryContributionRecord implements TelemetryRecord {
         this.confidenceBand = confidenceBand;
         this.joulesBalance = joulesBalance;
         this.snapshotAtMs = snapshotAtMs;
-        this.resolution = resolution;
+        this.resolution = UNAVAILABLE.equals(locale) ? UNAVAILABLE : resolution;
         this.gameLanguage = gameLanguage;
         this.consentTranslationReviewed = gameLanguage != null && consentTranslationReviewed;
     }
@@ -119,12 +119,12 @@ public final class SummaryContributionRecord implements TelemetryRecord {
         return safe != null && safe.matches("[A-Za-z0-9_$.-]{1,64}") ? safe : "unknown";
     }
     private static String safeLocale(String value) {
-        return value != null && value.matches("(en_us|fr_fr|es_es|de_de|ru_ru|zh_cn|ar_sa)") ? value : "en_us";
+        return value != null && value.matches("(en_us|fr_fr|es_es|de_de|ru_ru|zh_cn|ar_sa)") ? value : UNAVAILABLE;
     }
     private static String safeGameLocale(String value) {
         return value != null && value.matches("[a-z]{2,3}_[a-z0-9]{2,4}") ? value : null;
     }
     private static String safeResolution(String value) {
-        return value != null && value.matches("(follow_minecraft|explicit|fallback_en)") ? value : null;
+        return value != null && value.matches("(follow_minecraft|explicit|fallback_en)") ? value : UNAVAILABLE;
     }
 }
