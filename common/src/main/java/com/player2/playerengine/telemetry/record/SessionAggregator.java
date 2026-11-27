@@ -162,7 +162,7 @@ public final class SessionAggregator {
             }
             case LANGUAGE_FALLBACK -> {
                 retrievalLocale = contribution.locale();
-                localeResolution = "fallback_en";
+                localeResolution = contribution.resolution();
                 retrievalProjected = false;
             }
             case LANGUAGE_STATE -> {
@@ -194,7 +194,9 @@ public final class SessionAggregator {
     }
 
     private void addLocale(String locale, String result, int band) {
-        LocaleStats stats = byLocale.computeIfAbsent(locale == null ? "en_us" : locale, ignored -> new LocaleStats());
+        // Unknown retrieval facts cannot be attributed to an English (or any other language) bucket.
+        if (locale == null || SummaryContributionRecord.UNAVAILABLE.equals(locale)) return;
+        LocaleStats stats = byLocale.computeIfAbsent(locale, ignored -> new LocaleStats());
         if ("matched".equals(result)) stats.understood++;
         else if ("low_confidence".equals(result)) stats.lowConfidence++;
         else if ("no_match".equals(result)) stats.noMatch++;

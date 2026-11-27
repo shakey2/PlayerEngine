@@ -28,6 +28,7 @@ public final class TelemetryRecordSelfTest {
         testCallRecords();
         testFailureRecordsAndAggregation();
         testUnknownLanguage();
+        testUnknownRetrieval();
         testContextRestoration();
     }
 
@@ -131,6 +132,42 @@ public final class TelemetryRecordSelfTest {
         unknown.add(SummaryContributionRecord.languageState(null, "fr_fr", "explicit", true));
         check(!unknown.summarySection().getAsJsonObject("language").has("consent_translation_reviewed"),
                 "an unknown game language cannot assert reviewed consent");
+    }
+
+    private static void testUnknownRetrieval() {
+        for (String locale : new String[] {null, "not_a_locale", "unavailable"}) {
+            SessionAggregator aggregator = new SessionAggregator(HOST);
+            aggregator.add(SummaryContributionRecord.retrieval("fr_fr", "matched", 2, "explicit"));
+            aggregator.add(SummaryContributionRecord.retrieval(locale, "matched", 3, "explicit"));
+            JsonObject language = aggregator.summarySection().getAsJsonObject("language");
+            check("unavailable".equals(language.get("retrieval_locale").getAsString())
+                    && "unavailable".equals(language.get("locale_resolution").getAsString()),
+                    "unknown retrieval locale or resolution was guessed");
+            JsonObject counts = language.getAsJsonObject("by_locale");
+            check(counts.keySet().equals(Set.of("fr_fr"))
+                    && counts.getAsJsonObject("fr_fr").get("understood").getAsLong() == 1,
+                    "unknown retrieval polluted a locale bucket or lost known counts");
+            CommandNotUnderstoodRecord command = new CommandNotUnderstoodRecord(NOW, 1, locale, "no_match", null, null);
+            check("unavailable".equals(command.toJson().get("retrieval_locale").getAsString())
+                    && "unavailable".equals(command.candidateEvent().properties().get("retrieval_locale").getAsString()),
+                    "unknown command locale was guessed");
+            aggregator.add(command);
+            check(aggregator.summarySection().getAsJsonObject("features").get("not_understood").getAsLong() == 1,
+                    "unknown locale lost the command failure count");
+            aggregator.add(SummaryContributionRecord.languageFallback(locale));
+            check("unavailable".equals(aggregator.summarySection().getAsJsonObject("language")
+                    .get("locale_resolution").getAsString()), "unknown fallback asserted English resolution");
+            SummaryContributionRecord host = SummaryContributionRecord.languageStateFromHost("de_de", locale, "explicit", false);
+            check("unavailable".equals(host.locale()) && "unavailable".equals(host.resolution()),
+                    "unknown host retrieval was guessed");
+        }
+        SessionAggregator english = new SessionAggregator(HOST);
+        english.add(SummaryContributionRecord.retrieval("en_us", "matched", 4, "fallback_en"));
+        JsonObject language = english.summarySection().getAsJsonObject("language");
+        check("en_us".equals(language.get("retrieval_locale").getAsString())
+                && "fallback_en".equals(language.get("locale_resolution").getAsString())
+                && language.getAsJsonObject("by_locale").getAsJsonObject("en_us").get("understood").getAsLong() == 1,
+                "an actual resolved English fallback must remain English");
     }
 
     private static void testContextRestoration() {

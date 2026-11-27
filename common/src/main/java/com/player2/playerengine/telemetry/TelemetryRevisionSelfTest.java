@@ -960,6 +960,10 @@ public final class TelemetryRevisionSelfTest {
                 JsonObject unknownSummary = JsonParser.parseString(member(unknownRequest.body(), "summary.json"))
                         .getAsJsonObject();
                 require(validate(contractJson("tel-summary.schema.json"), unknownSummary).isEmpty(), "unknown summary valid");
+                JsonObject invalidClaim = unknownSummary.deepCopy();
+                invalidClaim.getAsJsonObject("language").addProperty("consent_translation_reviewed", true);
+                require(!validate(contractJson("tel-summary.schema.json"), invalidClaim).isEmpty(),
+                        "schema rejects a review claim without a game language");
                 JsonObject unknownLanguage = unknownSummary.getAsJsonObject("language");
                 require(!unknownLanguage.has("game_lang") && !unknownLanguage.has("consent_translation_reviewed")
                         && !unknownLanguage.has("translation_missing_n") && !unknownLanguage.has("translation_missing_keys"),

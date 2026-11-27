@@ -21,7 +21,7 @@ public final class CommandNotUnderstoodRecord implements TelemetryRecord {
             Integer confidenceBand, String commandFamily) {
         this.t = TelemetryRecordSupport.instant(at);
         this.seq = Math.max(0, seq);
-        this.locale = validLocale(locale) ? locale : "en_us";
+        this.locale = validLocale(locale) ? locale : SummaryContributionRecord.UNAVAILABLE;
         this.reason = oneOf(reason, "no_match", "low_confidence", "clarification_abandoned", "pack_fault");
         this.confidenceBand = confidenceBand == null ? null : Math.max(0, Math.min(4, confidenceBand));
         String family = TelemetryRecordSupport.safeToken(commandFamily, 64);
