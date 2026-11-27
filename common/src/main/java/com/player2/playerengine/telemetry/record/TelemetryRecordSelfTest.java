@@ -27,6 +27,7 @@ public final class TelemetryRecordSelfTest {
         testRecorderGate();
         testCallRecords();
         testFailureRecordsAndAggregation();
+        testUnknownLanguage();
         testContextRestoration();
     }
 
@@ -116,6 +117,20 @@ public final class TelemetryRecordSelfTest {
         check(aggregator.candidateEvents().stream().allMatch(event -> Set.of("ai_call_failed", "command_not_understood", "task_failed",
                 "translation_missing").contains(event.event())), "candidate event escaped the frozen allowlist");
         check(aggregator.candidateEvents().size() == 5, "candidate events not aggregated");
+    }
+
+    private static void testUnknownLanguage() {
+        // F10 also holds when retrieval arrives without any language-state/probe record.
+        SessionAggregator unknown = new SessionAggregator(HOST);
+        unknown.add(SummaryContributionRecord.retrieval("fr_fr", "matched", 2, "explicit"));
+        JsonObject language = unknown.summarySection().getAsJsonObject("language");
+        check(language != null && !language.has("game_lang") && !language.has("consent_translation_reviewed"),
+                "unknown language must not erase independently known retrieval facts");
+        check(language.getAsJsonObject("by_locale").getAsJsonObject("fr_fr").get("understood").getAsLong() == 1,
+                "retrieval-only count lost");
+        unknown.add(SummaryContributionRecord.languageState(null, "fr_fr", "explicit", true));
+        check(!unknown.summarySection().getAsJsonObject("language").has("consent_translation_reviewed"),
+                "an unknown game language cannot assert reviewed consent");
     }
 
     private static void testContextRestoration() {
