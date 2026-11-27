@@ -1,0 +1,77 @@
+# Redaction fixture (plan sections 6.5, 6.6, P11). One record per line:
+#   LEVEL@@@logger@@@message@@@expectation1||expectation2||...
+# Every MARKER_* token stands for a typed, spoken, model or private value and must appear NOWHERE in any extract.
+# The expectations are the non-text fields that must survive. A record with an empty expectation list
+# (nothing after the third separator) only has to leave no marker behind.
+# The message texts are the exact format strings of the source sites listed in section 6.5 item 3 (rules R1-R8),
+# with a marker substituted for each placeholder.
+# Account facts used by the self-test: name TestPilot_9, uuid 11111111-2222-3333-4444-555555555555,
+# user.name ospilot, home C:\Users\RealHome.
+
+# ---- R4 ConversationManager :227
+INFO@@@com.player2.playerengine.player2api.manager.ConversationManager@@@User message event=UserMessage(userName='TestPilot_9', message='MARKER_R4_MESSAGE hello there', fromVoice=false)@@@User message event=<redacted>
+# ---- R1 ConversationManager :466 (the trailing advice quotes an example)
+WARN@@@com.player2.playerengine.player2api.manager.ConversationManager@@@STT/voice: message not delivered to companion (reason=no_target, callByName=true, user=TestPilot_9, nearby=[Lina], targets=[], preview="MARKER_R1_VOICE_PREVIEW"). If callByName is enabled, include the companion name (e.g. "Lina, ...") in speech.@@@reason=no_target, callByName=true||preview=<redacted len=||user=<player>
+# ---- R1 ConversationManager :471
+WARN@@@com.player2.playerengine.player2api.manager.ConversationManager@@@Chat: message not delivered to companion (reason=out_of_range, callByName=false, user=TestPilot_9, nearby=[Lina, Bob], targets=[Lina], preview="MARKER_R1_CHAT_PREVIEW")@@@reason=out_of_range, callByName=false||preview=<redacted len=||nearby=[Lina, Bob]
+# ---- R1 ConversationManager :478
+WARN@@@com.player2.playerengine.player2api.manager.ConversationManager@@@STT/voice: message blocked for companion=Lina (reason=blocked_by_policy, user=TestPilot_9, preview="MARKER_R1_BLOCKED_PREVIEW")@@@companion=Lina||reason=blocked_by_policy||preview=<redacted len=
+# ---- R5 ConversationManager :496
+INFO@@@com.player2.playerengine.player2api.manager.ConversationManager@@@onCharMsg/ msg=MARKER_R5_MSG, with a comma, sender=11111111-2222-3333-4444-555555555555, running onCharMsg for =Lina@@@msg=<redacted len=||running onCharMsg for =Lina||sender=<player-uuid>
+# ---- R1 AgentConversationData :1124 (the preview closes the line)
+WARN@@@com.player2.playerengine.player2api.AgentConversationData@@@STT/voice: duplicate user message dropped for companion=Lina preview="MARKER_R1_DUP_PREVIEW"@@@companion=Lina||preview=<redacted len=
+# ---- R1 STTUtils :287
+INFO@@@com.player2.playerengine.player2api.utils.STTUtils@@@STT: transcript received (cycle=3, len=24, preview="MARKER_R1_TRANSCRIPT_PREVIEW"); timeline start=0ms end=1200ms@@@cycle=3, len=24||preview=<redacted len=||; timeline start=0ms end=1200ms
+# ---- R2 STTUtils :325 and :330
+ERROR@@@com.player2.playerengine.player2api.utils.STTUtils@@@STT: cannot send user_message packet (local player is null); transcript lost: "MARKER_R2_LOST_A"@@@local player is null||transcript lost: <redacted len=
+ERROR@@@com.player2.playerengine.player2api.utils.STTUtils@@@STT: cannot send user_message packet (not connected to server); transcript lost: "MARKER_R2_LOST_B"@@@not connected to server||transcript lost: <redacted len=
+# ---- R1 STTUtils :341
+INFO@@@com.player2.playerengine.player2api.utils.STTUtils@@@STT: sent user_message packet to server (len=24, preview="MARKER_R1_SENT_PREVIEW")@@@len=24||preview=<redacted len=
+# ---- R1 PlayerEngine :264
+INFO@@@com.player2.playerengine.PlayerEngine@@@Server: received user_message packet (voice/STT) from TestPilot_9 len=24 preview="MARKER_R1_SERVER_PREVIEW"@@@from <player> len=24||preview=<redacted len=
+# ---- R6 Utils :120
+WARN@@@com.player2.playerengine.player2api.utils.Utils@@@parseCleanedJson: could not parse model reply as JSON. Raw content (truncated to 500 chars): <<<MARKER_R6_MODEL_REPLY {"say": "MARKER_R6_INNER"}>>>@@@could not parse model reply as JSON||<<<redacted len=
+# ---- R7 BuildStructureTask :90 (model-chosen search text)
+INFO@@@com.player2.playerengine.tasks.construction.build_structure.BuildStructureTask@@@Searching Schematic: MARKER_R7_QUERY medieval castle@@@Searching Schematic: <redacted>
+# ---- R7 BuildStructureCommand :39 (STDOUT, not a K1 line: it must simply be absent)
+INFO@@@STDOUT@@@ASDF ARGS: 1, 2, 3, MARKER_R7_ARGS_QUERY, MARKER_R7_ARGS_DESC@@@
+# ---- R5 Debug.logCharacterMessage -> STDOUT "ALTO CLEF:" (formatted and stripped forms)
+INFO@@@STDOUT@@@ALTO CLEF: §1§l§o<Lina>§r MARKER_R5_COMPANION_TEXT how are you@@@ALTO CLEF: <companion-message len=
+INFO@@@STDOUT@@@ALTO CLEF: <Lina> MARKER_R5_STRIPPED_TEXT how are you@@@ALTO CLEF: <companion-message len=
+# ---- TokenStorage (STDOUT, K1 prefix)
+INFO@@@STDOUT@@@[TokenStorage]: Storing token for player TestPilot_9 and client 019e1d58-aaaa-bbbb-cccc-111122223333@@@[TokenStorage]: Storing token for player <player> and client <uuid>
+# ---- R3 catch-all: any other quoted span in a mod line
+INFO@@@com.player2.playerengine.tasks.SomeTask@@@Tool says "MARKER_R3_QUOTED" and also "MARKER_R3_SECOND" then stops@@@Tool says "<text len=||then stops
+# ---- R8 vanilla chat shapes, INFO and (defence in depth) WARN
+INFO@@@net.minecraft.client.gui.components.ChatComponent@@@[CHAT] <TestPilot_9> hello MARKER_CHAT_CLIENT@@@
+INFO@@@net.minecraft.client.gui.components.ChatComponent@@@[12:00:00] [CHAT] <TestPilot_9> hello MARKER_CHAT_CLIENT_STAMPED@@@
+INFO@@@net.minecraft.server.MinecraftServer@@@<TestPilot_9> hello MARKER_CHAT_SERVER@@@
+INFO@@@net.minecraft.server.MinecraftServer@@@[Not Secure] <TestPilot_9> hello MARKER_CHAT_NOT_SECURE@@@
+WARN@@@net.minecraft.client.gui.components.ChatComponent@@@[CHAT] MARKER_CHAT_WARN_CLIENT@@@
+WARN@@@net.minecraft.server.MinecraftServer@@@<Bob> MARKER_CHAT_WARN_SERVER@@@
+INFO@@@net.minecraft.server.MinecraftServer@@@[Server] MARKER_CHAT_SAY@@@
+# ---- non-mod INFO lines must never appear, not even as context next to a kept warning
+INFO@@@net.minecraft.world.level.Level@@@MARKER_NONMOD_INFO_ONE saved chunk@@@
+INFO@@@othermod.Core@@@MARKER_NONMOD_INFO_TWO started@@@
+WARN@@@com.player2.playerengine.tasks.NearbyTask@@@Task failed near the lava pit@@@Task failed near the lava pit
+INFO@@@net.minecraft.world.level.Level@@@MARKER_NONMOD_INFO_THREE saved chunk@@@
+# ---- scrubber: keys, tokens, ids, names, addresses, paths, e-mail, URLs (mod logger, so every line is kept)
+WARN@@@com.player2.playerengine.test.Scrub@@@request failed: Authorization: Bearer MARKER_BEARER_TOKEN_123 end@@@request failed||end
+WARN@@@com.player2.playerengine.test.Scrub@@@launch args --accessToken MARKER_ACCESS_ARG --username TestPilot_9 done@@@launch args||done
+WARN@@@com.player2.playerengine.test.Scrub@@@config access_token=MARKER_EQ_TOKEN and session_id: MARKER_SESSION and api-key = MARKER_API_KEY ok@@@config||ok
+WARN@@@com.player2.playerengine.test.Scrub@@@jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJNQVJLRVJfSldUIn0.c2lnbmF0dXJlU2lnbmF0dXJl end@@@jwt <secret> end
+WARN@@@com.player2.playerengine.test.Scrub@@@posthog phx_MARKER_PHX_KEY_1234567890abcdef and phc_MARKER_PHC_KEY_1234567890abcdef end@@@posthog <secret> and <secret> end
+WARN@@@com.player2.playerengine.test.Scrub@@@long run MARKER0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKL end@@@long run <secret> end
+WARN@@@com.player2.playerengine.test.Scrub@@@hex 0123456789abcdef0123456789abcdef0123456789abcdef end@@@hex <secret> end
+WARN@@@com.player2.playerengine.test.Scrub@@@account 11111111-2222-3333-4444-555555555555 plain 11111111222233334444555555555555 other 0a1b2c3d-4e5f-6789-abcd-ef0123456789 hexid aaaaaaaabbbbccccddddeeeeeeeeeeee end@@@account <player-uuid> plain <player-uuid> other <uuid> hexid <uuid> end
+WARN@@@com.player2.playerengine.test.Scrub@@@key AuthKey[uuid=22222222-3333-4444-5555-666666666666, name=TestPilot_9] end@@@AuthKey[uuid=<uuid>, name=<player>]
+WARN@@@com.player2.playerengine.test.Scrub@@@ips 192.168.1.77 and 10.0.0.5:25565 and 2001:db8:85a3::8a2e:370:7334 and ::1 end@@@ips <address> and <address> and <address> and <address> end
+WARN@@@com.player2.playerengine.test.Scrub@@@Connecting to mc.example.net, 25565 now@@@Connecting to <address> now
+WARN@@@com.player2.playerengine.test.Scrub@@@local api 127.0.0.1:4315/v1/health and http://localhost:4315/x end@@@local api <local-api>/v1/health||<local-api>/x end
+WARN@@@com.player2.playerengine.test.Scrub@@@server play.example.com:25565 joined@@@server <address> joined
+WARN@@@com.player2.playerengine.test.Scrub@@@home C:\Users\RealHome\AppData\Roaming\.minecraft and C:/Users/RealHome/x and /home/realhome/.minecraft and /Users/realhome/Library end@@@home <home>\AppData||<home>/x||<home>/.minecraft||<home>/Library end
+WARN@@@com.player2.playerengine.test.Scrub@@@os user ospilot logged in from ospilot-pc end@@@os user <os-user> logged in
+WARN@@@com.player2.playerengine.test.Scrub@@@mail someone@example.org about https://player2.game/v1/things?id=1 and https://api.example.com/v1/chat?x=MARKER_QUERY end@@@mail <email> about https://player2.game/…||https://api.example.com/… end
+WARN@@@com.player2.playerengine.test.Scrub@@@Joined as Bob_Seen and TestPilot_9 and testpilot_9 end@@@Joined as <player> and <player> and <player> end
+# ---- a frame-like token must not be mistaken for host:port
+WARN@@@com.player2.playerengine.test.Scrub@@@error at com.player2.playerengine.Foo.bar(Foo.java:123) and version 1.21.1@@@(Foo.java:123)||version 1.21.1

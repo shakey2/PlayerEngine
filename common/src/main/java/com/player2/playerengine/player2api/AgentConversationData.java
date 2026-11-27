@@ -12,6 +12,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.time.Instant;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -47,6 +48,11 @@ import com.player2.playerengine.retrieval.RetrievalHit;
 import com.player2.playerengine.retrieval.RetrievalPromptCache;
 import com.player2.playerengine.retrieval.RetrievalResult;
 import com.player2.playerengine.retrieval.RetrievalTraceLogger;
+import com.player2.playerengine.telemetry.record.TelemetryRecorder;
+import com.player2.playerengine.telemetry.record.TelemetryRecordSupport;
+import com.player2.playerengine.telemetry.record.records.CommandNotUnderstoodRecord;
+import com.player2.playerengine.telemetry.record.records.SummaryContributionRecord;
+import com.player2.playerengine.telemetry.record.TaskOutcomeTelemetry;
 import com.player2.playerengine.retrieval.RetrievalTurnCoordinator;
 import com.player2.playerengine.retrieval.RetrievalTurnHandoff;
 import com.player2.playerengine.retrieval.RetrievalTurnSnapshot;
@@ -454,8 +460,24 @@ public class AgentConversationData {
     synchronized Consumer<CommandExecutionStopReason> captureCommandExecutionCallback() {
         DispatchOrigin frozen = activeTurnOrigin;
         long cancellationWatermark = conversationTurnGate.captureCancellationWatermark();
-        return oneShotCommandExecutionCallback(frozen,
-                (reason, origin) -> onCommandFinishIfCurrent(reason, origin, cancellationWatermark));
+        // F2 (ZAR-656 R11, ZAR-669 S5): each captured command is its own identity: it owns its start time, its one
+        // terminal row and the codes of the runs its own dispatch starts; overlapping commands never share them
+        long telemetryStartedNanos = System.nanoTime();
+        TaskOutcomeTelemetry.Command telemetryCommand = null;
+        try {
+            telemetryCommand = TaskOutcomeTelemetry.commandStarted(telemetryBotUuid());
+        } catch (Throwable ignored) {
+            // telemetry never affects command dispatch
+        }
+        TaskOutcomeTelemetry.Command command = telemetryCommand;
+        Consumer<CommandExecutionStopReason> callback = oneShotCommandExecutionCallback(frozen, (reason, origin) -> {
+            // the command's one F2 row is owned by this one-shot terminal: recorded once, also when the conversation
+            // drops the completion below as stale (the command did end; only its feedback is discarded)
+            recordCommandOutcomeTelemetry(reason, telemetryStartedNanos, command);
+            onCommandFinishIfCurrent(reason, origin, cancellationWatermark);
+        });
+        // the dispatch (AgentSideEffects) recognises the command by its callback and runs it in its scope
+        return command == null ? callback : TaskOutcomeTelemetry.owned(command, callback);
     }
 
     /** Drops a delayed completion captured before cancellation before it can mutate or wake this conversation. */
@@ -1613,6 +1635,49 @@ public class AgentConversationData {
                 activeTurnTicket, retrievalQuery, Player2ServerConfigHolder.get().getRagTopKClamped(),
                 retrievalTurn == null ? null : retrievalTurn.snapshot(), decision, result,
                 activeRagPromptMode, activePromptToolIds);
+        recordRetrievalTelemetry(decision, result);
+    }
+
+    private void recordRetrievalTelemetry(String decision, RetrievalResult result) {
+        try {
+            if (mod.getOwner() == null) return;
+            RetrievalTurnSnapshot snapshot = retrievalTurn == null ? null : retrievalTurn.snapshot();
+            String locale = snapshot == null ? "en_us" : snapshot.activeRetrievalLocale();
+            String resolution = snapshot == null ? null : snapshot.isEnglishFallback() ? "fallback_en"
+                    : retrievalTurn.resolution().followsMinecraft() ? "follow_minecraft" : "explicit";
+            if (result == null || result.confidence() == null) {
+                if ("retriever_unavailable".equals(decision)) {
+                    TelemetryRecorder.record(mod.getOwner().getUUID(),
+                            SummaryContributionRecord.retrieval(locale, "pack_fault", -1, resolution));
+                    TelemetryRecorder.record(mod.getOwner().getUUID(), new CommandNotUnderstoodRecord(
+                            Instant.now(), TelemetryRecordSupport.nextSequence(), locale, "pack_fault", null, null));
+                }
+                return;
+            }
+            var confidence = result.confidence();
+            int band = confidenceBand(confidence.reason());
+            String reason = decision != null && decision.toLowerCase(Locale.ROOT).contains("pack_fault")
+                    ? "pack_fault" : confidence.empty() ? "no_match"
+                    : confidence.weak() ? "low_confidence" : "matched";
+            String commandFamily = confidence.weak() && !result.hits().isEmpty()
+                    ? result.hits().get(0).toolId() : null;
+            TelemetryRecorder.record(mod.getOwner().getUUID(),
+                    SummaryContributionRecord.retrieval(locale, reason, band, resolution));
+            if ("no_match".equals(reason) || "low_confidence".equals(reason) || "pack_fault".equals(reason)) {
+                TelemetryRecorder.record(mod.getOwner().getUUID(), new CommandNotUnderstoodRecord(
+                        Instant.now(), TelemetryRecordSupport.nextSequence(), locale, reason, band, commandFamily));
+            }
+        } catch (Throwable ignored) {
+            // Retrieval telemetry is best-effort and never sees the query or candidate text.
+        }
+    }
+
+    private static int confidenceBand(String reason) {
+        if ("canonical_exact".equals(reason) || "curated_exact".equals(reason) || "strong".equals(reason)) return 4;
+        if ("low_coverage".equals(reason) || "learned_only".equals(reason)) return 3;
+        if ("small_gap".equals(reason) || "indirect_only".equals(reason) || "parameter_only".equals(reason)) return 2;
+        if ("low_score".equals(reason)) return 1;
+        return 0;
     }
 
     private void handleLlmResponse(
@@ -2158,6 +2223,14 @@ public class AgentConversationData {
     private void recordCommandLocaleFallback() {
         if (retrievalTurn == null) return;
         RetrievalTurnSnapshot snapshot = retrievalTurn.snapshot();
+        try {
+            if (mod.getOwner() != null && snapshot.isEnglishFallback()) {
+                TelemetryRecorder.record(mod.getOwner().getUUID(),
+                        SummaryContributionRecord.languageFallback(snapshot.activeRetrievalLocale()));
+            }
+        } catch (Throwable ignored) {
+            // The locale is a fixed, validated retrieval-locale code; telemetry cannot affect fallback behavior.
+        }
         if (!snapshot.isEnglishFallback()) {
             lastPlayerCommandLocaleFallback = "";
             return;
@@ -2461,6 +2534,9 @@ public class AgentConversationData {
     }
 
     public void onCommandFinish(AgentSideEffects.CommandExecutionStopReason stopReason) {
+        // an untagged completion (a gesture, a direct caller) was not captured as a command start: it records its row
+        // without a duration and never takes the codes of the agentic run a captured command owns (ZAR-656 R11)
+        recordCommandOutcomeTelemetry(stopReason, 0L, null);
         onCommandFinish(stopReason, DispatchOrigin.untagged());
     }
 
@@ -2534,6 +2610,35 @@ public class AgentConversationData {
             LOGGER.info("Skipping command stop for cmd={} because it was cancelled", stopReason.commandName());
         }
         // (if canceled dont modify queue)
+    }
+
+    private void recordCommandOutcomeTelemetry(CommandExecutionStopReason reason, long startedNanos,
+                                               TaskOutcomeTelemetry.Command command) {
+        try {
+            // F2 at the authoritative terminal, durable task-chain completions included; codes come only from the
+            // typed degradation levels of the runs this command started, never from Finished.note or Error.errMsg
+            TaskOutcomeTelemetry.commandFinished(telemetryOwnerUuid(), command, reason, startedNanos);
+        } catch (Throwable ignored) {
+            // Stop reason names are finite enums; free-form notes/error text are deliberately never read.
+        }
+    }
+
+    /** The account F2 rows are recorded for (the recorder keeps only the host's); overridable by the hook's self-test. */
+    UUID telemetryOwnerUuid() {
+        try {
+            return mod.getOwner() == null ? null : mod.getOwner().getUUID();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** The key AgenticRunRegistry uses for the bot's runs; overridable by the hook's self-test. */
+    UUID telemetryBotUuid() {
+        try {
+            return mod.getEntity() == null ? null : mod.getEntity().getUUID();
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private void reportRepeatedCommandFailureStopped(String commandId) {

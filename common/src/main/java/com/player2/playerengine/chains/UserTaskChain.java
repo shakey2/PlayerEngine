@@ -5,6 +5,8 @@ import com.player2.playerengine.agentic.resume.OperationGatedTask;
 import com.player2.playerengine.executor.StopReason;
 import com.player2.playerengine.player2api.AgentSideEffects;
 import com.player2.playerengine.gate.CompanionWorkGate;
+import com.player2.playerengine.telemetry.record.TelemetryRecorder;
+import com.player2.playerengine.telemetry.record.records.SummaryContributionRecord;
 import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.tasks.ResourceTask;
 import com.player2.playerengine.tasks.agentic.GatherLooseItemsTask;
@@ -485,6 +487,14 @@ public class UserTaskChain extends SingleTaskChain {
             finishCallback(rejectedOnFinish, StopReason.CANCELLED_OPERATOR);
          }
          return;
+      }
+      try {
+         if (mod.getOwner() != null) {
+            TelemetryRecorder.record(mod.getOwner().getUUID(),
+                  SummaryContributionRecord.taskStart(task.getClass().getSimpleName()));
+         }
+      } catch (Throwable ignored) {
+         // Task telemetry is bounded and cannot change task installation.
       }
       Debug.logMessage("User Task Set: " + task.toString());
 

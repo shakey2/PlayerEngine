@@ -1,0 +1,3 @@
+logs/latest.log
+logs/debug.log
+crash-reports/crash-2000-01-01_00.00.00-client.txt

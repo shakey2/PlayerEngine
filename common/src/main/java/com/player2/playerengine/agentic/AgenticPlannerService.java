@@ -12,6 +12,7 @@ import com.player2.playerengine.retrieval.RagIndex;
 import com.player2.playerengine.retrieval.RetrievalTurnCoordinator;
 import com.player2.playerengine.retrieval.RetrievalTurnHandoff;
 import com.player2.playerengine.retrieval.RetrievalTurnSnapshot;
+import com.player2.playerengine.telemetry.record.TaskOutcomeTelemetry;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -98,6 +99,9 @@ public final class AgenticPlannerService {
 
         // Only the blocking HTTP round-trip + parse/validate (no world access) run off-thread.
         final Player2APIService api = mod.getPlayer2APIService();
+        // the outcome continues the dispatch of the command that asked for the plan: a run it starts belongs to that
+        // command's telemetry outcome, also when a newer command was captured meanwhile (plan 3 F2, ZAR-669 S5)
+        final TaskOutcomeTelemetry.Command telemetryCommand = TaskOutcomeTelemetry.currentDispatch();
         PLANNER_EXECUTOR.submit(() -> {
             AgenticPlannerOutcome outcome;
             try {
@@ -110,10 +114,11 @@ public final class AgenticPlannerService {
                 outcome = tryDeterministicFallback(settings, goalText, toolIds, "planning_failed");
             }
             final AgenticPlannerOutcome result = attachRetrievalStatus(outcome, context, retrievalTurn);
+            Runnable deliver = TaskOutcomeTelemetry.inDispatch(telemetryCommand, () -> onOutcome.accept(result));
             if (server != null) {
-                server.execute(() -> onOutcome.accept(result));
+                server.execute(deliver);
             } else {
-                onOutcome.accept(result);
+                deliver.run();
             }
         });
     }

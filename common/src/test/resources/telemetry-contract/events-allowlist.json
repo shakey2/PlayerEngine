@@ -1,0 +1,245 @@
+{
+  "schema": "tel-events-allowlist/1",
+  "frozen": "2026-11-22",
+  "source": "masterplan/user-telemetry-plan.md sections 10.1-10.2 (owner changes 2026-11-22 applied)",
+  "rules": [
+    "Each property value below is a JSON Schema fragment (2020-12 subset: type, enum, const, minimum, maximum, maxLength, pattern, maxItems, items, properties, required, additionalProperties, maxProperties, propertyNames).",
+    "The game puts only the event-specific properties into envelope events[].properties. Any key not listed for that event -> 422 unknown_property. Properties tagged requires_category are present only when that category is Send in the envelope, otherwise absent.",
+    "The receiver adds common_from_envelope and common_from_receiver to every forwarded event; the game never sends them inside events.",
+    "PostHog distinct_id = '<player_id>:<ikey>' (id-vectors.json); timestamp = the event's t; uuid = the event's uuid. Person profiles are on (no $process_person_profile:false).",
+    "Before forwarding, the receiver replaces any free string that matches study/steering-patterns.json with '[flagged]' (plan section 15.1).",
+    "Counting (plan 10.3-10.4): every forward attempt counts against ph_day/ph_month; every $exception also against ph_exc_day/ph_exc_month."
+  ],
+  "limits": {
+    "events_per_bundle_max": 24,
+    "session_or_recovered_bundle": {"non_exception_events_max": 18, "handled_exception_max": 1},
+    "crash_bundle": {"crash_exception_max": 1, "other_events_max": 0},
+    "properties_per_event_max": 64,
+    "string_max_len": 256,
+    "exception_value_max_len": 512,
+    "exception_frames_max": 50
+  },
+  "common_from_envelope": {
+    "schema": {"const": "tel/1"},
+    "consent_version": {"type": "integer", "minimum": 1},
+    "session_id": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "bundle_id": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "kind": {"enum": ["session", "recovered", "crash", "test"]},
+    "pe_version": {"type": "string", "maxLength": 32},
+    "npc_version": {"type": ["string", "null"], "maxLength": 32},
+    "mc_version": {"enum": ["1.20.1", "1.21.1"]},
+    "loader": {"enum": ["fabric", "forge", "neoforge"]},
+    "server_kind": {"enum": ["singleplayer", "lan_host", "remote", "none"]},
+    "game_lang": {"type": "string", "pattern": "^[a-z]{2,3}_[a-z0-9]{2,4}$", "requires_category": "language"},
+    "test": {"type": "boolean"}
+  },
+  "common_from_receiver": {
+    "b2_file": {"type": "string", "maxLength": 160, "description": "receiver-built name (section 9.3)"},
+    "received_at": {"type": "string", "description": "admission time of the upload, receiver clock, fixed in the stored batch"},
+    "player_id": {"type": "string", "pattern": "^p1-[0-9a-f]{32}$"},
+    "$geoip_disable": {"const": true},
+    "$ip": {"const": "0.0.0.0", "description": "Fixed non-player address; also enable project discard-client-IP setting and verify no stored IP at C6."}
+  },
+  "events": {
+    "session_summary": {
+      "category": "any_send",
+      "max_per_bundle": 1,
+      "bundle_kinds": ["session", "recovered", "test"],
+      "properties": {
+        "duration_s": {"type": "integer", "minimum": 0},
+        "ended_by": {"enum": ["save_quit", "disconnect", "client_stop", "recovered"]},
+        "mod_count": {"type": "integer", "minimum": 0},
+        "java_major": {"type": "integer", "minimum": 8, "maximum": 99},
+        "os_family": {"enum": ["windows", "mac", "linux", "other"]},
+        "dropped_records": {"type": "integer", "minimum": 0},
+        "ai_calls": {"type": "integer", "minimum": 0, "requires_category": "ai_usage"},
+        "ai_ok": {"type": "integer", "minimum": 0, "requires_category": "ai_usage"},
+        "ai_failed": {"type": "integer", "minimum": 0, "requires_category": "ai_usage"},
+        "ai_timeout": {"type": "integer", "minimum": 0, "requires_category": "ai_usage"},
+        "ai_by_class": {
+          "type": "object", "maxProperties": 5, "requires_category": "ai_usage",
+          "propertyNames": {"enum": ["RETRIEVAL", "RERANKING", "SUMMARIZATION", "PLANNING", "DECISION"]},
+          "additionalProperties": {
+            "type": "object", "additionalProperties": false, "required": ["n", "ok", "p50_ms", "p95_ms"],
+            "properties": {"n": {"type": "integer", "minimum": 0}, "ok": {"type": "integer", "minimum": 0}, "p50_ms": {"type": ["integer", "null"], "minimum": 0}, "p95_ms": {"type": ["integer", "null"], "minimum": 0}}
+          }
+        },
+        "ai_by_model": {
+          "type": "array", "maxItems": 5, "requires_category": "ai_usage",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["model", "n", "prompt_tokens", "completion_tokens"],
+            "properties": {"model": {"type": "string", "maxLength": 128}, "n": {"type": "integer", "minimum": 0}, "prompt_tokens": {"type": "integer", "minimum": 0}, "completion_tokens": {"type": "integer", "minimum": 0}}
+          }
+        },
+        "ai_embed": {
+          "type": "object", "additionalProperties": false, "required": ["n", "ok", "p50_ms", "total_tokens"], "requires_category": "ai_usage",
+          "properties": {"n": {"type": "integer", "minimum": 0}, "ok": {"type": "integer", "minimum": 0}, "p50_ms": {"type": ["integer", "null"], "minimum": 0}, "total_tokens": {"type": "integer", "minimum": 0}}
+        },
+        "usage_missing": {"type": "integer", "minimum": 0, "requires_category": "ai_usage"},
+        "joules_balance_delta": {"type": ["number", "null"], "requires_category": "ai_usage"},
+        "joules_snapshot_n": {"type": "integer", "minimum": 0, "requires_category": "ai_usage"},
+        "retrieval_locale": {"enum": ["en_us", "fr_fr", "es_es", "de_de", "ru_ru", "zh_cn", "ar_sa", "unavailable"], "requires_category": "language"},
+        "locale_resolution": {"enum": ["follow_minecraft", "explicit", "fallback_en", "unavailable"], "requires_category": "language"},
+        "understood": {"type": "integer", "minimum": 0, "requires_category": "language"},
+        "low_confidence": {"type": "integer", "minimum": 0, "requires_category": "language"},
+        "no_match": {"type": "integer", "minimum": 0, "requires_category": "language"},
+        "clarifications": {"type": "integer", "minimum": 0, "requires_category": "language"},
+        "pack_faults": {"type": "integer", "minimum": 0, "requires_category": "language"},
+        "translation_missing_n": {"type": "integer", "minimum": 0, "requires_category": "language"},
+        "commands": {"type": "integer", "minimum": 0, "requires_category": "feature_outcomes"},
+        "not_understood": {"type": "integer", "minimum": 0, "requires_category": "feature_outcomes"},
+        "tasks_started": {"type": "integer", "minimum": 0, "requires_category": "feature_outcomes"},
+        "tasks_succeeded": {"type": "integer", "minimum": 0, "requires_category": "feature_outcomes"},
+        "tasks_failed": {"type": "integer", "minimum": 0, "requires_category": "feature_outcomes"},
+        "tasks_cancelled": {"type": "integer", "minimum": 0, "requires_category": "feature_outcomes"},
+        "stop_reasons": {
+          "type": "object", "maxProperties": 11, "requires_category": "feature_outcomes",
+          "propertyNames": {"enum": ["RETRYABLE", "FATAL", "COMPENSATABLE", "USER_ACTION_REQUIRED", "CANCELLED_OPERATOR", "CANCELLED_DISCONNECT", "CANCELLED_SUPERSEDED", "CANCELLED_SUPERSEDED_BY_SURVIVAL", "CANCELLED_RESPAWN", "FOLLOWED_TARGET_GONE", "BUDGET_HARD_LIMIT"]},
+          "additionalProperties": {"type": "integer", "minimum": 0}
+        },
+        "features": {
+          "type": "array", "maxItems": 10, "requires_category": "feature_outcomes",
+          "items": {"type": "object", "additionalProperties": false, "required": ["name", "n"], "properties": {"name": {"type": "string", "maxLength": 64, "pattern": "^[A-Za-z0-9_$.-]{1,64}$"}, "n": {"type": "integer", "minimum": 0}}}
+        },
+        "log_lines_selected": {"type": "integer", "minimum": 0, "requires_category": "diagnostics"},
+        "log_cut": {"type": "boolean", "requires_category": "diagnostics"},
+        "mod_warn_n": {"type": "integer", "minimum": 0, "requires_category": "diagnostics"},
+        "mod_error_n": {"type": "integer", "minimum": 0, "requires_category": "diagnostics"},
+        "unrelated_error_n": {"type": "integer", "minimum": 0, "requires_category": "diagnostics"},
+        "crash_n": {"type": "integer", "minimum": 0, "requires_category": "diagnostics"},
+        "crash_dupes_n": {"type": "integer", "minimum": 0, "requires_category": "diagnostics"},
+        "redacted_n": {"type": "integer", "minimum": 0, "requires_category": "diagnostics"},
+        "log_capture": {"enum": ["appender", "tail_reader", "unavailable"], "requires_category": "diagnostics"}
+      }
+    },
+    "ai_call_failed": {
+      "category": "ai_usage",
+      "max_per_bundle": 5,
+      "bundle_kinds": ["session", "recovered", "test"],
+      "properties": {
+        "call_kind": {"enum": ["chat", "embedding"]},
+        "ai_task_class": {"enum": ["RETRIEVAL", "RERANKING", "SUMMARIZATION", "PLANNING", "DECISION", null]},
+        "transport": {"enum": ["direct", "stored_token", "dedicated_proxy"]},
+        "model": {"type": ["string", "null"], "maxLength": 128},
+        "outcome": {"enum": ["http_4xx", "http_5xx", "timeout", "io_error", "budget_refused", "exception"]},
+        "http_status": {"type": ["integer", "null"], "minimum": 100, "maximum": 599},
+        "latency_ms": {"type": "integer", "minimum": 0},
+        "exception_class": {"type": ["string", "null"], "maxLength": 64, "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"},
+        "seq": {"type": "integer", "minimum": 0}
+      }
+    },
+    "command_not_understood": {
+      "category": "feature_outcomes",
+      "max_per_bundle": 3,
+      "bundle_kinds": ["session", "recovered", "test"],
+      "properties": {
+        "retrieval_locale": {"enum": ["en_us", "fr_fr", "es_es", "de_de", "ru_ru", "zh_cn", "ar_sa", "unavailable"]},
+        "reason": {"enum": ["no_match", "low_confidence", "clarification_abandoned", "pack_fault"]},
+        "confidence_band": {"type": ["integer", "null"], "minimum": 0, "maximum": 4},
+        "command_family": {"type": ["string", "null"], "maxLength": 64, "pattern": "^[a-z0-9_]{1,64}$"},
+        "seq": {"type": "integer", "minimum": 0}
+      }
+    },
+    "task_failed": {
+      "category": "feature_outcomes",
+      "max_per_bundle": 5,
+      "bundle_kinds": ["session", "recovered", "test"],
+      "properties": {
+        "task_type": {"type": "string", "maxLength": 64, "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"},
+        "outcome": {"enum": ["cancelled", "error"]},
+        "stop_reason": {"enum": ["RETRYABLE", "FATAL", "COMPENSATABLE", "USER_ACTION_REQUIRED", "CANCELLED_OPERATOR", "CANCELLED_DISCONNECT", "CANCELLED_SUPERSEDED", "CANCELLED_SUPERSEDED_BY_SURVIVAL", "CANCELLED_RESPAWN", "FOLLOWED_TARGET_GONE", "BUDGET_HARD_LIMIT", null]},
+        "duration_s": {"type": "integer", "minimum": 0},
+        "degradation_codes": {"type": "array", "maxItems": 5, "items": {"type": "string", "maxLength": 64, "pattern": "^[A-Z0-9_]{1,64}$"}},
+        "seq": {"type": "integer", "minimum": 0}
+      }
+    },
+    "translation_missing": {
+      "category": "language",
+      "max_per_bundle": 1,
+      "bundle_kinds": ["session", "recovered", "test"],
+      "properties": {
+        "game_lang": {"type": "string", "pattern": "^[a-z]{2,3}_[a-z0-9]{2,4}$"},
+        "missing_n": {"type": "integer", "minimum": 0},
+        "keys": {"type": "array", "maxItems": 10, "items": {"type": "string", "maxLength": 128, "pattern": "^[a-z0-9_.-]{1,128}$"}}
+      }
+    },
+    "log_error_summary": {
+      "category": "diagnostics",
+      "max_per_bundle": 1,
+      "bundle_kinds": ["session", "recovered", "test"],
+      "properties": {
+        "mod_warn_n": {"type": "integer", "minimum": 0},
+        "mod_error_n": {"type": "integer", "minimum": 0},
+        "top_fingerprints": {
+          "type": "array", "maxItems": 5,
+          "items": {"type": "object", "additionalProperties": false, "required": ["fp", "n", "logger"], "properties": {"fp": {"type": "string", "pattern": "^[0-9a-f]{16}$"}, "n": {"type": "integer", "minimum": 0}, "logger": {"type": "string", "maxLength": 128}}}
+        },
+        "cut": {"type": "boolean"}
+      }
+    },
+    "jev_routing_summary": {
+      "category": "jev_routing",
+      "dormant": true,
+      "max_per_bundle": 1,
+      "bundle_kinds": ["session", "recovered", "test"],
+      "properties": {
+        "turns": {"type": "integer", "minimum": 0},
+        "decisions": {"type": "object", "maxProperties": 10, "propertyNames": {"pattern": "^[a-z0-9_]{1,48}$"}, "additionalProperties": {"type": "integer", "minimum": 0}},
+        "provider_failed": {"type": "integer", "minimum": 0},
+        "p50_ms": {"type": ["integer", "null"], "minimum": 0},
+        "p95_ms": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "unclean_exit": {
+      "category": "diagnostics",
+      "max_per_bundle": 1,
+      "bundle_kinds": ["recovered"],
+      "properties": {
+        "session_duration_s": {"type": "integer", "minimum": 0}
+      }
+    },
+    "$exception": {
+      "category": "diagnostics",
+      "max_per_bundle": 1,
+      "bundle_kinds": ["session", "recovered", "crash", "test"],
+      "counts_against": ["events", "exceptions"],
+      "notes": "handled mod error (session/recovered/test bundles; only if this fingerprint was not sent by this install in 7 days) or crash (crash bundle; built from the earliest distinct report, crash_kind required). Format as tested live (archive reference B2).",
+      "properties": {
+        "$exception_list": {
+          "type": "array", "minItems": 1, "maxItems": 3,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["type", "value", "mechanism", "stacktrace"],
+            "properties": {
+              "type": {"type": "string", "maxLength": 128},
+              "value": {"type": "string", "maxLength": 512},
+              "mechanism": {"type": "object", "additionalProperties": false, "required": ["handled", "synthetic"], "properties": {"handled": {"type": "boolean"}, "synthetic": {"const": false}}},
+              "stacktrace": {
+                "type": "object", "additionalProperties": false, "required": ["type", "frames"],
+                "properties": {
+                  "type": {"const": "raw"},
+                  "frames": {
+                    "type": "array", "maxItems": 50,
+                    "items": {
+                      "type": "object", "additionalProperties": false, "required": ["platform", "lang", "function"],
+                      "properties": {
+                        "platform": {"const": "custom"},
+                        "lang": {"const": "java"},
+                        "function": {"type": "string", "maxLength": 256},
+                        "filename": {"type": "string", "maxLength": 256},
+                        "lineno": {"type": "integer", "minimum": 0},
+                        "module": {"type": "string", "maxLength": 256},
+                        "in_app": {"type": "boolean"}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "$exception_fingerprint": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+        "crash_kind": {"enum": ["client", "integrated_server", "other"], "crash_bundle_only": true}
+      }
+    }
+  }
+}

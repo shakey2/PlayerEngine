@@ -125,6 +125,36 @@ public final class AgenticDegradationSummary {
         return String.join("; ", clauses);
     }
 
+    /**
+     * The run's typed degradation codes for telemetry row F2 (plan 3): {@code <STEP>_<LEVEL>} from the
+     * {@link DegradationLevel} signals only (for example {@code DEPOSIT_PARTIAL}), plus the smelt experience
+     * enum names. Never a reason string, progress text or the model-facing sentence.
+     */
+    public static List<String> degradationCodes(AgenticRunState s) {
+        List<String> codes = new ArrayList<>();
+        if (s == null) {
+            return codes;
+        }
+        addCode(codes, "GATHER", s.getGatherDegradation());
+        addCode(codes, "DEPOSIT", s.getDepositDegradation());
+        addCode(codes, "LABEL", s.getLabelDegradation());
+        addCode(codes, "WAYPOINT", s.getWaypointDegradation());
+        addCode(codes, "SMELT", s.getSmeltDegradation());
+        for (CompanionExperienceRewardFeedback feedback : s.getSmeltExperienceDegradations()) {
+            codes.add("SMELT_XP_" + feedback.name());
+        }
+        addCode(codes, "SMITH", s.getSmithDegradation());
+        addCode(codes, "MINE", s.getMineDegradation());
+        addCode(codes, "FARM", s.getFarmDegradation());
+        return codes;
+    }
+
+    private static void addCode(List<String> codes, String step, DegradationLevel level) {
+        if (level != null && level != DegradationLevel.CLEAN) {
+            codes.add(step + "_" + level.name());
+        }
+    }
+
     // -----------------------------------------------------------------------------------------
     // CLEAN-success fact clauses — extract a count (and chest target) from the *Progress strings so
     // the model receives the real outcome on a clean run. Empty string => no factual note to add.

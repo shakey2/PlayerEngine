@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://player2-telemetry.invalid/contract/tel-envelope.schema.json",
+  "title": "tel/1 envelope: first gzip member of every upload body",
+  "description": "Frozen 2026-11-22 (plan sections 7.1, 7.2, 9.2, 10); depth/key scope clarified 2026-11-22 (ZAR-584), no collected field changed. Before schema checks: compressed <= 16 KiB, expanded <= 64 KiB, depth <= 9 (root = 1, deepest frozen-schema exception frame path; one named constant), <= 2,000 JSON nodes, strings <= 256 chars (exception value <= 512), finite numbers, <= 24 events, <= 64 top-level properties per event, <= 50 frames per exception. Keys outside events[i].properties subtrees match ^[a-z$][a-z0-9_$]{0,47}$. Inside: top-level keys must be in the event allowlist (unknown -> 422 unknown_property); each value is checked only against its own allowlist fragment, which fixes nested keys; uppercase keys are legal only where explicitly listed (ai_by_class, stop_reasons). Never contains the account UUID, the iid, a player_id, a name, a path or any free text from the player; those identifiers travel only in headers (X-Tel-Account, X-Tel-Instance, X-Tel-Bundle). bundle_id must equal X-Tel-Bundle. Candidate events carry only their event-specific properties; the receiver adds the common properties (events-allowlist.json).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "consent_version", "consent_id", "consent_at", "categories", "session_id", "bundle_id", "kind", "part", "session", "finalised_at", "versions", "server_kind", "test", "members", "events"],
+  "properties": {
+    "schema": {"const": "tel/1"},
+    "consent_version": {"type": "integer", "minimum": 1, "maximum": 1000},
+    "consent_id": {"$ref": "#/$defs/uuid4"},
+    "consent_at": {"$ref": "#/$defs/instant"},
+    "categories": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["diagnostics", "ai_usage", "language", "feature_outcomes", "jev_routing"],
+      "properties": {
+        "diagnostics": {"$ref": "#/$defs/mode"},
+        "ai_usage": {"$ref": "#/$defs/mode"},
+        "language": {"$ref": "#/$defs/mode"},
+        "feature_outcomes": {"$ref": "#/$defs/mode"},
+        "jev_routing": {"$ref": "#/$defs/mode"}
+      }
+    },
+    "session_id": {"$ref": "#/$defs/uuid4"},
+    "bundle_id": {"$ref": "#/$defs/uuid4"},
+    "kind": {"enum": ["session", "recovered", "crash", "test"]},
+    "part": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["index", "count"],
+      "properties": {"index": {"const": 0}, "count": {"const": 1}}
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start_at", "end_at", "mono_ms", "ended_by", "consent_changed_mid_session"],
+      "properties": {
+        "start_at": {"$ref": "#/$defs/instant"},
+        "end_at": {"oneOf": [{"$ref": "#/$defs/instant"}, {"type": "null"}]},
+        "mono_ms": {"type": "integer", "minimum": 0},
+        "ended_by": {"enum": ["save_quit", "disconnect", "client_stop", "recovered", null]},
+        "consent_changed_mid_session": {"type": "boolean"}
+      }
+    },
+    "finalised_at": {"$ref": "#/$defs/instant", "description": "player clock; used only by the stale-bundle rule (section 9.2 step 7)"},
+    "versions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pe", "npc", "mc", "loader", "java_major", "os_family", "max_memory_bucket", "mod_count", "mod_list_sha256"],
+      "properties": {
+        "pe": {"$ref": "#/$defs/version"},
+        "npc": {"oneOf": [{"$ref": "#/$defs/version"}, {"type": "null"}]},
+        "mc": {"enum": ["1.20.1", "1.21.1"]},
+        "loader": {"enum": ["fabric", "forge", "neoforge"]},
+        "java_major": {"type": "integer", "minimum": 8, "maximum": 99},
+        "os_family": {"enum": ["windows", "mac", "linux", "other"]},
+        "max_memory_bucket": {"enum": ["lt2g", "2to4g", "4to8g", "8to16g", "ge16g"]},
+        "mod_count": {"type": "integer", "minimum": 0, "maximum": 100000},
+        "mod_list_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "server_kind": {"enum": ["singleplayer", "lan_host", "remote", "none"]},
+    "game_lang": {"type": "string", "pattern": "^[a-z]{2,3}_[a-z0-9]{2,4}$", "description": "present only when Language is Send"},
+    "test": {"type": "boolean"},
+    "members": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 7,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "schema", "compressed_bytes", "expanded_bytes", "sha256"],
+        "properties": {
+          "name": {"enum": ["summary.json", "ai_calls.jsonl", "failures.jsonl", "log_extract.txt", "crash_1.txt", "crash_2.txt", "jev_routing.jsonl"]},
+          "schema": {"enum": ["tel-summary/1", "tel-ai-call/1", "tel-failure/1", "tel-log/1", "tel-crash/1", "jev-live-capture-trace/1"]},
+          "compressed_bytes": {"type": "integer", "minimum": 0, "maximum": 262144},
+          "expanded_bytes": {"type": "integer", "minimum": 0, "maximum": 2097152},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "maxItems": 24,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["event", "uuid", "t", "properties"],
+        "properties": {
+          "event": {"enum": ["session_summary", "ai_call_failed", "command_not_understood", "task_failed", "translation_missing", "log_error_summary", "jev_routing_summary", "unclean_exit", "$exception"]},
+          "uuid": {"$ref": "#/$defs/uuid4"},
+          "t": {"$ref": "#/$defs/instant"},
+          "properties": {"type": "object", "maxProperties": 64, "description": "only the keys listed for this event in events-allowlist.json (unknown key -> 422)"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "uuid4": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "instant": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"},
+    "mode": {"enum": ["off", "local", "send"]},
+    "version": {"type": "string", "maxLength": 32, "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.+-]{1,24})?$"}
+  }
+}

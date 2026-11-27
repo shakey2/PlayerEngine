@@ -26,11 +26,33 @@ import com.player2.playerengine.player2api.utils.STTUtils;
 import com.player2.playerengine.enchanting.visual.EnchantingActivityClientState;
 import com.player2.playerengine.enchanting.visual.EnchantingActivityPacket;
 import dev.architectury.event.events.client.ClientLifecycleEvent;
+import dev.architectury.event.events.client.ClientPlayerEvent;
+import dev.architectury.platform.Platform;
+import com.player2.playerengine.telemetry.TelemetryIds;
+import com.player2.playerengine.telemetry.TelemetryRunTag;
+import com.player2.playerengine.telemetry.TelemetryRuntime;
+import com.player2.playerengine.telemetry.bundle.Envelope;
+import com.player2.playerengine.telemetry.consent.TelemetryAccountFiles;
+import com.player2.playerengine.telemetry.record.TelemetryRecord;
+import com.player2.playerengine.telemetry.record.TelemetryTranslationProbe;
+import com.player2.playerengine.telemetry.upload.TelemetryHttp;
+import com.player2.playerengine.telemetry.upload.Uploader;
+import net.minecraft.client.User;
+import net.minecraft.Util;
+import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.server.packs.resources.ResourceManager;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.UUID;
 
 @KeepName
@@ -65,8 +87,13 @@ public final class PlayerEngineClient {
             PlayerEngine.TTS_PREFERENCE_PACKET_ID, buf));
    }
    private static int heartbeatTickCounter;
+   private static boolean telemetryStartAttempted;
+   private static String telemetryServerKind = "none";
+   private static String telemetryLanguage;
+   private static int telemetryTickCounter;
 
    public static void onInitializeClient() {
+      logTelemetryRunTag();
       EntityRendererRegistry.register(PlayerEngine.FISHING_BOBBER, CustomFishingBobberRenderer::new);
       STTUtils.onInitialize();
       ChatclefConfigPersistantState.preload();
@@ -80,6 +107,22 @@ public final class PlayerEngineClient {
           EnchantingActivityClientState.onDisconnect();
           lastEnchantingLevel = null;
           ChatclefConfigPersistantState.shutdown();
+          try {
+             TelemetryRuntime.clientStopping(); // enqueues the close of an open session; never waits
+          } catch (RuntimeException | LinkageError ignored) {
+             // telemetry never affects the game
+          }
+      });
+      ClientPlayerEvent.CLIENT_PLAYER_JOIN.register(player -> onTelemetryJoin());
+      ClientPlayerEvent.CLIENT_PLAYER_QUIT.register(player -> {
+         try {
+            // save-and-quit never waits on telemetry: this only flips a flag and enqueues; it is kept even while the
+            // runtime is still starting in the background (ZAR-656 R7)
+            TelemetryRuntime.clientQuit("remote".equals(telemetryServerKind) ? "disconnect" : "save_quit");
+         } catch (RuntimeException | LinkageError ignored) {
+            // telemetry never affects the game
+         }
+         telemetryServerKind = "none";
       });
       NetworkManager.registerReceiver(NetworkManager.Side.S2C,
             new ResourceLocation("playerengine", "stream_tts"), (buf, context) -> {
@@ -169,6 +212,10 @@ public final class PlayerEngineClient {
             });
 
       ClientTickEvent.CLIENT_POST.register(client -> {
+         if (!telemetryStartAttempted) {
+            telemetryStartAttempted = true;
+            startTelemetry(client);
+         }
          ClientLevel currentEnchantingLevel = client.level;
          if (currentEnchantingLevel != lastEnchantingLevel) {
             if (lastEnchantingLevel != null) {
@@ -205,6 +252,11 @@ public final class PlayerEngineClient {
                   });
          }
          syncCommandLocaleHint(client);
+         try {
+            telemetryTick(client);
+         } catch (RuntimeException | LinkageError ignored) {
+            // telemetry never affects the game tick
+         }
          heartbeatTickCounter++;
          if (heartbeatTickCounter % 1200 != 0) {
             return;
@@ -230,6 +282,230 @@ public final class PlayerEngineClient {
             }
          });
       });
+   }
+
+   /**
+    * Opt-in telemetry run tag (masterplan/user-telemetry-plan.md section 6.3, ZAR-673 T1): one log line early in this
+    * run's start-up, so this run's own part of the log begins at its random tag (crash reports carry it through
+    * {@code SystemReportRunTagMixin}). Written on every run: the tag only marks where this run's lines begin (telemetry
+    * reads nothing of the log before it, ZAR-676 R4-T1), it never leaves this computer, and telemetry removes the line
+    * from everything it keeps.
+    */
+   private static void logTelemetryRunTag() {
+      try {
+         String tag = TelemetryRunTag.current();
+         if (tag != null) {
+            LOGGER.info(TelemetryRunTag.line(tag));
+         }
+      } catch (RuntimeException | LinkageError ignored) {
+         // telemetry never affects the game start
+      }
+   }
+
+   /**
+    * Opt-in telemetry runtime start (masterplan/user-telemetry-plan.md section 6.1), on the first client tick so the
+    * signed-in user is known on every loader. With every category Off it only reads the instance settings file.
+    */
+   private static void startTelemetry(Minecraft client) {
+      try {
+         // only in-memory facts are read here; the settings file, the game-folder check and the telemetry folders
+         // are read on the game's background executor, never on this tick (ZAR-641 T12)
+         TelemetryClientEnv env = new TelemetryClientEnv(client);
+         TelemetryRuntime.startClientAsync(() -> env, Util.backgroundExecutor());
+      } catch (RuntimeException | LinkageError e) {
+         LOGGER.warn("Client telemetry runtime not started ({})", e.getClass().getName());
+      }
+   }
+
+   /**
+    * The join is recorded even while the runtime is still starting in the background, then applied once it is
+    * published (ZAR-656 R7); it settles the name boundary at once (ZAR-673 T2), before the session's capture exists.
+    */
+   private static void onTelemetryJoin() {
+      try {
+         Minecraft mc = Minecraft.getInstance();
+         String serverKind = currentServerKind(mc);
+         telemetryServerKind = serverKind;
+         String lang = mc.getLanguageManager().getSelected();
+         telemetryLanguage = lang;
+         TelemetryRuntime.clientJoined(serverKind, lang == null ? null : lang.toLowerCase(Locale.ROOT),
+               languageProbe(mc, lang), onlinePlayerNames(mc));
+      } catch (RuntimeException | LinkageError ignored) {
+         // telemetry never affects the game
+      }
+   }
+
+   /** The names in the client's player list (names only, bounded; kept in memory by the runtime). */
+   private static List<String> onlinePlayerNames(Minecraft client) {
+      List<String> names = new ArrayList<>();
+      fillOnlinePlayerNames(client, names);
+      return names;
+   }
+
+   /**
+    * Fills {@code names} with the client's player list; one name beyond the runtime's bound is kept, so the name ledger
+    * sees that the list does not fit (it then withholds text conservatively, ZAR-673 T2).
+    */
+   private static void fillOnlinePlayerNames(Minecraft client, List<String> names) {
+      names.clear();
+      if (client.getConnection() == null) {
+         return;
+      }
+      for (PlayerInfo info : client.getConnection().getOnlinePlayers()) {
+         if (info != null && info.getProfile() != null && info.getProfile().getName() != null
+               && names.size() <= TelemetryRuntime.MAX_PLAYER_NAMES) {
+            names.add(info.getProfile().getName());
+         }
+      }
+   }
+
+   private static String currentServerKind(Minecraft mc) {
+      if (mc.hasSingleplayerServer() && mc.getSingleplayerServer() != null) {
+         return mc.getSingleplayerServer().isPublished() ? "lan_host" : "singleplayer";
+      }
+      return "remote";
+   }
+
+   /**
+    * The resource manager is captured here; the probe itself (file reads, parsing) runs on the telemetry thread. When
+    * this client runs the host (single player, LAN host), L1 carries the host's own retrieval preference, read on the
+    * telemetry thread and checked again for changes (ZAR-656 R8); on a remote server it is not available here.
+    */
+   private static TelemetryRuntime.LanguageProbe languageProbe(Minecraft mc, String lang) {
+      ResourceManager resources = mc.getResourceManager();
+      User user = mc.getUser();
+      UUID owner = user == null ? null : user.getProfileId();
+      return new TelemetryRuntime.LanguageProbe() {
+         @Override
+         public List<TelemetryRecord> probe() {
+            return TelemetryTranslationProbe.languageProbe(resources, lang,
+                  TelemetryTranslationProbe.hostRetrieval(mc.getSingleplayerServer(), owner));
+         }
+
+         @Override
+         public Object retrievalPreference() {
+            return TelemetryTranslationProbe.hostRetrieval(mc.getSingleplayerServer(), owner);
+         }
+      };
+   }
+
+   /**
+    * Once a second in a world: a world opened to LAN after the join, and a changed game language. Snapshots of
+    * Minecraft-owned state only; all other work happens on the telemetry thread. Player names are recorded by the
+    * hooks that run before the game handles them (ZAR-673 T2), not by a tick.
+    */
+   private static void telemetryTick(Minecraft client) {
+      if (client.player == null || client.getConnection() == null) {
+         return;
+      }
+      if (++telemetryTickCounter % 20 != 0) {
+         return;
+      }
+      TelemetryRuntime telemetry = TelemetryRuntime.current();
+      if (telemetry == null || !telemetry.inWorld()) {
+         return;
+      }
+      String kind = currentServerKind(client);
+      if ("singleplayer".equals(telemetryServerKind) && "lan_host".equals(kind)) {
+         telemetryServerKind = kind;
+         telemetry.onServerKindChanged(kind);
+      }
+      String lang = client.getLanguageManager().getSelected();
+      if (lang != null && !lang.equals(telemetryLanguage)) {
+         telemetryLanguage = lang;
+         telemetry.onLanguageChanged(lang.toLowerCase(Locale.ROOT), languageProbe(client, lang));
+      }
+   }
+
+   /** The Minecraft side of the telemetry runtime (account, game directory, versions, client thread). */
+   private static final class TelemetryClientEnv implements TelemetryRuntime.Env {
+      private final Minecraft client;
+      private final TelemetryRuntime.AccountInfo account;
+      private final Envelope.Versions versions;
+      private final TelemetryAccountFiles accountFiles = TelemetryAccountFiles.forThisComputer();
+      private final TelemetryHttp http = new TelemetryHttp();
+
+      TelemetryClientEnv(Minecraft client) {
+         this.client = client;
+         User user = client.getUser();
+         // mc_uuid comes from the signed-in user only, never from an entity (companions are entities)
+         this.account = user == null || user.getProfileId() == null ? null
+               : new TelemetryRuntime.AccountInfo(user.getProfileId(), user.getName(),
+                     user.getType() == User.Type.LEGACY);
+         this.versions = buildVersions();
+      }
+
+      private static Envelope.Versions buildVersions() {
+         String mc = "1.20.1";
+         String pe = stripMcPrefix(Platform.getMod(PlayerEngine.MOD_ID).getVersion(), mc);
+         String npc = Platform.isModLoaded("player2npc")
+               ? stripMcPrefix(Platform.getMod("player2npc").getVersion(), mc) : null;
+         String loader = Platform.isFabric() ? "fabric" : "forge";
+         List<String> mods = new ArrayList<>();
+         for (var mod : Platform.getMods()) {
+            mods.add(mod.getModId() + "@" + mod.getVersion());
+         }
+         mods.sort(String::compareTo);
+         String modListSha = TelemetryIds.sha256Hex(String.join("\n", mods).getBytes(StandardCharsets.UTF_8));
+         return new Envelope.Versions(pe, npc, mc, loader, Runtime.version().feature(),
+               Envelope.osFamily(System.getProperty("os.name")),
+               Envelope.memoryBucket(Runtime.getRuntime().maxMemory()), mods.size(), modListSha);
+      }
+
+      /** The jar version is "<mc>-<mod>" (e.g. 1.21.1-1.4.0); the receiver compares the mod part. */
+      private static String stripMcPrefix(String version, String mc) {
+         return version != null && version.startsWith(mc + "-") ? version.substring(mc.length() + 1) : version;
+      }
+
+      @Override
+      public Path gameDir() {
+         return client.gameDirectory.toPath();
+      }
+
+      @Override
+      public TelemetryRuntime.AccountInfo account() {
+         return account;
+      }
+
+      @Override
+      public Executor clientExecutor() {
+         return client::execute;
+      }
+
+      @Override
+      public Envelope.Versions versions() {
+         return versions;
+      }
+
+      @Override
+      public TelemetryAccountFiles accountFiles() {
+         return accountFiles;
+      }
+
+      @Override
+      public Clock clock() {
+         return Clock.systemUTC();
+      }
+
+      @Override
+      public Uploader.Transport transport() {
+         return http;
+      }
+
+      @Override
+      public Duration startPassDelay() {
+         return Duration.ofSeconds(30);
+      }
+
+      @Override
+      public boolean schedulePeriodic() {
+         return true;
+      }
+
+      @Override
+      public boolean uiPresent() {
+         return Platform.isModLoaded("player2npc");
+      }
    }
 
    private static void syncCommandLocaleHint(Minecraft client) {

@@ -64,6 +64,43 @@ def player2ServerConfigAdminSelfTest = tasks.register('player2ServerConfigAdminS
     enableAssertions = true
 }
 
+// Opt-in telemetry (masterplan/user-telemetry-plan.md, WS3): TelemetrySelfTestSuite runs every telemetry self-test
+// (log and crash extraction, scrubbing and redaction; later lanes add theirs to the suite) and fails on the first
+// failure. The fixtures live in src/test/resources/telemetry-fixtures (not a source set, never in the jar); the large
+// generated logs go to a temp folder and are deleted. The heap cap proves that nothing buffers a whole log.
+def telemetrySelfTest = tasks.register('telemetrySelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs the telemetry self-test suite: log/crash extraction, scrubbing, redaction and later lanes.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath + files('src/test/resources')
+    mainClass.set('com.player2.playerengine.telemetry.TelemetrySelfTestSuite')
+    maxHeapSize = '256m'
+    enableAssertions = true
+    doFirst {
+        File telemetryTemp = layout.buildDirectory.dir('tmp/telemetry-self-test').get().asFile
+        if (!telemetryTemp.mkdirs() && !telemetryTemp.isDirectory()) {
+            throw new GradleException('Unable to create workspace telemetry fixture directory')
+        }
+        systemProperty 'java.io.tmpdir', telemetryTemp.absolutePath
+    }
+}
+
+// P4: JavaExec supplies this compiled runtime to the real local Worker acceptance runner.
+// This runs only through the workspace's canonical build, after the cheap Java self-tests.
+def telemetryOfflineProof = tasks.register('telemetryOfflineProof', JavaExec) {
+    group = 'verification'
+    description = 'Runs real offline Worker/stand-in acceptance, including the production game uploader (P4).'
+    dependsOn telemetrySelfTest
+    classpath = sourceSets.main.runtimeClasspath + files('src/test/resources')
+    mainClass.set('com.player2.playerengine.telemetry.TelemetryOfflineSelfTest')
+    maxHeapSize = '256m'
+    enableAssertions = true
+    doFirst {
+        args = [rootProject.file('../telemetry-receiver').absolutePath,
+                javaLauncher.get().executablePath.asFile.absolutePath, classpath.asPath]
+    }
+}
+
 def playerEngineControllerSelfTest = tasks.register('playerEngineControllerSelfTest', JavaExec) {
     group = 'verification'
     description = 'Runs deterministic controller publication and canonical binding repair checks.'
@@ -388,6 +425,8 @@ tasks.named('check') {
     dependsOn taskChainRecoverySelfTest
     dependsOn companionDefaultStateSelfTest
     dependsOn player2ServerConfigAdminSelfTest
+    dependsOn telemetrySelfTest
+    dependsOn telemetryOfflineProof
     dependsOn playerEngineControllerSelfTest
     dependsOn miningProgressBudgetSelfTest
     dependsOn getCommandMiningFailureSelfTest

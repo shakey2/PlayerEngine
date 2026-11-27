@@ -1,0 +1,111 @@
+package com.player2.playerengine.telemetry;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import org.jetbrains.annotations.Nullable;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Locale;
+import java.util.regex.Pattern;
+
+/**
+ * The one place the receiver address comes from (plan section 16.1): {@code <gameDir>/playerengine/telemetry_receiver.json}
+ * ({@code {"receiver_url": "...", "test_marker": true}}), read at client start, else the compiled
+ * {@link #DEFAULT_RECEIVER}. There is no system property, config key or command for it, so a server can never
+ * redirect players' uploads.
+ */
+public final class TelemetryEndpointResolver {
+    /** Compiled default receiver address. Empty in the first release (plan 16.1, section 27 Q10): no address, no sending. */
+    public static final String DEFAULT_RECEIVER = "";
+    public static final String FILE_NAME = "telemetry_receiver.json";
+
+    private static final int MAX_FILE_BYTES = 4096;
+    private static final int MAX_URL_CHARS = 200;
+    private static final Pattern IPV4 = Pattern.compile("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$");
+
+    public enum State { NONE, VALID, INVALID }
+
+    /** {@code uri} is set only when {@code state} is VALID; {@code testMarker} marks bundles and deletions as test. */
+    public record Endpoint(State state, @Nullable URI uri, boolean testMarker) {
+        public boolean valid() {
+            return state == State.VALID && uri != null;
+        }
+
+        public URI resolve(String path) {
+            String base = uri.toString();
+            if (base.endsWith("/")) {
+                base = base.substring(0, base.length() - 1);
+            }
+            return URI.create(base + path);
+        }
+    }
+
+    private TelemetryEndpointResolver() {
+    }
+
+    /** Reads {@code <playerengineRoot>/telemetry_receiver.json}; a missing file falls back to {@link #DEFAULT_RECEIVER}. */
+    public static Endpoint resolve(Path playerengineRoot) {
+        Path file = playerengineRoot.resolve(FILE_NAME);
+        if (!Files.exists(file)) {
+            return fromUrl(DEFAULT_RECEIVER, false);
+        }
+        try {
+            if (!Files.isRegularFile(file) || Files.size(file) > MAX_FILE_BYTES) {
+                return new Endpoint(State.INVALID, null, false);
+            }
+            JsonElement root = JsonParser.parseString(new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
+            if (!root.isJsonObject()) {
+                return new Endpoint(State.INVALID, null, false);
+            }
+            JsonObject o = root.getAsJsonObject();
+            JsonElement url = o.get("receiver_url");
+            JsonElement marker = o.get("test_marker");
+            boolean test = marker != null && marker.isJsonPrimitive() && marker.getAsJsonPrimitive().isBoolean()
+                    && marker.getAsBoolean();
+            if (url == null || !url.isJsonPrimitive() || !url.getAsJsonPrimitive().isString()) {
+                return new Endpoint(State.INVALID, null, test);
+            }
+            Endpoint e = fromUrl(url.getAsString(), test);
+            return e.state() == State.NONE ? new Endpoint(State.INVALID, null, test) : e;
+        } catch (IOException | RuntimeException e) {
+            return new Endpoint(State.INVALID, null, false);
+        }
+    }
+
+    /** Validates one address: https only (plain http only for loopback), at most 200 chars, no credentials, no IP host except loopback. */
+    public static Endpoint fromUrl(@Nullable String url, boolean testMarker) {
+        if (url == null || url.isEmpty()) {
+            return new Endpoint(State.NONE, null, testMarker);
+        }
+        if (url.length() > MAX_URL_CHARS || !url.equals(url.trim())) {
+            return new Endpoint(State.INVALID, null, testMarker);
+        }
+        URI uri;
+        try {
+            uri = new URI(url);
+        } catch (URISyntaxException e) {
+            return new Endpoint(State.INVALID, null, testMarker);
+        }
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+        if (host.isEmpty() || uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null
+                || uri.isOpaque()) {
+            return new Endpoint(State.INVALID, null, testMarker);
+        }
+        boolean loopback = host.equals("127.0.0.1") || host.equals("localhost") || host.equals("[::1]");
+        boolean ipLiteral = IPV4.matcher(host).matches() || host.startsWith("[");
+        if (ipLiteral && !loopback) {
+            return new Endpoint(State.INVALID, null, testMarker);
+        }
+        if (!scheme.equals("https") && !(scheme.equals("http") && loopback)) {
+            return new Endpoint(State.INVALID, null, testMarker);
+        }
+        return new Endpoint(State.VALID, uri, testMarker);
+    }
+}

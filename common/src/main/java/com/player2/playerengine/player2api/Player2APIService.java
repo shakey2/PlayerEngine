@@ -16,6 +16,7 @@ import com.player2.playerengine.player2api.routing.Player2Feature;
 import com.player2.playerengine.player2api.routing.SuggestionContext;
 import com.player2.playerengine.player2api.routing.SuggestionPick;
 import com.player2.playerengine.player2api.utils.Utils;
+import com.player2.playerengine.telemetry.record.TelemetryCallContext;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -324,7 +325,10 @@ import org.jetbrains.annotations.Nullable;
       // Feature key + suggestion for this one request, from the captured payer's settings and Joules snapshot.
       SuggestionPick pick = pickSuggestion(feature,
             SuggestionContext.from(settingsWorldRoot(billing), billing, joulesSnap, thresholds));
-      return dispatch(billing, "POST", "/v1/chat/completions", requestBody, pick.routing());
+      try (TelemetryCallContext ignored = TelemetryCallContext.openChat(taskClass, feature,
+            billing == null ? null : billing.payerUuid())) {
+         return dispatch(billing, "POST", "/v1/chat/completions", requestBody, pick.routing());
+      }
    }
 
    /** Seam: the suggestion pick for one chat request (one preset snapshot and one clock read). */

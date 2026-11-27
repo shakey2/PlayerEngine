@@ -4,6 +4,9 @@ import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.chains.UserTaskChain;
 import com.player2.playerengine.executor.StopReason;
 import com.player2.playerengine.gate.CompanionWorkGate;
+import com.player2.playerengine.telemetry.record.TaskOutcomeTelemetry;
+import com.player2.playerengine.telemetry.record.TelemetryRecorder;
+import com.player2.playerengine.telemetry.record.records.SummaryContributionRecord;
 import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.util.helpers.FuzzySearchHelper;
 import java.util.Collection;
@@ -100,6 +103,17 @@ public class CommandExecutor {
          Command command = commands[index];
          String part = parts[index];
 
+            if (index == 0 && command != null) {
+               try {
+                  if (this.mod.getOwner() != null) {
+                     TelemetryRecorder.record(this.mod.getOwner().getUUID(),
+                           SummaryContributionRecord.commandFamily(command.getName()));
+                  }
+               } catch (Throwable ignored) {
+                  // The registered command identifier is bounded; telemetry must not affect execution.
+               }
+            }
+
          try {
             if (command == null) {
                getException.accept(new CommandException("Invalid command:" + part));
@@ -112,11 +126,15 @@ public class CommandExecutor {
                // contrast, both a clean finish() and a success-with-note advance to the next part; the
                // note (if any) is joined into accumulatedNote and delivered once the chain completes,
                // so a degraded-but-successful part never silently drops a later command.
+               // A later part that runs when this one finishes (often on a later tick) stays in the telemetry dispatch
+               // scope of the captured command this line belongs to (plan 3 F2, ZAR-669 S5); no-op otherwise.
+               TaskOutcomeTelemetry.Command telemetryCommand = TaskOutcomeTelemetry.currentDispatch();
                command.run(
                   this.mod,
                   part,
-                   () -> this.executeRecursive(commands, parts, index + 1, dispatchContext, accumulatedNote, onFinish,
-                         onFinishWithNote, onDurablyReported, onCancelled, getException),
+                   TaskOutcomeTelemetry.inDispatch(telemetryCommand, () -> this.executeRecursive(commands, parts,
+                         index + 1, dispatchContext, accumulatedNote, onFinish, onFinishWithNote, onDurablyReported,
+                         onCancelled, getException)),
                   error -> {
                      StopReason cancelled = cancellationSince(dispatchContext);
                      if (cancelled != null) {
@@ -125,9 +143,9 @@ public class CommandExecutor {
                         getException.accept(error);
                      }
                   },
-                  (note) -> this.executeRecursive(
+                  (note) -> TaskOutcomeTelemetry.dispatch(telemetryCommand, () -> this.executeRecursive(
                         commands, parts, index + 1, dispatchContext, joinNotes(accumulatedNote, note), onFinish,
-                        onFinishWithNote, onDurablyReported, onCancelled, getException),
+                        onFinishWithNote, onDurablyReported, onCancelled, getException)),
                   onDurablyReported);
             }
          } catch (CommandException var9) {

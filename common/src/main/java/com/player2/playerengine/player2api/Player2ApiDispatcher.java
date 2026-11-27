@@ -8,6 +8,8 @@ import com.player2.playerengine.player2api.routing.ChatRequestRouting;
 import com.player2.playerengine.player2api.utils.Player2HTTPUtils;
 import com.player2.playerengine.player2api.utils.Player2SendResult;
 import com.player2.playerengine.player2api.utils.TokenSubject;
+import com.player2.playerengine.telemetry.record.Player2CallObserver;
+import com.player2.playerengine.telemetry.record.TelemetryCallContext;
 import net.minecraft.server.level.ServerPlayer;
 import org.jetbrains.annotations.Nullable;
 
@@ -51,9 +53,18 @@ public final class Player2ApiDispatcher {
                         "Dedicated client-proxy mode requires the billing player to be online.");
             }
             long startedNanos = System.nanoTime();
-            Map<String, JsonElement> response = Player2ClientApiBridge.sendJson(
-                    billing.onlinePayer(), clientId, method, endpoint, body,
-                    Player2ClientApiBridge.defaultTimeoutForEndpoint(endpoint), routing);
+            Map<String, JsonElement> response;
+            try {
+                response = Player2ClientApiBridge.sendJson(
+                        billing.onlinePayer(), clientId, method, endpoint, body,
+                        Player2ClientApiBridge.defaultTimeoutForEndpoint(endpoint), routing);
+            } catch (Exception e) {
+                observe(method, endpoint, Player2ResponseModelLogger.Transport.DEDICATED_PROXY,
+                        routing, startedNanos, null, e);
+                throw e;
+            }
+            observe(method, endpoint, Player2ResponseModelLogger.Transport.DEDICATED_PROXY,
+                    routing, startedNanos, response, null);
             Player2ResponseModelLogger.logSuccessfulResponse(method, endpoint, response,
                     Player2ResponseModelLogger.elapsedMillisSince(startedNanos),
                     Player2ResponseModelLogger.Transport.DEDICATED_PROXY, routing);
@@ -62,10 +73,19 @@ public final class Player2ApiDispatcher {
 
         if (billing.useStoredToken() && billing.storedTokenUsername() != null) {
             long startedNanos = System.nanoTime();
-            Player2SendResult result = Player2HTTPUtils.sendRequestWithStoredToken(
-                    billing.storedTokenUsername(), clientId, endpoint, method, body,
-                    Player2HTTPUtils.DEFAULT_READ_TIMEOUT_MS, routing);
+            Player2SendResult result;
+            try {
+                result = Player2HTTPUtils.sendRequestWithStoredToken(
+                        billing.storedTokenUsername(), clientId, endpoint, method, body,
+                        Player2HTTPUtils.DEFAULT_READ_TIMEOUT_MS, routing);
+            } catch (Exception e) {
+                observe(method, endpoint, Player2ResponseModelLogger.Transport.STORED_TOKEN,
+                        routing, startedNanos, null, e);
+                throw e;
+            }
             Map<String, JsonElement> response = result.response();
+            observe(method, endpoint, Player2ResponseModelLogger.Transport.STORED_TOKEN,
+                    result.routingUsed(), startedNanos, response, null);
             Player2ResponseModelLogger.logSuccessfulResponse(method, endpoint, response,
                     Player2ResponseModelLogger.elapsedMillisSince(startedNanos),
                     Player2ResponseModelLogger.Transport.STORED_TOKEN, result.routingUsed());
@@ -74,9 +94,18 @@ public final class Player2ApiDispatcher {
 
         if (billing.onlinePayer() != null) {
             long startedNanos = System.nanoTime();
-            Player2SendResult result = Player2HTTPUtils.sendAs(TokenSubject.of(billing.onlinePayer()), clientId,
-                    endpoint, method, body, Player2HTTPUtils.DEFAULT_READ_TIMEOUT_MS, routing);
+            Player2SendResult result;
+            try {
+                result = Player2HTTPUtils.sendAs(TokenSubject.of(billing.onlinePayer()), clientId,
+                        endpoint, method, body, Player2HTTPUtils.DEFAULT_READ_TIMEOUT_MS, routing);
+            } catch (Exception e) {
+                observe(method, endpoint, Player2ResponseModelLogger.Transport.DIRECT,
+                        routing, startedNanos, null, e);
+                throw e;
+            }
             Map<String, JsonElement> response = result.response();
+            observe(method, endpoint, Player2ResponseModelLogger.Transport.DIRECT,
+                    result.routingUsed(), startedNanos, response, null);
             Player2ResponseModelLogger.logSuccessfulResponse(method, endpoint, response,
                     Player2ResponseModelLogger.elapsedMillisSince(startedNanos),
                     Player2ResponseModelLogger.Transport.DIRECT, result.routingUsed());
@@ -93,17 +122,45 @@ public final class Player2ApiDispatcher {
         var cfg = Player2ServerConfigHolder.get();
         if (cfg.isDedicatedClientProxy()) {
             long startedNanos = System.nanoTime();
-            Map<String, JsonElement> response = Player2ClientApiBridge.sendJson(player, clientId, method, endpoint, body);
+            Map<String, JsonElement> response;
+            try (TelemetryCallContext ignored = TelemetryCallContext.withSubject(player.getUUID())) {
+                try {
+                    response = Player2ClientApiBridge.sendJson(player, clientId, method, endpoint, body);
+                } catch (Exception e) {
+                    observe(method, endpoint, Player2ResponseModelLogger.Transport.DEDICATED_PROXY,
+                            null, startedNanos, null, e);
+                    throw e;
+                }
+                observe(method, endpoint, Player2ResponseModelLogger.Transport.DEDICATED_PROXY,
+                        null, startedNanos, response, null);
+            }
             Player2ResponseModelLogger.logSuccessfulResponse(method, endpoint, response,
                     Player2ResponseModelLogger.elapsedMillisSince(startedNanos),
                     Player2ResponseModelLogger.Transport.DEDICATED_PROXY);
             return response;
         }
         long startedNanos = System.nanoTime();
-        Map<String, JsonElement> response = Player2HTTPUtils.sendRequest(player, clientId, endpoint, method, body);
+        Map<String, JsonElement> response;
+        try (TelemetryCallContext ignored = TelemetryCallContext.withSubject(player.getUUID())) {
+            try {
+                response = Player2HTTPUtils.sendRequest(player, clientId, endpoint, method, body);
+            } catch (Exception e) {
+                observe(method, endpoint, Player2ResponseModelLogger.Transport.DIRECT,
+                        null, startedNanos, null, e);
+                throw e;
+            }
+            observe(method, endpoint, Player2ResponseModelLogger.Transport.DIRECT,
+                    null, startedNanos, response, null);
+        }
         Player2ResponseModelLogger.logSuccessfulResponse(method, endpoint, response,
                 Player2ResponseModelLogger.elapsedMillisSince(startedNanos),
                 Player2ResponseModelLogger.Transport.DIRECT);
         return response;
+    }
+
+    private static void observe(String method, String endpoint, Player2ResponseModelLogger.Transport transport,
+            @Nullable ChatRequestRouting routing, long startedNanos, Map<String, JsonElement> response,
+            Throwable failure) {
+        Player2CallObserver.onCall(method, endpoint, transport, routing, startedNanos, response, failure);
     }
 }
