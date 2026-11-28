@@ -47,6 +47,6 @@
   ],
   "$defs": {
     "instant": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"},
-    "retrievalLocale": {"enum": ["en_us", "fr_fr", "es_es", "de_de", "ru_ru", "zh_cn", "ar_sa"]}
+    "retrievalLocale": {"enum": ["en_us", "fr_fr", "es_es", "de_de", "ru_ru", "zh_cn", "ar_sa", "unavailable"]}
   }
 }
