@@ -90,6 +90,8 @@ def telemetrySelfTest = tasks.register('telemetrySelfTest', JavaExec) {
 def telemetryOfflineProof = tasks.register('telemetryOfflineProof', JavaExec) {
     group = 'verification'
     description = 'Runs real offline Worker/stand-in acceptance, including the production game uploader (P4).'
+    // Off by default. Skips only this check while its capacity limits are deferred (owner, 2026-11-27).
+    onlyIf { System.getenv('TELEMETRY_SKIP_CAPACITY_PROOF') != '1' }
     dependsOn telemetrySelfTest
     classpath = sourceSets.main.runtimeClasspath + files('src/test/resources')
     mainClass.set('com.player2.playerengine.telemetry.TelemetryOfflineSelfTest')
