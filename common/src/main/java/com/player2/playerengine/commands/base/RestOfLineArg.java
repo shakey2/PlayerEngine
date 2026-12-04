@@ -32,7 +32,7 @@ public final class RestOfLineArg extends ArgBase {
         }
         String text = sb.toString().trim();
         if (text.isEmpty()) {
-            throw new CommandException("Goal text is required.");
+            throw new CommandException("Goal text is required.", CommandFailureCode.INVALID_ARGUMENT);
         }
         return (V) new GoalText(text);
     }

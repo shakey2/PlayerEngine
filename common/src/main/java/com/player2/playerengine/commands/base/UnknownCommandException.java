@@ -18,4 +18,9 @@ public class UnknownCommandException extends CommandException {
    public UnknownCommandException(String message, Exception child) {
       super(message, child);
    }
+
+   @Override
+   public CommandFailureCode failureCode() {
+      return CommandFailureCode.UNKNOWN_COMMAND;
+   }
 }

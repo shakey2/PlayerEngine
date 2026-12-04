@@ -17,6 +17,8 @@ These files are the single shared contract between the game (PlayerEngine, Playe
 owner tools and the study setup. They implement `masterplan/user-telemetry-plan.md` with the owner changes of
 2026-11-22 applied (plan §32).
 
+`task_outcome` error rows may use the fixed lowercase stop reasons `invalid_argument`, `unknown_command`, `no_suitable_site`, `timeout`, `rejected` or `other`. `unrecognized_command` is the task type sentinel when no registered command ID is available; older records may contain `Unknown`, a null stop reason, or uppercase cancellation names and remain valid.
+
 | File | What it fixes | Plan |
 |---|---|---|
 | `tel-envelope.schema.json` | `tel/1` envelope (first gzip member of every upload) | §7.1, §7.2, §9.2 |

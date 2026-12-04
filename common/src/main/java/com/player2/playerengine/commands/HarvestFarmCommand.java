@@ -4,6 +4,7 @@ import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
+import com.player2.playerengine.commands.base.CommandFailureCode;
 import com.player2.playerengine.commands.base.CommandException;
 import com.player2.playerengine.executor.RollbackPolicy;
 import com.player2.playerengine.tasks.farming.FarmFeedback;
@@ -55,7 +56,8 @@ public final class HarvestFarmCommand extends Command {
         mod.reportAgenticProgress(Component.translatable(
                 "message.playerengine.farming.harvest.invalid_arguments"), true);
         this.finishWithError(
-                "invalid farm coordinates: use harvest_farm with no coordinates or exactly three integers (x y z)");
+                "invalid farm coordinates: use harvest_farm with no coordinates or exactly three integers (x y z)",
+                CommandFailureCode.INVALID_ARGUMENT);
     }
 
     private void finishFromOutcome(PlayerEngineController mod, HarvestFarmOutcome outcome) {
@@ -64,7 +66,8 @@ public final class HarvestFarmCommand extends Command {
         switch (FarmFeedback.harvestCompletion(outcome)) {
             case INFO -> this.finishWithInfo(modelFeedback);
             case NOTE -> this.finishWithNote(modelFeedback);
-            case ERROR -> this.finishWithError(modelFeedback);
+            case ERROR -> this.finishWithError(modelFeedback,
+                    SetupFarmCommand.farmFailureCode(outcome == null ? null : outcome.reason()));
         }
     }
 }

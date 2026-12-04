@@ -17,6 +17,7 @@ import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
 import com.player2.playerengine.commands.base.CommandException;
+import com.player2.playerengine.commands.base.CommandFailureCode;
 import com.player2.playerengine.containeraccess.ContainerResolver;
 import com.player2.playerengine.containeraccess.ContainerSnapshot;
 import com.player2.playerengine.containeraccess.ScanMode;
@@ -415,13 +416,21 @@ public class AuditWaypointCommand extends Command {
             PlayerEngineController mod,
             StorageAccessCode code,
             String detail) {
-        failWaypoint(mod, code.token(), detail);
+        failWaypoint(mod, code.token(), detail, CommandFailureCode.fromStorageAccessCode(code));
     }
 
     private void failWaypoint(
             PlayerEngineController mod,
             String code,
             String detail) {
+        failWaypoint(mod, code, detail, CommandFailureCode.OTHER);
+    }
+
+    private void failWaypoint(
+            PlayerEngineController mod,
+            String code,
+            String detail,
+            CommandFailureCode failureCode) {
         String boundedDetail = WaypointReportFormatter.boundReason(detail);
         Debug.logWarning("waypoint-audit fail code=" + code
                 + " detail=" + boundedDetail
@@ -429,7 +438,7 @@ public class AuditWaypointCommand extends Command {
         mod.reportAgenticProgress(
                 WaypointReportFormatter.auditFailedComponent(boundedDetail), true);
         this.finishWithError(WaypointReportFormatter.boundModel(
-                WaypointReportFormatter.boundIdentifier(code) + ": " + boundedDetail));
+                WaypointReportFormatter.boundIdentifier(code) + ": " + boundedDetail), failureCode);
     }
 
     private EllieGPSAccess resolveAccess(PlayerEngineController mod, ServerLevel level) {

@@ -103,7 +103,8 @@ public final class LocalTelemetryWiperSelfTest {
             require(!Files.exists(o.spool(sa)) && Files.exists(o.spool(sb)), "A's spool gone, B's kept");
             require(o.items().stream().noneMatch(i -> i.account().equals(A))
                     && o.items().stream().anyMatch(i -> i.account().equals(B)), "A's outbox gone, B's kept");
-            require(o.localFiles(A).isEmpty() && !o.localFiles(B).isEmpty(), "local files per account");
+            require(!Files.exists(legacyLocal(o, A, sa)) && Files.exists(legacyLocal(o, B, sb)),
+                    "residual local/ files (a failed start-up sweep) per account");
             require(o.sentIndex().stream().allMatch(l -> B.equals(l.get("account").getAsString()))
                     && o.sentIndex().size() == 1, "sent.jsonl keeps only B's line");
             require(Files.exists(o.exportDir().resolve("20261122-100000-" + TelemetryIds.acct8(B))), "B's export kept");
@@ -149,9 +150,14 @@ public final class LocalTelemetryWiperSelfTest {
                 o.markSent(i, now);
             }
         }
-        o.writeLocal(account, sid, BundleWriter.gzip("{}".getBytes()));
+        // fixture: a local/ file the removed "Keep on this computer" lane wrote and a failed start-up sweep left behind
+        write(legacyLocal(o, account, sid), "{}");
         write(o.exportDir().resolve("20261122-100000-" + TelemetryIds.acct8(account)).resolve("a.txt"), "export");
         return sid;
+    }
+
+    static Path legacyLocal(Outbox o, String account, String sid) {
+        return o.localDir().resolve(TelemetryIds.acct8(account) + "-" + sid + ".json.gz");
     }
 
     private static boolean tryLink(Path link, Path target) {

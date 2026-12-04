@@ -72,7 +72,8 @@ public class ArgParser {
       } else {
          ArgBase arg = this.args[this.argCounter];
          if (!arg.isArbitrarilyLong() && this.argUnits.length > this.args.length) {
-            throw new CommandException(String.format("Too many arguments provided %d. The maximum is %d.", this.argUnits.length, this.args.length));
+            throw new CommandException(String.format("Too many arguments provided %d. The maximum is %d.",
+                  this.argUnits.length, this.args.length), CommandFailureCode.INVALID_ARGUMENT);
          } else {
             this.argCounter++;
             if (arg.isArray()) {
@@ -83,7 +84,8 @@ public class ArgParser {
             if (arg.hasDefault() && arg.getMinArgCountToUseDefault() >= givenArgs) {
                return arg.getDefault(type);
             } else if (this.unitCounter >= this.argUnits.length) {
-               throw new CommandException(String.format("Not enough arguments supplied: You supplied %d.", this.argUnits.length));
+               throw new CommandException(String.format("Not enough arguments supplied: You supplied %d.",
+                     this.argUnits.length), CommandFailureCode.INVALID_ARGUMENT);
             } else {
                String unit = this.argUnits[this.unitCounter];
                String[] unitPlusRemaining = new String[this.argUnits.length - this.unitCounter];

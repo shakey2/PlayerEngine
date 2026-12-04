@@ -26,9 +26,10 @@ import java.util.List;
  * never followed (a link is removed as a link, its target untouched).
  *
  * <p>Deleted for the account: {@code spool/<session_id>/} folders whose {@code session.json} names it (unreadable ->
- * deleted), {@code outbox/} pairs whose sidecar names it (unreadable sidecar -> deleted), {@code local/<acct8>-*},
- * its {@code sent/} copies and {@code sent.jsonl} lines, {@code export/<timestamp>-<acct8>/} folders, and its
- * entries in {@code state.json} (including its {@code open_session}). Kept: everything else.
+ * deleted), {@code outbox/} pairs whose sidecar names it (unreadable sidecar -> deleted), {@code local/<acct8>-*}
+ * (left only by the former "Keep on this computer" choice when a start-up sweep failed), its {@code sent/} copies
+ * and {@code sent.jsonl} lines, {@code export/<timestamp>-<acct8>/} folders, and its entries in {@code state.json}
+ * (including its {@code open_session}). Kept: everything else.
  */
 public final class LocalTelemetryWiper {
     private final Outbox layout;
@@ -105,7 +106,8 @@ public final class LocalTelemetryWiper {
                 removed += deleteTarget(layout.outboxDir().resolve(id + ".tel.gz"));
             }
         }
-        // local/<acct8>-<session_id>.json.gz
+        // local/<acct8>-<session_id>.json.gz: nothing writes local/ any more (telemetry-qa-plan D1, D3) and every start
+        // sweeps it; kept for files a failed sweep left behind
         for (Path p : children(layout.localDir())) {
             if (p.getFileName().toString().startsWith(acct8 + "-")) {
                 removed += deleteTarget(p);

@@ -48,7 +48,8 @@ public class Arg<T> extends ArgBase {
       }
 
       res.delete(res.length() - 1, res.length());
-      throw new CommandException("Invalid argument found: " + unit + ". Accepted values are: " + res);
+      throw new CommandException("Invalid argument found: " + unit + ". Accepted values are: " + res,
+            CommandFailureCode.INVALID_ARGUMENT);
    }
 
    @Override
@@ -90,7 +91,8 @@ public class Arg<T> extends ArgBase {
 
    private void parseErrorCheck(boolean good, Object value, String type) throws CommandException {
       if (!good) {
-         throw new CommandException("Failed to parse the following argument into type " + type + ": " + value + ".");
+         throw new CommandException("Failed to parse the following argument into type " + type + ": " + value + ".",
+               CommandFailureCode.INVALID_ARGUMENT);
       }
    }
 

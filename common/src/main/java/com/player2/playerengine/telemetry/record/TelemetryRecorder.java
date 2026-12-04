@@ -32,7 +32,7 @@ public final class TelemetryRecorder {
 
     /**
      * Offer one record only when the recorder is armed, the observed subject is the armed host, and the
-     * corresponding category is currently Local or Send. Hook failures are intentionally isolated.
+     * corresponding category is currently Send. Hook failures are intentionally isolated.
      */
     public static void record(UUID subjectPlayerUuid, TelemetryRecord record) {
         final ArmedSession session;

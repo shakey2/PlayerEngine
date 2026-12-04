@@ -5,6 +5,7 @@ import com.player2.playerengine.PlayerEngineSettings;
 import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
+import com.player2.playerengine.commands.base.CommandFailureCode;
 import com.player2.playerengine.commands.base.CommandException;
 import com.player2.playerengine.commands.base.ItemList;
 import com.player2.playerengine.executor.RollbackPolicy;
@@ -78,7 +79,8 @@ public class SmeltCommand extends Command {
         if (items.items == null || items.items.length != 1) {
             // Player sees the localized form; model keeps a fixed English token (cardinal rule).
             mod.reportAgenticProgress(Component.translatable("message.playerengine.smelt.invalid_args_count"), true);
-            this.finishWithError("Specify exactly one item to smelt, e.g. `smelt iron 16`.");
+            this.finishWithError("Specify exactly one item to smelt, e.g. `smelt iron 16`.",
+                    CommandFailureCode.INVALID_ARGUMENT);
             return;
         }
         ItemTarget target = items.items[0];
@@ -86,7 +88,8 @@ public class SmeltCommand extends Command {
         if (input == null) {
             // Player sees the localized form; model keeps a fixed English token (cardinal rule).
             mod.reportAgenticProgress(Component.translatable("message.playerengine.smelt.invalid_args_concrete"), true);
-            this.finishWithError("Specify a single concrete item to smelt, e.g. `smelt raw_iron 16`.");
+            this.finishWithError("Specify a single concrete item to smelt, e.g. `smelt raw_iron 16`.",
+                    CommandFailureCode.INVALID_ARGUMENT);
             return;
         }
 
@@ -164,7 +167,8 @@ public class SmeltCommand extends Command {
                             + " fuel to smelt " + o.expected() + " " + o.outputName());
             case STALLED_TIMEOUT ->
                     this.finishWithError("stalled timeout: the furnace chunk stopped ticking and the "
-                            + "job timed out (collected " + o.collected() + " of " + o.expected() + ")");
+                            + "job timed out (collected " + o.collected() + " of " + o.expected() + ")",
+                            CommandFailureCode.TIMEOUT);
             case FURNACE_GONE ->
                     this.finishWithError("furnace removed" + posSuffix(o)
                             + " — collected " + o.collected() + " of " + o.expected());

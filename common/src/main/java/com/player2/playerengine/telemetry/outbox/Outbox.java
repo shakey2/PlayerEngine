@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.player2.playerengine.telemetry.TelemetryFaults;
+import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.telemetry.TelemetryIds;
 import com.player2.playerengine.telemetry.consent.TelemetryCategory;
 import org.jetbrains.annotations.Nullable;
@@ -40,17 +41,18 @@ import java.util.zip.GZIPInputStream;
 
 /**
  * The local telemetry layout of one instance (plan 8.1) under {@code <gameDir>/playerengine/data/telemetry/}: outbox
- * items with sidecars, {@code sent/}, {@code local/}, {@code export/}, spool folders, {@code state.json}, and the
- * bounds and drop order of plan 8.5. Everything is written tmp + force + atomic rename, so a JVM exit leaves either
- * the old or the new file. Deletion notes ({@code deletion/}) are written by {@code DeletionNote}; this class only
- * removes a confirmed note and stale tmp files there. Account-scoped wiping is {@code LocalTelemetryWiper}'s.
+ * items with sidecars, {@code sent/}, {@code export/}, spool folders, {@code state.json}, and the bounds and drop
+ * order of plan 8.5. A {@code local/} folder left by the former "Keep on this computer" choice is only swept
+ * ({@link #startupCleanup}); nothing writes, reads, lists or exports it any more (telemetry-qa-plan D3). Everything
+ * is written tmp + force + atomic rename, so a JVM exit leaves either the old or the new file. Deletion notes
+ * ({@code deletion/}) are written by {@code DeletionNote}; this class only removes a confirmed note and stale tmp
+ * files there. Account-scoped wiping is {@code LocalTelemetryWiper}'s.
  */
 public final class Outbox {
     public static final long MAX_TOTAL_BYTES = 8L << 20;
     public static final int MAX_FILES = 24;
     public static final Duration MAX_AGE = Duration.ofDays(30);
     public static final int MAX_ATTEMPTS = 8;
-    public static final long LOCAL_MAX_BYTES = 8L << 20;
     public static final int SENT_MAX_ITEMS = 5;
     public static final long SENT_MAX_BYTES = (5L << 20) / 2;
     public static final int EXPORT_MAX_FOLDERS = 3;
@@ -85,6 +87,7 @@ public final class Outbox {
         return root.resolve("deletion");
     }
 
+    /** The former Local lane's folder; kept only so {@link #startupCleanup} can sweep it. */
     public Path localDir() {
         return root.resolve("local");
     }
@@ -454,44 +457,6 @@ public final class Outbox {
         }
     }
 
-    // ---- local ("Keep on this computer") ------------------------------------------------------------------------
-
-    /** Writes {@code local/<acct8>-<session_id>.json.gz}, then keeps {@code local/} within 8 MiB, oldest first. */
-    public synchronized boolean writeLocal(String account, String sessionId, byte[] gz) {
-        try {
-            Files.createDirectories(localDir());
-            if (!writeAtomically(localFile(account, sessionId), gz)) {
-                return false;
-            }
-        } catch (IOException e) {
-            return false;
-        }
-        List<Path> files = listFiles(localDir(), "*.json.gz");
-        files.sort(Comparator.comparing(Outbox::mtime));
-        long total = 0;
-        for (Path p : files) {
-            total += size(p);
-        }
-        for (Path p : files) {
-            if (total <= LOCAL_MAX_BYTES) {
-                break;
-            }
-            total -= size(p);
-            deleteQuietly(p);
-        }
-        return true;
-    }
-
-    public Path localFile(String account, String name) {
-        return localDir().resolve(TelemetryIds.acct8(account) + "-" + name + ".json.gz");
-    }
-
-    public List<Path> localFiles(String account) {
-        List<Path> out = listFiles(localDir(), TelemetryIds.acct8(account) + "-*.json.gz");
-        out.sort(Comparator.comparing(Outbox::mtime));
-        return out;
-    }
-
     // ---- spool --------------------------------------------------------------------------------------------------
 
     public Path spool(String sessionId) {
@@ -826,8 +791,8 @@ public final class Outbox {
     public record Export(boolean ok, @Nullable Path folder, boolean truncated) {}
 
     /**
-     * Writes {@code export/<timestamp>-<acct8>/}: a decompressed copy of the account's outbox items, {@code local/}
-     * files and {@code sent/} copies, at most 16 MiB expanded (then a note file and stop); keeps at most 3 exports.
+     * Writes {@code export/<timestamp>-<acct8>/}: a decompressed copy of the account's outbox items (waiting) and
+     * {@code sent/} copies, at most 16 MiB expanded (then a note file and stop); keeps at most 3 exports.
      */
     public synchronized Export export(String account, Instant now) {
         Path folder = exportDir().resolve(EXPORT_STAMP.format(now) + "-" + TelemetryIds.acct8(account));
@@ -838,12 +803,6 @@ public final class Outbox {
             for (OutboxItem i : items()) {
                 if (i.account().equals(account) && !truncated) {
                     truncated = !copyExpanded(body(i), folder.resolve("waiting-" + i.kind() + "-" + i.bundleId() + ".txt"), budget);
-                }
-            }
-            for (Path p : localFiles(account)) {
-                if (!truncated) {
-                    String name = p.getFileName().toString().replace(".json.gz", ".json");
-                    truncated = !copyExpanded(p, folder.resolve("local-" + name), budget);
                 }
             }
             for (JsonObject l : sentIndex()) {
@@ -899,10 +858,16 @@ public final class Outbox {
 
     /**
      * At runtime start (only when telemetry runs): deletes stale {@code *.tmp} older than 1 h in {@code outbox/},
-     * {@code spool/} and {@code deletion/}; orphan bodies/sidecars older than 1 h; exports and local files older
-     * than 30 days; and outbox items past 30 days or 8 attempts (counted).
+     * {@code spool/} and {@code deletion/}; orphan bodies/sidecars older than 1 h; exports older than 30 days; the
+     * whole {@code local/} folder of the former "Keep on this computer" choice (telemetry-qa-plan D3); and outbox items
+     * past 30 days or 8 attempts (counted). Only paths under {@link #root()} are ever removed.
+     *
+     * <p>{@link #deleteTree} reports nothing, so the {@code local/} sweep is judged by a residual check afterwards: a
+     * folder still present is reported once per start with a fixed warning (no path, no file name) and swept again at
+     * the next start. Its files are never read, listed or uploaded meanwhile. A failure of the sweep never stops the
+     * other steps. Returns true when {@code local/} is gone (or never existed).
      */
-    public synchronized void startupCleanup(Instant now) {
+    public synchronized boolean startupCleanup(Instant now) {
         Instant staleBefore = now.minus(STALE_TMP_AGE);
         for (Path dir : List.of(outboxDir(), spoolDir(), deletionDir())) {
             deleteStaleTmp(dir, staleBefore);
@@ -931,12 +896,28 @@ public final class Outbox {
                 deleteTree(p);
             }
         }
-        for (Path p : listFiles(localDir(), "*.json.gz")) {
-            if (mtime(p).isBefore(ageLimit)) {
-                deleteQuietly(p);
-            }
-        }
+        boolean localGone = sweepLocal();
         dropExpired(now);
+        return localGone;
+    }
+
+    /** Removes {@code local/} and everything in it; true when nothing is left (the residual check). */
+    private boolean sweepLocal() {
+        Path local = localDir();
+        try {
+            if (!Files.exists(local, LinkOption.NOFOLLOW_LINKS)) {
+                return true;
+            }
+            deleteTree(local);
+            if (!Files.exists(local, LinkOption.NOFOLLOW_LINKS)) {
+                return true;
+            }
+        } catch (RuntimeException ignored) {
+            // reported below; the other cleanup steps continue
+        }
+        Debug.logWarning("Usage data: an old local-only data folder could not be removed fully; "
+                + "retrying at the next start.");
+        return false;
     }
 
     private void deleteStaleTmp(Path dir, Instant staleBefore) {

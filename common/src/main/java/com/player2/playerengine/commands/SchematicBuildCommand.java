@@ -33,6 +33,7 @@ import com.player2.playerengine.agentic.elliegps.WaypointReportFormatter;
 import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
+import com.player2.playerengine.commands.base.CommandFailureCode;
 import com.player2.playerengine.commands.base.CommandException;
 import com.player2.playerengine.player2api.config.Player2ServerRuntimeConfig;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
@@ -394,7 +395,7 @@ public final class SchematicBuildCommand extends Command {
             return new BuildRequest(new SchematicLookupEpisode.BuildTarget(x, y, z, facing), what);
         } catch (CommandException | IllegalArgumentException invalid) {
             // Parser failures can contain the raw argument; never forward that text to either audience.
-            throw new CommandException("invalid explicit build arguments");
+            throw new CommandException("invalid explicit build arguments", CommandFailureCode.INVALID_ARGUMENT);
         }
     }
 

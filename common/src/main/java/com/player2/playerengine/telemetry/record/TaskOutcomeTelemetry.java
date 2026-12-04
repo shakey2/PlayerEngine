@@ -1,6 +1,7 @@
 package com.player2.playerengine.telemetry.record;
 
 import com.player2.playerengine.player2api.AgentSideEffects.CommandExecutionStopReason;
+import com.player2.playerengine.commands.base.CommandFailureCode;
 import com.player2.playerengine.telemetry.record.records.TaskOutcomeRecord;
 import org.jetbrains.annotations.Nullable;
 
@@ -49,6 +50,7 @@ public final class TaskOutcomeTelemetry {
     public static final class Command {
         private final long id;
         private final @Nullable UUID bot;
+        private volatile @Nullable String commandId;
 
         private Command(long id, @Nullable UUID bot) {
             this.id = id;
@@ -72,6 +74,18 @@ public final class TaskOutcomeTelemetry {
     /** A command is captured for the bot: a new identity (codes kept for earlier commands stay theirs). */
     public static Command commandStarted(@Nullable UUID bot) {
         return new Command(SEQUENCE.incrementAndGet(), bot);
+    }
+
+    /** Attaches the first canonical registered command ID before dispatch gates can reject the command. */
+    public static void commandAccepted(@Nullable Command command, @Nullable String commandId) {
+        if (command == null || commandId == null || !commandId.matches("[a-z0-9_]{1,64}")) {
+            return;
+        }
+        synchronized (command) {
+            if (command.commandId == null) {
+                command.commandId = commandId;
+            }
+        }
     }
 
     /** The completion callback of {@code command}, recognisable by {@link #commandOf} where the command is dispatched. */
@@ -170,15 +184,18 @@ public final class TaskOutcomeTelemetry {
         if (reason instanceof CommandExecutionStopReason.Cancelled cancelled) {
             outcome = "cancelled";
             stopReason = cancelled.reason() == null ? null : cancelled.reason().name();
-        } else if (reason instanceof CommandExecutionStopReason.Error) {
+        } else if (reason instanceof CommandExecutionStopReason.Error error) {
             outcome = "error";
+            stopReason = error.code().wire();
         } else if (reason instanceof CommandExecutionStopReason.DurablyReported durable) {
             outcome = durable.successful() ? "finished" : "error";
+            if (!durable.successful()) stopReason = CommandFailureCode.OTHER.wire();
         } else {
             outcome = "finished";
         }
         long duration = startedNanos <= 0L ? 0L : Math.max(0L, (System.nanoTime() - startedNanos) / 1_000_000_000L);
         TelemetryRecorder.record(owner, new TaskOutcomeRecord(Instant.now(), TelemetryRecordSupport.nextSequence(),
-                reason.commandName(), outcome, stopReason, duration, codes == null ? List.of() : codes));
+                command == null || command.commandId == null ? "unrecognized_command" : command.commandId,
+                outcome, stopReason, duration, codes == null ? List.of() : codes));
     }
 }

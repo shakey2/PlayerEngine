@@ -7,6 +7,7 @@ import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.executor.StopReason;
 import com.player2.playerengine.agentic.AgenticSchemas;
 import com.player2.playerengine.commands.base.CommandExecutor;
+import com.player2.playerengine.commands.base.CommandFailureCode;
 import com.player2.playerengine.commands.base.UnknownCommandException;
 import com.player2.playerengine.retrieval.RagDeepSearchCommands;
 import com.player2.playerengine.gate.CompanionWorkGate;
@@ -55,7 +56,14 @@ public class AgentSideEffects {
         record Finished(String commandName, String note) implements CommandExecutionStopReason {
         }
 
-        record Error(String commandName, String errMsg) implements CommandExecutionStopReason {
+        record Error(String commandName, String errMsg, CommandFailureCode code) implements CommandExecutionStopReason {
+            public Error(String commandName, String errMsg) {
+                this(commandName, errMsg, CommandFailureCode.OTHER);
+            }
+
+            public Error {
+                if (code == null) code = CommandFailureCode.OTHER;
+            }
         }
 
         record DurablyReported(String commandName, boolean successful)
@@ -181,6 +189,21 @@ public class AgentSideEffects {
         onCommandListGeneratedInternal(mod, command, onStop, null);
     }
 
+    /**
+     * Tags the captured command with its first canonical registered command ID (null when unregistered), before
+     * any dispatch gate can reject it. Best-effort: telemetry tagging must never prevent or alter dispatch.
+     */
+    static void tagTelemetryCommand(
+            String commandWithPrefix, CommandExecutor cmdExecutor, Consumer<CommandExecutionStopReason> onStop) {
+        try {
+            String telemetryId = firstCommandId(commandWithPrefix, cmdExecutor);
+            TaskOutcomeTelemetry.commandAccepted(TaskOutcomeTelemetry.commandOf(onStop),
+                    telemetryId != null && cmdExecutor.get(telemetryId) != null ? telemetryId : null);
+        } catch (Throwable ignored) {
+            // Telemetry tagging is best-effort and must never prevent or alter command dispatch.
+        }
+    }
+
     /** Model-only route. Public/internal callers retain the unguarded command-list behavior above. */
     static void onModelCommandListGenerated(
             PlayerEngineController mod, String command, AgentConversationData conversationData) {
@@ -200,6 +223,7 @@ public class AgentSideEffects {
         String dispatchCommand = modelConversationData == null ? command : command.trim();
         String commandWithPrefix = cmdExecutor.isClientCommand(dispatchCommand) ? dispatchCommand
                 : (cmdExecutor.getCommandPrefix() + dispatchCommand);
+        tagTelemetryCommand(commandWithPrefix, cmdExecutor, onStop);
         StateCommandShape stateCommandShape = classifyStateCommandLine(
                 commandWithPrefix, cmdExecutor.getCommandPrefix());
         if (stateCommandShape == StateCommandShape.MIXED_RESTRICTED_COMMAND) {
@@ -367,7 +391,9 @@ public class AgentSideEffects {
                                         }
                                     }
                                     onStop.accept(
-                                            new CommandExecutionStopReason.Error(feedbackLabel, err.getMessage()));
+                                             new CommandExecutionStopReason.Error(feedbackLabel, err.getMessage(),
+                                                     err != null
+                                                             ? err.failureCode() : CommandFailureCode.OTHER));
                                 });
             } finally {
                 if (modelRoute && !modelStopBypass) {
@@ -518,7 +544,8 @@ public class AgentSideEffects {
     /** Package-visible exact terminal exercised without a live server by the self-test. */
     static void completeRejectedMixedStateCommand(Consumer<CommandExecutionStopReason> onStop) {
         java.util.Objects.requireNonNull(onStop, "onStop").accept(
-                new CommandExecutionStopReason.Error("state_command", MIXED_STATE_COMMAND_MODEL_ERROR));
+                new CommandExecutionStopReason.Error("state_command", MIXED_STATE_COMMAND_MODEL_ERROR,
+                        CommandFailureCode.REJECTED));
     }
 
     /** Pure provenance gate: direct/user commands never enter this automatic-recovery rejection lane. */
@@ -603,7 +630,8 @@ public class AgentSideEffects {
     /** Package-visible terminal seam for the pure self-test; no command segment has executed. */
     static void completeRejectedProtectedRecoveryMine(Consumer<CommandExecutionStopReason> onStop) {
         java.util.Objects.requireNonNull(onStop, "onStop").accept(
-                new CommandExecutionStopReason.Error("mine", PROTECTED_RECOVERY_MINE_MODEL_ERROR));
+                new CommandExecutionStopReason.Error("mine", PROTECTED_RECOVERY_MINE_MODEL_ERROR,
+                        CommandFailureCode.REJECTED));
     }
 
     /**

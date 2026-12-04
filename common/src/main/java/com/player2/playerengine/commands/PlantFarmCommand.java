@@ -4,11 +4,13 @@ import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
+import com.player2.playerengine.commands.base.CommandFailureCode;
 import com.player2.playerengine.commands.base.CommandException;
 import com.player2.playerengine.executor.RollbackPolicy;
 import com.player2.playerengine.tasks.farming.FarmPlantingRequestParser;
 import com.player2.playerengine.tasks.farming.PlantFarmFeedback;
 import com.player2.playerengine.tasks.farming.PlantFarmOutcome;
+import com.player2.playerengine.tasks.farming.PlantFarmReason;
 import com.player2.playerengine.tasks.farming.PlantFarmTask;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -70,7 +72,8 @@ public final class PlantFarmCommand extends Command {
         mod.reportAgenticProgress(Component.translatable(
                 "message.playerengine.farming.plant.invalid_arguments"), true);
         this.finishWithError("invalid planting request: use plant_farm item_id=count[,item_id=count]"
-                + " optionally followed by x y z and preserve, mixed, or single:<item-id>");
+                + " optionally followed by x y z and preserve, mixed, or single:<item-id>",
+                CommandFailureCode.INVALID_ARGUMENT);
     }
 
     private void finishFromOutcome(PlayerEngineController mod, PlantFarmOutcome outcome) {
@@ -79,7 +82,14 @@ public final class PlantFarmCommand extends Command {
         switch (PlantFarmFeedback.completion(outcome)) {
             case INFO -> this.finishWithInfo(modelFeedback);
             case NOTE -> this.finishWithNote(modelFeedback);
-            case ERROR -> this.finishWithError(modelFeedback);
+            case ERROR -> this.finishWithError(modelFeedback,
+                    plantFailureCode(outcome == null ? null : outcome.reason()));
         }
+    }
+
+    /** Typed telemetry failure code of a planting error terminal; the model-facing feedback is unaffected. */
+    public static CommandFailureCode plantFailureCode(PlantFarmReason reason) {
+        return reason == PlantFarmReason.ACQUISITION_TIMEOUT || reason == PlantFarmReason.OPERATION_TIMEOUT
+                ? CommandFailureCode.TIMEOUT : CommandFailureCode.OTHER;
     }
 }

@@ -270,7 +270,8 @@ public class ItemList {
             String[] itemQuantityPair = part.split(" ");
             if (itemQuantityPair.length > 2 || itemQuantityPair.length <= 0) {
                throw new CommandException(
-                  "Resource array element must be either \"item count\" or \"item\", but \"" + part + "\" has " + itemQuantityPair.length + " parts."
+                  "Resource array element must be either \"item count\" or \"item\", but \"" + part + "\" has " + itemQuantityPair.length + " parts.",
+                  CommandFailureCode.INVALID_ARGUMENT
                );
             }
 
@@ -280,7 +281,8 @@ public class ItemList {
                try {
                   count = Integer.parseInt(itemQuantityPair[1]);
                } catch (Exception var13) {
-                  throw new CommandException("Failed to parse count for array element \"" + part + "\".");
+                  throw new CommandException("Failed to parse count for array element \"" + part + "\".",
+                        CommandFailureCode.INVALID_ARGUMENT);
                }
             }
 
@@ -292,7 +294,7 @@ public class ItemList {
                   catalogueItems.merge(nameToken, count, Integer::sum);
                   continue;
                }
-               throw new CommandException(rejectionFor(nameToken));
+               throw new CommandException(rejectionFor(nameToken), CommandFailureCode.INVALID_ARGUMENT);
             }
 
             items.merge(item, count, Integer::sum);
@@ -318,10 +320,12 @@ public class ItemList {
                try {
                   countx = Integer.parseInt(items[1]);
                } catch (NumberFormatException var12) {
-                  throw new CommandException("Failed to parse the following argument into type " + Integer.class + ": " + items[1] + ".");
+                  throw new CommandException("Failed to parse the following argument into type " + Integer.class
+                        + ": " + items[1] + ".", CommandFailureCode.INVALID_ARGUMENT);
                }
             } else if (items.length > 2) {
-               throw new CommandException("Invalid item argument structure: Must be of form `<item>` or `<item> <count>`");
+               throw new CommandException("Invalid item argument structure: Must be of form `<item>` or `<item> <count>`",
+                     CommandFailureCode.INVALID_ARGUMENT);
             }
 
             Item item = resolveItem(name);
@@ -334,7 +338,7 @@ public class ItemList {
                if (TaskCatalogue.taskExists(name)) {
                   return new ItemList(new ItemTarget[]{new ItemTarget(name, countx)});
                }
-               throw new CommandException(rejectionFor(name));
+               throw new CommandException(rejectionFor(name), CommandFailureCode.INVALID_ARGUMENT);
             }
 
             return new ItemList(new ItemTarget[]{new ItemTarget(item, countx)});

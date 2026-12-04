@@ -5,6 +5,7 @@ import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
 import com.player2.playerengine.commands.base.CommandException;
+import com.player2.playerengine.commands.base.CommandFailureCode;
 import com.player2.playerengine.player2api.AgentSideEffects;
 import com.player2.playerengine.state.CompanionDefaultExecutionStatus;
 import com.player2.playerengine.state.CompanionDefaultState;
@@ -68,7 +69,8 @@ public final class SetDefaultStateCommand extends Command {
         Optional<CompanionDefaultState> desired = parseDesiredState(parser.get(String.class));
         if (desired.isEmpty()) {
             broadcast(mod, "message.playerengine.default_state.invalid");
-            this.finishWithError("default state must be IDLE, HERO, or FOLLOW_OWNER");
+            this.finishWithError("default state must be IDLE, HERO, or FOLLOW_OWNER",
+                    CommandFailureCode.INVALID_ARGUMENT);
             return;
         }
         applyTransition(mod, desired.get(), "model.set_default_state",

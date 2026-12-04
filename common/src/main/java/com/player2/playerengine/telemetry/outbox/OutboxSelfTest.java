@@ -1,5 +1,6 @@
 package com.player2.playerengine.telemetry.outbox;
 
+import com.player2.playerengine.telemetry.TelemetryFaults;
 import com.player2.playerengine.telemetry.TelemetryIds;
 import com.player2.playerengine.telemetry.bundle.BundleWriter;
 import com.player2.playerengine.telemetry.consent.TelemetryCategory;
@@ -9,8 +10,10 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.stream.Stream;
 
 import static com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.deleteTree;
 import static com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.require;
@@ -19,8 +22,10 @@ import static com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.wr
 
 /**
  * Outbox bounds (plan 8.5): at most 24 files and 8 MiB, drop order (expired first, then oldest session/recovered,
- * then oldest crash), 30 days and 8 attempts, sidecar round trip, {@code sent/} last 5, {@code local/} 8 MiB,
- * export cap and count, startup cleanup of stale tmp and orphans; deletion notes are never touched by caps.
+ * then oldest crash), 30 days and 8 attempts, sidecar round trip, {@code sent/} last 5, export cap and count (waiting
+ * and sent only), startup cleanup of stale tmp and orphans, the start-up sweep of a {@code local/} folder left by the
+ * removed "Keep on this computer" choice (telemetry-qa-plan D3: whole folder, nothing outside the root, a failed sweep
+ * reported and retried while the other steps still run); deletion notes are never touched by caps.
  */
 public final class OutboxSelfTest {
     private static final String A = "f81d4fae-7dec-41d0-a765-00a0c91e6bf6";
@@ -86,22 +91,22 @@ public final class OutboxSelfTest {
             require(Outbox.listFiles(ex.sentDir(), "*.tel.gz").size() == 5, "5 sent copies");
             require(ex.state().account(A).lastSentAt != null, "last_sent_at recorded");
 
-            // local/: 8 MiB cap, oldest first
-            for (int i = 0; i < 5; i++) {
-                ex.writeLocal(A, TelemetryIds.newUuid4(), new byte[3 * 1024 * 1024]);
-                sleepTick();
-            }
-            long localBytes = 0;
-            for (Path p : ex.localFiles(A)) {
-                localBytes += Files.size(p);
-            }
-            require(localBytes <= Outbox.LOCAL_MAX_BYTES, "local/ within 8 MiB");
+            // fixture: a local/ folder written while "Keep on this computer" existed (nothing writes it any more)
+            Path legacy = ex.localDir().resolve(TelemetryIds.acct8(A) + "-" + TelemetryIds.newUuid4() + ".json.gz");
+            Path legacyNested = ex.localDir().resolve("sub").resolve(TelemetryIds.acct8(A) + "-x.json.gz");
+            write(legacy, "old local-only data");
+            write(legacyNested, "old local-only data");
 
-            // export: a readable copy, at most 3 folders
+            // export: a readable copy of waiting and sent data only, at most 3 folders
             ex.add(item(A, "session", t0.plusSeconds(400)), BundleWriter.gzip("hello".getBytes()), t0);
             for (int i = 0; i < 4; i++) {
                 Outbox.Export e = ex.export(A, t0.plusSeconds(500 + i));
                 require(e.ok() && e.folder() != null && Files.isDirectory(e.folder()), "export folder");
+                for (String name : filesIn(e.folder())) {
+                    require(name.startsWith("waiting-") || name.startsWith("sent-"), "export holds waiting and sent only");
+                }
+                require(filesIn(e.folder()).stream().anyMatch(n -> n.startsWith("waiting-"))
+                        && filesIn(e.folder()).stream().anyMatch(n -> n.startsWith("sent-")), "waiting and sent exported");
             }
             require(Outbox.listDirs(ex.exportDir()).size() == Outbox.EXPORT_MAX_FOLDERS, "at most 3 exports");
 
@@ -114,13 +119,43 @@ public final class OutboxSelfTest {
             write(freshTmp, "t");
             write(orphan, "o");
             write(note, "{}");
+            // a file next to the telemetry root (outside it) must survive every sweep byte for byte
+            Path sibling = root.resolve("next-to-telemetry-root.txt");
+            write(sibling, "not usage data");
+            byte[] siblingBytes = Files.readAllBytes(sibling);
+            FileTime siblingTime = Files.getLastModifiedTime(sibling);
             Instant now = Instant.now();
             Files.setLastModifiedTime(staleTmp, FileTime.from(now.minus(Duration.ofHours(2))));
             Files.setLastModifiedTime(orphan, FileTime.from(now.minus(Duration.ofHours(2))));
-            ex.startupCleanup(now);
+
+            // a failed sweep: one file under local/ refuses deletion; the residual is reported (false), the other
+            // steps still ran, and the next start (fault cleared) removes local/
+            TelemetryFaults.installForSelfTest(new TelemetryFaults.Plan() {
+                @Override
+                public boolean failDelete(Path target) {
+                    return target.equals(legacyNested);
+                }
+            });
+            boolean swept;
+            try {
+                swept = ex.startupCleanup(now);
+            } finally {
+                TelemetryFaults.clearForSelfTest();
+            }
+            require(!swept && Files.exists(ex.localDir()) && Files.exists(legacyNested), "a failed sweep is reported");
+            require(!Files.exists(legacy), "the rest of local/ is swept");
             require(!Files.exists(staleTmp) && Files.exists(freshTmp), "stale tmp removed, fresh kept");
             require(!Files.exists(orphan), "orphan body removed");
             require(Files.exists(note), "deletion notes are never cleaned up");
+            require(ex.export(A, now).ok() && filesIn(ex.export(A, now.plusSeconds(1)).folder()).stream()
+                    .allMatch(n -> n.startsWith("waiting-") || n.startsWith("sent-")), "a residue is never exported");
+
+            require(ex.startupCleanup(now), "the next start removes local/");
+            require(!Files.exists(ex.localDir()), "local/ gone");
+            require(ex.startupCleanup(now), "idempotent without local/");
+            require(Files.exists(ex.root()) && Files.exists(ex.outboxDir()), "the telemetry root itself stays");
+            require(Arrays.equals(Files.readAllBytes(sibling), siblingBytes)
+                    && Files.getLastModifiedTime(sibling).equals(siblingTime), "nothing outside the root is touched");
             require(!ex.deleteNote(root.resolve("elsewhere.json")), "deleteNote refuses paths outside deletion/");
         } catch (java.io.IOException e) {
             throw new AssertionError(e);
@@ -134,11 +169,11 @@ public final class OutboxSelfTest {
                 0, null, created, null, EnumSet.of(TelemetryCategory.AI_USAGE), 40, 0, true);
     }
 
-    private static void sleepTick() {
-        try {
-            Thread.sleep(20);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+    private static List<String> filesIn(Path dir) {
+        try (Stream<Path> s = Files.list(dir)) {
+            return s.map(p -> p.getFileName().toString()).toList();
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
         }
     }
 

@@ -33,6 +33,10 @@ import java.util.Set;
  * config key, command, server setting or packet can. A failed write keeps the previous choices in memory and on disk
  * and sets {@link #writeFailed()} ({@code status.consent_write_failed}).
  *
+ * <p>The former "Keep on this computer" choice (telemetry-qa-plan D1, D2): a stored {@code local} reads as Off, and
+ * the categories that held it are remembered (memory only) until {@link #rewriteRetiredModes} writes {@code "off"} for
+ * them with the normal Off bookkeeping. This alone asks nobody again ({@code consent_version} is not touched).
+ *
  * <p>Owner-question defaults live here as constants (plan section 27): {@link #DISCARD_UNSENT_ON_ACCOUNT_FILE_READ_FAILURE}
  * (Q19), {@link #PER_ACCOUNT_CHOICES} (Q20) and {@link #REENABLE_NOTICE_DAYS} (Q21).
  */
@@ -50,6 +54,8 @@ public final class TelemetryConsentStore {
     static final int SCHEMA = 2;
     static final int MAX_PRIOR_IIDS = 8;
     private static final String SHARED_ENTRY_KEY = "instance";
+    /** The stored value of the removed "Keep on this computer" choice; read only to retire it (telemetry-qa-plan D2). */
+    static final String RETIRED_LOCAL_KEY = "local";
 
     /** The {@code consent_version} in which each category's disclosure last changed (new or changed -> starts Off). */
     private static final Map<TelemetryCategory, Integer> CHANGED_IN_VERSION = new EnumMap<>(TelemetryCategory.class);
@@ -69,9 +75,8 @@ public final class TelemetryConsentStore {
      * <p>Consent generations (ZAR-641 revision contract, "Authority"): every committed change of a category advances
      * its {@code generation} (strictly increasing across the account's categories), and a change to Off also sets its
      * {@code off generation}. Records, spool partitions and diagnostics segments carry the generation they were
-     * captured under: Send data is valid only while the category's generation is unchanged and still Send; Local data
-     * is valid while no Off happened since (same off generation) and the category still records. Local bookkeeping
-     * only; never sent.
+     * captured under: Send data is valid only while the category's generation is unchanged and still Send. Local
+     * bookkeeping only; never sent.
      */
     public static final class Entry {
         public int consentVersion = CONSENT_VERSION;
@@ -147,6 +152,19 @@ public final class TelemetryConsentStore {
             }
         }
 
+        /**
+         * Retires a former {@code local} choice of {@code c} (telemetry-qa-plan D2): like the Off branch of {@link #set}
+         * ({@code changed_at}, a new generation that is also the off generation) but without its early return, because
+         * parsing already made the category Off in memory.
+         */
+        public void retireToOff(TelemetryCategory c, Instant now) {
+            long g = nextGeneration();
+            categories.put(c, TelemetryMode.OFF);
+            changedAt.put(c, now);
+            generations.put(c, g);
+            offGenerations.put(c, g);
+        }
+
         private long nextGeneration() {
             long max = 0;
             for (long g : generations.values()) {
@@ -180,6 +198,8 @@ public final class TelemetryConsentStore {
     private final String instanceCheck;
     private final Object writeLock = new Object();
     private final Map<String, Entry> accounts = new LinkedHashMap<>();
+    /** Per entry key: the categories whose stored value was the retired {@code local} (memory only, never written). */
+    private final Map<String, Set<TelemetryCategory>> retiredLocal = new LinkedHashMap<>();
     private boolean writeFailed;
     private boolean loadFailed;
 
@@ -258,6 +278,54 @@ public final class TelemetryConsentStore {
         return Collections.unmodifiableSet(out);
     }
 
+    /** True while a stored {@code local} choice still waits for {@link #rewriteRetiredModes}. */
+    public synchronized boolean hasRetiredModes() {
+        return !retiredLocal.isEmpty();
+    }
+
+    /**
+     * Rewrites every remembered {@code local} choice (all accounts) as {@code "off"}: {@link Entry#retireToOff} per
+     * category, then one atomic write ({@link #writeFile}). The remembered sets are cleared only after a successful
+     * write. A failed write changes nothing: memory stays Off (fail closed) and the next start retries. Does not touch
+     * {@code consent_version}. Returns true when the file was rewritten.
+     */
+    public boolean rewriteRetiredModes(Instant now) {
+        synchronized (writeLock) {
+            Map<String, Entry> next;
+            Map<String, Set<TelemetryCategory>> retired;
+            synchronized (this) {
+                if (retiredLocal.isEmpty()) {
+                    return false;
+                }
+                retired = new LinkedHashMap<>(retiredLocal);
+                next = new LinkedHashMap<>();
+                for (Map.Entry<String, Entry> a : accounts.entrySet()) {
+                    Entry e = a.getValue().copy();
+                    for (TelemetryCategory c : retired.getOrDefault(a.getKey(), Set.of())) {
+                        if (e.mode(c) == TelemetryMode.OFF) { // never narrows a choice made since the load
+                            e.retireToOff(c, now);
+                        }
+                    }
+                    next.put(a.getKey(), e);
+                }
+            }
+            boolean ok = writeFile(next);
+            synchronized (this) {
+                if (!ok) {
+                    return false;
+                }
+                for (String key : retired.keySet()) {
+                    Entry e = next.get(key);
+                    if (e != null) {
+                        accounts.put(key, e.copy());
+                    }
+                }
+                retiredLocal.clear();
+                return true;
+            }
+        }
+    }
+
     public synchronized boolean writeFailed() {
         return writeFailed;
     }
@@ -317,16 +385,22 @@ public final class TelemetryConsentStore {
                 if (PER_ACCOUNT_CHOICES && TelemetryIds.normalize(key) == null || !a.getValue().isJsonObject()) {
                     continue;
                 }
-                Entry e = parseEntry(a.getValue().getAsJsonObject());
+                Set<TelemetryCategory> retired = EnumSet.noneOf(TelemetryCategory.class);
+                Entry e = parseEntry(a.getValue().getAsJsonObject(), retired);
                 if (moved && e.iid != null) {
                     addPrior(e, e.iid);
                     e.iid = null;
                 }
-                accounts.put(PER_ACCOUNT_CHOICES ? TelemetryIds.normalize(key) : key, e);
+                String entryKey = PER_ACCOUNT_CHOICES ? TelemetryIds.normalize(key) : key;
+                accounts.put(entryKey, e);
+                if (!retired.isEmpty()) {
+                    retiredLocal.put(entryKey, retired);
+                }
             }
         } catch (IOException | RuntimeException e) {
             loadFailed = true;
             accounts.clear();
+            retiredLocal.clear();
         }
     }
 
@@ -338,14 +412,19 @@ public final class TelemetryConsentStore {
         }
     }
 
-    private static Entry parseEntry(JsonObject j) {
+    /** {@code retired} receives the categories stored as the retired {@code local} (they parse to Off). */
+    private static Entry parseEntry(JsonObject j, Set<TelemetryCategory> retired) {
         Entry e = new Entry();
         e.consentVersion = j.has("consent_version") && j.get("consent_version").isJsonPrimitive()
                 ? j.get("consent_version").getAsInt() : CONSENT_VERSION;
         JsonObject cats = j.has("categories") && j.get("categories").isJsonObject() ? j.getAsJsonObject("categories") : null;
         JsonObject changed = j.has("changed_at") && j.get("changed_at").isJsonObject() ? j.getAsJsonObject("changed_at") : null;
         for (TelemetryCategory c : TelemetryCategory.values()) {
-            TelemetryMode m = cats == null ? null : TelemetryMode.fromKey(string(cats, c.key()));
+            String stored = cats == null ? null : string(cats, c.key());
+            if (RETIRED_LOCAL_KEY.equals(stored)) {
+                retired.add(c); // the former "Keep on this computer" choice: Off now, rewritten as "off" at start (D2)
+            }
+            TelemetryMode m = TelemetryMode.fromKey(stored);
             // A category whose disclosure changed after the version this entry was chosen under starts Off (plan 5.3).
             if (m == null || CHANGED_IN_VERSION.get(c) > e.consentVersion) {
                 m = TelemetryMode.OFF;

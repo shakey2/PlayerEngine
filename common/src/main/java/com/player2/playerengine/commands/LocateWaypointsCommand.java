@@ -15,6 +15,7 @@ import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
 import com.player2.playerengine.commands.base.CommandException;
+import com.player2.playerengine.commands.base.CommandFailureCode;
 import com.player2.playerengine.containeraccess.ContainerResolver;
 import com.player2.playerengine.containeraccess.StorageAccessCode;
 import com.player2.playerengine.util.Debug;
@@ -170,7 +171,8 @@ public class LocateWaypointsCommand extends Command {
                 + " bot=" + mod.getEntity().getName().getString());
         mod.reportAgenticProgress(
                 Component.translatable("message.playerengine.elliegps.locate_fail", bounded), true);
-        this.finishWithError(code.token() + ": " + bounded);
+        this.finishWithError(code.token() + ": " + bounded,
+                CommandFailureCode.fromStorageAccessCode(code));
     }
 
     private EllieGPSAccess resolveAccess(PlayerEngineController mod, ServerLevel level) {

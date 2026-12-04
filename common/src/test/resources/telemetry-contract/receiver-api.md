@@ -1,5 +1,7 @@
 # Receiver HTTP contract (`tel/1`, deletion `tel-del/2`) — frozen 2026-11-22
 
+`task_outcome` error rows may use the fixed lowercase stop reasons `invalid_argument`, `unknown_command`, `no_suitable_site`, `timeout`, `rejected` or `other`. `unrecognized_command` is the task type sentinel when no registered command ID is available; older records may contain `Unknown`, a null stop reason, or uppercase cancellation names and remain valid.
+
 Source of truth for the receiving program (lane A), the game's uploader (lane D), the owner tools (lane B) and the
 study extract server (lane C). Plan: `masterplan/user-telemetry-plan.md` §8.3–§8.4, §9, §13 (owner changes
 2026-11-22 applied). Changing anything here needs a plan change first (see `README.md`).

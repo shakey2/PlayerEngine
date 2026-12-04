@@ -106,12 +106,16 @@ public abstract class Command {
     * existing callers never hang. Idempotent with {@link #finish()}: whichever fires first wins.
     */
    protected void finishWithError(String message) {
+      this.finishWithError(message, CommandFailureCode.OTHER);
+   }
+
+   protected void finishWithError(String message, CommandFailureCode code) {
       if (this.ended) {
          return;
       }
       this.ended = true;
       if (this.onError != null) {
-         this.onError.accept(new CommandException(message));
+         this.onError.accept(new CommandException(message, code));
       } else if (this.onFinish != null) {
          this.onFinish.run();
       }
