@@ -247,6 +247,42 @@ public final class DiagnosticsRevision2SelfTest {
                     "an unchanged grant: the report and the prev_log_unavailable marker, no archived line: " + slice);
             r.haltForSelfTest();
 
+            // a crash during play: the run saved the names it saw, so the report keeps its text without them; on a remote
+            // server the names cover nothing, so the text still goes (owner decision, 2026-12-04)
+            for (String kind : List.of("lan_host", "remote")) {
+                Path dir5 = dir.resolve("named-" + kind);
+                Env c1 = env(dir5, rx, clock, ctx);
+                r = start(c1);
+                set(r, TelemetryCategory.DIAGNOSTICS, TelemetryMode.SEND);
+                if (kind.equals("remote")) {
+                    joinRemote(r);
+                } else {
+                    joinHost(r, kind);
+                }
+                guestLogin("CrashGuest42"); // the crash follows before the next drain
+                r.awaitIdle();
+                r.haltForSelfTest();
+                if (c1.collector != null) {
+                    c1.collector.detach(); // its capture thread died with the JVM
+                }
+                writeCrash(dir5, "crash-2026-11-22_10.06.00-server.txt", clock.instant().plusSeconds(60), TYPE_A, FRAME_A,
+                        List.of(c1.base.runTag));
+                clock.advance(Duration.ofMinutes(2));
+                rx.clear();
+                r = start(env(dir5, rx, clock, ctx));
+                r.runStartPass();
+                r.awaitIdle();
+                crashes = crashBundles(rx);
+                report = crashes.size() == 1
+                        ? DiagnosticsRuntimeSelfTest.memberText(crashes.get(0).body(), "crash_1.txt") : "";
+                require(report.contains(TYPE_A) && !lower(report).contains("crashguest42")
+                                && report.contains("Description: " + (kind.equals("remote") ? NameGuard.REMOVED
+                                        : "Ticking player <player>"))
+                                && report.contains("Trade with <player> failed") != kind.equals("remote"),
+                        kind + ": only the names go when they are known: " + report);
+                r.haltForSelfTest();
+            }
+
             // no grant evidence (a state file written before the grants existed): no crash data at all
             Path dir4 = dir.resolve("legacy");
             Env l1 = env(dir4, rx, clock, ctx);
@@ -957,7 +993,7 @@ public final class DiagnosticsRevision2SelfTest {
             sent = extractOfOnlyBundle(rx);
             require(sent.contains("<player> waved from the dock") && !lower(sent).contains("guestlan88"),
                     "2: sent scrubbed: " + sent);
-            // a later session of the same run whose JVM dies: its names are gone at recovery, its text is withheld
+            // a later session of the same run whose JVM dies: only the names it saved are removed at recovery
             rx.clear();
             joinHost(r, "lan_host");
             guestLogin("KnownGuest55");
@@ -978,9 +1014,8 @@ public final class DiagnosticsRevision2SelfTest {
             require(bundles.size() == 1 && "recovered".equals(envelopeOf(bundles.get(0).body()).get("kind").getAsString()),
                     "2: one recovered bundle: " + bundles.size());
             String recovered = DiagnosticsRuntimeSelfTest.memberText(bundles.get(0).body(), "log_extract.txt");
-            require(recovered.contains("/WARN]") && recovered.contains(NameGuard.WITHHELD_PREFIX)
-                            && !lower(recovered).contains("knownguest55") && !recovered.contains("shared chest"),
-                    "2: recovered without its text: header and length only: " + recovered);
+            require(recovered.contains("<player> opened the shared chest") && !lower(recovered).contains("knownguest55"),
+                    "2: recovered with its text, the saved names removed: " + recovered);
             r.haltForSelfTest();
 
             // 3. more names than the ledger holds: every later line is withheld before disk
@@ -1094,7 +1129,8 @@ public final class DiagnosticsRevision2SelfTest {
         }
         try (var files = Files.walk(spool)) {
             for (Path p : (Iterable<Path>) files::iterator) {
-                if (Files.isRegularFile(p)) {
+                // names.json keeps the names on purpose (owner decision, 2026-12-04); no other file may
+                if (Files.isRegularFile(p) && !p.getFileName().toString().equals("names.json")) {
                     b.append(Files.readString(p, StandardCharsets.UTF_8)).append('\n');
                 }
             }

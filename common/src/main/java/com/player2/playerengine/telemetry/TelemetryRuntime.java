@@ -26,6 +26,7 @@ import com.player2.playerengine.telemetry.record.CandidateEvent;
 import com.player2.playerengine.telemetry.record.SessionAggregator;
 import com.player2.playerengine.telemetry.record.TelemetryRecord;
 import com.player2.playerengine.telemetry.record.TelemetryRecorder;
+import com.player2.playerengine.telemetry.record.records.SummaryContributionRecord;
 import com.player2.playerengine.telemetry.record.TelemetrySessionSink;
 import com.player2.playerengine.telemetry.upload.Uploader;
 import org.jetbrains.annotations.Nullable;
@@ -91,6 +92,8 @@ import java.util.function.Supplier;
  */
 public final class TelemetryRuntime {
     public static final Duration DRAIN_INTERVAL = Duration.ofSeconds(2);
+    /** The player names seen in the run, in the session's spool folder (see {@link #saveNames}). */
+    static final String NAMES_FILE = "names.json";
     public static final Duration ALIVE_INTERVAL = Duration.ofMinutes(5);
     /** Delay tolerated for the alive mark of a busy run (crash window, R1). */
     static final Duration CRASH_WINDOW_SLACK = Duration.ofMinutes(2);
@@ -522,8 +525,9 @@ public final class TelemetryRuntime {
                 Instant nextStart = s.authorityUntil != null && s.authorityUntil.isBefore(runtimeStartedAt)
                         ? s.authorityUntil : runtimeStartedAt;
                 try {
+                    String openSid = s.openSession == null ? null : str(s.openSession, "session_id");
                     crashes = new ArrayList<>(dc.scanCrashes(prevAlive, crashWindowEnd(prevAlive, s.runEndedAt, nextStart),
-                            auth.slice(), s.runTag));
+                            auth.slice(), s.runTag, savedNames(openSid, s.runTag)));
                 } catch (RuntimeException e) {
                     crashes = List.of();
                 }
@@ -1179,6 +1183,8 @@ public final class TelemetryRuntime {
         int nextSegment = 1;
         /** The host retrieval preference L1 was last recorded with (telemetry thread, R8). */
         @Nullable Object lastPreference;
+        /** What {@link #NAMES_FILE} of this session holds now; null when there is none. */
+        @Nullable String savedNames;
 
         SessionState(String sessionId, String account, UUID accountUuid, @Nullable String iid, Instant startAt,
                      JoinInfo join, Map<TelemetryCategory, Grant> grants) {
@@ -1277,6 +1283,13 @@ public final class TelemetryRuntime {
         SessionState s = new SessionState(sid, n, account.uuid(), e.iid, now, join, grants(n));
         session = s;
         TelemetryRecorder.armHost(account.uuid(), s);
+        // a new player's name is saved at once: the crash their arrival causes must not name them
+        NameLedger.jvm().onChange(() -> submit(() -> {
+            if (session == s) {
+                saveNames(s);
+            }
+        }));
+        saveNames(s);
         if (s.accepts(TelemetryCategory.DIAGNOSTICS)) {
             attachDiagnostics(s);
         }
@@ -1378,11 +1391,70 @@ public final class TelemetryRuntime {
         }
     }
 
+    /**
+     * Keeps the player names seen in this run in the session's spool folder while Diagnostics is Send (owner decision,
+     * 2026-12-04), so that after a crash only those names are removed from the log and the crash report, not all text.
+     * Only on this computer, never sent; deleted with the spool. Not kept while the names cannot cover everything logged
+     * (a remote server): the text is removed then anyway.
+     */
+    private void saveNames(SessionState s) {
+        if (!s.accepts(TelemetryCategory.DIAGNOSTICS) || !NameLedger.jvm().complete()) {
+            if (s.savedNames != null && layout.deleteSpoolFile(s.sessionId, NAMES_FILE)) {
+                s.savedNames = null;
+            }
+            return;
+        }
+        NameLedger ledger = NameLedger.jvm();
+        JsonArray names = new JsonArray();
+        ledger.names().stream().sorted().forEach(names::add);
+        JsonObject j = new JsonObject();
+        j.addProperty("run_tag", env.runTag());
+        j.add("names", names);
+        j.addProperty("complete", ledger.complete()); // read after the names: a later step only ends coverage
+        String text = j.toString();
+        if (text.equals(s.savedNames)) {
+            return;
+        }
+        if (layout.writeSpoolFile(s.sessionId, NAMES_FILE, text.getBytes(StandardCharsets.UTF_8))) {
+            s.savedNames = text;
+        } else {
+            layout.deleteSpoolFile(s.sessionId, NAMES_FILE); // stale names are worse than none: all text is removed then
+            s.savedNames = null;
+        }
+    }
+
+    /** The name boundary an ended run left with its session; unavailable (all free text removed) without a usable file. */
+    private NameGuard savedNames(@Nullable String sid) {
+        return savedNames(sid, null);
+    }
+
+    /**
+     * As above for a crash report of the run tagged {@code crashedRun}: a report was never scrubbed while it was written,
+     * so the names must be that run's own and cover everything it logged.
+     */
+    private NameGuard savedNames(@Nullable String sid, @Nullable String crashedRun) {
+        JsonObject j = sid == null ? null : layout.readSpoolJson(sid, NAMES_FILE);
+        if (j == null) {
+            return NameGuard.unavailable();
+        }
+        try {
+            if (crashedRun != null && !(crashedRun.equals(str(j, "run_tag")) && j.get("complete").getAsBoolean())) {
+                return NameGuard.unavailable();
+            }
+            List<String> names = new ArrayList<>();
+            j.getAsJsonArray("names").forEach(n -> names.add(n.getAsString()));
+            return NameGuard.known(names);
+        } catch (RuntimeException e) {
+            return NameGuard.unavailable();
+        }
+    }
+
     private void drain() {
         SessionState s = session;
         if (s == null) {
             return;
         }
+        saveNames(s);
         Tagged t;
         while ((t = s.queue.poll()) != null) {
             s.queued.decrementAndGet();
@@ -1537,6 +1609,7 @@ public final class TelemetryRuntime {
         }
         TelemetryRecorder.disarm();
         drain();
+        NameLedger.jvm().onChange(null);
         session = null;
         Instant now = clock.instant();
         // the account file is re-read before the save-and-quit send (owner 1.4)
@@ -1601,6 +1674,7 @@ public final class TelemetryRuntime {
         f.diagDir = p.diagSegment() == null ? null : p.diagSegment().dirName();
         f.names = namesOfThisRun(); // captured in this run: every name seen so far is applied again
         if (!commit(f)) {
+            layout.deleteSpoolFile(s.sessionId, NAMES_FILE); // no longer kept up to date: a later crash must not use it
             return false; // marker, spool and this pending close stay: retried at the next join, pass or start
         }
         pending = null;
@@ -1741,6 +1815,9 @@ public final class TelemetryRuntime {
         for (JsonObject l : lines) {
             JsonObject copy = l.deepCopy();
             JsonElement m = copy.remove("$member");
+            if (copy.has("retrieval_locale") && modes.get(TelemetryCategory.LANGUAGE) != TelemetryMode.SEND) {
+                copy.addProperty("retrieval_locale", SummaryContributionRecord.UNAVAILABLE); // language data needs Language
+            }
             (m != null && "ai_calls".equals(m.getAsString()) ? aiCalls : failures).add(copy);
         }
         if (!aiCalls.isEmpty() && modes.get(TelemetryCategory.AI_USAGE) == TelemetryMode.SEND) {
@@ -1977,6 +2054,7 @@ public final class TelemetryRuntime {
         s.queue.clear();
         s.queued.set(0);
         detachAllSegments(s);
+        NameLedger.jvm().onChange(null);
         session = null;
         clearMarker(s.sessionId);
         layout.deleteSpool(s.sessionId);
@@ -2056,8 +2134,8 @@ public final class TelemetryRuntime {
         f.serverKind = sj == null ? "none" : String.valueOf(str(sj, "server_kind"));
         f.gameLang = sj == null ? null : str(sj, "game_lang");
         f.uncleanExit = !crashFound && !closed;
-        // the spool was left by a run whose player names are gone: its text passes the conservative exclusion (R3)
-        f.names = NameGuard.unavailable();
+        // the names that run saved with the session; without them its text passes the conservative exclusion (R3)
+        f.names = savedNames(sid);
         readSnapshot(sid, f);
         // the newest valid (Send) segment travels with the session; older ones are discarded at the commit
         TelemetryConsentStore.Entry e = consent.entry(n);

@@ -8,6 +8,7 @@ import com.player2.playerengine.telemetry.TelemetryIds;
 import com.player2.playerengine.telemetry.consent.TelemetryCategory;
 import com.player2.playerengine.telemetry.consent.TelemetryMode;
 import com.player2.playerengine.telemetry.record.CandidateEvent;
+import com.player2.playerengine.telemetry.record.records.SummaryContributionRecord;
 import org.jetbrains.annotations.Nullable;
 
 import java.time.Instant;
@@ -124,6 +125,9 @@ public final class EventBuilder {
                 }
                 props.add(p.getKey(), capStrings(p.getValue(), exception ? EXCEPTION_STRING_CAP : STRING_CAP));
             }
+        }
+        if (props.has("retrieval_locale") && modes.get(TelemetryCategory.LANGUAGE) != TelemetryMode.SEND) {
+            props.addProperty("retrieval_locale", SummaryContributionRecord.UNAVAILABLE); // language data needs Language
         }
         String fp = null;
         if (exception && props.has("$exception_fingerprint") && props.get("$exception_fingerprint").isJsonPrimitive()) {
