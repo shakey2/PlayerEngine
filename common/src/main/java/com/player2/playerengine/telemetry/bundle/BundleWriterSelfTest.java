@@ -8,6 +8,7 @@ import com.player2.playerengine.telemetry.consent.TelemetryCategory;
 import com.player2.playerengine.telemetry.consent.TelemetryMode;
 import com.player2.playerengine.telemetry.deletion.DeletionNote;
 import com.player2.playerengine.telemetry.record.CandidateEvent;
+import com.player2.playerengine.telemetry.record.records.CommandNotUnderstoodRecord;
 import com.player2.playerengine.telemetry.upload.TelemetryHttp;
 import com.player2.playerengine.telemetry.upload.Uploader;
 
@@ -168,6 +169,14 @@ public final class BundleWriterSelfTest {
         List<String> errors = validate(envelopeSchema, envelope);
         require(errors.isEmpty(), "envelope valid against the frozen schema: " + errors);
         require(!envelope.has("game_lang"), "game_lang only when Language is Send");
+        for (TelemetryMode language : List.of(TelemetryMode.OFF, TelemetryMode.SEND)) {
+            EventBuilder.Candidate c = EventBuilder.fromCandidate(
+                    new CommandNotUnderstoodRecord(t, 1, "fr_fr", "no_match", null, null).candidateEvent(),
+                    Map.of(TelemetryCategory.FEATURE_OUTCOMES, TelemetryMode.SEND, TelemetryCategory.LANGUAGE, language),
+                    "session");
+            require((language == TelemetryMode.SEND ? "fr_fr" : "unavailable").equals(c.event().getAsJsonObject("properties")
+                    .get("retrieval_locale").getAsString()), "the command language only when Language is Send: " + language);
+        }
         String text = envelope.toString();
         require(!text.contains(com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.ACCOUNT_A.toString()),
                 "envelope never holds the account UUID");

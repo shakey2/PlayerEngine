@@ -218,11 +218,10 @@ public final class DiagnosticsRuntimeSelfTest {
                     "one recovered bundle");
             String extract = memberText(bundles.get(0).body(), "log_extract.txt").replace("\\u003c", "<")
                     .replace("\\u003e", ">");
-            // the dead run's player names are gone: the recovered text is withheld (ZAR-656 R3, ZAR-673 T2), so the
-            // Send segment shows as its one WARN header with only the length of its message
-            require(extract.split("/WARN]", -1).length - 1 == 1 && extract.contains(NameGuard.WITHHELD_PREFIX)
-                    && !extract.contains("beta") && !extract.contains("gamma"),
-                    "recovery sends only the Send segment, without free text: " + extract);
+            // the dead run saved its player names with the session, so only names go (owner decision, 2026-12-04)
+            require(extract.split("/WARN]", -1).length - 1 == 1 && !extract.contains(NameGuard.WITHHELD_PREFIX)
+                    && !extract.contains("beta") && extract.contains("gamma"),
+                    "recovery sends only the Send segment, with its text: " + extract);
             require(!Files.exists(r2.layout().localDir()), "nothing is kept on this computer only");
             require(r2.layout().state().openSession == null && r2.layout().spoolSessions().isEmpty(), "recovered once");
         } finally {

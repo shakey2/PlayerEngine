@@ -8,7 +8,8 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * The ordered name boundary of this game run (user telemetry plan 6.5, ZAR-673 T2, orchestrator decision 2026-11-23).
- * Memory only, one per JVM; never written, never sent.
+ * One per JVM, never sent. The runtime keeps the names in the open session's spool folder while Diagnostics is Send
+ * (owner decision, 2026-12-04), so a crash report can be cleaned of them at the next start.
  *
  * <p>One sequence orders two kinds of step: a <b>name source</b> recorded by a hook that runs <b>before</b> the game
  * handles the name (the integrated server's login and player-list hooks, the client's player-info hook), and a
@@ -33,6 +34,8 @@ public final class NameLedger {
     private volatile long uncoveredFrom = Long.MAX_VALUE;
     private volatile boolean serverLoginSeen;
     private volatile boolean playerListSeen;
+    /** Told after a new name or the end of coverage; must only enqueue work (it runs on the game's threads). */
+    private volatile Runnable changed = () -> { };
 
     NameLedger() {
     }
@@ -42,9 +45,15 @@ public final class NameLedger {
         return JVM;
     }
 
+    /** Sets who is told about a change; null for nobody. */
+    public void onChange(Runnable listener) {
+        changed = listener == null ? () -> { } : listener;
+    }
+
     /** A name source, recorded before the game handles it. */
     public synchronized void record(Collection<String> seen) {
         boolean lost = false;
+        boolean added = false;
         if (seen != null) {
             for (String n : seen) {
                 if (n == null || names.contains(n)) {
@@ -54,12 +63,17 @@ public final class NameLedger {
                     lost = true; // a name that cannot be scrubbed: from here on no text is covered
                 } else {
                     names.add(n);
+                    added = true;
                 }
             }
         }
         long s = seq.incrementAndGet(); // after the names: a line numbered later finds them in the set
         if (lost && s < uncoveredFrom) {
             uncoveredFrom = s;
+            added = true;
+        }
+        if (added) {
+            changed.run();
         }
     }
 
@@ -85,6 +99,7 @@ public final class NameLedger {
         long s = seq.incrementAndGet();
         if (s < uncoveredFrom) {
             uncoveredFrom = s;
+            changed.run();
         }
     }
 

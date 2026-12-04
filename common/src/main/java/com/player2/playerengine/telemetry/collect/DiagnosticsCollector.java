@@ -506,12 +506,18 @@ public final class DiagnosticsCollector {
      * this computer only, never sent). No earlier run's log file is read: when {@code logMember} (the run's Diagnostics
      * grant never changed during it) and that run left no session spool, the crash bundle carries the
      * {@code prev_log_unavailable} marker only; with a spool, the recovered bundle carries its lines. No time, order or
-     * roll proves anything. The names of the players that run saw are not known now, so the reports and the exception
-     * messages pass {@link NameGuard#unavailable()}: free text is removed, structure, types, frames and system details
-     * stay. The tag's own line is in none of them.
+     * roll proves anything. The reports and the exception messages pass the name boundary the crashed run left with its
+     * session; without one, {@link NameGuard#unavailable()}: free text is removed, structure, types, frames and system
+     * details stay. The tag's own line is in none of them.
      */
     public List<CrashFinding> scanCrashes(@Nullable Instant lastAliveAt, Instant windowEnd, boolean logMember,
                                           @Nullable String authorizedTag) {
+        return scanCrashes(lastAliveAt, windowEnd, logMember, authorizedTag, NameGuard.unavailable());
+    }
+
+    /** As above through the name boundary the crashed run left (owner decision, 2026-12-04). */
+    public List<CrashFinding> scanCrashes(@Nullable Instant lastAliveAt, Instant windowEnd, boolean logMember,
+                                          @Nullable String authorizedTag, NameGuard guard) {
         lastCrashN = 0;
         lastCrashDupes = 0;
         lastCrashExcluded = 0;
@@ -519,7 +525,6 @@ public final class DiagnosticsCollector {
             return List.of(); // no authorized run: no report can be shown to be its own
         }
         TelemetryScrubber scrubber = newScrubber();
-        NameGuard guard = NameGuard.unavailable();
         CrashReportLocator.Window window = CrashReportLocator.window(lastAliveAt.toEpochMilli(),
                 windowEnd.toEpochMilli());
         CrashReportLocator.Scan scan = CrashReportLocator.scan(CrashReportLocator.crashDir(gameDir), window, Set.of(),
