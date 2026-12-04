@@ -42,7 +42,8 @@ import static com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.wr
 /**
  * Runtime lifecycle self-tests: P3 (nothing collected, written or sent while every category is Off, apart from the
  * deletion request), a full Send session through the real uploader to a local receiver (schema-valid envelope,
- * headers, sent/ copy), Send -> Local revocation and mid-session opt-in, recovery of a killed session at the next
+ * headers, sent/ copy), Send -> Off revocation and mid-session opt-in, the start-up sweep of a {@code local/} folder
+ * left by the removed "Keep on this computer" choice after all categories went Off, recovery of a killed session at the next
  * start, P17 (two instances around an All-instances deletion) and P18 (account-file read/save failures at runtime).
  */
 public final class TelemetryRuntimeSelfTest {
@@ -212,19 +213,20 @@ public final class TelemetryRuntimeSelfTest {
         require(r.statusView().lastSent() != null && r.statusView().waiting() == 0, "status updated");
         require(r.layout().state().openSession == null && r.layout().spoolSessions().isEmpty(), "marker and spool cleared");
 
-        // Send -> Local: outbox bundles containing it are deleted
+        // Send -> Off: outbox bundles containing it are deleted (Language stays Send, so the session stays open)
         rx.down();
         join(r);
         record(2);
         quit(r);
         require(r.layout().items().size() == 1, "kept while the receiver is down");
-        require(set(r, TelemetryCategory.AI_USAGE, TelemetryMode.LOCAL) == TelemetryClientApi.SaveResult.OK, "to Local");
+        require(set(r, TelemetryCategory.LANGUAGE, TelemetryMode.SEND) == TelemetryClientApi.SaveResult.OK, "Language Send");
+        require(set(r, TelemetryCategory.AI_USAGE, TelemetryMode.OFF) == TelemetryClientApi.SaveResult.OK, "to Off");
         require(r.layout().items().isEmpty(), "sharing revoked: the outbox bundle is deleted");
-        // Local -> Send mid-session: earlier local-only records are never sent
+        // Off -> Send mid-session: records made while Off are never recorded, kept or sent
         rx.up();
         rx.clear();
         join(r);
-        record(3); // recorded while Local
+        record(3); // made while AI usage is Off
         r.flushNow();
         r.awaitIdle();
         require(set(r, TelemetryCategory.AI_USAGE, TelemetryMode.SEND) == TelemetryClientApi.SaveResult.OK, "to Send");
@@ -236,15 +238,23 @@ public final class TelemetryRuntimeSelfTest {
         String lines = new String(gzipMembers(mid.body()).get(1 + indexOf(menv.getAsJsonArray("members"), "ai_calls.jsonl")),
                 StandardCharsets.UTF_8);
         require(lines.split("\n").length == 2 && lines.contains("\"seq\":99"), "only records made while Send are sent");
-        require(!r.layout().localFiles(A).isEmpty(), "local-only records kept on this computer");
-        // all categories Off: spool and outbox deleted
+        require(!Files.exists(r.layout().localDir()), "nothing is kept on this computer only");
+        // all categories Off: outbox deleted; a local/ folder of the removed lane is swept at the next start
         rx.down();
         join(r);
         record(1);
         quit(r);
-        require(set(r, TelemetryCategory.AI_USAGE, TelemetryMode.OFF) == TelemetryClientApi.SaveResult.OK, "Off");
-        require(r.layout().items().isEmpty() && !r.layout().localFiles(A).isEmpty(), "outbox deleted, local kept");
+        require(!r.layout().items().isEmpty(), "waiting while the receiver is down");
+        // fixture: a file the removed "Keep on this computer" lane wrote before this version
+        write(r.layout().localDir().resolve(TelemetryIds.acct8(A) + "-old.json.gz"), "{}");
+        require(set(r, TelemetryCategory.LANGUAGE, TelemetryMode.OFF) == TelemetryClientApi.SaveResult.OK
+                && set(r, TelemetryCategory.AI_USAGE, TelemetryMode.OFF) == TelemetryClientApi.SaveResult.OK, "Off");
+        require(r.layout().items().isEmpty(), "outbox deleted");
         r.haltForSelfTest();
+        TelemetryRuntime next = runtime(game, store, clock);
+        require(next.threadStarted() && !Files.exists(next.layout().localDir()), "outbox deleted, local swept at next start");
+        require(!next.consent().anyOn(A), "still Off after the sweep");
+        next.haltForSelfTest();
     }
 
     private static int indexOf(JsonArray members, String name) {

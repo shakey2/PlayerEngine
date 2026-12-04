@@ -5,6 +5,7 @@ import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
+import com.player2.playerengine.commands.base.CommandFailureCode;
 import com.player2.playerengine.commands.base.CommandException;
 import com.player2.playerengine.executor.RollbackPolicy;
 import com.player2.playerengine.tasks.agentic.MineBlockParams;
@@ -64,14 +65,15 @@ public class MineCommand extends Command {
             // BEFORE the model-facing finish so both audiences see the friendly message rather than a
             // raw executor error (DESIGN.md §3 / AGENTS.md dual-audience requirement).
             mod.reportAgenticProgress(e.getMessage(), true);
-            this.finishWithError(e.getMessage());
+            this.finishWithError(e.getMessage(), CommandFailureCode.INVALID_ARGUMENT);
             return;
         }
 
         if (blockId == null || blockId.isBlank()) {
             // Player sees the localized form; model keeps a fixed English token (cardinal rule).
             mod.reportAgenticProgress(Component.translatable("message.playerengine.mine.specify_block"), true);
-            this.finishWithError("Specify a block to mine, e.g. `mine iron_ore 8`.");
+            this.finishWithError("Specify a block to mine, e.g. `mine iron_ore 8`.",
+                    CommandFailureCode.INVALID_ARGUMENT);
             return;
         }
 

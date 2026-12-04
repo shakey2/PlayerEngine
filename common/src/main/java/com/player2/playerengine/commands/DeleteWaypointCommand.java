@@ -11,6 +11,7 @@ import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
 import com.player2.playerengine.commands.base.CommandException;
+import com.player2.playerengine.commands.base.CommandFailureCode;
 import com.player2.playerengine.containeraccess.ContainerResolver;
 import com.player2.playerengine.containeraccess.StorageAccessCode;
 import com.player2.playerengine.player2api.AiConversationFeedback;
@@ -158,7 +159,8 @@ public class DeleteWaypointCommand extends Command {
                 Component.translatable("message.playerengine.elliegps.delete_fail", bounded),
                 true);
         // Model path: English token:detail for AI truthfulness
-        this.finishWithError(WaypointReportFormatter.boundModel(code.token() + ": " + bounded));
+        this.finishWithError(WaypointReportFormatter.boundModel(code.token() + ": " + bounded),
+                CommandFailureCode.fromStorageAccessCode(code));
     }
 
     private EllieGPSAccess resolveAccess(PlayerEngineController mod, ServerLevel level) {

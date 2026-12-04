@@ -3,6 +3,7 @@ package com.player2.playerengine.telemetry.record;
 import com.google.gson.JsonObject;
 import com.player2.playerengine.player2api.AiTaskClass;
 import com.player2.playerengine.player2api.routing.Player2Feature;
+import com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport;
 import com.player2.playerengine.telemetry.consent.TelemetryCategory;
 import com.player2.playerengine.telemetry.record.records.AiCallRecord;
 import com.player2.playerengine.telemetry.record.records.CommandNotUnderstoodRecord;
@@ -91,6 +92,32 @@ public final class TelemetryRecordSelfTest {
         TaskOutcomeRecord unsafeTask = new TaskOutcomeRecord(NOW, 6, "MineBlockTask player text", "error", null, 1,
                 List.of());
         check("Unknown".equals(unsafeTask.toJson().get("task_type").getAsString()), "free-form task name was retained");
+
+        JsonObject failureSchema = TelemetryCoreSelfTestSupport.contractJson("tel-failure.schema.json");
+        JsonObject eventAllowlist = TelemetryCoreSelfTestSupport.contractJson("events-allowlist.json")
+                .getAsJsonObject("events").getAsJsonObject("task_failed").getAsJsonObject("properties")
+                .getAsJsonObject("stop_reason");
+        String[] errorCodes = {"invalid_argument", "unknown_command", "no_suitable_site", "timeout", "rejected", "other"};
+        for (String code : errorCodes) {
+            TaskOutcomeRecord failure = new TaskOutcomeRecord(NOW, 7, "setup_farm", "error", code, 1, List.of());
+            check(TelemetryCoreSelfTestSupport.validate(failureSchema, failure.toJson()).isEmpty(),
+                    "new task failure row rejected by tel-failure: " + code);
+            check(failure.candidateEvent() != null && "task_failed".equals(failure.candidateEvent().event())
+                            && eventAllowlist.getAsJsonArray("enum").contains(com.google.gson.JsonParser.parseString('"' + code + '"')),
+                    "task_failed does not allow the typed failure code: " + code);
+        }
+        TaskOutcomeRecord oldError = new TaskOutcomeRecord(NOW, 8, "Unknown", "error", null, 1, List.of());
+        TaskOutcomeRecord oldCancelled = new TaskOutcomeRecord(NOW, 9, "follow", "cancelled", "CANCELLED_OPERATOR", 1,
+                List.of());
+        check(TelemetryCoreSelfTestSupport.validate(failureSchema, oldError.toJson()).isEmpty()
+                        && TelemetryCoreSelfTestSupport.validate(failureSchema, oldCancelled.toJson()).isEmpty(),
+                "old error and cancellation rows remain valid");
+        check("CANCELLED_OPERATOR".equals(new TaskOutcomeRecord(NOW, 10, "follow", "cancelled", "CANCELLED_OPERATOR",
+                1, List.of()).stopReason()), "uppercase cancellation reason remains valid");
+        check(new TaskOutcomeRecord(NOW, 11, "follow", "finished", "timeout", 1, List.of()).stopReason() == null
+                        && new TaskOutcomeRecord(NOW, 12, "follow", "error", "CANCELLED_OPERATOR", 1,
+                                List.of()).stopReason() == null,
+                "stop reason is paired with the matching outcome");
 
         SessionAggregator aggregator = new SessionAggregator(HOST);
         aggregator.add(call("chat", "ok", "direct", AiTaskClass.DECISION, Player2Feature.CHAT_AND_PERSONALITY));

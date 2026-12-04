@@ -34,7 +34,7 @@ import java.util.stream.Stream;
 /**
  * The facade the telemetry runtime calls for Diagnostics (frozen interface 8 of the plan's lane map; plan sections 6.2
  * to 6.6). It owns the log capture of one session and the next-start crash scan, and nothing here attaches or reads
- * anything by itself: {@link #attach} is called only while Diagnostics is Local or Send.
+ * anything by itself: {@link #attach} is called only while Diagnostics is Send.
  *
  * <ul>
  *   <li>{@link #attach}: adds the {@link TelemetryLogTap} (or, when Log4j core cannot be used, starts the bounded
@@ -141,7 +141,7 @@ public final class DiagnosticsCollector {
     // ------------------------------------------------------------------ attach / detach
 
     /**
-     * Starts capturing the log for a session; only while Diagnostics is Local or Send. The log before this call is
+     * Starts capturing the log for a session; only while Diagnostics is Send. The log before this call is
      * <b>not</b> read (consent never reaches back past the moment it was given); see {@link #attach(UUID, boolean)}.
      */
     public LogCaptureState attach(UUID sessionId) {

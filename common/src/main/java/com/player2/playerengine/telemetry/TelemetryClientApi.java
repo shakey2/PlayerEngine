@@ -14,7 +14,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * The only telemetry API Player2NPC calls (plan section 19 WS1, frozen; {@link #API_VERSION} 2). Client-only. Every
+ * The only telemetry API Player2NPC calls (plan section 19 WS1, frozen; {@link #API_VERSION} 3). Client-only. Every
  * method is safe to call from the client thread and never blocks: reads return the last in-memory snapshot, writes
  * return a future completed on the telemetry thread (the UI hops back with {@code Minecraft.getInstance().execute}).
  * No method returns or accepts a {@code player_id}, an {@code ikey}, an {@code iid}, a token, a log line or a file's
@@ -22,15 +22,19 @@ import java.util.concurrent.CompletableFuture;
  *
  * <p>Until the runtime exists on this client (dedicated servers, or before client init), every read returns a safe
  * default: nothing available, every category Off. Otherwise every call delegates to {@link TelemetryRuntime}.
+ *
+ * <p>The method name {@link #isAvailableV3()} is the real version handshake: {@link #API_VERSION} is a compile-time
+ * constant that callers inline and never compare. A Player2NPC built against another API version fails to link on
+ * that call (a {@code LinkageError} its UI catches) instead of reaching a removed enum constant later.
  */
 public final class TelemetryClientApi {
-    public static final int API_VERSION = 2;
+    public static final int API_VERSION = 3;
 
     private TelemetryClientApi() {
     }
 
-    /** Runtime present on this client (false on servers). */
-    public static boolean isAvailable() {
+    /** Runtime present on this client (false on servers). The name carries the API version (handshake). */
+    public static boolean isAvailableV3() {
         return TelemetryRuntime.current() != null;
     }
 
@@ -100,7 +104,7 @@ public final class TelemetryClientApi {
         return r.accountFileView();
     }
 
-    /** Outbox, sent, local and pending deletion notes of the signed-in account. */
+    /** Outbox, sent and pending deletion notes of the signed-in account. */
     public static List<DataItemView> listCollectedData() {
         TelemetryRuntime r = TelemetryRuntime.current();
         return r == null ? List.of() : r.dataView();
@@ -173,7 +177,7 @@ public final class TelemetryClientApi {
 
     public enum ItemKind { SESSION, RECOVERED, CRASH, DELETION }
 
-    public enum ItemState { WAITING, SENT, LOCAL }
+    public enum ItemState { WAITING, SENT }
 
     public record DataItemView(Instant createdAt, ItemKind kind, long bytes, Set<TelemetryCategory> categories,
                                ItemState state) {}

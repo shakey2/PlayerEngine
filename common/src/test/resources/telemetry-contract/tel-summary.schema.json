@@ -121,7 +121,7 @@
         "stop_reasons": {
           "type": "object",
           "maxProperties": 11,
-          "propertyNames": {"enum": ["RETRYABLE", "FATAL", "COMPENSATABLE", "USER_ACTION_REQUIRED", "CANCELLED_OPERATOR", "CANCELLED_DISCONNECT", "CANCELLED_SUPERSEDED", "CANCELLED_SUPERSEDED_BY_SURVIVAL", "CANCELLED_RESPAWN", "FOLLOWED_TARGET_GONE", "BUDGET_HARD_LIMIT"]},
+          "propertyNames": {"enum": ["RETRYABLE", "FATAL", "COMPENSATABLE", "USER_ACTION_REQUIRED", "CANCELLED_OPERATOR", "CANCELLED_DISCONNECT", "CANCELLED_SUPERSEDED", "CANCELLED_SUPERSEDED_BY_SURVIVAL", "CANCELLED_RESPAWN", "FOLLOWED_TARGET_GONE", "BUDGET_HARD_LIMIT", "invalid_argument", "unknown_command", "no_suitable_site", "timeout", "rejected", "other"]},
           "additionalProperties": {"$ref": "#/$defs/count"}
         },
         "features": {"$ref": "#/$defs/topList"},

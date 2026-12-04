@@ -25,9 +25,13 @@ public final class TaskOutcomeRecord implements TelemetryRecord {
         this.t = TelemetryRecordSupport.instant(at);
         this.seq = Math.max(0, seq);
         String safeType = TelemetryRecordSupport.safeToken(taskType, 64);
-        this.taskType = safeType != null && safeType.matches("[A-Za-z_$][A-Za-z0-9_$]{0,63}") ? safeType : "Unknown";
+        this.taskType = safeType != null && (safeType.matches("[a-z0-9_]{1,64}") || "Unknown".equals(safeType))
+                ? safeType : "Unknown";
         this.outcome = oneOf(outcome, "finished", "cancelled", "error");
-        this.stopReason = validStopReason(stopReason) ? stopReason : null;
+        this.stopReason = validStopReason(stopReason)
+                && (("error".equals(this.outcome) && isErrorCode(stopReason))
+                        || ("cancelled".equals(this.outcome) && isCancellationCode(stopReason)))
+                ? stopReason : null;
         this.durationSeconds = Math.max(0L, durationSeconds);
         this.degradationCodes = degradationCodes == null ? List.of() : degradationCodes.stream()
                 .filter(code -> TelemetryRecordSupport.safeToken(code, 64) != null)
@@ -81,8 +85,20 @@ public final class TaskOutcomeRecord implements TelemetryRecord {
         return switch (value) {
             case "RETRYABLE", "FATAL", "COMPENSATABLE", "USER_ACTION_REQUIRED", "CANCELLED_OPERATOR",
                     "CANCELLED_DISCONNECT", "CANCELLED_SUPERSEDED", "CANCELLED_SUPERSEDED_BY_SURVIVAL",
-                    "CANCELLED_RESPAWN", "FOLLOWED_TARGET_GONE", "BUDGET_HARD_LIMIT" -> true;
+                    "CANCELLED_RESPAWN", "FOLLOWED_TARGET_GONE", "BUDGET_HARD_LIMIT",
+                    "invalid_argument", "unknown_command", "no_suitable_site", "timeout", "rejected", "other" -> true;
             default -> false;
         };
+    }
+
+    private static boolean isErrorCode(String value) {
+        return switch (value) {
+            case "invalid_argument", "unknown_command", "no_suitable_site", "timeout", "rejected", "other" -> true;
+            default -> false;
+        };
+    }
+
+    private static boolean isCancellationCode(String value) {
+        return value != null && !isErrorCode(value);
     }
 }

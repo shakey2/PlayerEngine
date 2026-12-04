@@ -111,14 +111,15 @@ public final class DeletionCoordinatorSelfTest {
         TelemetryAccountFiles store = TelemetryAccountFilesSelfTest.tempStore(dir.resolve("appdata"));
         TelemetryRuntime r = runtime(game, store, clock);
         on(r, TelemetryCategory.AI_USAGE, TelemetryMode.SEND);
-        on(r, TelemetryCategory.LANGUAGE, TelemetryMode.LOCAL);
         String iid = r.consent().entry(A).iid;
         session(r, 3); // sent -> sent/ copy
         rx.down();
         clock.advance(Duration.ofMinutes(1));
         session(r, 2); // stays in the outbox
-        require(!r.layout().items().isEmpty() && !r.layout().sentIndex().isEmpty() && !r.layout().localFiles(A).isEmpty(),
-                "account has outbox, sent and local data");
+        require(!r.layout().items().isEmpty() && !r.layout().sentIndex().isEmpty(), "account has outbox and sent data");
+        // fixture: a local/ file of the removed "Keep on this computer" lane that a failed start-up sweep left behind
+        Path residue = LocalTelemetryWiperSelfTest.legacyLocal(r.layout(), A, "residue");
+        com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.write(residue, "{}");
         try {
             require(r.exportReadableCopy().get(30, TimeUnit.SECONDS).ok(), "export");
         } catch (Exception e) {
@@ -136,7 +137,7 @@ public final class DeletionCoordinatorSelfTest {
                 && iid.equals(body.getAsJsonArray("iids").get(0).getAsString()), "This-instance body: " + body);
         require(A.equals(dels.get(0).header("X-Tel-Account")), "account in the header only");
         require(r.layout().items().stream().noneMatch(i -> i.account().equals(A)), "A's outbox wiped");
-        require(r.layout().localFiles(A).isEmpty(), "A's local data wiped");
+        require(!Files.exists(residue), "A's residual local/ file wiped");
         require(r.layout().sentIndex().stream().noneMatch(l -> A.equals(l.get("account").getAsString())), "A's sent wiped");
         require(r.layout().items().stream().anyMatch(i -> i.account().equals(LocalTelemetryWiperSelfTest.B))
                 && Files.exists(r.layout().spool(otherSpool)), "the other account untouched");
@@ -207,8 +208,7 @@ public final class DeletionCoordinatorSelfTest {
         TestClock clock = new TestClock(Instant.parse("2026-11-22T10:00:00.000Z"));
         TelemetryAccountFiles store = TelemetryAccountFilesSelfTest.tempStore(dir.resolve("appdata"));
         TelemetryRuntime r = runtime(game, store, clock);
-        on(r, TelemetryCategory.LANGUAGE, TelemetryMode.LOCAL);
-        require(r.consent().entry(A).iid == null, "Local only: no iid");
+        require(r.consent().entry(A).iid == null, "never turned on: no iid");
         rx.clear();
         TelemetryClientApi.DeletionView v = delete(r, TelemetryClientApi.DeletionScope.THIS_INSTANCE);
         require(v.state() == TelemetryClientApi.DeletionState.RECEIVED, "received: " + v);

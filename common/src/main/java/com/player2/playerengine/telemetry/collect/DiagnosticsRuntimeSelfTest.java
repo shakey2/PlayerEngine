@@ -45,9 +45,9 @@ import static com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.te
  * ZAR-641 diagnostics findings on the real {@link TelemetryRuntime} with a real {@link DiagnosticsCollector} on a
  * private Log4j context and the loopback stub receiver:
  * <ul>
- *   <li>{@code diagnosticsLocalToSend} (T01): lines captured while Diagnostics was Local never enter a bundle after
- *       a switch to Send, neither at save-and-quit nor in the recovered bundle after a crash; they stay local, also
- *       when the local write at the split fails once (the segment is committed later);</li>
+ *   <li>{@code diagnosticsOffToSend} (T01, revised by telemetry-qa-plan D1): lines logged while Diagnostics was Off
+ *       never enter a bundle after a switch to Send, neither at save-and-quit nor in the recovered bundle after a
+ *       crash, and nothing is kept on this computer (there is no Local choice any more);</li>
  *   <li>{@code otherPlayerNamesScrubbed} (T10): names of players who logged in to the integrated server before the
  *       join and during the session (recorded by the login and player-list hooks before the server handles them,
  *       ZAR-673 T2) are scrubbed through the production path;</li>
@@ -65,9 +65,9 @@ public final class DiagnosticsRuntimeSelfTest {
     public static void run() {
         Path root = tempDir("diag-runtime");
         try (StubReceiver rx = new StubReceiver()) {
-            diagnosticsLocalToSend(root.resolve("t01"), rx);
-            diagnosticsLocalToSendRecovery(root.resolve("t01-crash"), rx);
-            diagnosticsSplitLocalWriteFails(root.resolve("t01-fault"), rx);
+            diagnosticsOffToSend(root.resolve("t01"), rx);
+            diagnosticsOffToSendRecovery(root.resolve("t01-crash"), rx);
+            // t01-fault removed: it tested the local write of a Local segment at a split, which no longer exists (D1)
             otherPlayerNamesScrubbed(root.resolve("t10"), rx);
             fingerprintReleasedOnDrop(root.resolve("t16"), rx);
         } finally {
@@ -157,8 +157,8 @@ public final class DiagnosticsRuntimeSelfTest {
 
     // ---- T01 ----------------------------------------------------------------------------------------------------
 
-    static void diagnosticsLocalToSend(Path dir, StubReceiver rx) {
-        LoggerContext ctx = TelemetrySelfTestSupport.privateContext("t01-localsend");
+    static void diagnosticsOffToSend(Path dir, StubReceiver rx) {
+        LoggerContext ctx = TelemetrySelfTestSupport.privateContext("t01-offsend");
         rx.up();
         rx.clear();
         TestClock clock = new TestClock(Instant.parse("2026-11-22T10:00:00.000Z"));
@@ -166,13 +166,12 @@ public final class DiagnosticsRuntimeSelfTest {
         TelemetryRuntime r = start(env);
         try {
             set(r, TelemetryCategory.AI_USAGE, TelemetryMode.SEND);
-            set(r, TelemetryCategory.DIAGNOSTICS, TelemetryMode.LOCAL);
-            join(r);
+            join(r); // Diagnostics Off: no capture
             Logger mod = ctx.getLogger(WORKER);
-            mod.warn("slow local step alpha took longer than expected");
+            mod.warn("slow off step alpha took longer than expected");
             r.flushNow();
             r.awaitIdle();
-            set(r, TelemetryCategory.DIAGNOSTICS, TelemetryMode.SEND); // Local -> Send mid-session
+            set(r, TelemetryCategory.DIAGNOSTICS, TelemetryMode.SEND); // Off -> Send mid-session
             mod.warn("slow send step omega took longer than expected");
             clock.advance(Duration.ofMinutes(10));
             quit(r);
@@ -180,9 +179,8 @@ public final class DiagnosticsRuntimeSelfTest {
             require(bundles.size() == 1, "one session bundle: " + bundles.size());
             String extract = memberText(bundles.get(0).body(), "log_extract.txt");
             require(extract.contains("omega"), "the line captured while Send is sent: " + extract);
-            require(!extract.contains("alpha"), "the line captured while Local is never sent: " + extract);
-            String local = localText(r);
-            require(local.contains("alpha") && !local.contains("omega"), "the Local line stays on this computer only");
+            require(!extract.contains("alpha"), "the line logged while Off is never sent: " + extract);
+            require(!Files.exists(r.layout().localDir()), "nothing is kept on this computer only");
             require(r.layout().state().openSession == null && r.layout().spoolSessions().isEmpty(), "committed and cleared");
         } finally {
             r.haltForSelfTest();
@@ -190,7 +188,7 @@ public final class DiagnosticsRuntimeSelfTest {
         }
     }
 
-    static void diagnosticsLocalToSendRecovery(Path dir, StubReceiver rx) {
+    static void diagnosticsOffToSendRecovery(Path dir, StubReceiver rx) {
         LoggerContext ctx = TelemetrySelfTestSupport.privateContext("t01-crash");
         rx.up();
         rx.clear();
@@ -199,10 +197,10 @@ public final class DiagnosticsRuntimeSelfTest {
         TelemetryRuntime r = start(env);
         TelemetryRuntime r2 = null;
         try {
-            set(r, TelemetryCategory.DIAGNOSTICS, TelemetryMode.LOCAL);
+            set(r, TelemetryCategory.AI_USAGE, TelemetryMode.SEND); // keeps the session open while Diagnostics is Off
             join(r);
             Logger mod = ctx.getLogger(WORKER);
-            mod.warn("slow local step beta took longer than expected");
+            mod.warn("slow off step beta took longer than expected");
             set(r, TelemetryCategory.DIAGNOSTICS, TelemetryMode.SEND);
             mod.warn("slow send step gamma took longer than expected");
             r.flushNow();
@@ -225,7 +223,7 @@ public final class DiagnosticsRuntimeSelfTest {
             require(extract.split("/WARN]", -1).length - 1 == 1 && extract.contains(NameGuard.WITHHELD_PREFIX)
                     && !extract.contains("beta") && !extract.contains("gamma"),
                     "recovery sends only the Send segment, without free text: " + extract);
-            require(localText(r2).contains("beta"), "the Local segment was committed locally at the split");
+            require(!Files.exists(r2.layout().localDir()), "nothing is kept on this computer only");
             require(r2.layout().state().openSession == null && r2.layout().spoolSessions().isEmpty(), "recovered once");
         } finally {
             r.haltForSelfTest();
@@ -236,50 +234,17 @@ public final class DiagnosticsRuntimeSelfTest {
         }
     }
 
-    static void diagnosticsSplitLocalWriteFails(Path dir, StubReceiver rx) {
-        LoggerContext ctx = TelemetrySelfTestSupport.privateContext("t01-fault");
+    // ---- T10 ----------------------------------------------------------------------------------------------------
+
+    static void otherPlayerNamesScrubbed(Path dir, StubReceiver rx) {
+        LoggerContext ctx = TelemetrySelfTestSupport.privateContext("t10");
         rx.up();
         rx.clear();
         TestClock clock = new TestClock(Instant.parse("2026-11-22T10:00:00.000Z"));
         Env env = env(dir, rx, clock, ctx);
         TelemetryRuntime r = start(env);
         try {
-            set(r, TelemetryCategory.DIAGNOSTICS, TelemetryMode.LOCAL);
-            join(r);
-            Logger mod = ctx.getLogger(WORKER);
-            mod.warn("slow local step delta took longer than expected");
-            Path local = r.layout().localDir();
-            TelemetryFaults.installForSelfTest(new TelemetryFaults.Plan() {
-                @Override
-                public boolean failWrite(Path target) {
-                    return target.startsWith(local);
-                }
-            });
-            set(r, TelemetryCategory.DIAGNOSTICS, TelemetryMode.SEND); // the split's local write fails
-            TelemetryFaults.clearForSelfTest();
-            require(r.layout().localFiles(A).isEmpty(), "nothing written while the disk refused");
-            mod.warn("slow send step epsilon took longer than expected");
-            quit(r);
-            String extract = memberText(rx.requests("/v1/bundle").get(0).body(), "log_extract.txt");
-            require(extract.contains("epsilon") && !extract.contains("delta"), "the kept Local segment is never sent");
-            require(localText(r).contains("delta"), "the kept segment is committed locally at the session's end");
-        } finally {
-            TelemetryFaults.clearForSelfTest();
-            r.haltForSelfTest();
-            ctx.stop();
-        }
-    }
-
-    // ---- T10 ----------------------------------------------------------------------------------------------------
-
-    static void otherPlayerNamesScrubbed(Path dir, StubReceiver rx) {
-        LoggerContext ctx = TelemetrySelfTestSupport.privateContext("t10");
-        rx.up();
-        TestClock clock = new TestClock(Instant.parse("2026-11-22T10:00:00.000Z"));
-        Env env = env(dir, rx, clock, ctx);
-        TelemetryRuntime r = start(env);
-        try {
-            set(r, TelemetryCategory.DIAGNOSTICS, TelemetryMode.LOCAL);
+            set(r, TelemetryCategory.DIAGNOSTICS, TelemetryMode.SEND);
             hostLogin("EarlyGuest77"); // logged in to the integrated server before the session's capture starts
             join(r);
             hostLogin("LateGuest88"); // joined during the session: recorded before the server handled the login
@@ -287,11 +252,14 @@ public final class DiagnosticsRuntimeSelfTest {
             mod.warn("trade with EarlyGuest77 failed at the market");
             mod.warn("lategueST88 left the trade early");
             quit(r);
-            String local = localText(r);
+            List<Req> bundles = rx.requests("/v1/bundle");
+            require(bundles.size() == 1, "one session bundle: " + bundles.size());
+            String local = memberText(bundles.get(0).body(), "log_extract.txt").replace("\\u003c", "<")
+                    .replace("\\u003e", ">");
             require(local.contains("trade with <player> failed") && local.contains("<player> left the trade"),
                     "names scrubbed as whole words: " + local);
             require(!local.toLowerCase(java.util.Locale.ROOT).contains("earlyguest77")
-                    && !local.toLowerCase(java.util.Locale.ROOT).contains("lateguest88"), "no other player's name kept");
+                    && !local.toLowerCase(java.util.Locale.ROOT).contains("lateguest88"), "no other player's name sent");
         } finally {
             r.haltForSelfTest();
             ctx.stop();
@@ -380,15 +348,25 @@ public final class DiagnosticsRuntimeSelfTest {
         return "";
     }
 
-    /** Every local artifact of the account, decompressed and joined. */
+    /**
+     * Everything under {@code local/}, decompressed and joined. Nothing writes {@code local/} since the "Keep on this
+     * computer" choice was removed (telemetry-qa-plan D1), so this is empty unless data is wrongly kept locally.
+     */
     static String localText(TelemetryRuntime r) {
+        Path local = r.layout().localDir();
+        if (!Files.exists(local)) {
+            return "";
+        }
         StringBuilder b = new StringBuilder();
-        for (Path p : r.layout().localFiles(A)) {
-            try {
-                b.append(new String(BundleWriter.inflate(Files.readAllBytes(p), 64 << 20), StandardCharsets.UTF_8)).append('\n');
-            } catch (IOException e) {
-                throw new AssertionError(e);
+        try (java.util.stream.Stream<Path> walk = Files.walk(local)) {
+            for (Path p : walk.filter(Files::isRegularFile).toList()) {
+                byte[] raw = Files.readAllBytes(p);
+                byte[] text = raw.length > 1 && (raw[0] & 0xff) == 0x1f && (raw[1] & 0xff) == 0x8b
+                        ? BundleWriter.inflate(raw, 64 << 20) : raw;
+                b.append(new String(text, StandardCharsets.UTF_8)).append('\n');
             }
+        } catch (IOException e) {
+            throw new AssertionError(e);
         }
         return b.toString().replace("\\u003c", "<").replace("\\u003e", ">");
     }

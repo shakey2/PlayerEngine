@@ -45,7 +45,7 @@ public final class BundleWriterSelfTest {
         }
         modes.put(TelemetryCategory.AI_USAGE, TelemetryMode.SEND);
         modes.put(TelemetryCategory.DIAGNOSTICS, TelemetryMode.SEND);
-        modes.put(TelemetryCategory.FEATURE_OUTCOMES, TelemetryMode.LOCAL);
+        modes.put(TelemetryCategory.FEATURE_OUTCOMES, TelemetryMode.OFF); // Off and Send only (telemetry-qa-plan D6)
         Instant t = Instant.parse("2026-11-20T18:40:49.165Z");
 
         // members

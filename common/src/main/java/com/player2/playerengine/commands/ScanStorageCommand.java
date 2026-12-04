@@ -5,6 +5,7 @@ import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
 import com.player2.playerengine.commands.base.CommandException;
+import com.player2.playerengine.commands.base.CommandFailureCode;
 import com.player2.playerengine.containeraccess.ContainerResolver;
 import com.player2.playerengine.containeraccess.ScanMode;
 import com.player2.playerengine.containeraccess.ScanReportFormatter;
@@ -112,7 +113,7 @@ public class ScanStorageCommand extends Command {
                 logScanFail(mod, "args", errorText);
                 mod.reportAgenticProgress(
                         Component.translatable("message.playerengine.storage.scan_fail", errorText), true);
-                this.finishWithError(errorText);
+                this.finishWithError(errorText, parseFailureCode(parsed.failures()));
                 return;
             }
             targets = parsed.queries();
@@ -158,11 +159,18 @@ public class ScanStorageCommand extends Command {
     }
 
     /** Dual-audience failure before a target pos is even known (arg-shape problems). */
+    /** Failure code for an item-list parse failure (always a pre-work argument check). */
+    public static CommandFailureCode parseFailureCode(List<StorageItemArgs.ParseFailure> failures) {
+        return CommandFailureCode.fromStorageAccessCodes(
+                failures.stream().map(StorageItemArgs.ParseFailure::code).toList());
+    }
+
     private void failBeforeTarget(PlayerEngineController mod, StorageAccessCode code, String detail) {
         logScanFail(mod, "code=" + code.token(), detail);
         mod.reportAgenticProgress(
                 Component.translatable("message.playerengine.storage.scan_fail", detail), true);
-        this.finishWithError(code.token() + ": " + detail);
+        this.finishWithError(code.token() + ": " + detail,
+                CommandFailureCode.fromStorageAccessCode(code));
     }
 
     /** Dual-audience failure naming the target container (PRECHECK + session failures). */
@@ -174,7 +182,8 @@ public class ScanStorageCommand extends Command {
                 Component.translatable("message.playerengine.storage.scan_fail_at",
                         pos.getX(), pos.getY(), pos.getZ(), detail),
                 true);
-        this.finishWithError(code.token() + ": " + detail);
+        this.finishWithError(code.token() + ": " + detail,
+                CommandFailureCode.fromStorageAccessCode(code));
     }
 
     /** The structured WARN one-liner (the storage-scan log record of Decision 5). */

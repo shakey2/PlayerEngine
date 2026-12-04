@@ -6,6 +6,7 @@ import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
 import com.player2.playerengine.commands.base.CommandException;
+import com.player2.playerengine.commands.base.CommandFailureCode;
 import com.player2.playerengine.containeraccess.ContainerResolver;
 import com.player2.playerengine.containeraccess.ResolvedContainer;
 import com.player2.playerengine.containeraccess.ScanReportFormatter;
@@ -158,7 +159,7 @@ public class WithdrawFromStorageCommand extends Command {
             this.finishWithNote(receipt);
         } else {
             // NOTHING and FAILED both end via the error path with per-entry live numbers.
-            reportFailure(mod, pos, rc, task.failures(), reqSummary);
+            reportFailure(mod, pos, rc, task.failures(), reqSummary, CommandFailureCode.OTHER);
         }
     }
 
@@ -167,12 +168,13 @@ public class WithdrawFromStorageCommand extends Command {
     private void failBeforeTask(
             PlayerEngineController mod, BlockPos pos,
             List<ScanReportFormatter.EntryFailure> failures, String reqSummary) {
-        reportFailure(mod, pos, null, failures, reqSummary);
+        reportFailure(mod, pos, null, failures, reqSummary, preflightFailureCode(failures));
     }
 
     private void reportFailure(
             PlayerEngineController mod, BlockPos pos, ResolvedContainer rc,
-            List<ScanReportFormatter.EntryFailure> failures, String reqSummary) {
+            List<ScanReportFormatter.EntryFailure> failures, String reqSummary,
+            CommandFailureCode failureCode) {
         if (failures.isEmpty()) {
             // Defensive: an interrupted session can end without a recorded failure entry.
             failures = List.of(new ScanReportFormatter.EntryFailure(
@@ -193,7 +195,14 @@ public class WithdrawFromStorageCommand extends Command {
                 + " kind=" + kindToken(rc)
                 + " req=" + (reqSummary.isEmpty() ? "?" : reqSummary)
                 + " detail=\"" + baseText + "\" bot=" + botName(mod));
-        this.finishWithError(modelText);
+        this.finishWithError(modelText, failureCode);
+    }
+
+    /** Pre-task failure code (argument gates and PRECHECK only); task-callback failures stay {@code other}. */
+    public static CommandFailureCode preflightFailureCode(
+            List<ScanReportFormatter.EntryFailure> failures) {
+        return CommandFailureCode.fromStorageAccessCodes(
+                failures.stream().map(ScanReportFormatter.EntryFailure::code).toList());
     }
 
     /**

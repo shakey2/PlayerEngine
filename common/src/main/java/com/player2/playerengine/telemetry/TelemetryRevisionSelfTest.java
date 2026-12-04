@@ -38,9 +38,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -57,8 +59,10 @@ import static com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.ai
 import static com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.contractJson;
 import static com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.deleteTree;
 import static com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.envelopeOf;
+import static com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.filesUnder;
 import static com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.gzipMembers;
 import static com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.require;
+import static com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.resource;
 import static com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.tempDir;
 import static com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.validate;
 import static com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.write;
@@ -92,13 +96,18 @@ public final class TelemetryRevisionSelfTest {
             parts.put("T04 noteRewriteFaults", () -> noteRewriteFaults(root.resolve("t04"), rx));
             parts.put("T06 movedFolderRotatesIid", () -> movedFolderRotatesIid(root.resolve("t06"), rx));
             parts.put("T07 accountFileReadFailureLive", () -> accountFileReadFailureLive(root.resolve("t07"), rx));
-            parts.put("T08 localAndMixedRecovery", () -> localAndMixedRecovery(root.resolve("t08"), rx));
+            parts.put("T08 localPartitionIgnoredAtRecovery", () -> localPartitionIgnoredAtRecovery(root.resolve("t08"), rx));
             parts.put("T09 failedFinalisationKeepsOwnership", () -> failedFinalisationKeepsOwnership(root.resolve("t09"), rx));
             parts.put("T11 fullLockedOutboxKeepsSession", () -> fullLockedOutboxKeepsSession(root.resolve("t11"), rx));
             parts.put("T12 noClientThreadIo", () -> noClientThreadIo(root.resolve("t12"), rx));
             parts.put("T13 taskOutcomeProducers", TelemetryRevisionSelfTest::taskOutcomeProducers);
             parts.put("T14 languageStateWired", () -> languageStateWired(root.resolve("t14"), rx));
             parts.put("ZAR-643 serverKindFollowsLan", () -> serverKindFollowsLan(root.resolve("lan"), rx));
+            parts.put("WS-A retiredLocalAtStart", () -> retiredLocalAtStart(root.resolve("wsa-start"), rx));
+            parts.put("WS-A outsideFilesUntouched", () -> outsideFilesUntouched(root.resolve("wsa-outside"), rx));
+            parts.put("WS-A sendWithoutReceiverWritesNothing",
+                    () -> sendWithoutReceiverWritesNothing(root.resolve("wsa-noreceiver"), rx));
+            parts.put("WS-A dataViewWaitingAndSentOnly", () -> dataViewWaitingAndSentOnly(root.resolve("wsa-view"), rx));
             List<String> failures = new ArrayList<>();
             for (Map.Entry<String, Runnable> p : parts.entrySet()) {
                 long start = System.nanoTime();
@@ -173,18 +182,6 @@ public final class TelemetryRevisionSelfTest {
         return "";
     }
 
-    private static String localText(TelemetryRuntime r) {
-        StringBuilder b = new StringBuilder();
-        for (Path p : r.layout().localFiles(A)) {
-            try {
-                b.append(new String(BundleWriter.inflate(Files.readAllBytes(p), 64 << 20), StandardCharsets.UTF_8)).append('\n');
-            } catch (IOException e) {
-                throw new AssertionError(e);
-            }
-        }
-        return b.toString();
-    }
-
     private static String fileText(Path p) {
         try {
             return Files.exists(p) ? Files.readString(p, StandardCharsets.UTF_8) : "";
@@ -215,7 +212,7 @@ public final class TelemetryRevisionSelfTest {
 
     // ---- T02 ----------------------------------------------------------------------------------------------------
 
-    /** Send -> Off -> Send (and Local -> Off -> Local) before any drain: the revoked queued record is never admitted. */
+    /** Send -> Off -> Send before any drain: the revoked queued record is never admitted. */
     static void rapidRevocationWithoutDrain(Path dir, StubReceiver rx) {
         Path game = dir.resolve("game");
         rx.configure(game);
@@ -234,16 +231,7 @@ public final class TelemetryRevisionSelfTest {
             quit(r);
             String lines = member(rx.requests("/v1/bundle").get(0).body(), "ai_calls.jsonl");
             require(lines.contains("\"seq\":2") && !lines.contains("\"seq\":1"), "the revoked record is not sent: " + lines);
-            // Local -> Off -> Local
-            require(set(r, TelemetryCategory.AI_USAGE, TelemetryMode.LOCAL) == TelemetryClientApi.SaveResult.OK, "Local");
-            join(r);
-            TelemetryRecorder.record(ACCOUNT_A, aiCall(3, "ok"));
-            set(r, TelemetryCategory.AI_USAGE, TelemetryMode.OFF);
-            set(r, TelemetryCategory.AI_USAGE, TelemetryMode.LOCAL);
-            TelemetryRecorder.record(ACCOUNT_A, aiCall(4, "ok"));
-            quit(r);
-            String local = localText(r);
-            require(local.contains("\"seq\":4") && !local.contains("\"seq\":3"), "an Off discards the queued Local record");
+            // the former Local -> Off -> Local case was removed with the Local choice (telemetry-qa-plan D1)
         } finally {
             r.haltForSelfTest();
         }
@@ -532,97 +520,80 @@ public final class TelemetryRevisionSelfTest {
         } finally {
             r.haltForSelfTest();
         }
-        // adding a category while another is on, and Local -> Send, both read the file first
-        for (TelemetryCategory added : new TelemetryCategory[] {TelemetryCategory.FEATURE_OUTCOMES, TelemetryCategory.AI_USAGE}) {
-            Path d2 = dir.resolve("enable-" + added.key());
-            Path g2 = d2.resolve("game");
-            rx.configure(g2);
-            Path app2 = d2.resolve("appdata");
-            TelemetryRuntime r2 = runtime(g2, TelemetryAccountFilesSelfTest.tempStore(app2), clock);
-            try {
-                set(r2, TelemetryCategory.AI_USAGE, TelemetryMode.LOCAL);
-                write(app2.resolve("account-" + A + ".json"), "{corrupt");
-                TelemetryMode to = added == TelemetryCategory.AI_USAGE ? TelemetryMode.SEND : TelemetryMode.LOCAL;
-                require(set(r2, added, to) == TelemetryClientApi.SaveResult.ACCOUNT_FILE_READ_FAILED,
-                        "refused with text D: " + added + "=" + to);
-                require(!r2.consent().anyOn(A), "and every category is Off");
-            } finally {
-                r2.haltForSelfTest();
-            }
+        // adding a category while another is on reads the file first (the former Local -> Send case no longer exists)
+        Path d2 = dir.resolve("enable-" + TelemetryCategory.FEATURE_OUTCOMES.key());
+        Path g2 = d2.resolve("game");
+        rx.configure(g2);
+        Path app2 = d2.resolve("appdata");
+        TelemetryRuntime r2 = runtime(g2, TelemetryAccountFilesSelfTest.tempStore(app2), clock);
+        try {
+            set(r2, TelemetryCategory.AI_USAGE, TelemetryMode.SEND);
+            write(app2.resolve("account-" + A + ".json"), "{corrupt");
+            require(set(r2, TelemetryCategory.FEATURE_OUTCOMES, TelemetryMode.SEND)
+                    == TelemetryClientApi.SaveResult.ACCOUNT_FILE_READ_FAILED, "refused with text D");
+            require(!r2.consent().anyOn(A), "and every category is Off");
+        } finally {
+            r2.haltForSelfTest();
         }
     }
 
     // ---- T08 ----------------------------------------------------------------------------------------------------
 
-    static void localAndMixedRecovery(Path dir, StubReceiver rx) {
+    /**
+     * Recovery after a kill restores the Send partition only (telemetry-qa-plan D5): a {@code "local"} partition and a
+     * {@code "local"} line an older version left in the spool snapshot are ignored, never bundled and never written to
+     * {@code local/}.
+     */
+    static void localPartitionIgnoredAtRecovery(Path dir, StubReceiver rx) {
         TestClock clock = clock();
-        // Local only, killed: the next start commits the local artifact before clearing the marker
         Path game = dir.resolve("game");
         rx.configure(game);
         rx.up();
         rx.clear();
         TelemetryAccountFiles store = store(dir);
         TelemetryRuntime r = runtime(game, store, clock);
-        set(r, TelemetryCategory.AI_USAGE, TelemetryMode.LOCAL);
+        set(r, TelemetryCategory.AI_USAGE, TelemetryMode.SEND);
         join(r);
         record(3);
         r.flushNow();
         r.awaitIdle();
-        r.haltForSelfTest();
-        require(r.layout().localFiles(A).isEmpty(), "nothing local before the recovery");
+        String sid = r.layout().state().openSession.get("session_id").getAsString();
+        r.haltForSelfTest(); // killed: the marker and the spool stay
+        Path snapshot = r.layout().spool(sid).resolve("records.jsonl");
+        try {
+            List<String> lines = new ArrayList<>(Files.readAllLines(snapshot, StandardCharsets.UTF_8));
+            lines.removeIf(String::isBlank);
+            JsonObject head = JsonParser.parseString(lines.get(0)).getAsJsonObject();
+            require(head.has("send") && !head.has("local"), "this version writes the Send partition only");
+            // fixture: the partition and line an older version wrote for the removed "Keep on this computer" choice,
+            // valid under the old rules (the same generations as the Send partition)
+            head.add("local", head.get("send").deepCopy());
+            lines.set(0, head.toString());
+            JsonObject old = aiCall(777, "ok").toJson();
+            old.addProperty("$member", "ai_calls");
+            JsonObject w = new JsonObject();
+            w.addProperty("c", TelemetryCategory.AI_USAGE.key());
+            w.addProperty("mode", "local");
+            w.add("j", old);
+            lines.add(w.toString());
+            Files.write(snapshot, (String.join("\n", lines) + "\n").getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
         TelemetryRuntime r2 = runtime(game, store, clock);
         try {
-            String local = localText(r2);
-            require(r2.layout().localFiles(A).size() == 1 && local.contains("\"seq\":0") && local.contains("\"seq\":2"),
-                    "the Local records were recovered locally");
+            r2.runStartPass();
+            r2.awaitIdle();
+            List<Req> bundles = rx.requests("/v1/bundle");
+            require(bundles.size() == 1 && "recovered".equals(envelopeOf(bundles.get(0).body()).get("kind").getAsString()),
+                    "one recovered bundle: " + bundles.size());
+            String calls = member(bundles.get(0).body(), "ai_calls.jsonl");
+            require(calls.contains("\"seq\":0") && calls.contains("\"seq\":2") && !calls.contains("\"seq\":777"),
+                    "the Send records are recovered, the old local line never is: " + calls);
+            require(!Files.exists(r2.layout().localDir()), "nothing is written to local/");
             require(r2.layout().state().openSession == null && r2.layout().spoolSessions().isEmpty(), "then cleared");
-            require(rx.requests("/v1/bundle").isEmpty(), "nothing local is ever sent");
         } finally {
             r2.haltForSelfTest();
-        }
-        // mixed modes, and a failed write of the recovered local artifact
-        Path gm = dir.resolve("mixed");
-        rx.configure(gm);
-        rx.clear();
-        TelemetryAccountFiles storeM = store(dir.resolve("m"));
-        TelemetryRuntime m = runtime(gm, storeM, clock);
-        set(m, TelemetryCategory.AI_USAGE, TelemetryMode.SEND);
-        set(m, TelemetryCategory.FEATURE_OUTCOMES, TelemetryMode.LOCAL);
-        join(m);
-        record(2);
-        TelemetryRecorder.record(ACCOUNT_A, taskOutcome("MineOreTask"));
-        m.flushNow();
-        m.awaitIdle();
-        String sid = m.layout().state().openSession.get("session_id").getAsString();
-        m.haltForSelfTest();
-        Path localDir = m.layout().localDir();
-        faults(new TelemetryFaults.Plan() {
-            @Override
-            public boolean failWrite(Path target) {
-                return target.startsWith(localDir);
-            }
-        });
-        TelemetryRuntime m2 = runtime(gm, storeM, clock);
-        TelemetryRuntime m3 = null;
-        try {
-            require(m2.layout().state().openSession != null && Files.exists(m2.layout().spool(sid))
-                    && m2.layout().localFiles(A).isEmpty(), "a failed local write keeps the marker and the spool");
-            require(m2.layout().items().size() == 1, "the Send part is stored once");
-            m2.haltForSelfTest();
-            TelemetryFaults.clearForSelfTest();
-            m3 = runtime(gm, storeM, clock);
-            require(m3.layout().items().size() == 1, "no second bundle at the retry");
-            require(localText(m3).contains("task_outcome") && m3.layout().state().openSession == null
-                    && m3.layout().spoolSessions().isEmpty(), "the Local part committed, then the marker cleared");
-            m3.runStartPass();
-            m3.awaitIdle();
-            String sent = bodyText(rx.requests("/v1/bundle").get(0).body());
-            require(sent.contains("\"seq\":1") && !sent.contains("task_outcome"), "Send part sent; Local part never");
-        } finally {
-            m2.haltForSelfTest();
-            if (m3 != null) {
-                m3.haltForSelfTest();
-            }
         }
     }
 
@@ -693,32 +664,8 @@ public final class TelemetryRevisionSelfTest {
                 r2.haltForSelfTest();
             }
         }
-        // a failed Local save keeps the session too
-        Path gl = dir.resolve("local");
-        rx.configure(gl);
-        TelemetryRuntime l = runtime(gl, store(dir.resolve("l")), clock);
-        try {
-            set(l, TelemetryCategory.AI_USAGE, TelemetryMode.LOCAL);
-            join(l);
-            record(2);
-            Path localDir = l.layout().localDir();
-            faults(new TelemetryFaults.Plan() {
-                @Override
-                public boolean failWrite(Path target) {
-                    return target.startsWith(localDir);
-                }
-            });
-            quit(l);
-            require(flag(l, "pending_close") && l.layout().state().openSession != null && l.layout().localFiles(A).isEmpty(),
-                    "a failed local write keeps ownership");
-            TelemetryFaults.clearForSelfTest();
-            join(l);
-            require(l.layout().localFiles(A).size() == 1 && flag(l, "session_open"), "committed at the next join");
-            quit(l);
-            require(l.layout().localFiles(A).size() == 2, "both sessions kept locally");
-        } finally {
-            l.haltForSelfTest();
-        }
+        // the former "a failed Local save keeps the session" case was removed with the Local choice (D1); the failed
+        // outbox write above covers ownership
     }
 
     // ---- T11 (runtime) ------------------------------------------------------------------------------------------
@@ -773,7 +720,7 @@ public final class TelemetryRevisionSelfTest {
         rx.up();
         TelemetryRuntime r = runtime(game, store(dir), clock);
         try {
-            set(r, TelemetryCategory.AI_USAGE, TelemetryMode.LOCAL);
+            set(r, TelemetryCategory.AI_USAGE, TelemetryMode.SEND);
             Path consentFile = game.resolve("playerengine").resolve("telemetry_consent.json");
             faults(new TelemetryFaults.Plan() {
                 @Override
@@ -783,7 +730,7 @@ public final class TelemetryRevisionSelfTest {
                     }
                 }
             });
-            CompletableFuture<TelemetryClientApi.SaveResult> f = r.setChoice(TelemetryCategory.LANGUAGE, TelemetryMode.LOCAL, 1);
+            CompletableFuture<TelemetryClientApi.SaveResult> f = r.setChoice(TelemetryCategory.LANGUAGE, TelemetryMode.SEND, 1);
             TelemetryHttpSelfTestSleep.sleep(300);
             long t0 = System.nanoTime();
             r.consent().choices(A);
@@ -1033,6 +980,291 @@ public final class TelemetryRevisionSelfTest {
             quit(r);
             require("lan_host".equals(envelopeOf(rx.requests("/v1/bundle").get(0).body()).get("server_kind").getAsString()),
                     "server_kind follows the LAN opening");
+        } finally {
+            r.haltForSelfTest();
+        }
+    }
+
+    // ---- WS-A (telemetry-qa-plan): the removed "Keep on this computer" choice -------------------------------------
+
+    /** A seeded file outside {@code playerengine/data/telemetry/}: path, bytes, size and modification time. */
+    private record Seeded(Path path, byte[] bytes, long size, FileTime modified) {}
+
+    /**
+     * Seeds, in a self-test game folder, files no usage-data action may touch (owner's choice O5, plan rule 2): the
+     * game's current, debug and rotated logs, a crash report, a mod debug file elsewhere under {@code playerengine/}
+     * and a file next to the telemetry root. Each gets a fixed old modification time.
+     */
+    private static List<Seeded> seedOutsideTelemetry(Path game) {
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        // the game's current and debug logs and a crash report: their paths are non-Java fixtures (plan 6.6), the
+        // same list LocalTelemetryWiperSelfTest protects
+        for (String name : resource("telemetry-fixtures/wipe-protected-paths.txt").split("\\R")) {
+            if (!name.isBlank()) {
+                files.put(name.trim(), ("protected fixture bytes: " + name.trim() + "\n").getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        files.put("logs/2026-11-30-1.log.gz",
+                BundleWriter.gzip("[09:00:00] [Render thread/INFO]: rotated log line\n".getBytes(StandardCharsets.UTF_8)));
+        files.put("playerengine/debug/playerengine-debug.txt", "mod debug output\n".getBytes(StandardCharsets.UTF_8));
+        files.put("playerengine/data/telemetry-sibling.txt", "next to the telemetry root\n".getBytes(StandardCharsets.UTF_8));
+        FileTime old = FileTime.from(Instant.parse("2026-11-01T08:00:00.000Z"));
+        List<Seeded> out = new ArrayList<>();
+        try {
+            for (Map.Entry<String, byte[]> f : files.entrySet()) {
+                Path p = game.resolve(f.getKey());
+                Files.createDirectories(p.getParent());
+                Files.write(p, f.getValue());
+                Files.setLastModifiedTime(p, old);
+                out.add(new Seeded(p, f.getValue(), Files.size(p), Files.getLastModifiedTime(p)));
+            }
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+        return out;
+    }
+
+    private static void requireUntouched(List<Seeded> seeded, String after) {
+        try {
+            for (Seeded s : seeded) {
+                String name = s.path().getFileName().toString();
+                require(Files.isRegularFile(s.path()), after + ": still exists: " + name);
+                require(Arrays.equals(Files.readAllBytes(s.path()), s.bytes()) && Files.size(s.path()) == s.size()
+                                && Files.getLastModifiedTime(s.path()).equals(s.modified()),
+                        after + ": same bytes, size and modification time: " + name);
+            }
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** The consent file of an older version in which account A chose "local" (the removed choice) twice. */
+    private static void writeOldLocalConsent(Path game) {
+        // fixture: written while "Keep on this computer" existed (stored value "local")
+        write(game.resolve("playerengine").resolve("telemetry_consent.json"),
+                "{\"schema\":2,\"instance_check\":\"0000000000000000\",\"accounts\":{\"" + A + "\":{"
+                        + "\"consent_version\":1,\"categories\":{\"ai_usage\":\"local\",\"diagnostics\":\"local\"},"
+                        + "\"generations\":{\"ai_usage\":{\"gen\":1,\"off\":0},\"diagnostics\":{\"gen\":2,\"off\":0}}}}}");
+    }
+
+    /** Fixture: the {@code local/} folder an older version wrote, with a nested folder; returns the nested file. */
+    private static Path seedOldLocalFolder(Outbox layout) {
+        write(layout.localDir().resolve(TelemetryIds.acct8(A) + "-" + TelemetryIds.newUuid4() + ".json.gz"), "{}");
+        Path nested = layout.localDir().resolve("segments").resolve(TelemetryIds.acct8(A) + "-seg.json.gz");
+        write(nested, "{}");
+        return nested;
+    }
+
+    private static Outbox layoutOf(Path game) {
+        return new Outbox(game.resolve("playerengine").resolve("data").resolve("telemetry"));
+    }
+
+    /**
+     * D2/D3 on a real start: a consent file holding "local" and a {@code local/} folder. The start runs although every
+     * category reads Off, rewrites the file as "off", sweeps {@code local/}, sends nothing and touches nothing outside
+     * {@code playerengine/data/telemetry/}. With the sweep failing for one file the start still completes, the residue
+     * is never listed, and the next start removes it; after that nothing runs while everything is Off (P3).
+     */
+    static void retiredLocalAtStart(Path dir, StubReceiver rx) {
+        TestClock clock = clock();
+        Path game = dir.resolve("game");
+        rx.configure(game);
+        rx.up();
+        rx.clear();
+        writeOldLocalConsent(game);
+        Outbox layout = layoutOf(game);
+        Path nested = seedOldLocalFolder(layout);
+        List<Seeded> outside = seedOutsideTelemetry(game);
+        Path consentFile = game.resolve("playerengine").resolve("telemetry_consent.json");
+        TelemetryAccountFiles st = store(dir);
+        faults(new TelemetryFaults.Plan() {
+            @Override
+            public boolean failDelete(Path target) {
+                return target.equals(nested);
+            }
+        });
+        TelemetryRuntime r = runtime(game, st, clock);
+        try {
+            require(r.threadStarted(), "old Local data starts the telemetry thread");
+            require(!r.consent().anyOn(A) && !r.consent().hasRetiredModes(), "Off, and the retired choices were rewritten");
+            String text = fileText(consentFile);
+            require(!text.contains("\"local\"") && text.contains("\"ai_usage\":\"off\"")
+                    && text.contains("\"diagnostics\":\"off\""), "the file says off: " + text);
+            require(filesUnder(layout.localDir()).size() == 1 && Files.exists(nested),
+                    "a failed sweep leaves only the file it could not remove");
+            require(r.dataView().isEmpty(), "the residue is never listed");
+            requireUntouched(outside, "a start with old Local data and a failed sweep");
+        } finally {
+            TelemetryFaults.clearForSelfTest();
+            r.haltForSelfTest();
+        }
+        TelemetryRuntime r2 = runtime(game, st, clock);
+        try {
+            require(r2.threadStarted() && !Files.exists(layout.localDir()), "the next start removes local/");
+            require(Files.isDirectory(layout.root()), "the telemetry root itself is kept");
+            require(!r2.consent().anyOn(A) && !fileText(consentFile).contains("\"local\""), "still Off on disk");
+            require(rx.requests().isEmpty(), "nothing is sent");
+            requireUntouched(outside, "the retrying start");
+        } finally {
+            r2.haltForSelfTest();
+        }
+        TelemetryRuntime r3 = runtime(game, st, clock);
+        try {
+            require(!r3.threadStarted(), "once retired, nothing runs while everything is Off (P3)");
+        } finally {
+            r3.haltForSelfTest();
+        }
+    }
+
+    /**
+     * Owner's requirement (O5, plan rule 2): files outside {@code playerengine/data/telemetry/} (the game's logs and a
+     * rotated log, a crash report, a mod debug file elsewhere under {@code playerengine/}, a file next to the telemetry
+     * root) keep their bytes, size and modification time after (1) a start with old Local data, (2) every category
+     * going Off, and (3) Delete (both scopes). Every game folder is a self-test temp folder.
+     */
+    static void outsideFilesUntouched(Path dir, StubReceiver rx) {
+        TestClock clock = clock();
+        // 1. a runtime start with old Local data (a consent file with "local" and a pre-seeded local/ folder)
+        Path g1 = dir.resolve("old-local").resolve("game");
+        rx.configure(g1);
+        rx.up();
+        rx.clear();
+        writeOldLocalConsent(g1);
+        seedOldLocalFolder(layoutOf(g1));
+        List<Seeded> outside1 = seedOutsideTelemetry(g1);
+        TelemetryRuntime r1 = runtime(g1, store(dir.resolve("old-local")), clock);
+        try {
+            require(!Files.exists(r1.layout().localDir()) && !r1.consent().hasRetiredModes(), "old Local data retired");
+            requireUntouched(outside1, "a start with old Local data");
+        } finally {
+            r1.haltForSelfTest();
+        }
+        // 2. every category going Off (onChoiceCommitted, all Off) with waiting and open usage data
+        Path g2 = dir.resolve("all-off").resolve("game");
+        rx.configure(g2);
+        rx.down();
+        rx.clear();
+        List<Seeded> outside2 = seedOutsideTelemetry(g2);
+        TelemetryRuntime r2 = runtime(g2, store(dir.resolve("all-off")), clock);
+        try {
+            set(r2, TelemetryCategory.AI_USAGE, TelemetryMode.SEND);
+            set(r2, TelemetryCategory.DIAGNOSTICS, TelemetryMode.SEND);
+            set(r2, TelemetryCategory.LANGUAGE, TelemetryMode.SEND);
+            set(r2, TelemetryCategory.FEATURE_OUTCOMES, TelemetryMode.SEND);
+            join(r2);
+            record(2);
+            quit(r2); // waits: the receiver is down
+            join(r2);
+            record(1);
+            r2.flushNow();
+            r2.awaitIdle();
+            require(!r2.layout().items().isEmpty() && !r2.layout().spoolSessions().isEmpty(), "waiting and open data");
+            // each category takes the real Send -> Off path, and the protected files are checked after every step
+            for (TelemetryCategory category : new TelemetryCategory[] {TelemetryCategory.AI_USAGE,
+                    TelemetryCategory.DIAGNOSTICS, TelemetryCategory.LANGUAGE, TelemetryCategory.FEATURE_OUTCOMES}) {
+                require(set(r2, category, TelemetryMode.OFF) == TelemetryClientApi.SaveResult.OK,
+                        category.key() + " Off");
+                requireUntouched(outside2, category.key() + " going Off");
+            }
+            require(!r2.consent().anyOn(A) && r2.layout().items().isEmpty() && r2.layout().spoolSessions().isEmpty(),
+                    "the usage-data copies are removed");
+            requireUntouched(outside2, "every category going Off");
+        } finally {
+            r2.haltForSelfTest();
+        }
+        // 3. Delete (DeletionCoordinator -> LocalTelemetryWiper), This instance then All instances
+        Path g3 = dir.resolve("delete").resolve("game");
+        rx.configure(g3);
+        rx.down();
+        rx.clear();
+        List<Seeded> outside3 = seedOutsideTelemetry(g3);
+        TelemetryRuntime r3 = runtime(g3, store(dir.resolve("delete")), clock);
+        try {
+            set(r3, TelemetryCategory.AI_USAGE, TelemetryMode.SEND);
+            join(r3);
+            record(2);
+            quit(r3);
+            seedOldLocalFolder(r3.layout()); // a residue of a failed sweep: the wiper removes the account's files
+            require(!r3.layout().items().isEmpty(), "data to delete");
+            delete(r3, TelemetryClientApi.DeletionScope.THIS_INSTANCE);
+            require(r3.layout().items().isEmpty() && !r3.consent().anyOn(A), "wiped and Off");
+            requireUntouched(outside3, "Delete (this instance)");
+            delete(r3, TelemetryClientApi.DeletionScope.ALL_INSTANCES);
+            requireUntouched(outside3, "Delete (all instances)");
+        } finally {
+            r3.haltForSelfTest();
+        }
+    }
+
+    /** D4: Send chosen but no valid receiver address: a session writes nothing (no outbox item, no local file). */
+    static void sendWithoutReceiverWritesNothing(Path dir, StubReceiver rx) {
+        TestClock clock = clock();
+        Path game = dir.resolve("game");
+        rx.configure(game);
+        rx.up();
+        rx.clear();
+        TelemetryAccountFiles st = store(dir);
+        TelemetryRuntime r = runtime(game, st, clock);
+        try {
+            set(r, TelemetryCategory.AI_USAGE, TelemetryMode.SEND);
+        } finally {
+            r.haltForSelfTest();
+        }
+        // plain http to a public host is refused: no valid receiver address
+        write(game.resolve("playerengine").resolve(TelemetryEndpointResolver.FILE_NAME),
+                "{\"receiver_url\":\"http://tel.example.dev\"}");
+        TelemetryRuntime r2 = runtime(game, st, clock);
+        try {
+            require(!r2.endpoint().valid() && r2.consent().mode(A, TelemetryCategory.AI_USAGE) == TelemetryMode.SEND,
+                    "Send chosen, no valid receiver");
+            join(r2);
+            record(3);
+            clock.advance(Duration.ofMinutes(1));
+            quit(r2);
+            require(filesUnder(r2.layout().outboxDir()).isEmpty() && filesUnder(r2.layout().localDir()).isEmpty(),
+                    "no file under outbox/ or local/");
+            require(r2.layout().state().openSession == null && r2.layout().spoolSessions().isEmpty(),
+                    "the spool is removed as before");
+            require(rx.requests().isEmpty(), "nothing is sent");
+        } finally {
+            r2.haltForSelfTest();
+        }
+    }
+
+    /** View and export work from waiting and sent data only; a {@code local/} residue is never listed or exported. */
+    static void dataViewWaitingAndSentOnly(Path dir, StubReceiver rx) {
+        TestClock clock = clock();
+        Path game = dir.resolve("game");
+        rx.configure(game);
+        rx.up();
+        rx.clear();
+        TelemetryRuntime r = runtime(game, store(dir), clock);
+        try {
+            set(r, TelemetryCategory.AI_USAGE, TelemetryMode.SEND);
+            join(r);
+            record(2);
+            clock.advance(Duration.ofMinutes(1));
+            quit(r); // sent
+            rx.down();
+            join(r);
+            record(1);
+            clock.advance(Duration.ofMinutes(1));
+            quit(r); // waits
+            seedOldLocalFolder(r.layout()); // fixture: a residue a failed sweep left behind
+            r.runStartPass();
+            r.awaitIdle();
+            List<TelemetryClientApi.DataItemView> view = r.dataView();
+            require(view.stream().allMatch(v -> v.state() == TelemetryClientApi.ItemState.WAITING
+                    || v.state() == TelemetryClientApi.ItemState.SENT), "only WAITING and SENT rows: " + view);
+            require(view.stream().anyMatch(v -> v.state() == TelemetryClientApi.ItemState.WAITING)
+                    && view.stream().anyMatch(v -> v.state() == TelemetryClientApi.ItemState.SENT), "both rows: " + view);
+            TelemetryClientApi.ExportResult ex = r.exportReadableCopy().get(30, TimeUnit.SECONDS);
+            require(ex.ok() && ex.folder() != null, "export");
+            for (String f : filesUnder(ex.folder())) {
+                require(f.startsWith("waiting-") || f.startsWith("sent-"), "exported from waiting and sent data: " + f);
+            }
+        } catch (Exception e) {
+            throw new AssertionError(e);
         } finally {
             r.haltForSelfTest();
         }

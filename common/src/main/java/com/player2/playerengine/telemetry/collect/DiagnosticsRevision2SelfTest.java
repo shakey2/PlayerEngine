@@ -48,10 +48,10 @@ import static com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.re
  * {@link DiagnosticsCollector} on a private Log4j context, the loopback stub receiver and real files (each restart is a
  * new runtime on the same folders, and a new game run: its own run tag and an empty name ledger):
  * <ul>
- *   <li>R1 pre-attach: the run's log prefix is read only under the Diagnostics grant the run started with (Local at
+ *   <li>R1 pre-attach: the run's log prefix is read only under the Diagnostics grant the run started with (Off at
  *       start then Send, Send-Off-Send never read it; an unchanged Send does), and on a remote server it is withheld;</li>
- *   <li>R1 crash path: crash data carries the crashed run's own Diagnostics authority (Local stays local, never sent
- *       later); the log member (the {@code prev_log_unavailable} marker) only when that run's grant never changed; no
+ *   <li>R1 crash path: crash data carries the crashed run's own Diagnostics authority (a crash under Off is neither
+ *       kept nor sent later, and nothing is kept on this computer only); the log member (the {@code prev_log_unavailable} marker) only when that run's grant never changed; no
  *       grant evidence, no crash data;</li>
  *   <li>T1: a crash report is a run's only when its whole file carries exactly that run's recorded tag: the reviewer's
  *       case (A Send crashes; B without the tab, no roll, both boundary writes failing, crashes; C), the other
@@ -82,12 +82,11 @@ public final class DiagnosticsRevision2SelfTest {
         rx.up();
         TelemetryRuntime r = null;
         try {
-            // an earlier run saved Diagnostics Local
+            // an earlier run saved Diagnostics Off (AI usage Send)
             r = start(env(dir, rx, clock, ctx));
             set(r, TelemetryCategory.AI_USAGE, TelemetryMode.SEND);
-            set(r, TelemetryCategory.DIAGNOSTICS, TelemetryMode.LOCAL);
             r.haltForSelfTest();
-            // this run starts under Local: its startup WARN is written then; Send is chosen in the menu
+            // this run starts under Off: its startup WARN is written then; Send is chosen in the menu
             Env e1 = env(dir, rx, clock, ctx);
             writeCurrentLog(dir, e1, "STARTUP_LOCAL_MARKER");
             r = start(e1);
@@ -101,7 +100,8 @@ public final class DiagnosticsRevision2SelfTest {
             quit(r);
             String sent = extractOfOnlyBundle(rx);
             require(sent.contains("omega one"), "the line captured under Send is sent: " + sent);
-            require(!sent.contains("STARTUP_LOCAL_MARKER"), "Local log bytes never reach Send through the pre-attach read");
+            require(!sent.contains("STARTUP_LOCAL_MARKER"),
+                    "log bytes of an Off period never reach Send through the pre-attach read");
             require(!DiagnosticsRuntimeSelfTest.localText(r).contains("STARTUP_LOCAL_MARKER"),
                     "the prefix is not read at all under a changed grant");
             r.haltForSelfTest();
@@ -168,11 +168,11 @@ public final class DiagnosticsRevision2SelfTest {
         rx.up();
         TelemetryRuntime r = null;
         try {
-            // run 1: Diagnostics Local; the game crashes outside a world (no session spool); its report carries its tag
+            // run 1: Diagnostics Off (AI usage Send); the game crashes outside a world (no session spool); its report
+            // carries its tag
             Env e1 = env(dir, rx, clock, ctx);
             r = start(e1);
             set(r, TelemetryCategory.AI_USAGE, TelemetryMode.SEND);
-            set(r, TelemetryCategory.DIAGNOSTICS, TelemetryMode.LOCAL);
             r.haltForSelfTest();
             writeCrash(dir, "crash-2026-11-22_10.01.00-server.txt", clock.instant().plusSeconds(60), TYPE_A, FRAME_A,
                     List.of(e1.base.runTag));
@@ -181,28 +181,24 @@ public final class DiagnosticsRevision2SelfTest {
             r = start(env(dir, rx, clock, ctx));
             r.runStartPass();
             r.awaitIdle();
-            require(crashBundles(rx).isEmpty(), "a crash of a Local run is never sent");
-            String local = DiagnosticsRuntimeSelfTest.localText(r);
-            require(local.contains("\"kind\":\"crash\"") && local.contains("IllegalStateException")
-                            && !lower(local).contains("crashguest42") && !local.contains(TelemetryRunTag.MARKER)
-                            && !local.contains(e1.base.runTag),
-                    "kept on this computer, without the free text that may name a player (R3) or the tag: " + local);
-            // the player then chooses Send: the earlier Local crash still never becomes Send
+            require(crashBundles(rx).isEmpty(), "a crash of a run with Diagnostics Off is never sent");
+            require(DiagnosticsRuntimeSelfTest.localText(r).isEmpty() && !Files.exists(r.layout().localDir()),
+                    "nothing of it is kept on this computer (no Local choice any more)");
+            // the player then chooses Send: the earlier crash under Off still never becomes Send
             set(r, TelemetryCategory.DIAGNOSTICS, TelemetryMode.SEND);
             r.runStartPass();
             r.awaitIdle();
-            require(crashBundles(rx).isEmpty(), "Local crash data never gains Send authority later");
+            require(crashBundles(rx).isEmpty(), "crash data of an Off run never gains Send authority later");
             r.haltForSelfTest();
 
-            // run 2 started under Local and switched to Send before it crashed (outside a world): the report is sent,
-            // but a log member would stand for its Local period too and is left out
+            // run 2 started under Off and switched to Send before it crashed (outside a world): the report is sent,
+            // but a log member would stand for its Off period too and is left out
             Path dir2 = dir.resolve("mixed");
             r = start(env(dir2, rx, clock, ctx));
             set(r, TelemetryCategory.AI_USAGE, TelemetryMode.SEND);
-            set(r, TelemetryCategory.DIAGNOSTICS, TelemetryMode.LOCAL);
             r.haltForSelfTest();
             Env m2 = env(dir2, rx, clock, ctx);
-            r = start(m2); // this run starts under Local
+            r = start(m2); // this run starts under Off
             set(r, TelemetryCategory.DIAGNOSTICS, TelemetryMode.SEND);
             r.haltForSelfTest();
             Instant crashAt = clock.instant().plusSeconds(60);

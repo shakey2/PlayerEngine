@@ -94,7 +94,7 @@
         "tasks_cancelled": {"type": "integer", "minimum": 0, "requires_category": "feature_outcomes"},
         "stop_reasons": {
           "type": "object", "maxProperties": 11, "requires_category": "feature_outcomes",
-          "propertyNames": {"enum": ["RETRYABLE", "FATAL", "COMPENSATABLE", "USER_ACTION_REQUIRED", "CANCELLED_OPERATOR", "CANCELLED_DISCONNECT", "CANCELLED_SUPERSEDED", "CANCELLED_SUPERSEDED_BY_SURVIVAL", "CANCELLED_RESPAWN", "FOLLOWED_TARGET_GONE", "BUDGET_HARD_LIMIT"]},
+          "propertyNames": {"enum": ["RETRYABLE", "FATAL", "COMPENSATABLE", "USER_ACTION_REQUIRED", "CANCELLED_OPERATOR", "CANCELLED_DISCONNECT", "CANCELLED_SUPERSEDED", "CANCELLED_SUPERSEDED_BY_SURVIVAL", "CANCELLED_RESPAWN", "FOLLOWED_TARGET_GONE", "BUDGET_HARD_LIMIT", "invalid_argument", "unknown_command", "no_suitable_site", "timeout", "rejected", "other"]},
           "additionalProperties": {"type": "integer", "minimum": 0}
         },
         "features": {
@@ -147,7 +147,7 @@
       "properties": {
         "task_type": {"type": "string", "maxLength": 64, "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"},
         "outcome": {"enum": ["cancelled", "error"]},
-        "stop_reason": {"enum": ["RETRYABLE", "FATAL", "COMPENSATABLE", "USER_ACTION_REQUIRED", "CANCELLED_OPERATOR", "CANCELLED_DISCONNECT", "CANCELLED_SUPERSEDED", "CANCELLED_SUPERSEDED_BY_SURVIVAL", "CANCELLED_RESPAWN", "FOLLOWED_TARGET_GONE", "BUDGET_HARD_LIMIT", null]},
+        "stop_reason": {"enum": ["RETRYABLE", "FATAL", "COMPENSATABLE", "USER_ACTION_REQUIRED", "CANCELLED_OPERATOR", "CANCELLED_DISCONNECT", "CANCELLED_SUPERSEDED", "CANCELLED_SUPERSEDED_BY_SURVIVAL", "CANCELLED_RESPAWN", "FOLLOWED_TARGET_GONE", "BUDGET_HARD_LIMIT", "invalid_argument", "unknown_command", "no_suitable_site", "timeout", "rejected", "other", null]},
         "duration_s": {"type": "integer", "minimum": 0},
         "degradation_codes": {"type": "array", "maxItems": 5, "items": {"type": "string", "maxLength": 64, "pattern": "^[A-Z0-9_]{1,64}$"}},
         "seq": {"type": "integer", "minimum": 0}

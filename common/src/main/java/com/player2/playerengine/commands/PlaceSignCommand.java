@@ -5,6 +5,7 @@ import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
+import com.player2.playerengine.commands.base.CommandFailureCode;
 import com.player2.playerengine.commands.base.CommandException;
 import com.player2.playerengine.player2api.AiConversationFeedback;
 import com.player2.playerengine.tasks.construction.PlaceSignTask;
@@ -58,7 +59,8 @@ public class PlaceSignCommand extends Command {
         String[] u = parser.getArgUnits();
         if (u.length < 4) {
             throw new CommandException(
-                    "place_sign needs at least x y z face. Usage: " + this.getHelpRepresentation());
+                    "place_sign needs at least x y z face. Usage: " + this.getHelpRepresentation(),
+                    CommandFailureCode.INVALID_ARGUMENT);
         }
         int x;
         int y;
@@ -68,13 +70,13 @@ public class PlaceSignCommand extends Command {
             y = Integer.parseInt(u[1].trim());
             z = Integer.parseInt(u[2].trim());
         } catch (NumberFormatException e) {
-            throw new CommandException("place_sign x y z must be integers.");
+            throw new CommandException("place_sign x y z must be integers.", CommandFailureCode.INVALID_ARGUMENT);
         }
         SignAttachFace faceE;
         try {
             faceE = (SignAttachFace) Arg.parseEnum(u[3].trim(), SignAttachFace.class);
         } catch (CommandException e) {
-            throw new CommandException("place_sign face: " + e.getMessage());
+            throw new CommandException("place_sign face: " + e.getMessage(), CommandFailureCode.INVALID_ARGUMENT);
         }
         String[] tailUnits = java.util.Arrays.copyOfRange(u, 4, u.length);
         SignPlacementLineSlots.ParsedTail parsed =

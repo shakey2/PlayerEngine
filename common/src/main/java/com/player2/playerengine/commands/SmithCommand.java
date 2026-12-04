@@ -6,6 +6,7 @@ import com.player2.playerengine.PlayerEngineSettings;
 import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
+import com.player2.playerengine.commands.base.CommandFailureCode;
 import com.player2.playerengine.commands.base.CommandException;
 import com.player2.playerengine.commands.base.ItemList;
 import com.player2.playerengine.executor.RollbackPolicy;
@@ -82,7 +83,8 @@ public class SmithCommand extends Command {
         if (items.items == null || items.items.length != 1) {
             // Player sees the localized form; model keeps a fixed English token (cardinal rule).
             mod.reportAgenticProgress(Component.translatable("message.playerengine.smith.invalid_args_count"), true);
-            this.finishWithError("Specify exactly one item to upgrade, e.g. `smith netherite_pickaxe`.");
+            this.finishWithError("Specify exactly one item to upgrade, e.g. `smith netherite_pickaxe`.",
+                    CommandFailureCode.INVALID_ARGUMENT);
             return;
         }
         ItemTarget target = items.items[0];
@@ -90,7 +92,8 @@ public class SmithCommand extends Command {
         if (output == null) {
             // Player sees the localized form; model keeps a fixed English token (cardinal rule).
             mod.reportAgenticProgress(Component.translatable("message.playerengine.smith.invalid_args_concrete"), true);
-            this.finishWithError("Specify a single concrete item to upgrade, e.g. `smith netherite_pickaxe`.");
+            this.finishWithError("Specify a single concrete item to upgrade, e.g. `smith netherite_pickaxe`.",
+                    CommandFailureCode.INVALID_ARGUMENT);
             return;
         }
 

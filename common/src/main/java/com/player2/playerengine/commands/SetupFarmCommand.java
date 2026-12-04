@@ -4,6 +4,7 @@ import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
+import com.player2.playerengine.commands.base.CommandFailureCode;
 import com.player2.playerengine.commands.base.CommandException;
 import com.player2.playerengine.executor.RollbackPolicy;
 import com.player2.playerengine.tasks.farming.FarmFeedback;
@@ -110,7 +111,8 @@ public final class SetupFarmCommand extends Command {
                         "message.playerengine.farming.setup.invalid_arguments"),
                 true);
         this.finishWithError(
-                "invalid farm location: use setup_farm [bot|owner|x y z] or setup_farm sugar_cane [bot|owner|x y z]; here and player are aliases");
+                "invalid farm location: use setup_farm [bot|owner|x y z] or setup_farm sugar_cane [bot|owner|x y z]; here and player are aliases",
+                CommandFailureCode.INVALID_ARGUMENT);
     }
 
     private void finishFromCaneOutcome(PlayerEngineController mod, SugarCaneSetupTask.Outcome outcome) {
@@ -120,7 +122,7 @@ public final class SetupFarmCommand extends Command {
             if (FarmFeedback.isIndexDegraded(outcome)) this.finishWithNote(modelFeedback);
             else this.finishWithInfo(modelFeedback);
         } else {
-            this.finishWithError(modelFeedback);
+            this.finishWithError(modelFeedback, farmFailureCode(outcome == null ? null : outcome.reason()));
         }
     }
     private void finishFromOutcome(PlayerEngineController mod, FarmTaskOutcome outcome) {
@@ -133,7 +135,20 @@ public final class SetupFarmCommand extends Command {
                 this.finishWithInfo(modelFeedback);
             }
         } else {
-            this.finishWithError(modelFeedback);
+            this.finishWithError(modelFeedback, farmFailureCode(outcome == null ? null : outcome.reason()));
         }
+    }
+
+    public static CommandFailureCode farmFailureCode(
+            com.player2.playerengine.tasks.farming.FarmTaskReason reason) {
+        if (reason == com.player2.playerengine.tasks.farming.FarmTaskReason.NO_SUITABLE_SITE) {
+            return CommandFailureCode.NO_SUITABLE_SITE;
+        }
+        if (reason == com.player2.playerengine.tasks.farming.FarmTaskReason.SETUP_TIMEOUT
+                || reason == com.player2.playerengine.tasks.farming.FarmTaskReason.HARVEST_TIMEOUT
+                || reason == com.player2.playerengine.tasks.farming.FarmTaskReason.RESOURCE_TIMEOUT) {
+            return CommandFailureCode.TIMEOUT;
+        }
+        return CommandFailureCode.OTHER;
     }
 }

@@ -60,7 +60,8 @@ public class GotoTarget {
             z = numbers.get(2);
             yield GotoTarget.GotoTargetCoordType.XYZ;
          }
-         default -> throw new CommandException("Unexpected number of integers passed to coordinate: " + numbers.size());
+         default -> throw new CommandException("Unexpected number of integers passed to coordinate: " + numbers.size(),
+               CommandFailureCode.INVALID_ARGUMENT);
       };
       return new GotoTarget(x, y, z, dimension, type);
    }

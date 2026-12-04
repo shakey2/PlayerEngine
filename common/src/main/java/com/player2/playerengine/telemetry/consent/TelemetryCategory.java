@@ -5,7 +5,8 @@ import org.jetbrains.annotations.Nullable;
 /**
  * The telemetry categories a player chooses separately (plan sections 3 and 5.1). Frozen with
  * {@code TelemetryClientApi} (plan section 19 WS1). {@link #JEV_ROUTING} stays hidden in the UI until it can collect
- * anything.
+ * anything. Each category is Off or Send ({@link TelemetryMode}); there is no "Keep on this computer" choice
+ * (telemetry-qa-plan D1).
  */
 public enum TelemetryCategory {
     DIAGNOSTICS("diagnostics"),

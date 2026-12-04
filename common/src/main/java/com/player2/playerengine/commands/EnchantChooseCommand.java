@@ -4,6 +4,7 @@ import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
+import com.player2.playerengine.commands.base.CommandFailureCode;
 import com.player2.playerengine.commands.base.CommandException;
 import com.player2.playerengine.enchanting.session.EnchantingOfferManager;
 import com.player2.playerengine.enchanting.session.EnchantingOutcome;
@@ -39,7 +40,7 @@ public final class EnchantChooseCommand extends Command {
             EnchantingOutcome.Message invalid =
                     EnchantingOutcome.message(EnchantingOutcome.Kind.CHOOSE_SYNTAX_INVALID);
             report(mod, invalid);
-            finishWithError(invalid.model());
+            finishWithError(invalid.model(), CommandFailureCode.INVALID_ARGUMENT);
             return;
         }
         String token = parser.get(String.class);
@@ -49,7 +50,7 @@ public final class EnchantChooseCommand extends Command {
             EnchantingOutcome.Message invalid =
                     EnchantingOutcome.message(EnchantingOutcome.Kind.CHOOSE_SYNTAX_INVALID);
             report(mod, invalid);
-            finishWithError(invalid.model());
+            finishWithError(invalid.model(), CommandFailureCode.INVALID_ARGUMENT);
             return;
         }
         int row = Integer.parseInt(rowText);

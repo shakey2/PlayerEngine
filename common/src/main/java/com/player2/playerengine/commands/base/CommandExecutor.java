@@ -116,7 +116,8 @@ public class CommandExecutor {
 
          try {
             if (command == null) {
-               getException.accept(new CommandException("Invalid command:" + part));
+               getException.accept(new CommandException("Invalid command:" + part,
+                     CommandFailureCode.UNKNOWN_COMMAND));
                this.executeRecursive(commands, parts, index + 1, dispatchContext, accumulatedNote, onFinish,
                      onFinishWithNote, onDurablyReported, onCancelled, getException);
             } else {
@@ -149,7 +150,8 @@ public class CommandExecutor {
                   onDurablyReported);
             }
          } catch (CommandException var9) {
-            getException.accept(new CommandException(var9.getMessage() + "\nUsage: " + command.getHelpRepresentation(), var9));
+            getException.accept(new CommandException(var9.getMessage() + "\nUsage: "
+                  + command.getHelpRepresentation(), var9, var9.failureCode()));
          }
       }
    }

@@ -4,6 +4,7 @@ import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
 import com.player2.playerengine.commands.base.CommandException;
+import com.player2.playerengine.commands.base.CommandFailureCode;
 import com.player2.playerengine.enchanting.session.EnchantingOfferManager;
 import com.player2.playerengine.enchanting.session.EnchantingOutcome;
 import com.player2.playerengine.tasks.enchanting.EnchantPreviewTask;
@@ -34,7 +35,8 @@ public final class EnchantPreviewCommand extends Command {
     protected void call(PlayerEngineController mod, ArgParser parser) throws CommandException {
         if (parser.getArgUnits() != null && parser.getArgUnits().length != 0) {
             report(mod, EnchantingOutcome.message(EnchantingOutcome.Kind.OFFER_INVALID));
-            finishWithError(EnchantingOutcome.message(EnchantingOutcome.Kind.OFFER_INVALID).model());
+            finishWithError(EnchantingOutcome.message(EnchantingOutcome.Kind.OFFER_INVALID).model(),
+                    CommandFailureCode.INVALID_ARGUMENT);
             return;
         }
         if (manager == null) {

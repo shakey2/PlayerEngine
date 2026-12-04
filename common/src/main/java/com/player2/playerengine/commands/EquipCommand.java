@@ -4,6 +4,7 @@ import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
+import com.player2.playerengine.commands.base.CommandFailureCode;
 import com.player2.playerengine.commands.base.CommandException;
 import com.player2.playerengine.commands.base.ItemList;
 import com.player2.playerengine.tasks.misc.EquipArmorTask;
@@ -62,12 +63,14 @@ public class EquipCommand extends Command {
             } else if (WeaponVer.isMeleeWeapon(probe)) {
                hasWeapon = true;
             } else {
-               throw new CommandException("'" + item.toString().toUpperCase() + "' cannot be equipped!");
+               throw new CommandException("'" + item.toString().toUpperCase() + "' cannot be equipped!",
+                     CommandFailureCode.INVALID_ARGUMENT);
             }
          }
       }
       if (hasArmor && hasWeapon) {
-         throw new CommandException("Cannot mix armor and weapons in one equip command.");
+         throw new CommandException("Cannot mix armor and weapons in one equip command.",
+               CommandFailureCode.INVALID_ARGUMENT);
       }
       if (hasWeapon) {
          mod.runUserTask(new EquipWeaponTask(true, items), () -> this.finish());

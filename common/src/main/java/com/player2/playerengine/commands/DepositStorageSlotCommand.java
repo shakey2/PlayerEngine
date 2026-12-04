@@ -6,6 +6,7 @@ import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
 import com.player2.playerengine.commands.base.CommandException;
+import com.player2.playerengine.commands.base.CommandFailureCode;
 import com.player2.playerengine.containeraccess.ContainerResolver;
 import com.player2.playerengine.containeraccess.ResolvedContainer;
 import com.player2.playerengine.containeraccess.ScanReportFormatter;
@@ -139,7 +140,8 @@ public class DepositStorageSlotCommand extends Command {
             AiConversationFeedback.enqueueInfo(mod, receipt);
             this.finish();
         } else {
-            reportFailure(mod, pos, task.resolvedContainer(), task.failures(), reqSummary);
+            reportFailure(mod, pos, task.resolvedContainer(), task.failures(), reqSummary,
+                    CommandFailureCode.OTHER);
         }
     }
 
@@ -147,12 +149,14 @@ public class DepositStorageSlotCommand extends Command {
     private void failNow(PlayerEngineController mod, BlockPos pos, StorageAccessCode code,
                          String detail, String reqSummary) {
         reportFailure(mod, pos, null,
-                List.of(new ScanReportFormatter.EntryFailure(code, "", detail)), reqSummary);
+                List.of(new ScanReportFormatter.EntryFailure(code, "", detail)), reqSummary,
+                CommandFailureCode.fromStorageAccessCode(code));
     }
 
     private void reportFailure(
             PlayerEngineController mod, BlockPos pos, ResolvedContainer rc,
-            List<ScanReportFormatter.EntryFailure> failures, String reqSummary) {
+            List<ScanReportFormatter.EntryFailure> failures, String reqSummary,
+            CommandFailureCode failureCode) {
         if (failures.isEmpty()) {
             // Defensive: an interrupted session can end without a recorded failure entry.
             failures = List.of(new ScanReportFormatter.EntryFailure(
@@ -170,7 +174,7 @@ public class DepositStorageSlotCommand extends Command {
                 + " kind=" + kindToken(rc)
                 + " req=" + reqSummary
                 + " detail=\"" + text + "\" bot=" + botName(mod));
-        this.finishWithError(text);
+        this.finishWithError(text, failureCode);
     }
 
     // ------------------------------------------------------------------ rendering helpers

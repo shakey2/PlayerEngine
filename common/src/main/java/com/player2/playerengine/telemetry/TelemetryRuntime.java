@@ -32,6 +32,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
@@ -74,12 +75,14 @@ import java.util.function.Supplier;
  * <ul>
  *   <li><b>Authority.</b> The committed per-category consent generation ({@link TelemetryConsentStore.Entry}) is the
  *       only collection authority. Each record, spool partition and diagnostics segment carries the mode and
- *       generation it was captured under; Send data stays sendable only while its category keeps that generation,
- *       Local data only while no Off happened since. Nothing captured as Local ever becomes Send.</li>
+ *       generation it was captured under; Send data stays sendable only while its category keeps that generation.
+ *       There are two choices, Off and Send (telemetry-qa-plan D1): nothing is kept on this computer only. A saved
+ *       {@code local} reads as Off and is rewritten to {@code "off"} at start; files a former Local lane left under
+ *       {@code local/} are swept at every start and are never read, listed or uploaded.</li>
  *   <li><b>Session.</b> none &rarr; spool + durable {@code open_session} marker &rarr; armed &rarr; quiesced &rarr;
- *       committed destinations (outbox bundle, local artifact, pending local diagnostics segments) &rarr; marker and
- *       spool removed. A failed commit keeps the marker, the spool and an in-memory pending close; the next join
- *       retries it first and opens no new session while it still fails. Recovery rebuilds both partitions.</li>
+ *       committed destination (outbox bundle) &rarr; marker and spool removed. A failed commit keeps the marker, the
+ *       spool and an in-memory pending close; the next join retries it first and opens no new session while it still
+ *       fails. Recovery rebuilds the Send partition only.</li>
  *   <li><b>Upload.</b> A bundle's handled-error fingerprints stay pending until stored:true; an item uploads only
  *       under its account's current or prior iid (a deleted generation never uploads).</li>
  * </ul>
@@ -94,7 +97,6 @@ public final class TelemetryRuntime {
     static final Duration RUN_END_SLACK = Duration.ofSeconds(5);
     public static final int QUEUE_CAP = 2048;
     public static final long SPOOL_RECORDS_CAP = 1L << 20;
-    public static final int LOCAL_SESSION_CAP = 2 * 1024 * 1024;
     /** Other players' names known to the scrubber (bounded; never written to disk). */
     public static final int MAX_PLAYER_NAMES = 256;
     static final String DIAG_SEGMENT_PREFIX = "diag-";
@@ -215,7 +217,7 @@ public final class TelemetryRuntime {
     /**
      * The committed Diagnostics grant this run started under (ZAR-656 R1). The first attach may read this run's log
      * from its start (6.2) only while the session's Diagnostics grant is still exactly this one: every byte of that
-     * prefix was then written under the same mode and generation. Any change before the attach (Local to Send, Off
+     * prefix was then written under the same mode and generation. Any change before the attach (Send to Off
      * and back) gives a new generation, and the prefix is not read.
      */
     private final @Nullable Grant diagStartGrant;
@@ -402,7 +404,8 @@ public final class TelemetryRuntime {
 
     /**
      * Runtime start. Reads only the settings file (done in the constructor) and lists the deletion and outbox
-     * folders. With every category Off, no note and no waiting item, nothing else happens.
+     * folders. With every category Off, no note, no waiting item and nothing left of the former Local choice (a saved
+     * {@code local} or a {@code local/} folder, telemetry-qa-plan D2/D3), nothing else happens.
      */
     public void start() {
         if (!started.compareAndSet(false, true)) {
@@ -414,7 +417,9 @@ public final class TelemetryRuntime {
         boolean notes = !DeletionNote.loadAll(layout.deletionDir()).isEmpty();
         boolean waiting = env.uiPresent() && Files.isDirectory(layout.outboxDir()) && !layout.items().isEmpty();
         boolean recovery = anyOn && Files.exists(layout.stateFile());
-        if (!anyOn && !notes && !waiting && !recovery) {
+        // a saved local choice or a local/ folder is retired once (rewrite to "off", sweep); afterwards P3 holds again
+        boolean retired = consent.hasRetiredModes() || Files.exists(layout.localDir(), LinkOption.NOFOLLOW_LINKS);
+        if (!anyOn && !notes && !waiting && !recovery && !retired) {
             return; // P3: nothing runs or is written while everything is Off
         }
         submit(() -> {
@@ -477,6 +482,9 @@ public final class TelemetryRuntime {
     private void startupWork() {
         String n = signedIn();
         Instant now = clock.instant();
+        // a saved local already reads as Off; the file now says "off" too (D2). A failed write stays Off in memory
+        // and is retried at the next start or the next committed choice.
+        consent.rewriteRetiredModes(now);
         boolean anyOn = n != null && collecting(n);
         if (Files.isDirectory(layout.root())) {
             layout.startupCleanup(now);
@@ -504,11 +512,11 @@ public final class TelemetryRuntime {
         // data that carries that run's recorded tag is that run's (ZAR-673 T1); before this run records its own tag
         // (markAlive below). A voided authority (extra safety) covers nothing.
         boolean voided = priorAuthorityVoided || (prevAlive != null && layout.authorityVoided(prevAlive));
-        CrashAuthority auth = voided ? new CrashAuthority(false, false, false)
+        CrashAuthority auth = voided ? new CrashAuthority(false, false)
                 : crashAuthority(consent.entry(n), Grant.fromJson(s.diagGrant), Grant.fromJson(s.runDiagGrant));
         // crash scan first, so a recovered bundle carries unclean_exit only when no crash report exists
         List<CrashFinding> crashes = List.of();
-        if ((auth.send() || auth.local()) && prevAlive != null && n.equals(prevAccount) && s.runTag != null) {
+        if (auth.send() && prevAlive != null && n.equals(prevAccount) && s.runTag != null) {
             DiagnosticsCollector dc = diagnostics();
             if (dc != null) {
                 Instant nextStart = s.authorityUntil != null && s.authorityUntil.isBefore(runtimeStartedAt)
@@ -548,27 +556,25 @@ public final class TelemetryRuntime {
     }
 
     /**
-     * What crash data found at this start may become: sent, kept on this computer, and with a log member (since
-     * ZAR-676 R4-T1 only the {@code prev_log_unavailable} marker: no earlier run's log file is read).
+     * What crash data found at this start may become: sent, and with a log member (since ZAR-676 R4-T1 only the
+     * {@code prev_log_unavailable} marker: no earlier run's log file is read). Nothing is kept on this computer only.
      */
-    record CrashAuthority(boolean send, boolean local, boolean slice) {}
+    record CrashAuthority(boolean send, boolean slice) {}
 
     /**
      * The authority of crash data found now (ZAR-656 R1): the Diagnostics grant the crashed run last recorded. A crash
-     * report is sent only while Diagnostics is still Send under that same generation, kept locally only while no Off
-     * happened since; the crash bundle's log member stands for the whole crashed run, so it is added only when that
-     * run's grant never changed during it. Missing grant evidence (an older state file, a failed write) fails closed.
+     * report is sent only while Diagnostics is still Send under that same generation; the crash bundle's log member
+     * stands for the whole crashed run, so it is added only when that run's grant never changed during it. Missing
+     * grant evidence (an older state file, a failed write, a former {@code local} grant) fails closed.
      */
     CrashAuthority crashAuthority(TelemetryConsentStore.Entry e, @Nullable Grant latest, @Nullable Grant runStart) {
         if (latest == null || !latest.mode().records()) {
-            return new CrashAuthority(false, false, false);
+            return new CrashAuthority(false, false);
         }
         boolean send = latest.mode() == TelemetryMode.SEND && sendValid(e, TelemetryCategory.DIAGNOSTICS, latest.gen())
                 && endpoint.valid() && e.consentId != null && e.consentAt != null;
-        boolean local = !send && localValid(e, TelemetryCategory.DIAGNOSTICS, latest.off());
-        boolean slice = runStart != null && (send ? runStart.equals(latest)
-                : runStart.mode().records() && runStart.off() == latest.off());
-        return new CrashAuthority(send, local, slice && (send || local));
+        boolean slice = send && runStart != null && runStart.equals(latest);
+        return new CrashAuthority(send, slice);
     }
 
     /**
@@ -668,7 +674,7 @@ public final class TelemetryRuntime {
 
     /**
      * The game language changed during play (client thread). The new language state (and its L3 probe) is recorded
-     * on the telemetry thread while Language is Local or Send.
+     * on the telemetry thread while Language is Send.
      */
     public void onLanguageChanged(@Nullable String gameLang, @Nullable LanguageProbe languageProbe) {
         lastLanguageProbe = languageProbe;
@@ -935,21 +941,18 @@ public final class TelemetryRuntime {
                                    boolean wasAnyOn, boolean nowAnyOn) {
         SessionState s = session != null && session.account.equals(n) ? session : null;
         if (!nowAnyOn) {
-            // all categories Off: spool and outbox deleted; local-only data kept
+            // all categories Off: spool and outbox deleted (only under data/telemetry/; nothing else is touched)
             stopCollectionFor(n);
             layout.removeIf(i -> i.account().equals(n));
             cancelAliveIfIdle();
             return;
         }
         if (old == TelemetryMode.SEND && mode != TelemetryMode.SEND) {
-            // sharing revoked: outbox bundles containing it are deleted; this session's Send records of it dropped
+            // turned Off: outbox bundles containing it are deleted; this session's records of it dropped
             layout.removeIf(i -> i.account().equals(n) && i.categories().contains(c));
             if (s != null) {
-                s.resetSend(c);
+                s.reset(c);
             }
-        }
-        if (mode == TelemetryMode.OFF && s != null) {
-            s.resetLocal(c);
         }
         if (mode == TelemetryMode.SEND && old != TelemetryMode.SEND && s != null) {
             s.consentChangedMidSession = true;
@@ -1141,14 +1144,8 @@ public final class TelemetryRuntime {
         return e.mode(c) == TelemetryMode.SEND && e.generation(c) == gen;
     }
 
-    /** Local data captured after off generation {@code off} is still kept: no Off since, still recording. */
-    private static boolean localValid(TelemetryConsentStore.Entry e, TelemetryCategory c, long off) {
-        return e.mode(c).records() && e.offGeneration(c) == off;
-    }
-
     private static boolean valid(TelemetryConsentStore.Entry e, TelemetryCategory c, Grant g) {
-        return g.mode() == TelemetryMode.SEND ? sendValid(e, c, g.gen())
-                : g.mode() == TelemetryMode.LOCAL && localValid(e, c, g.off());
+        return g.mode() == TelemetryMode.SEND && sendValid(e, c, g.gen());
     }
 
     // ---- sessions -----------------------------------------------------------------------------------------------
@@ -1160,7 +1157,7 @@ public final class TelemetryRuntime {
     /** One diagnostics capture segment: one Diagnostics mode and generation (T01). */
     private record Segment(String dirName, UUID captureId, Grant grant) {}
 
-    /** One open session: per-category aggregators for Send and Local records, line buffers, the bounded queue. */
+    /** One open session: per-category aggregators of Send records, line buffers, the bounded queue. */
     private final class SessionState implements TelemetrySessionSink {
         final String sessionId;
         final String account;
@@ -1176,9 +1173,7 @@ public final class TelemetryRuntime {
         final AtomicInteger queued = new AtomicInteger();
         final AtomicInteger dropped = new AtomicInteger();
         final Map<TelemetryCategory, SessionAggregator> sendAgg = new EnumMap<>(TelemetryCategory.class);
-        final Map<TelemetryCategory, SessionAggregator> localAgg = new EnumMap<>(TelemetryCategory.class);
         final Map<TelemetryCategory, List<JsonObject>> sendLines = new EnumMap<>(TelemetryCategory.class);
-        final Map<TelemetryCategory, List<JsonObject>> localLines = new EnumMap<>(TelemetryCategory.class);
         boolean dirty;
         @Nullable Segment segment;
         int nextSegment = 1;
@@ -1230,16 +1225,11 @@ public final class TelemetryRuntime {
             return map.computeIfAbsent(c, k -> new SessionAggregator(UUID.fromString(sessionId)));
         }
 
-        void resetSend(TelemetryCategory c) {
+        /** Drops the category's records of this session. */
+        void reset(TelemetryCategory c) {
             sendAgg.remove(c);
             sendLines.remove(c);
             dirty = true;
-        }
-
-        void resetLocal(TelemetryCategory c) {
-            resetSend(c);
-            localAgg.remove(c);
-            localLines.remove(c);
         }
     }
 
@@ -1403,25 +1393,16 @@ public final class TelemetryRuntime {
                 continue; // turned Off after it was queued
             }
             Grant was = t.grant();
-            boolean send;
-            if (was.mode() == TelemetryMode.SEND) {
-                if (was.gen() != now.gen()) {
-                    continue; // sharing changed after it was queued: a revoked Send record is never admitted (T02)
-                }
-                send = true;
-            } else {
-                if (was.off() != now.off()) {
-                    continue; // an Off since it was queued discarded it
-                }
-                send = false; // captured as Local: stays Local, even if the category is Send now
+            if (was.mode() != TelemetryMode.SEND || was.gen() != now.gen()) {
+                continue; // sharing changed after it was queued: a revoked Send record is never admitted (T02)
             }
             try {
-                s.agg(send ? s.sendAgg : s.localAgg, c).add(r);
+                s.agg(s.sendAgg, c).add(r);
                 String member = r.member();
                 if ("ai_calls".equals(member) || "failures".equals(member)) {
                     JsonObject line = r.toJson();
                     line.addProperty("$member", member);
-                    List<JsonObject> lines = (send ? s.sendLines : s.localLines).computeIfAbsent(c, k -> new ArrayList<>());
+                    List<JsonObject> lines = s.sendLines.computeIfAbsent(c, k -> new ArrayList<>());
                     lines.add(line);
                     trimLines(lines);
                 }
@@ -1461,18 +1442,17 @@ public final class TelemetryRuntime {
 
     /**
      * {@code spool/<sid>/records.jsonl}: line 1 the aggregate snapshot (each partition with the generation it is
-     * valid under), then the record lines (rewritten atomically).
+     * valid under), then the record lines (rewritten atomically). Only the Send partition is written; recovery ignores
+     * a {@code local} partition an older run left (telemetry-qa-plan D5).
      */
     private void writeSpoolSnapshot(SessionState s) {
         JsonObject head = new JsonObject();
         head.addProperty("schema", "tel-spool/2");
         head.add("send", snapshotSections(s.sendAgg, s.sendLines, s.grants));
-        head.add("local", snapshotSections(s.localAgg, s.localLines, s.grants));
         head.addProperty("dropped_records", s.dropped.get());
         head.addProperty("consent_changed_mid_session", s.consentChangedMidSession);
         StringBuilder b = new StringBuilder(head.toString()).append('\n');
         appendLines(b, s.sendLines, "send");
-        appendLines(b, s.localLines, "local");
         byte[] bytes = b.toString().getBytes(StandardCharsets.UTF_8);
         if (bytes.length <= SPOOL_RECORDS_CAP) {
             layout.writeSpoolFile(s.sessionId, "records.jsonl", bytes);
@@ -1543,7 +1523,6 @@ public final class TelemetryRuntime {
         int dropped;
         boolean uncleanExit;
         final Map<TelemetryCategory, CatData> send = new EnumMap<>(TelemetryCategory.class);
-        final Map<TelemetryCategory, CatData> local = new EnumMap<>(TelemetryCategory.class);
         @Nullable DiagnosticsMembers diag;
         @Nullable Grant diagGrant;
         @Nullable String diagDir;
@@ -1617,7 +1596,6 @@ public final class TelemetryRuntime {
         f.dropped = s.dropped.get();
         f.uncleanExit = false;
         fill(f.send, s.sendAgg, s.sendLines, p.grants());
-        fill(f.local, s.localAgg, s.localLines, p.grants());
         f.diag = p.diag();
         f.diagGrant = p.diagSegment() == null ? null : p.diagSegment().grant();
         f.diagDir = p.diagSegment() == null ? null : p.diagSegment().dirName();
@@ -1653,10 +1631,11 @@ public final class TelemetryRuntime {
     }
 
     /**
-     * Commits a session's destinations, idempotently: the outbox bundle (unless already stored), the local artifact
-     * (unless already written), every pending Local diagnostics segment; then the marker and the spool are removed.
-     * Every partition is re-checked against the current consent generations first. False when any destination
-     * failed: nothing is removed then, so the source stays owned and recoverable.
+     * Commits a session's destination, idempotently: the outbox bundle (unless already stored); earlier diagnostics
+     * segments are discarded; then the marker and the spool are removed. Every partition is re-checked against the
+     * current consent generations first. With a Send category but no valid receiver address nothing is written at
+     * all: the records are dropped (telemetry-qa-plan D4, no hidden local store). False when the bundle failed:
+     * nothing is removed then, so the source stays owned and recoverable.
      */
     private boolean commit(Finalisation f) {
         TelemetryConsentStore.Entry e = consent.entry(f.account);
@@ -1664,35 +1643,22 @@ public final class TelemetryRuntime {
         boolean receiver = endpoint.valid();
         // admit only partitions still authorized by the current generations (T01, T02, T08)
         Map<TelemetryCategory, CatData> send = new EnumMap<>(TelemetryCategory.class);
-        Map<TelemetryCategory, CatData> local = new EnumMap<>(TelemetryCategory.class);
         f.send.forEach((c, d) -> {
             if (sendValid(e, c, d.gen())) {
                 send.put(c, d);
             }
         });
-        f.local.forEach((c, d) -> {
-            if (localValid(e, c, d.off())) {
-                local.put(c, d);
-            }
-        });
         DiagnosticsMembers diag = f.diag != null && f.diagGrant != null
                 && valid(e, TelemetryCategory.DIAGNOSTICS, f.diagGrant) ? f.diag : null;
-        boolean diagSend = diag != null && f.diagGrant.mode() == TelemetryMode.SEND && receiver;
         // 1. the outbox bundle
         if (hasSend(modes) && receiver && !layout.sessionStored(f.sessionId)) {
-            if (!storeBundle(f, e, modes, send, diagSend ? diag : null)) {
+            if (!storeBundle(f, e, modes, send, diag)) {
                 return false;
             }
         }
-        // 2. the local artifact (Local categories, Send ones without a receiver, Local records of Send categories)
-        if (!writeLocalArtifact(f, modes, send, local, diag != null && !diagSend ? diag : null, receiver)) {
-            return false;
-        }
-        // 3. earlier Local diagnostics segments whose own local commit failed at their split
-        if (!commitPendingSegments(f.account, f.sessionId, f.diagDir, e, f.names)) {
-            return false;
-        }
-        // 4. retire the marker, then the spool
+        // 2. earlier diagnostics segments (revoked at their split) are discarded
+        discardOtherSegments(f.sessionId, f.diagDir);
+        // 3. retire the marker, then the spool
         if (!clearMarker(f.sessionId)) {
             return false;
         }
@@ -1896,91 +1862,6 @@ public final class TelemetryRuntime {
         return modes.containsValue(TelemetryMode.SEND);
     }
 
-    /**
-     * "Keep on this computer" data of the session: whole categories that are Local now (or Send with no receiver),
-     * plus the Local-tagged records of a category switched to Send mid-session (consent never expands backwards, so
-     * they stay on this computer). Written once: an existing artifact for the session means it is already committed.
-     */
-    private boolean writeLocalArtifact(Finalisation f, Map<TelemetryCategory, TelemetryMode> modes,
-                                       Map<TelemetryCategory, CatData> send, Map<TelemetryCategory, CatData> local,
-                                       @Nullable DiagnosticsMembers diag, boolean receiver) {
-        Set<TelemetryCategory> whole = EnumSet.noneOf(TelemetryCategory.class);
-        Set<TelemetryCategory> localTaggedOnly = EnumSet.noneOf(TelemetryCategory.class);
-        for (TelemetryCategory c : TelemetryCategory.values()) {
-            TelemetryMode m = modes.get(c);
-            if (m == TelemetryMode.LOCAL || (m == TelemetryMode.SEND && !receiver)) {
-                whole.add(c);
-            } else if (m == TelemetryMode.SEND && local.containsKey(c)) {
-                localTaggedOnly.add(c);
-            }
-        }
-        if (diag != null && !whole.contains(TelemetryCategory.DIAGNOSTICS)) {
-            localTaggedOnly.add(TelemetryCategory.DIAGNOSTICS); // a Local segment of a category that is Send now
-        }
-        if (whole.isEmpty() && localTaggedOnly.isEmpty()) {
-            return true;
-        }
-        if (Files.exists(layout.localFile(f.account, f.sessionId))) {
-            return true; // already committed by an earlier attempt
-        }
-        JsonObject j = new JsonObject();
-        j.addProperty("schema", "tel-local/1");
-        j.addProperty("session_id", f.sessionId);
-        j.addProperty("start_at", TelemetryIds.formatInstant(f.startAt));
-        j.addProperty("end_at", TelemetryIds.formatInstant(f.endAt == null ? clock.instant() : f.endAt));
-        j.addProperty("ended_by", f.endedBy);
-        JsonObject cats = new JsonObject();
-        whole.forEach(c -> cats.addProperty(c.key(), modes.get(c).key()));
-        localTaggedOnly.forEach(c -> cats.addProperty(c.key(), TelemetryMode.LOCAL.key()));
-        j.add("categories", cats);
-        JsonObject sections = new JsonObject();
-        JsonArray events = new JsonArray();
-        JsonArray lines = new JsonArray();
-        Set<TelemetryCategory> all = EnumSet.noneOf(TelemetryCategory.class);
-        all.addAll(whole);
-        all.addAll(localTaggedOnly);
-        for (TelemetryCategory c : all) {
-            List<CatData> parts = new ArrayList<>(2);
-            if (local.containsKey(c)) {
-                parts.add(local.get(c));
-            }
-            if (whole.contains(c) && send.containsKey(c)) {
-                parts.add(send.get(c));
-            }
-            for (CatData d : parts) {
-                for (Map.Entry<String, JsonElement> sec : d.summary().entrySet()) {
-                    sections.add(sec.getKey(), sec.getValue());
-                }
-                for (CandidateEvent ce : d.events()) {
-                    JsonObject ej = new JsonObject();
-                    ej.addProperty("event", ce.event());
-                    ej.addProperty("t", TelemetryIds.formatInstant(ce.t()));
-                    ej.add("properties", ce.properties());
-                    events.add(ej);
-                }
-                d.lines().forEach(lines::add);
-            }
-        }
-        j.add("summary", sections);
-        j.add("events", events);
-        j.add("records", lines);
-        if (diag != null) {
-            addDiagnostics(j, diag); // only a segment still authorized for this computer reaches here
-        }
-        return layout.writeLocal(f.account, f.sessionId, BundleWriter.gzip(j.toString().getBytes(StandardCharsets.UTF_8)));
-    }
-
-    private void addDiagnostics(JsonObject j, DiagnosticsMembers diag) {
-        j.add("diagnostics", diagnosticsSection(diag.counts()));
-        byte[] text = diag.logExtractMember();
-        if (text != null && text.length > 0) {
-            byte[] plain = text.length > 1 && (text[0] & 0xff) == 0x1f && (text[1] & 0xff) == 0x8b
-                    ? BundleWriter.inflate(text, LOCAL_SESSION_CAP) : text;
-            j.addProperty("log_extract", new String(plain, 0, Math.min(plain.length, LOCAL_SESSION_CAP),
-                    StandardCharsets.UTF_8));
-        }
-    }
-
     // ---- diagnostics segments (T01) ------------------------------------------------------------------------------
 
     private Path segmentDir(String sid, String dirName) {
@@ -1990,17 +1871,14 @@ public final class TelemetryRuntime {
     /** A Diagnostics change during a session: the current segment closes; a new one opens unless Off. */
     private void diagnosticsChanged(SessionState s, TelemetryMode mode) {
         if (mode == TelemetryMode.OFF) {
-            detachAllSegments(s); // Off discards this session's diagnostics, including segments kept for a local commit
+            detachAllSegments(s); // Off discards this session's diagnostics
             return;
         }
         closeSegment(s);
         attachDiagnostics(s);
     }
 
-    /**
-     * Closes the current segment at a consent boundary. A Local segment is committed to its own local artifact now
-     * (a failed write keeps its folder, retried at the session's commit); a Send segment is discarded (revoked).
-     */
+    /** Closes the current segment at a consent boundary: its grant is revoked, so it is discarded. */
     private void closeSegment(SessionState s) {
         Segment seg = s.segment;
         if (seg == null) {
@@ -2014,63 +1892,20 @@ public final class TelemetryRuntime {
         }
         try {
             dc.detach();
-            if (seg.grant().mode() == TelemetryMode.LOCAL) {
-                DiagnosticsMembers m = dc.finishSession(seg.captureId(), segmentDir(s.sessionId, seg.dirName()),
-                        BundleWriter.LOG_EXTRACT.compressed(), namesOfThisRun());
-                if (writeSegmentLocal(s.account, s.sessionId, seg.dirName(), m)) {
-                    layout.deleteSpoolSubdir(s.sessionId, seg.dirName());
-                }
-            } else {
-                dc.discardSession(seg.captureId(), segmentDir(s.sessionId, seg.dirName()));
-                layout.deleteSpoolSubdir(s.sessionId, seg.dirName());
-            }
+            dc.discardSession(seg.captureId(), segmentDir(s.sessionId, seg.dirName()));
+            layout.deleteSpoolSubdir(s.sessionId, seg.dirName());
         } catch (RuntimeException e) {
-            // a segment that could not be finished keeps its folder; its grant decides at the commit
+            // a segment that could not be discarded keeps its folder; the session's commit discards it
         }
     }
 
-    private boolean writeSegmentLocal(String account, String sid, String dirName, DiagnosticsMembers m) {
-        if (Files.exists(layout.localFile(account, sid + "-" + dirName))) {
-            return true;
-        }
-        JsonObject j = new JsonObject();
-        j.addProperty("schema", "tel-local/1");
-        j.addProperty("session_id", sid);
-        JsonObject cats = new JsonObject();
-        cats.addProperty(TelemetryCategory.DIAGNOSTICS.key(), TelemetryMode.LOCAL.key());
-        j.add("categories", cats);
-        addDiagnostics(j, m);
-        return layout.writeLocal(account, sid + "-" + dirName, BundleWriter.gzip(j.toString().getBytes(StandardCharsets.UTF_8)));
-    }
-
-    /** Segment folders other than {@code current}: committed locally when still authorized, else discarded. */
-    private boolean commitPendingSegments(String account, String sid, @Nullable String current,
-                                          TelemetryConsentStore.Entry e, NameGuard names) {
-        DiagnosticsCollector dc = diagnostics();
-        boolean ok = true;
+    /** Segment folders other than {@code current} were revoked at their split (or by an older run): discarded. */
+    private void discardOtherSegments(String sid, @Nullable String current) {
         for (String name : layout.spoolSubdirs(sid, DIAG_SEGMENT_PREFIX)) {
-            if (name.equals(current)) {
-                continue;
+            if (!name.equals(current)) {
+                layout.deleteSpoolSubdir(sid, name);
             }
-            Grant g = Grant.fromJson(layout.readSpoolJson(sid, name + "/" + DIAG_GRANT_FILE));
-            boolean keep = g != null && g.mode() == TelemetryMode.LOCAL
-                    && localValid(e, TelemetryCategory.DIAGNOSTICS, g.off()) && dc != null;
-            if (keep) {
-                try {
-                    DiagnosticsMembers m = dc.finishSession(UUID.randomUUID(), segmentDir(sid, name),
-                            BundleWriter.LOG_EXTRACT.compressed(), names);
-                    if (!writeSegmentLocal(account, sid, name, m)) {
-                        ok = false;
-                        continue;
-                    }
-                } catch (RuntimeException ex) {
-                    ok = false;
-                    continue;
-                }
-            }
-            layout.deleteSpoolSubdir(sid, name);
         }
-        return ok;
     }
 
     private @Nullable DiagnosticsCollector diagnostics() {
@@ -2224,7 +2059,7 @@ public final class TelemetryRuntime {
         // the spool was left by a run whose player names are gone: its text passes the conservative exclusion (R3)
         f.names = NameGuard.unavailable();
         readSnapshot(sid, f);
-        // the newest valid segment travels with the session; older Local ones get their own local artifact
+        // the newest valid (Send) segment travels with the session; older ones are discarded at the commit
         TelemetryConsentStore.Entry e = consent.entry(n);
         DiagnosticsCollector dc = diagnostics();
         List<String> segs = layout.spoolSubdirs(sid, DIAG_SEGMENT_PREFIX);
@@ -2261,7 +2096,6 @@ public final class TelemetryRuntime {
         }
         String[] all = new String(snapshot, StandardCharsets.UTF_8).split("\n");
         Map<TelemetryCategory, List<JsonObject>> sendLines = new EnumMap<>(TelemetryCategory.class);
-        Map<TelemetryCategory, List<JsonObject>> localLines = new EnumMap<>(TelemetryCategory.class);
         JsonObject head;
         try {
             head = JsonParser.parseString(all[0]).getAsJsonObject();
@@ -2277,14 +2111,15 @@ public final class TelemetryRuntime {
                 if (c == null) {
                     continue;
                 }
-                ("send".equals(str(w, "mode")) ? sendLines : localLines).computeIfAbsent(c, k -> new ArrayList<>())
-                        .add(w.getAsJsonObject("j"));
+                if (!"send".equals(str(w, "mode"))) {
+                    continue; // a former local line is never recovered (telemetry-qa-plan D5)
+                }
+                sendLines.computeIfAbsent(c, k -> new ArrayList<>()).add(w.getAsJsonObject("j"));
             }
         } catch (RuntimeException ignored) {
             return; // a damaged snapshot carries nothing (no generation can be proven)
         }
-        readPartition(head, "send", sendLines, f.send);
-        readPartition(head, "local", localLines, f.local);
+        readPartition(head, "send", sendLines, f.send); // a local partition of an older run is ignored (D5)
     }
 
     private static void readPartition(JsonObject head, String key, Map<TelemetryCategory, List<JsonObject>> lines,
@@ -2340,62 +2175,50 @@ public final class TelemetryRuntime {
 
     /**
      * One crash bundle per two distinct crashes (plan 6.3); hashes recorded only after the outbox item exists.
-     * {@code send} is the crashed run's own authority ({@link #crashAuthority}); otherwise the crashes are kept locally.
+     * {@code send} is the crashed run's own authority ({@link #crashAuthority}); without it nothing is written (no
+     * crash data is kept on this computer only, telemetry-qa-plan D1).
      */
     private void writeCrashBundles(String n, List<CrashFinding> crashes, @Nullable String crashedSession,
                                    @Nullable Instant startAt, boolean send) {
+        if (!send) {
+            return;
+        }
         Map<TelemetryCategory, TelemetryMode> modes = consent.choices(n);
         Instant now = clock.instant();
-        String sendIid = send ? ensureIid(n) : null;
-        if (send && sendIid == null) {
+        String sendIid = ensureIid(n);
+        if (sendIid == null) {
             return; // the new iid could not be saved: the crashes stay unrecorded and are found again next start
         }
         TelemetryConsentStore.Entry entry = consent.entry(n);
         for (int i = 0; i < crashes.size(); i += 2) {
             List<CrashFinding> group = crashes.subList(i, Math.min(crashes.size(), i + 2));
-            boolean ok;
-            if (send) {
-                List<BundleWriter.Member> members = new ArrayList<>();
-                members.add(BundleWriter.textMember("crash_1.txt", "tel-crash/1", group.get(0).crashMember(), BundleWriter.CRASH));
-                if (group.size() > 1) {
-                    members.add(BundleWriter.textMember("crash_2.txt", "tel-crash/1", group.get(1).crashMember(), BundleWriter.CRASH));
-                }
-                byte[] slice = group.get(0).logSliceMember();
-                if (slice != null && slice.length > 0) {
-                    members.add(BundleWriter.textMember("log_extract.txt", "tel-log/1", slice, BundleWriter.LOG_EXTRACT));
-                }
-                List<EventBuilder.Candidate> events = new ArrayList<>();
-                CandidateEvent ex = group.get(0).exceptionEvent();
-                if (ex != null) {
-                    EventBuilder.Candidate c = EventBuilder.fromCandidate(ex, modes, OutboxItem.KIND_CRASH);
-                    if (c != null) {
-                        events.add(c);
-                    }
-                }
-                String sid = crashedSession != null && TelemetryIds.isUuid4(crashedSession) ? crashedSession
-                        : TelemetryIds.newUuid4();
-                Envelope env = baseEnvelope(entry, modes, sid, OutboxItem.KIND_CRASH, now);
-                env.session = new Envelope.Session(startAt == null ? now : startAt, null, 0, null, false);
-                BundleWriter.Built built = BundleWriter.build(env, members, events);
-                OutboxItem item = new OutboxItem(env.bundleId, sid, n, sendIid, OutboxItem.KIND_CRASH, 0, null, now,
-                        null, EnumSet.of(TelemetryCategory.DIAGNOSTICS), built.envelopeBytes(), built.body().length,
-                        endpoint.testMarker(), Set.of(),
-                        Map.of(TelemetryCategory.DIAGNOSTICS, entry.generation(TelemetryCategory.DIAGNOSTICS)));
-                ok = layout.add(item, built.body(), now).stored();
-            } else {
-                JsonObject j = new JsonObject();
-                j.addProperty("schema", "tel-local/1");
-                j.addProperty("kind", "crash");
-                JsonArray reports = new JsonArray();
-                for (CrashFinding f : group) {
-                    byte[] text = f.crashMember();
-                    byte[] plain = text.length > 1 && (text[0] & 0xff) == 0x1f && (text[1] & 0xff) == 0x8b
-                            ? BundleWriter.inflate(text, BundleWriter.CRASH.expanded()) : text;
-                    reports.add(new String(plain, StandardCharsets.UTF_8));
-                }
-                j.add("crashes", reports);
-                ok = layout.writeLocal(n, TelemetryIds.newUuid4(), BundleWriter.gzip(j.toString().getBytes(StandardCharsets.UTF_8)));
+            List<BundleWriter.Member> members = new ArrayList<>();
+            members.add(BundleWriter.textMember("crash_1.txt", "tel-crash/1", group.get(0).crashMember(), BundleWriter.CRASH));
+            if (group.size() > 1) {
+                members.add(BundleWriter.textMember("crash_2.txt", "tel-crash/1", group.get(1).crashMember(), BundleWriter.CRASH));
             }
+            byte[] slice = group.get(0).logSliceMember();
+            if (slice != null && slice.length > 0) {
+                members.add(BundleWriter.textMember("log_extract.txt", "tel-log/1", slice, BundleWriter.LOG_EXTRACT));
+            }
+            List<EventBuilder.Candidate> events = new ArrayList<>();
+            CandidateEvent ex = group.get(0).exceptionEvent();
+            if (ex != null) {
+                EventBuilder.Candidate c = EventBuilder.fromCandidate(ex, modes, OutboxItem.KIND_CRASH);
+                if (c != null) {
+                    events.add(c);
+                }
+            }
+            String sid = crashedSession != null && TelemetryIds.isUuid4(crashedSession) ? crashedSession
+                    : TelemetryIds.newUuid4();
+            Envelope env = baseEnvelope(entry, modes, sid, OutboxItem.KIND_CRASH, now);
+            env.session = new Envelope.Session(startAt == null ? now : startAt, null, 0, null, false);
+            BundleWriter.Built built = BundleWriter.build(env, members, events);
+            OutboxItem item = new OutboxItem(env.bundleId, sid, n, sendIid, OutboxItem.KIND_CRASH, 0, null, now,
+                    null, EnumSet.of(TelemetryCategory.DIAGNOSTICS), built.envelopeBytes(), built.body().length,
+                    endpoint.testMarker(), Set.of(),
+                    Map.of(TelemetryCategory.DIAGNOSTICS, entry.generation(TelemetryCategory.DIAGNOSTICS)));
+            boolean ok = layout.add(item, built.body(), now).stored();
             if (ok) {
                 Outbox.State st = layout.state();
                 group.forEach(f -> st.addCrashHash(f.contentHash()));
@@ -2570,14 +2393,6 @@ public final class TelemetryRuntime {
                 out.add(new TelemetryClientApi.DataItemView(at == null ? Instant.EPOCH : at,
                         itemKind(String.valueOf(str(l, "kind"))), l.has("bytes") ? l.get("bytes").getAsLong() : 0,
                         Outbox.categoriesOf(l), TelemetryClientApi.ItemState.SENT));
-            }
-        }
-        for (Path p : layout.localFiles(n)) {
-            try {
-                out.add(new TelemetryClientApi.DataItemView(Files.getLastModifiedTime(p).toInstant(),
-                        TelemetryClientApi.ItemKind.SESSION, Files.size(p), Set.of(), TelemetryClientApi.ItemState.LOCAL));
-            } catch (java.io.IOException ignored) {
-                // gone meanwhile
             }
         }
         for (DeletionNote note : deletion.notes()) {

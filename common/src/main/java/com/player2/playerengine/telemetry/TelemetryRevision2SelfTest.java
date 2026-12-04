@@ -207,7 +207,7 @@ public final class TelemetryRevision2SelfTest {
     // ---- R2 -----------------------------------------------------------------------------------------------------
 
     /**
-     * Ordinary revocation (Send to Local) while the bundle's files cannot be deleted, then Send again (a new
+     * Ordinary revocation (Send to Off) while the bundle's files cannot be deleted, then Send again (a new
      * generation), a send attempt, a restart with the files still locked, and the lock going away.
      */
     static void revokedItemFenced(Path dir, StubReceiver rx) {
@@ -230,7 +230,7 @@ public final class TelemetryRevision2SelfTest {
             Path meta = r.layout().meta(old);
             Path body = r.layout().body(old);
             faults(failDelete(p -> p.equals(meta) || p.equals(body)));
-            require(set(r, TelemetryCategory.AI_USAGE, TelemetryMode.LOCAL) == TelemetryClientApi.SaveResult.OK, "revoked");
+            require(set(r, TelemetryCategory.AI_USAGE, TelemetryMode.OFF) == TelemetryClientApi.SaveResult.OK, "revoked");
             require(Files.exists(meta) && Files.exists(body), "the revoked pair survived its failed delete");
             require(set(r, TelemetryCategory.AI_USAGE, TelemetryMode.SEND) == TelemetryClientApi.SaveResult.OK,
                     "Send again: a new generation");
