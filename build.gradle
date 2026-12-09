@@ -89,3 +89,26 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8' // Use the UTF-8 charset for Java compilation
     options.compilerArgs += ["-Xmaxerrs", "500000"]
 }
+
+// Telemetry receiver address (backlog M11). No address is ever written in source. Only script-tools/build-staging.ps1
+// and script-tools/build-production.ps1 pass -Pplayerengine.builtInReceiverFile=<generated file>; the file is then
+// packed into each loader jar as playerengine/telemetry_receiver_builtin.json, which TelemetryEndpointResolver reads
+// when the game folder has no telemetry_receiver.json. Common's own jar and the self-test classpath never get it, and
+// any other build has no address at all.
+def builtInReceiverFile = providers.gradleProperty('playerengine.builtInReceiverFile')
+subprojects {
+    plugins.withId('com.gradleup.shadow') {
+        tasks.named('shadowJar') {
+            if (builtInReceiverFile.isPresent()) {
+                File receiverFile = new File(builtInReceiverFile.get())
+                if (!receiverFile.isFile()) {
+                    throw new GradleException("playerengine.builtInReceiverFile is not a file: ${receiverFile}")
+                }
+                from(receiverFile) {
+                    into 'playerengine'
+                    rename { 'telemetry_receiver_builtin.json' }
+                }
+            }
+        }
+    }
+}

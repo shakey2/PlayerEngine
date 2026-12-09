@@ -6,6 +6,7 @@ import com.google.gson.JsonParser;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
@@ -16,13 +17,18 @@ import java.util.regex.Pattern;
 
 /**
  * The one place the receiver address comes from (plan section 16.1): {@code <gameDir>/playerengine/telemetry_receiver.json}
- * ({@code {"receiver_url": "...", "test_marker": true}}), read at client start, else the compiled
- * {@link #DEFAULT_RECEIVER}. There is no system property, config key or command for it, so a server can never
- * redirect players' uploads.
+ * ({@code {"receiver_url": "...", "test_marker": true}}), read at client start, else the jar's built-in address
+ * {@link #BUILT_IN_RESOURCE} (same format). There is no system property, config key or command for it, so a server
+ * can never redirect players' uploads.
+ *
+ * <p>No address is ever written in source. Only {@code script-tools/build-staging.ps1} (staging receiver, marked as
+ * test) and {@code script-tools/build-production.ps1} (production receiver) put the built-in file into the loader jars,
+ * from an address file outside every repository (backlog M11). Any other build, and the self-test classpath, has none:
+ * no address, no sending.
  */
 public final class TelemetryEndpointResolver {
-    /** Compiled default receiver address. Empty in the first release (plan 16.1, section 27 Q10): no address, no sending. */
-    public static final String DEFAULT_RECEIVER = "";
+    /** Classpath resource the release build scripts add to the loader jars; absent in every other build. */
+    public static final String BUILT_IN_RESOURCE = "/playerengine/telemetry_receiver_builtin.json";
     public static final String FILE_NAME = "telemetry_receiver.json";
 
     private static final int MAX_FILE_BYTES = 4096;
@@ -49,17 +55,47 @@ public final class TelemetryEndpointResolver {
     private TelemetryEndpointResolver() {
     }
 
-    /** Reads {@code <playerengineRoot>/telemetry_receiver.json}; a missing file falls back to {@link #DEFAULT_RECEIVER}. */
+    /**
+     * Reads {@code <playerengineRoot>/telemetry_receiver.json}; a missing file falls back to the jar's built-in address
+     * ({@link #builtIn()}). A file that is present always wins, even when it is invalid.
+     */
     public static Endpoint resolve(Path playerengineRoot) {
+        return resolve(playerengineRoot, builtIn());
+    }
+
+    /** {@link #resolve(Path)} with the built-in address given, so self-tests can check the rules without a release jar. */
+    public static Endpoint resolve(Path playerengineRoot, Endpoint builtIn) {
         Path file = playerengineRoot.resolve(FILE_NAME);
         if (!Files.exists(file)) {
-            return fromUrl(DEFAULT_RECEIVER, false);
+            return builtIn;
         }
         try {
             if (!Files.isRegularFile(file) || Files.size(file) > MAX_FILE_BYTES) {
                 return new Endpoint(State.INVALID, null, false);
             }
-            JsonElement root = JsonParser.parseString(new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
+            return parse(Files.readAllBytes(file));
+        } catch (IOException | RuntimeException e) {
+            return new Endpoint(State.INVALID, null, false);
+        }
+    }
+
+    /** The built-in address from {@link #BUILT_IN_RESOURCE}: NONE when the jar has none, INVALID when it can't be read. */
+    public static Endpoint builtIn() {
+        try (InputStream in = TelemetryEndpointResolver.class.getResourceAsStream(BUILT_IN_RESOURCE)) {
+            if (in == null) {
+                return new Endpoint(State.NONE, null, false);
+            }
+            byte[] bytes = in.readNBytes(MAX_FILE_BYTES + 1);
+            return bytes.length > MAX_FILE_BYTES ? new Endpoint(State.INVALID, null, false) : parse(bytes);
+        } catch (IOException | RuntimeException e) {
+            return new Endpoint(State.INVALID, null, false);
+        }
+    }
+
+    /** Parses one address file ({@code {"receiver_url": "...", "test_marker": true}}); an empty address is INVALID here. */
+    public static Endpoint parse(byte[] json) {
+        try {
+            JsonElement root = JsonParser.parseString(new String(json, StandardCharsets.UTF_8));
             if (!root.isJsonObject()) {
                 return new Endpoint(State.INVALID, null, false);
             }
@@ -73,7 +109,7 @@ public final class TelemetryEndpointResolver {
             }
             Endpoint e = fromUrl(url.getAsString(), test);
             return e.state() == State.NONE ? new Endpoint(State.INVALID, null, test) : e;
-        } catch (IOException | RuntimeException e) {
+        } catch (RuntimeException e) {
             return new Endpoint(State.INVALID, null, false);
         }
     }

@@ -13,6 +13,7 @@ import com.player2.playerengine.telemetry.outbox.Outbox;
 import com.player2.playerengine.telemetry.outbox.OutboxItem;
 
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -179,19 +180,49 @@ public final class UploaderSelfTest {
         require(!TelemetryEndpointResolver.fromUrl("https://user:pw@tel.example.dev", false).valid(), "credentials refused");
         require(!TelemetryEndpointResolver.fromUrl("https://x.dev/" + "a".repeat(200), false).valid(), "> 200 chars refused");
         require(TelemetryEndpointResolver.fromUrl("", false).state() == TelemetryEndpointResolver.State.NONE, "empty = none");
-        require(TelemetryEndpointResolver.DEFAULT_RECEIVER.isEmpty(), "compiled default is empty");
+        // Only the release build scripts add the built-in address, to the loader jars: the self-test classpath has
+        // none, so no self-test can ever reach a real receiver (backlog M11).
+        TelemetryEndpointResolver.Endpoint none = TelemetryEndpointResolver.builtIn();
+        require(none.state() == TelemetryEndpointResolver.State.NONE, "no built-in address on the self-test classpath");
+        TelemetryEndpointResolver.Endpoint staging = TelemetryEndpointResolver.parse(
+                "{\"receiver_url\":\"https://built-in-staging.example.workers.dev\",\"test_marker\":true}".getBytes(StandardCharsets.UTF_8));
+        TelemetryEndpointResolver.Endpoint production = TelemetryEndpointResolver.parse(
+                "{\"receiver_url\":\"https://built-in-production.example.workers.dev\",\"test_marker\":false}".getBytes(StandardCharsets.UTF_8));
+        require(staging.valid() && staging.testMarker(), "built-in staging address is valid and marked as test");
+        require(production.valid() && !production.testMarker(), "built-in production address is valid and not test");
+        require(TelemetryEndpointResolver.parse("{\"receiver_url\":\"\"}".getBytes(StandardCharsets.UTF_8)).state()
+                == TelemetryEndpointResolver.State.INVALID, "built-in file with an empty address is invalid");
+        require(TelemetryEndpointResolver.parse("{\"receiver_url\":\"http://tel.example.dev\"}".getBytes(StandardCharsets.UTF_8)).state()
+                == TelemetryEndpointResolver.State.INVALID, "built-in file follows the address rules");
+        require(TelemetryEndpointResolver.parse("not json".getBytes(StandardCharsets.UTF_8)).state()
+                == TelemetryEndpointResolver.State.INVALID, "unreadable built-in file is invalid");
         Path dir = tempDir("endpoint");
         try {
             require(TelemetryEndpointResolver.resolve(dir).state() == TelemetryEndpointResolver.State.NONE,
-                    "no file + empty default = sending off");
+                    "no file + no built-in address = sending off");
+            TelemetryEndpointResolver.Endpoint b = TelemetryEndpointResolver.resolve(dir, staging);
+            require(b.valid() && b.testMarker()
+                            && b.resolve("/v1/bundle").equals(URI.create("https://built-in-staging.example.workers.dev/v1/bundle")),
+                    "no file = built-in address used, with its test marker");
+            require(!TelemetryEndpointResolver.resolve(dir, production).testMarker(), "built-in production address is not test");
             com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.write(dir.resolve("telemetry_receiver.json"),
                     "{\"receiver_url\":\"ftp://x\"}");
             require(TelemetryEndpointResolver.resolve(dir).state() == TelemetryEndpointResolver.State.INVALID, "invalid file");
+            require(TelemetryEndpointResolver.resolve(dir, staging).state() == TelemetryEndpointResolver.State.INVALID,
+                    "an invalid game-folder file still wins over the built-in address");
             com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.write(dir.resolve("telemetry_receiver.json"),
                     "{\"receiver_url\":\"https://tel.example.workers.dev\",\"test_marker\":true}");
             TelemetryEndpointResolver.Endpoint e = TelemetryEndpointResolver.resolve(dir);
             require(e.valid() && e.testMarker() && e.resolve("/v1/bundle").equals(URI.create("https://tel.example.workers.dev/v1/bundle")),
                     "file address used");
+            TelemetryEndpointResolver.Endpoint over = TelemetryEndpointResolver.resolve(dir, production);
+            require(over.valid() && over.testMarker()
+                            && over.resolve("/v1/bundle").equals(URI.create("https://tel.example.workers.dev/v1/bundle")),
+                    "the game-folder file overrides the built-in address and its marker");
+            com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.write(dir.resolve("telemetry_receiver.json"),
+                    "{\"receiver_url\":\"https://tel.example.workers.dev\"}");
+            require(!TelemetryEndpointResolver.resolve(dir, staging).testMarker(),
+                    "a game-folder file without test_marker is not test, even over a staging built-in");
         } finally {
             deleteTree(dir);
         }
