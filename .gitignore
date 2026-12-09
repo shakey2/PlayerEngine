@@ -39,3 +39,8 @@ graphify-out/
 
 # Raw command-retrieval experiment runs are local-only; committed evidence is bounded summaries.
 evaluation/command-retrieval/v1/results/
+
+# Telemetry receiver addresses never go in a repository (backlog M11): the address file and the generated
+# built-in address the build scripts pack into the jars.
+receivers.json
+.build-receiver/
