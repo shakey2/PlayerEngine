@@ -2,6 +2,7 @@ package com.player2.playerengine;
 
 import com.player2.playerengine.gate.CompanionWorkGate;
 import com.player2.playerengine.gate.StagingExtensions;
+import com.player2.playerengine.memory.AuxiliaryWork;
 import com.player2.playerengine.automaton.AdditionalBaritoneSettings;
 import com.player2.playerengine.chains.FoodChain;
 import com.player2.playerengine.chains.MLGBucketFallChain;
@@ -165,6 +166,8 @@ public class PlayerEngineController {
       // Staging-only extensions (none in public builds) register their lifecycle listeners first, so they are
       // invalidated before controllers close.
       StagingExtensions.initialize();
+      // Memory work of a stopped server can no longer be applied (the staging-only capture runtime used to clear it).
+      LifecycleEvent.SERVER_STOPPED.register(server -> AuxiliaryWork.clear());
       LifecycleEvent.SERVER_STOPPING.register(PlayerEngineController::closeControllersForServer);
    }
    /** PlayerEngine-owned additions, keyed by the identity of Baritone's shared mutable setting list. */

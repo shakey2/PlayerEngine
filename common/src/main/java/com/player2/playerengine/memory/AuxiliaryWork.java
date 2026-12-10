@@ -98,7 +98,7 @@ public final class AuxiliaryWork {
                 if (CompanionWorkGate.allowsInFlightWork(companion)) {
                     apply.run();
                 } else {
-                    LOGGER.info("Auxiliary {} apply refused: companion reserved for capture", kind);
+                    LOGGER.info("Auxiliary {} apply refused: companion held by the work gate", kind);
                 }
             } finally {
                 finish();
@@ -125,7 +125,7 @@ public final class AuxiliaryWork {
 
     /**
      * Admit one unit of auxiliary work for a companion before it is queued. Returns null when the work is fenced
-     * (the companion is capture-reserved past ARMING): the caller must schedule nothing. The ticket is registered
+     * (the companion is held by the work gate past ARMING): the caller must schedule nothing. The ticket is registered
      * before the fence is read, so a concurrent arm audit either sees it or the work is fenced.
      */
     public static Ticket admit(PlayerEngineController companion, Kind kind) {
@@ -136,7 +136,7 @@ public final class AuxiliaryWork {
         OPEN.add(ticket);
         if (!CompanionWorkGate.allowsInFlightWork(companion)) {
             ticket.finish();
-            LOGGER.info("Auxiliary {} not admitted: companion reserved for capture", kind);
+            LOGGER.info("Auxiliary {} not admitted: companion held by the work gate", kind);
             return null;
         }
         return ticket;
