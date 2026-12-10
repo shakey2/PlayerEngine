@@ -44,3 +44,6 @@ evaluation/command-retrieval/v1/results/
 # built-in address the build scripts pack into the jars.
 receivers.json
 .build-receiver/
+
+# Staging-only code (debug and Jev features) is its own private repository, never part of this one (M12).
+staging-only/
