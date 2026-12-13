@@ -298,13 +298,16 @@ public final class ComposedToolRetriever implements ToolRetrievalService {
                 || top.evidenceKind() == RetrievalEvidenceKind.CURATED_SLOT;
         boolean parameterOnly = curatedQuery != null
                 && curated.parameterOnlyEvidence(curatedQuery, top.toolId());
+        boolean singleAliasFragment = curatedQuery != null && top.rank(1) != Integer.MAX_VALUE
+                && curated.singleTokenAliasFragment(curatedQuery, top.toolId());
         // Fused scores/gaps are ranking diagnostics. Sparse support never grants exact authority,
         // and learned-only evidence still cannot suppress a weak-evidence retry.
-        boolean weak = learnedOnly || indirectOnly || parameterOnly
+        boolean weak = learnedOnly || indirectOnly || parameterOnly || singleAliasFragment
                 || coverage < thresholds.weakTokenCoverage();
         String reason = learnedOnly ? RetrievalConfidence.REASON_LEARNED_ONLY
                 : indirectOnly ? RetrievalConfidence.REASON_INDIRECT_ONLY
-                : parameterOnly ? RetrievalConfidence.REASON_PARAMETER_ONLY : weak
+                : parameterOnly ? RetrievalConfidence.REASON_PARAMETER_ONLY
+                : singleAliasFragment ? "single_alias_fragment" : weak
                 ? RetrievalConfidence.REASON_LOW_COVERAGE
                 : RetrievalConfidence.REASON_STRONG;
         return new RetrievalConfidence(top.score(), second, gap, coverage, false, weak, reason);

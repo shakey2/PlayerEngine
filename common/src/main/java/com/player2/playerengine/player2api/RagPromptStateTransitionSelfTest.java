@@ -47,6 +47,7 @@ public final class RagPromptStateTransitionSelfTest {
             budgetAndMissingCommands(registry, liveCommands());
             localeAndLearnedBoundaries(canonical, executor);
             frenchWoodcuttingRegression(canonical, executor);
+            preservedStrongSurveyControls(canonical, executor);
             finalRequestEnvelope(canonical, executor);
             RetrievalTraceLoggerSelfTest.runAll();
             require(RagPromptBuilder.hasSubstantiveGoalText("собери древесину пожалуйста", 10)
@@ -60,6 +61,49 @@ public final class RagPromptStateTransitionSelfTest {
             if (priorCompact == null) System.clearProperty(Prompts.AI_NPC_PROMPT_COMPACT_PROPERTY);
             else System.setProperty(Prompts.AI_NPC_PROMPT_COMPACT_PROPERTY, priorCompact);
         }
+    }
+
+    private static void preservedStrongSurveyControls(ToolRetriever canonical, CommandExecutor executor) {
+        var catalog = ProductionLocaleCatalogLoader.load(RagPromptStateTransitionSelfTest.class.getClassLoader());
+        List<String> failures = new ArrayList<>();
+        // All 18 correctly strong survey rows from the frozen baseline; do not weaken their expectations.
+        for (String[] control : new String[][] {
+                {"fr_fr", "mange un peu", "eat_food"},
+                {"fr_fr", "range les ressources dans un coffre proche", "deposit"},
+                {"fr_fr", "Ellie, mets cette armure avant de sortir", "equip"},
+                {"es_es", "come un poco", "eat_food"},
+                {"es_es", "guarda los recursos en un cofre cercano", "deposit"},
+                {"de_de", "iss ein bisschen", "eat_food"},
+                {"de_de", "räume die Ressourcen in eine nahe Truhe", "deposit"},
+                {"de_de", "nimm die Fackeln aus der Truhe", "withdraw_from_storage"},
+                {"ru_ru", "Элли, нам не хватает железа для инструментов, добудь немного, пожалуйста", "get"},
+                {"ru_ru", "поешь немного", "eat_food"},
+                {"ru_ru", "убери ресурсы в ближайший сундук", "deposit"},
+                {"zh_cn", "吃点东西", "eat_food"},
+                {"zh_cn", "把资源放进旁边的箱子", "deposit"},
+                {"zh_cn", "艾莉，出门前穿上这件护甲", "equip"},
+                {"zh_cn", "获取地上掉落的木头", "pickup_drops"},
+                {"zh_cn", "把门口的物品收集起来", "pickup_drops"},
+                {"ar_sa", "ضع الموارد في صندوق قريب", "deposit"},
+                {"ar_sa", "إيلي، ارتد هذا الدرع قبل الخروج", "equip"}
+        }) {
+            LocalizedAliasIndex index = catalog.index(control[0]);
+            require(index != null, "Strong survey control pack unavailable: " + control[0]);
+            RetrievalTurnSnapshot localized = RetrievalTurnSnapshot.available(englishSnapshot(0).ownerUuid(),
+                    control[0], control[0], index.contentHash(),
+                    CanonicalCommandContracts.canonicalCommandSetHash(), 0, false);
+            RetrievalResult result = new ComposedToolRetriever(canonical, index, null, localized)
+                    .retrieveWithConfidence(control[1], 12, null,
+                            RetrievalConfidenceThresholds.defaults(), localized);
+            RagPromptStateTransition state = active(result, true, "strong_survey_control",
+                    canonical.getRegistry(), executor);
+            if (result.confidence().weak() || state.mode() != RagPromptStateTransition.Mode.REDUCED_SUBSET
+                    || !state.activePromptToolIds().contains(control[2])) {
+                failures.add(control[0] + "/" + control[1] + ": " + result.confidence().reason());
+            }
+            assertRenderedState(state, executor);
+        }
+        require(failures.isEmpty(), "Correctly strong survey controls regressed: " + failures);
     }
 
     private static void sevenQueryReplay(ToolRetriever canonical, CommandExecutor executor) {
@@ -540,7 +584,7 @@ public final class RagPromptStateTransitionSelfTest {
     }
 
     /** Instantiate exactly the canonical registration classes, including the non-retrievable continuation. */
-    private static CommandExecutor liveCommands() {
+    static CommandExecutor liveCommands() {
         CommandExecutor executor = new CommandExecutor(null);
         CanonicalCommandContracts.all().values().forEach(intent ->
                 register(executor, intent.registrationClass(), intent.contractSources()));

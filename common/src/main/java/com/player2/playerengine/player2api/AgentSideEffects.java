@@ -186,7 +186,7 @@ public class AgentSideEffects {
 
     public static void onCommandListGenerated(PlayerEngineController mod, String command,
                                                Consumer<CommandExecutionStopReason> onStop) {
-        onCommandListGeneratedInternal(mod, command, onStop, null);
+        onCommandListGeneratedInternal(mod, command, onStop, null, null);
     }
 
     /**
@@ -209,16 +209,17 @@ public class AgentSideEffects {
             PlayerEngineController mod, String command, AgentConversationData conversationData) {
         // Freeze the selected queue turn's explicit origin before command execution can outlive this
         // response. The callback is atomic one-shot; it never rereads mutable chain initiator state.
-        Consumer<CommandExecutionStopReason> executionOriginCallback =
-                conversationData.captureCommandExecutionCallback();
-        onCommandListGeneratedInternal(mod, command, executionOriginCallback, conversationData);
+        // M1: the requester comes from the same frozen origin as the callback, never from the relay initiator.
+        AgentConversationData.ModelCommandDispatch dispatch = conversationData.captureModelCommandDispatch();
+        onCommandListGeneratedInternal(mod, command, dispatch.callback(), conversationData, dispatch.requester());
     }
 
     private static void onCommandListGeneratedInternal(
             PlayerEngineController mod,
             String command,
             Consumer<CommandExecutionStopReason> onStop,
-            AgentConversationData modelConversationData) {
+            AgentConversationData modelConversationData,
+            String commandRequester) {
         CommandExecutor cmdExecutor = mod.getCommandExecutor();
         String dispatchCommand = modelConversationData == null ? command : command.trim();
         String commandWithPrefix = cmdExecutor.isClientCommand(dispatchCommand) ? dispatchCommand
@@ -334,6 +335,10 @@ public class AgentSideEffects {
                 }
             }
             try {
+                        if (modelRoute) {
+                            // M1: give/get name the player of the turn that issued this line, not an earlier one
+                            modelConversationData.setCommandRequester(commandRequester);
+                        }
                         cmdExecutor.execute(
                                 processedCommandWithPrefix,
                                 () -> {

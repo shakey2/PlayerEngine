@@ -18,6 +18,8 @@ import com.player2.playerengine.util.Debug;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
 import net.minecraft.core.BlockPos;
 
 /**
@@ -47,6 +49,12 @@ public class WithdrawFromStorageCommand extends Command {
             "Requested ID may be a variant; this does not mean container is empty. Locate storage if needed;"
                     + " run scan_storage <coords> light and use IDs. Do not infer a tier or mine/craft a"
                     + " substitute unless user explicitly asked fallback.";
+    /** Model-only repair for an omitted list; coordinates are intentionally not replaced. */
+    public static final String MISSING_ITEM_LIST_RECOVERY_INSTRUCTION =
+            "Repair: scan this same chest with scan_storage %d %d %d light,"
+                    + " then retry withdraw_from_storage with the exact scanned item IDs (omit counts to take"
+                    + " all of each listed item). Keep the coordinates from this request; do not guess new ones."
+                    + " There is no implicit take-everything mode.";
     private static final int MAX_MODEL_FAILURE_TEXT_CHARS = 384;
     private static final String BASE_FAILURE_TRUNCATED_SUFFIX = " ...[details truncated]";
 
@@ -56,7 +64,10 @@ public class WithdrawFromStorageCommand extends Command {
                 "withdraw_from_storage <x> <y> <z> <items...>. Take items from the container at x y z"
                         + " (chest/double chest/barrel/shulker) into your inventory. items: entries separated"
                         + " by \",\", each \"<item>\" or \"<item> <count>\"; omit the count to take all"
-                        + " available. Example: withdraw_from_storage 120 64 -33 iron_ingot 40, coal."
+                        + " available; list every item ID because there is no implicit take-everything mode."
+                        + " After scan_storage, reuse the exact scanned coordinates and IDs; never guess other"
+                        + " coordinates. Example take everything: withdraw_from_storage 98 59 -304 gold_ingot,"
+                        + " gold_nugget, iron_ingot, iron_nugget, lapis_lazuli."
                         + " Explicit counts are atomic: if any cannot be fully satisfied, nothing moves and"
                         + " the error names the live amount."
                         + MODEL_STORAGE_ITEM_GUIDANCE,
@@ -69,7 +80,7 @@ public class WithdrawFromStorageCommand extends Command {
     @Override
     protected void call(PlayerEngineController mod, ArgParser parser) throws CommandException {
         String[] u = parser.getArgUnits();
-        if (u == null || u.length < 4) {
+        if (u == null || u.length < 3) {
             failBeforeTask(mod, null,
                     List.of(new ScanReportFormatter.EntryFailure(
                             StorageAccessCode.INVALID_ARGUMENT, "",
@@ -185,6 +196,10 @@ public class WithdrawFromStorageCommand extends Command {
         boolean hasInsufficientItems =
                 failures.stream().anyMatch(f -> f.code() == StorageAccessCode.INSUFFICIENT_ITEMS);
         String modelText = modelFailureText(baseText, hasInsufficientItems);
+        if (pos != null && reqSummary.isEmpty()
+                && failures.stream().anyMatch(f -> f.code() == StorageAccessCode.INVALID_ARGUMENT)) {
+            modelText = missingItemListModelFailureText(modelText, pos);
+        }
         String where = pos == null ? "storage" : "the " + humanKind(rc) + " at " + humanPos(pos);
         mod.reportAgenticProgress(
                 Component.translatable("message.playerengine.storage.withdraw_fail",
@@ -195,6 +210,10 @@ public class WithdrawFromStorageCommand extends Command {
                 + " kind=" + kindToken(rc)
                 + " req=" + (reqSummary.isEmpty() ? "?" : reqSummary)
                 + " detail=\"" + baseText + "\" bot=" + botName(mod));
+        // AgentConversationData adds the final sentence period to command errors.
+        while (modelText.endsWith(".")) {
+            modelText = modelText.substring(0, modelText.length() - 1).stripTrailing();
+        }
         this.finishWithError(modelText, failureCode);
     }
 
@@ -203,6 +222,18 @@ public class WithdrawFromStorageCommand extends Command {
             List<ScanReportFormatter.EntryFailure> failures) {
         return CommandFailureCode.fromStorageAccessCodes(
                 failures.stream().map(ScanReportFormatter.EntryFailure::code).toList());
+    }
+
+    /** Exact model repair instruction used only when a valid target was supplied without item IDs. */
+    public static String missingItemListRepairText(BlockPos pos) {
+        Objects.requireNonNull(pos, "pos");
+        return String.format(Locale.ROOT, MISSING_ITEM_LIST_RECOVERY_INSTRUCTION,
+                pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    /** Complete model failure text for the empty-list pre-task path. */
+    public static String missingItemListModelFailureText(String baseText, BlockPos pos) {
+        return appendBoundedRepair(baseText, missingItemListRepairText(pos));
     }
 
     /**
@@ -221,6 +252,17 @@ public class WithdrawFromStorageCommand extends Command {
             safeBase = safeBase.substring(0, keep) + BASE_FAILURE_TRUNCATED_SUFFIX;
         }
         return safeBase.isEmpty() ? INSUFFICIENT_ITEMS_RECOVERY_INSTRUCTION : safeBase + requiredSuffix;
+    }
+
+    private static String appendBoundedRepair(String baseText, String repair) {
+        String safeBase = baseText == null ? "" : baseText;
+        String suffix = " " + repair;
+        int maxBaseLength = MAX_MODEL_FAILURE_TEXT_CHARS - suffix.length();
+        if (safeBase.length() > maxBaseLength) {
+            int keep = Math.max(0, maxBaseLength - BASE_FAILURE_TRUNCATED_SUFFIX.length());
+            safeBase = safeBase.substring(0, keep) + BASE_FAILURE_TRUNCATED_SUFFIX;
+        }
+        return safeBase + suffix;
     }
 
     // ------------------------------------------------------------------ rendering helpers

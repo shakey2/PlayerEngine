@@ -43,8 +43,10 @@ public class LocateWaypointsCommand extends Command {
                 "locate_waypoints <query terms...>. Queries EllieGPS for remembered storage, farms,"
                         + " unfinished builds, or completed bot structures"
                         + " matching the terms. Returns up to 3 current-dimension results with type,"
-                        + " position, and bounded description. It is read-only; use repair_structure"
-                        + " to inspect or repair a saved build. Takes no coordinates.",
+                        + " position, and bounded description. Use only for places already saved in EllieGPS;"
+                        + " for a live chest the user is looking at or one nearby, use locate_storage."
+                        + " It is read-only; use repair_structure to inspect or repair a saved build."
+                        + " Takes no coordinates; a search term is required.",
                 new Arg<>(String.class, "query", "", 0, false));
     }
 

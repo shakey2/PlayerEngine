@@ -329,5 +329,17 @@
   "message.playerengine.elliegps.audit_failed": "تعذر تدقيق نقطة الطريق - %s",
   "message.playerengine.elliegps.compare_failed": "تعذر مقارنة نقطة الطريق - %s",
   "message.playerengine.elliegps.waypoint_stale_missing": "نقطة الطريق قديمة: لا توجد حاوية عند %1$s، استخدم delete_waypoint %2$s لإزالتها.",
-  "message.playerengine.elliegps.no_snapshot_stored": "لا توجد لقطة محفوظة، نفّذ audit_waypoint لتسجيل واحدة."
+  "message.playerengine.elliegps.no_snapshot_stored": "لا توجد لقطة محفوظة، نفّذ audit_waypoint لتسجيل واحدة.",
+  "message.playerengine.give.recipient_not_nearby": "تعذّر تسليم %2$s إلى %1$s: هذا اللاعب ليس قريبًا، لذلك لم يُسلَّم شيء وتبقى العناصر مع الرفيق.",
+  "message.playerengine.farming.reason.no_site_freeze_risk": "سيتجمد الماء هنا (فالجو بارد والضوء خافت جدًا)؛ ضع شعلة قرب المكان أو اختر مكانًا أدفأ",
+  "message.playerengine.farming.reason.no_site_unsafe_ground": "لم يوجد مكان قريب بأرض آمنة وصلبة من التراب أو العشب أو الرمل لحفر خندق",
+  "message.playerengine.farming.reason.no_site_unsafe_obstruction": "كانت هناك حاوية أو كتلة غير قابلة للكسر أو رمال أو حصى سائبة في طريق الخندق؛ اختر مكانًا آخر",
+  "message.playerengine.farming.reason.no_site_blocked_headroom": "تعذّر إزالة الكتل فوق صفوف قصب السكر؛ اختر مكانًا أكثر انفتاحًا",
+  "message.playerengine.farming.reason.no_site_water_conflict": "كان هناك ماء آخر أو حمم في الطريق؛ اختر مكانًا لا توجد به سوائل قريبة",
+  "message.playerengine.farming.reason.no_site_protected": "كانت كل الأماكن القريبة داخل بناء أو مزرعة محمية؛ اختر منطقة أخرى",
+  "message.playerengine.farming.reason.light_not_placed": "تعذّر وضع مصدر ضوء قرب مصدر الماء، وسيتجمد الماء؛ ضع شعلة قرب المكان أو اختر مكانًا أدفأ",
+  "message.playerengine.gather.counts_unverified": "تعذّر إجراء الفحص الأخير للعناصر الملتقطة، لذا ربما التُقطت عناصر أكثر مما يظهر في العدد.",
+  "message.playerengine.farming.setup.cane.preflight_failed": "فشل اختيار موقع قصب السكر: %s. لم تُجرَ أي تغييرات على المزرعة.",
+  "message.playerengine.farming.setup.cane.failed": "فشل إعداد خندق قصب السكر عند %s: %s (%s قواعد قصب حية، %s مواضع مفتوحة؛ زُرع %s في هذه المرة).",
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "فشل إعداد خندق قصب السكر عند %s: %s. تعذّر التحقق من عدد قواعد قصب السكر الحية والمواضع المفتوحة؛ زُرع %s في هذه المرة."
 }

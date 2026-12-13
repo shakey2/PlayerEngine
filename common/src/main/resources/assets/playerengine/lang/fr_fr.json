@@ -290,5 +290,17 @@
   "message.playerengine.elliegps.audit_failed": "Impossible d'auditer le point de repère — %s",
   "message.playerengine.elliegps.compare_failed": "Impossible de comparer le point de repère — %s",
   "message.playerengine.elliegps.waypoint_stale_missing": "point de repère obsolète : aucun conteneur à %1$s ; utilise delete_waypoint %2$s pour le supprimer.",
-  "message.playerengine.elliegps.no_snapshot_stored": "aucune capture enregistrée ; lance audit_waypoint pour en enregistrer une."
+  "message.playerengine.elliegps.no_snapshot_stored": "aucune capture enregistrée ; lance audit_waypoint pour en enregistrer une.",
+  "message.playerengine.give.recipient_not_nearby": "Impossible de donner %2$s à %1$s : ce joueur n'est pas à proximité ; rien n'a été remis et les objets restent avec le compagnon.",
+  "message.playerengine.farming.reason.no_site_freeze_risk": "l'eau gèlerait ici (il fait froid et trop sombre) ; place une torche près de l'emplacement ou choisis un endroit plus chaud",
+  "message.playerengine.farming.reason.no_site_unsafe_ground": "aucun endroit proche n'avait de sol sûr et solide en terre, herbe ou sable pour creuser une tranchée",
+  "message.playerengine.farming.reason.no_site_unsafe_obstruction": "un conteneur, un bloc incassable, du sable ou du gravier meuble gênait la tranchée ; choisis un autre endroit",
+  "message.playerengine.farming.reason.no_site_blocked_headroom": "impossible de dégager les blocs au-dessus des rangées de canne à sucre ; choisis un endroit plus dégagé",
+  "message.playerengine.farming.reason.no_site_water_conflict": "d'autres points d'eau ou de la lave gênaient ; choisis un endroit sans liquide à proximité",
+  "message.playerengine.farming.reason.no_site_protected": "tous les endroits proches se trouvaient dans une construction ou une ferme protégée ; choisis une autre zone",
+  "message.playerengine.farming.reason.light_not_placed": "impossible de placer une source de lumière près de la source d'eau, qui gèlerait ; place une torche près de l'emplacement ou choisis un endroit plus chaud",
+  "message.playerengine.gather.counts_unverified": "La vérification finale des objets ramassés n'a pas pu être effectuée ; il se peut donc que davantage d'objets aient été ramassés que ce qui est indiqué.",
+  "message.playerengine.farming.setup.cane.preflight_failed": "La sélection du site pour la canne à sucre a échoué : %s. La ferme n’a pas été modifiée.",
+  "message.playerengine.farming.setup.cane.failed": "La préparation de la tranchée de canne à sucre en %s a échoué : %s (%s bases de canne vivantes, %s emplacements libres ; %s plantées cette fois-ci).",
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "La préparation de la tranchée de canne à sucre en %s a échoué : %s. Le nombre actuel de bases de canne vivantes et d’emplacements libres n’a pas pu être vérifié ; %s plantées cette fois-ci."
 }

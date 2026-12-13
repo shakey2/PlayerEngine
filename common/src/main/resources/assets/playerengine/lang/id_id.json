@@ -319,5 +319,17 @@
   "message.playerengine.elliegps.audit_failed": "aku tidak bisa mengaudit titik penanda - %s",
   "message.playerengine.elliegps.compare_failed": "aku tidak bisa membandingkan titik penanda - %s",
   "message.playerengine.elliegps.waypoint_stale_missing": "titik penanda usang: tidak ada wadah di %1$s; gunakan delete_waypoint %2$s untuk menghapusnya.",
-  "message.playerengine.elliegps.no_snapshot_stored": "belum ada snapshot tersimpan; jalankan audit_waypoint untuk mencatatnya."
+  "message.playerengine.elliegps.no_snapshot_stored": "belum ada snapshot tersimpan; jalankan audit_waypoint untuk mencatatnya.",
+  "message.playerengine.give.recipient_not_nearby": "%2$s tidak dapat diberikan kepada %1$s: pemain itu tidak berada di dekat sini, jadi tidak ada yang diserahkan dan benda-benda tetap bersama pendamping.",
+  "message.playerengine.farming.reason.no_site_freeze_risk": "air akan membeku di sini (cuaca dingin dan terlalu gelap); letakkan obor di dekat tempat itu atau pilih tempat yang lebih hangat",
+  "message.playerengine.farming.reason.no_site_unsafe_ground": "tidak ada tanah yang aman dan kokoh dari tanah, rumput, atau pasir di dekat sini untuk membuat parit",
+  "message.playerengine.farming.reason.no_site_unsafe_obstruction": "wadah penyimpanan, blok yang tak bisa dihancurkan, atau pasir atau kerikil lepas menghalangi parit; pilih tempat lain",
+  "message.playerengine.farming.reason.no_site_blocked_headroom": "blok di atas barisan tebu tidak dapat disingkirkan; pilih tempat yang lebih terbuka",
+  "message.playerengine.farming.reason.no_site_water_conflict": "ada air lain atau lava yang menghalangi; pilih tempat tanpa cairan di dekatnya",
+  "message.playerengine.farming.reason.no_site_protected": "semua tempat di dekat sini berada di dalam bangunan atau ladang terlindungi; pilih area lain",
+  "message.playerengine.farming.reason.light_not_placed": "sumber cahaya tidak dapat dipasang di dekat sumber air, jadi air akan membeku; letakkan obor di dekatnya atau pilih tempat lebih hangat",
+  "message.playerengine.gather.counts_unverified": "Pemeriksaan akhir barang yang dipungut tidak dapat dilakukan, jadi mungkin ada lebih banyak barang yang dipungut daripada jumlah yang dilaporkan.",
+  "message.playerengine.farming.setup.cane.preflight_failed": "Pemilihan lokasi tebu gagal: %s. Tidak ada perubahan pada kebun.",
+  "message.playerengine.farming.setup.cane.failed": "Pembuatan parit tebu di %s gagal: %s (%s pangkal tebu hidup, %s posisi kosong; %s ditanam kali ini).",
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "Pembuatan parit tebu di %s gagal: %s. Jumlah pangkal tebu hidup dan posisi kosong saat ini tidak dapat diperiksa; %s ditanam kali ini."
 }

@@ -329,5 +329,17 @@
   "message.playerengine.elliegps.audit_failed": "无法审计路径点：%s",
   "message.playerengine.elliegps.compare_failed": "无法比较路径点：%s",
   "message.playerengine.elliegps.waypoint_stale_missing": "路径点已过时：%1$s 处没有容器；使用 delete_waypoint %2$s 将其移除。",
-  "message.playerengine.elliegps.no_snapshot_stored": "未存储快照；运行 audit_waypoint 记录一个。"
+  "message.playerengine.elliegps.no_snapshot_stored": "未存储快照；运行 audit_waypoint 记录一个。",
+  "message.playerengine.give.recipient_not_nearby": "无法将%2$s交给%1$s：该玩家不在附近，因此没有交付任何物品，物品仍由同伴持有。",
+  "message.playerengine.farming.reason.no_site_freeze_risk": "这里的水会结冰（天气寒冷且光线太暗）；在该位置旁放置火把，或选择更暖和的地方",
+  "message.playerengine.farming.reason.no_site_unsafe_ground": "附近没有适合挖沟的安全、坚实泥土、草方块或沙子地面",
+  "message.playerengine.farming.reason.no_site_unsafe_obstruction": "容器、无法破坏的方块或松散的沙子或沙砾挡住了沟；请选择其他位置",
+  "message.playerengine.farming.reason.no_site_blocked_headroom": "无法清除甘蔗行上方的方块；请选择更开阔的位置",
+  "message.playerengine.farming.reason.no_site_water_conflict": "有其他水或熔岩碍事；请选择附近没有液体的位置",
+  "message.playerengine.farming.reason.no_site_protected": "附近所有位置都在受保护的建筑或农场内；请选择其他区域",
+  "message.playerengine.farming.reason.light_not_placed": "无法在水源旁放置光源，水会结冰；在该位置旁放置火把，或选择更暖和的地方",
+  "message.playerengine.gather.counts_unverified": "无法进行最后一次拾取检查，因此实际拾取的物品可能多于报告数量。",
+  "message.playerengine.farming.setup.cane.preflight_failed": "甘蔗种植地点选择失败：%s。农场未作任何更改。",
+  "message.playerengine.farming.setup.cane.failed": "%s处的甘蔗沟设置失败：%s（存活的甘蔗根茎%s个，空位%s处；本次种植%s个）。",
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%s处的甘蔗沟设置失败：%s。无法核实当前存活的甘蔗根茎数和空位数；本次种植%s个。"
 }

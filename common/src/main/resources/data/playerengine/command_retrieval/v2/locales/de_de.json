@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "de_de",
-  "resourceVersion": "2.3.1",
+  "resourceVersion": "2.4.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -1615,7 +1615,7 @@
       "canonicalContractHash": "f473253f69a4716e1758c4652001261ef093271842b57573ab7da66bdc811d6a",
       "aliases": [
         {
-          "text": "finde nahe Truhen",
+          "text": "Finde Truhen in meiner unmittelbaren Umgebung",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1623,7 +1623,23 @@
           ]
         },
         {
-          "text": "melde das Lager in der Nähe",
+          "text": "Nenne mir die Koordinaten der Truhe direkt neben mir",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "Nenne mir die Position der Truhe, die ich gerade ansehe",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "Welche Lagercontainer stehen in meiner Nähe",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1633,7 +1649,7 @@
       ],
       "glosses": [
         {
-          "text": "Koordinaten eines nahen Lagers melden",
+          "text": "Koordinaten angeschauter oder naher Lagercontainer melden",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1642,12 +1658,12 @@
         }
       ],
       "slots": [],
-      "reviewVersion": 2,
+      "reviewVersion": 4,
       "provenance": {
-        "authoringId": "de_de/locate_storage-author.json",
-        "fluentReviewId": "de_de/locate_storage-fluent-review.json",
-        "blindBacktranslationId": "de_de/opaque-locate_storage-blind-backtranslation.json",
-        "adjudicationId": "de_de/locate_storage-adjudication.json"
+        "authoringId": "de_de/zar1072-20261213-locate_storage-author-r3.json",
+        "fluentReviewId": "de_de/zar1072-20261213-locate_storage-fluent-review-r3.json",
+        "blindBacktranslationId": "de_de/zar1072-20261213-opaque-blind-backtranslation-r3.json",
+        "adjudicationId": "de_de/zar1072-20261213-locate_storage-adjudication-r3.json"
       }
     },
     {
@@ -1719,7 +1735,7 @@
           ]
         },
         {
-          "text": "finde gespeicherte Wegpunkte für Lager, Farmen oder Konstruktionen",
+          "text": "finde Wegpunkte zu Lager, Farmen oder Konstruktionen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1727,7 +1743,7 @@
           ]
         },
         {
-          "text": "zeige mir gespeicherte Wegpunkte für Lager, Truhen, Farmen, unfertige Bauten und vom Bot fertiggestellte Bauwerke in dieser Dimension",
+          "text": "zeige mir Wegpunkte für Lager, Truhen, Farmen, angefangene und fertige Bauten dieser Dimension",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1735,7 +1751,23 @@
           ]
         },
         {
-          "text": "Wo befinden sich meine gespeicherten Kisten, Felder oder angefangenen Bauten?",
+          "text": "Wo liegen meine Wegpunkte für Kisten, Felder oder angefangene Bauten?",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "Zeig mir die Orte, die ich mir gemerkt habe",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "Wo sind meine gemerkten Plätze",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1768,12 +1800,12 @@
           ]
         }
       ],
-      "reviewVersion": 6,
+      "reviewVersion": 8,
       "provenance": {
-        "authoringId": "de_de/locate_waypoints-author-v6.json",
-        "fluentReviewId": "de_de/locate_waypoints-fluent-review-v6.json",
-        "blindBacktranslationId": "de_de/opaque-locate_waypoints-v6-blind-backtranslation.json",
-        "adjudicationId": "de_de/locate_waypoints-adjudication-v6.json"
+        "authoringId": "de_de/zar1072-20261213-locate_waypoints-author-r3.json",
+        "fluentReviewId": "de_de/zar1072-20261213-locate_waypoints-fluent-review-r3.json",
+        "blindBacktranslationId": "de_de/zar1072-20261213-opaque-blind-backtranslation-r3.json",
+        "adjudicationId": "de_de/zar1072-20261213-locate_waypoints-adjudication-r3.json"
       }
     },
     {
@@ -1901,11 +1933,11 @@
     },
     {
       "commandId": "pickup_drops",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "e55c76095621632cf77aebec049d9a7b780ec6db236e0f9ba7f0b94c0ec120a4",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "8d104946e9f6a2fe12b5dab1b55c86f1f89e837450bdc6b35fd783b596b8eb48",
       "aliases": [
         {
-          "text": "sammle die Gegenstände auf",
+          "text": "Sammle die herumliegenden Gegenstände ein",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1913,7 +1945,7 @@
           ]
         },
         {
-          "text": "hebe Beute in der Nähe auf",
+          "text": "Heb lose Gegenstände vom Boden auf",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1923,7 +1955,7 @@
       ],
       "glosses": [
         {
-          "text": "nahe Gegenstände und Drops einsammeln",
+          "text": "lose Gegenstände einsammeln, die bereits auf dem Boden liegen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1932,12 +1964,12 @@
         }
       ],
       "slots": [],
-      "reviewVersion": 2,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "de_de/pickup_drops-author.json",
-        "fluentReviewId": "de_de/pickup_drops-fluent-review.json",
-        "blindBacktranslationId": "de_de/opaque-pickup_drops-blind-backtranslation.json",
-        "adjudicationId": "de_de/pickup_drops-adjudication.json"
+        "authoringId": "de_de/zar1072-20261213-pickup_drops-author.json",
+        "fluentReviewId": "de_de/zar1072-20261213-pickup_drops-fluent-review.json",
+        "blindBacktranslationId": "de_de/zar1072-20261213-opaque-blind-backtranslation.json",
+        "adjudicationId": "de_de/zar1072-20261213-pickup_drops-adjudication.json"
       }
     },
     {
@@ -2695,8 +2727,8 @@
     },
     {
       "commandId": "setup_farm",
-      "sourceIntentRevision": 2,
-      "canonicalContractHash": "3cb9928c0de18cbe6bd4024ebd7be437cc2db3fd53a65e152d2a5cb280b23844",
+      "sourceIntentRevision": 3,
+      "canonicalContractHash": "e941d6b26c36f4c9584083d833b06ff055504d0346587ad1053b885071d957a8",
       "aliases": [
         {
           "text": "richte ein festes Feld ein",
@@ -2779,6 +2811,22 @@
             "LATIN_DIACRITIC_FOLD",
             "GERMAN_ASCII_EQUIVALENT"
           ]
+        },
+        {
+          "text": "bei Kälte und Dunkelheit eine mitgebrachte Lichtquelle neben der Wasserquelle platzieren, damit das Wasser nicht gefriert",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "ohne mitgebrachte Lichtquelle an einem kalten dunklen Zuckerrohrstandort vor jeder Änderung abbrechen",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
         }
       ],
       "slots": [
@@ -2838,12 +2886,12 @@
           ]
         }
       ],
-      "reviewVersion": 6,
+      "reviewVersion": 7,
       "provenance": {
-        "authoringId": "de_de/sugarcane-20260923-r3-setup_farm-author.json",
-        "fluentReviewId": "de_de/sugarcane-20260923-r3-setup_farm-fluent-review.json",
-        "blindBacktranslationId": "de_de/sugarcane-20260923-r3-opaque-x-blind-backtranslation.json",
-        "adjudicationId": "de_de/sugarcane-20260923-r3-setup_farm-adjudication.json"
+        "authoringId": "de_de/zar1072-20261213-setup_farm-author.json",
+        "fluentReviewId": "de_de/zar1072-20261213-setup_farm-fluent-review.json",
+        "blindBacktranslationId": "de_de/zar1072-20261213-opaque-blind-backtranslation.json",
+        "adjudicationId": "de_de/zar1072-20261213-setup_farm-adjudication.json"
       }
     },
     {
@@ -3025,8 +3073,8 @@
     },
     {
       "commandId": "withdraw_from_storage",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "a331ea3c1874b7d118f8f870d28c293566e3e33f41d7f17643e33da54d56805c",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "aaf92430425ea8da429f0a798c0d8270d0a1f31390f1c059a19a81f2433598ef",
       "aliases": [
         {
           "text": "entnimm diesen Gegenstand aus dem Lager",
@@ -3043,11 +3091,51 @@
             "LATIN_DIACRITIC_FOLD",
             "GERMAN_ASCII_EQUIVALENT"
           ]
+        },
+        {
+          "text": "Plündere die Truhe und nimm die gewünschten Gegenstände mit",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "Nimm die gewünschten Gegenstände aus dem Fass",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "Hol die gewünschten Sachen aus der Shulker-Kiste",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "Hol die gewünschten Gegenstände aus der Truhe raus",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
         }
       ],
       "glosses": [
         {
           "text": "benannte Gegenstände aus einem Lager entnehmen",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD",
+            "GERMAN_ASCII_EQUIVALENT"
+          ]
+        },
+        {
+          "text": "gewünschte Gegenstände aus einer Truhe, einem Fass oder einer Shulker-Kiste herausnehmen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -3096,12 +3184,12 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "de_de/withdraw_from_storage-author.json",
-        "fluentReviewId": "de_de/withdraw_from_storage-fluent-review.json",
-        "blindBacktranslationId": "de_de/opaque-withdraw_from_storage-blind-backtranslation.json",
-        "adjudicationId": "de_de/withdraw_from_storage-adjudication.json"
+        "authoringId": "de_de/zar1072-20261213-withdraw_from_storage-author.json",
+        "fluentReviewId": "de_de/zar1072-20261213-withdraw_from_storage-fluent-review.json",
+        "blindBacktranslationId": "de_de/zar1072-20261213-opaque-blind-backtranslation.json",
+        "adjudicationId": "de_de/zar1072-20261213-withdraw_from_storage-adjudication.json"
       }
     },
     {

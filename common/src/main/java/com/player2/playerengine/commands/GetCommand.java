@@ -13,6 +13,8 @@ import com.player2.playerengine.executor.StepState;
 import com.player2.playerengine.executor.StopReason;
 import com.player2.playerengine.executor.TaskStepExecutorAdapter;
 import com.player2.playerengine.player2api.AgentCommandUtils;
+import com.player2.playerengine.player2api.AgentConversationData;
+import com.player2.playerengine.player2api.manager.ConversationManager;
 import com.player2.playerengine.tasks.ResourceTask;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.crafting.CraftMacroResourceTask;
@@ -25,6 +27,7 @@ import com.player2.playerengine.util.helpers.ItemHelper;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Item;
 
@@ -36,12 +39,13 @@ public class GetCommand extends Command {
    public GetCommand() throws CommandException {
       super(
          "get",
-         "Crafts or gathers any item that has a vanilla or modded crafting recipe. Accepts any registered item name. For MODDED items you MUST use the full registry id in the form namespace:path — e.g. `get iceandfire:podium_oak 1`, NOT a bare name and NOT the translation/lang key you see in inventory (which looks like `block.iceandfire.podium_oak`). Bare names work only for vanilla items (e.g. `get diamond 1`). If you only know an item's display/lang key, get its real registry id from `inspect ITEM <id>` or an advanced tooltip (F3+H). You can craft an item even if you don't have ingredients in inventory already. Examples: `get log 20` gets 20 logs, `get diamond_chestplate 1` gets 1 diamond chestplate, `get iceandfire:podium_oak 1` crafts 1 modded podium. For equipments you have to specify the type of equipments like wooden, stone, iron, golden and diamond. For wooden items, prefer the GENERIC name — `get sign 1`, `get planks 4`, `get log 2`, NOT `get oak_sign 1` — so the best wood species actually available nearby is chosen automatically; only name a species if that exact wood is required.",
+         "Crafts or gathers any item that has a vanilla or modded crafting recipe. Accepts any registered item name. For MODDED items you MUST use the full registry id in the form namespace:path — e.g. `get iceandfire:podium_oak 1`, NOT a bare name and NOT the translation/lang key you see in inventory (which looks like `block.iceandfire.podium_oak`). Bare names work only for vanilla items (e.g. `get diamond 1`). If you only know an item's display/lang key, get its real registry id from `inspect ITEM <id>` or an advanced tooltip (F3+H). You can craft an item even if you don't have ingredients in inventory already. Examples: `get log 20` gets 20 logs, `get diamond_chestplate 1` gets 1 diamond chestplate, `get iceandfire:podium_oak 1` crafts 1 modded podium. For equipments you have to specify the type of equipments like wooden, stone, iron, golden and diamond. For wooden items, prefer the GENERIC name — `get sign 1`, `get planks 4`, `get log 2`, NOT `get oak_sign 1` — so the best wood species actually available nearby is chosen automatically; only name a species if that exact wood is required. The items go into YOUR own inventory only; when a player asked you to get them for them, follow with `give <username> <item> <count>` after get finishes.",
          new Arg<>(ItemList.class, "items")
       );
    }
 
-   private void getItems(PlayerEngineController mod, ItemTarget... items) {
+   /** Resolves and runs the tracked get step; a seam so tests can run the real {@link #call} without a world. */
+   void getItems(PlayerEngineController mod, GiveFollowUp followUp, ItemTarget... items) {
       items = AgentCommandUtils.addPresentItemsToTargets(mod, items);
       if (items != null && items.length != 0) {
          Task targetTask = this.resolveTask(mod, items);
@@ -52,7 +56,7 @@ public class GetCommand extends Command {
                   "get_items",
                   targetTask,
                   RollbackPolicy.NONE,
-                  () -> this.onGetComplete(mod, trackedTask));
+                  () -> this.onGetComplete(mod, trackedTask, followUp));
          } else {
             this.finish();
          }
@@ -67,19 +71,37 @@ public class GetCommand extends Command {
     * model via {@link #finishWithError}; lifecycle stops (operator @stop, superseded, not-in-game) and
     * clean success route to {@link #finish} (model no-op).
     */
-   private void onGetComplete(PlayerEngineController mod, Task trackedTask) {
-      boolean genuineFailure = false;
-      if (mod.getStepExecutorAdapter() instanceof TaskStepExecutorAdapter adapter) {
-         Optional<StepExecution> execOpt = adapter.getLastCompletedExecution();
-         genuineFailure = execOpt.map(e ->
-               e.getState() == StepState.FAILED && e.getLastLogEntry().contains(StopReason.FATAL.name())
-         ).orElse(false);
-      }
-      this.completeGet(mod, trackedTask, genuineFailure);
+   void onGetComplete(PlayerEngineController mod, Task trackedTask, GiveFollowUp followUp) {
+      Optional<StepExecution> execOpt = this.lastCompletedExecution(mod);
+      boolean genuineFailure = execOpt.map(e ->
+            e.getState() == StepState.FAILED && e.getLastLogEntry().contains(StopReason.FATAL.name())
+      ).orElse(false);
+      boolean succeeded = execOpt.map(e -> e.getState() == StepState.SUCCEEDED).orElse(false);
+      // Only a step that really succeeded may tell the model the items are in its inventory; a stopped,
+      // superseded or blocked get keeps the plain finish.
+      this.completeGet(mod, trackedTask, genuineFailure, succeeded ? followUp : null);
    }
 
-   /** Outcome dispatch separated from the live adapter lookup for deterministic callback regression coverage. */
+   /** The adapter's last completed step execution, if the live adapter tracks one. */
+   Optional<StepExecution> lastCompletedExecution(PlayerEngineController mod) {
+      if (mod.getStepExecutorAdapter() instanceof TaskStepExecutorAdapter adapter) {
+         return adapter.getLastCompletedExecution();
+      }
+      return Optional.empty();
+   }
+
+   /** Outcome dispatch without a hand-over hint (a clean success is a plain finish). */
    void completeGet(PlayerEngineController mod, Task trackedTask, boolean genuineFailure) {
+      this.completeGet(mod, trackedTask, genuineFailure, null);
+   }
+
+   /**
+    * Outcome dispatch separated from the live adapter lookup for deterministic callback regression coverage.
+    * A non-null {@code followUp} tells the model, on success or partial success, that the items are only in
+    * the NPC's inventory and which {@code give} line hands them to the player who asked (M1). A failure keeps
+    * its unchanged FAILED feedback.
+    */
+   void completeGet(PlayerEngineController mod, Task trackedTask, boolean genuineFailure, GiveFollowUp followUp) {
       // Creation-time degradation note (e.g. the explicit-sign species substitution): the player got
       // the chat line at task creation; HERE is where the model learns of it, merged ahead of any
       // termination reason in every outcome path so the AI can answer truthfully about what was
@@ -106,7 +128,7 @@ public class GetCommand extends Command {
          String failureMsg = joinNotes(creationNote, getFailureReason(trackedTask));
          // The mining leaf already delivered its keyed player message. Its machine reason must not
          // be echoed as raw player text, and a wrapper must not downgrade it to success-with-note.
-         if (!miningFailure) mod.reportAgenticProgress(failureMsg, true);
+         if (!miningFailure) this.reportPlayerProgress(mod, failureMsg);
          this.finishWithError(failureMsg);
       } else if (terminationReason != null || creationNote != null) {
          // Non-FATAL termination/degradation of a craft macro (e.g. under-gathered, unobtainable
@@ -118,11 +140,107 @@ public class GetCommand extends Command {
          // success.
          // Player channel: deliver the degradation note before the model-facing finish (DESIGN.md §3).
          String degradeMsg = joinNotes(creationNote, terminationReason);
-         mod.reportAgenticProgress(degradeMsg, true);
-         this.finishWithNote(degradeMsg);
+         this.reportPlayerProgress(mod, degradeMsg);
+         if (followUp == null) {
+            this.finishWithNote(degradeMsg);
+         } else if (terminationReason != null) {
+            // Only a termination reason makes the result partial.
+            this.finishWithNote(joinNotes(degradeMsg, followUp.partialFollowUp()));
+         } else {
+            // A creation note alone (e.g. a sign species substitution) is a full success with a substitution.
+            this.finishWithNote(joinNotes(degradeMsg, followUp.substitutedResult()));
+         }
+      } else if (followUp != null) {
+         this.finishWithInfo(followUp.successResult());
       } else {
          this.finish();
       }
+   }
+
+   /** Player channel for completion reasons; a seam so callback tests can run without a live controller. */
+   void reportPlayerProgress(PlayerEngineController mod, String message) {
+      mod.reportAgenticProgress(message, true);
+   }
+
+   /**
+    * What the model needs to end a "get it for me" request with {@code give} (M1). {@code get} only fills the
+    * NPC's own inventory, so its completion feedback says so and names the hand-over line for the player
+    * whose turn issued the command, while telling the model to keep items it gathered for its own use. Built
+    * from the originally requested counts (not the present-item-inflated targets), registry item names and
+    * a validated username only, so the model-facing text stays short and bounded.
+    */
+   record GiveFollowUp(String requester, String itemSummary, String giveLines, String giveTemplate) {
+      private static final Pattern USERNAME = Pattern.compile("[A-Za-z0-9_]{1,16}");
+      private static final int MAX_ITEMS = 4;
+      private static final int MAX_ITEM_NAME_CHARS = 64;
+
+      static GiveFollowUp of(String requester, ItemTarget... requested) {
+         String name = requester != null && USERNAME.matcher(requester).matches() ? requester : null;
+         String recipient = name == null ? "<their username>" : name;
+         List<String> summary = new ArrayList<>();
+         List<String> lines = new ArrayList<>();
+         int count = requested == null ? 0 : requested.length;
+         for (int i = 0; i < Math.min(count, MAX_ITEMS); i++) {
+            ItemTarget target = requested[i];
+            String item = itemName(target);
+            summary.add((item == null ? "the requested item" : item) + " x" + target.getTargetCount());
+            lines.add("`give " + recipient + " " + (item == null ? "<item>" : item) + " "
+                  + target.getTargetCount() + "`");
+         }
+         if (count > MAX_ITEMS) {
+            summary.add((count - MAX_ITEMS) + " more item types");
+            lines.add("one give per remaining item");
+         }
+         return new GiveFollowUp(name, String.join(", ", summary), String.join(" then ", lines),
+               "`give " + recipient + " <item> <count>`");
+      }
+
+      private static String itemName(ItemTarget target) {
+         String item;
+         if (target.isCatalogueItem()) {
+            item = target.getCatalogueName();
+         } else if (target.getMatches().length == 1) {
+            item = ItemHelper.stripItemName(target.getMatches()[0]);
+         } else {
+            return null;
+         }
+         return item.length() > MAX_ITEM_NAME_CHARS ? item.substring(0, MAX_ITEM_NAME_CHARS) : item;
+      }
+
+      private String who() {
+         return requester == null ? "a player" : requester;
+      }
+
+      /** Neutral RESULT payload for a clean success. */
+      String successResult() {
+         return itemSummary + " obtained and now in your own inventory; nothing was handed to anyone. If " + who()
+               + " asked you to get it for them and no give has delivered it yet, hand it over now with "
+               + giveLines + "; if you gathered it for your own use, keep it";
+      }
+
+      /** Success clause after a creation note: the item made may differ from the one named, so no exact line. */
+      String substitutedResult() {
+         return "the result is now in your own inventory and nothing was handed to anyone; if " + who()
+               + " asked you to get it for them and no give has delivered it yet, hand over what you actually made"
+               + " with " + giveTemplate + "; if you gathered it for your own use, keep it";
+      }
+
+      /** Clause appended to a partial-success note. */
+      String partialFollowUp() {
+         return "whatever was obtained is in your own inventory and nothing was handed to anyone; if " + who()
+               + " asked you to get it for them, give only what you actually have with " + giveTemplate
+               + " and tell them it is partial";
+      }
+   }
+
+   /** The player whose turn issued this command line, if any (M1). */
+   final String commandRequester(PlayerEngineController mod) {
+      return this.conversation(mod).getCommandRequester();
+   }
+
+   /** The bot's conversation; a seam so offline tests can bind their own (the requester lookup stays real). */
+   AgentConversationData conversation(PlayerEngineController mod) {
+      return ConversationManager.getOrCreateEventQueueData(mod);
    }
 
    private static String blankToNull(String s) {
@@ -276,6 +394,7 @@ public class GetCommand extends Command {
          mod.reportAgenticProgress(e.getMessage(), true);
          throw e;
       }
-      this.getItems(mod, items.items);
+      // Capture who asked and the requested counts now: completion may arrive after another turn.
+      this.getItems(mod, GiveFollowUp.of(this.commandRequester(mod), items.items), items.items);
    }
 }

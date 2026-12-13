@@ -319,5 +319,17 @@
   "message.playerengine.elliegps.audit_failed": "no se pudo auditar el punto de referencia - %s",
   "message.playerengine.elliegps.compare_failed": "no se pudo comparar el punto de referencia - %s",
   "message.playerengine.elliegps.waypoint_stale_missing": "punto de referencia obsoleto: no hay contenedor en %1$s; puede eliminarse con delete_waypoint %2$s.",
-  "message.playerengine.elliegps.no_snapshot_stored": "no hay instantánea guardada; puede ejecutarse audit_waypoint para registrar una."
+  "message.playerengine.elliegps.no_snapshot_stored": "no hay instantánea guardada; puede ejecutarse audit_waypoint para registrar una.",
+  "message.playerengine.give.recipient_not_nearby": "No se pudo entregar %2$s a %1$s: ese jugador no está cerca, así que no se entregó nada y los objetos se quedan con el compañero.",
+  "message.playerengine.farming.reason.no_site_freeze_risk": "el agua se congelaría aquí (hace frío y está muy oscuro); coloca una antorcha junto al lugar o elige un sitio más cálido",
+  "message.playerengine.farming.reason.no_site_unsafe_ground": "no había cerca ningún terreno seguro y firme de tierra, pasto o arena para abrir una zanja",
+  "message.playerengine.farming.reason.no_site_unsafe_obstruction": "un contenedor, un bloque irrompible o arena o grava suelta estorbaba la zanja; elige otro lugar",
+  "message.playerengine.farming.reason.no_site_blocked_headroom": "no se pudieron quitar los bloques sobre las filas de caña de azúcar; elige un lugar más despejado",
+  "message.playerengine.farming.reason.no_site_water_conflict": "había otra agua o lava estorbando; elige un lugar sin líquidos cerca",
+  "message.playerengine.farming.reason.no_site_protected": "todos los lugares cercanos estaban dentro de una construcción o granja protegida; elige otra zona",
+  "message.playerengine.farming.reason.light_not_placed": "no se pudo colocar una fuente de luz junto al agua, que se congelaría; coloca una antorcha junto al lugar o elige un sitio más cálido",
+  "message.playerengine.gather.counts_unverified": "No se pudo hacer la revisión final de los objetos recogidos, así que quizá se recogieron más de los que indica el recuento.",
+  "message.playerengine.farming.setup.cane.preflight_failed": "Falló la selección del sitio para la caña de azúcar: %s. No se hicieron cambios en la granja.",
+  "message.playerengine.farming.setup.cane.failed": "Falló la preparación de la zanja de caña de azúcar en %s: %s (%s bases vivas, %s espacios libres; se plantaron %s esta vez).",
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "Falló la preparación de la zanja de caña de azúcar en %s: %s. No se pudo verificar la cantidad actual de bases vivas ni de espacios libres; se plantaron %s esta vez."
 }

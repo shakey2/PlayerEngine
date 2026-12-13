@@ -97,6 +97,8 @@ public class AgentConversationData {
     private volatile boolean isProcessing = false;
     private long activeTurnTicket = NO_ACTIVE_TURN;
     private volatile DispatchOrigin activeTurnOrigin = DispatchOrigin.untagged();
+    /** Requester frozen when the latest model command line was dispatched; give/get read it (M1). */
+    private volatile String commandRequester;
     private boolean enabled = true;
 
     // seperating these to be safe:
@@ -276,13 +278,43 @@ public class AgentConversationData {
     }
 
     /**
+     * The player whose turn issued the model command line now running, or {@code null} when no player
+     * started that turn (M1). Unlike the chain initiator it never carries an earlier requester into a turn
+     * that no player started, so an untargeted {@code give} cannot go to an earlier requester.
+     */
+    public String getCommandRequester() {
+        return commandRequester;
+    }
+
+    /** Set by the model command dispatch right before the command line runs. */
+    void setCommandRequester(String username) {
+        commandRequester = username;
+    }
+
+    /**
+     * The player who asked in one slice (M1), apart from its relay/billing initiator: a tagged slice carries
+     * the requester its event was tagged with (command feedback: the reported command's requester; nobody
+     * for a system-only command), an untagged slice its last player message. Never the chain initiator.
+     */
+    static String turnRequester(DispatchSlice slice) {
+        String requester = slice.tagged() ? slice.commandRequester() : slice.lastUserUsername();
+        return requester == null || requester.isBlank() ? null : requester;
+    }
+
+    /**
      * Immutable runtime-only origin captured for one ordinary queue turn. {@code feature} is the
      * {@code player2-resource} key every model request of this turn carries (initial dispatch, deep-search
-     * handoff and post-decision retry alike).
+     * handoff and post-decision retry alike). {@code username} is the relay/billing origin;
+     * {@code requester} is the separate player who asked (M1), null for a system-only turn.
      */
-    record DispatchOrigin(boolean tagged, String username, boolean commandFeedback, Player2Feature feature) {
+    record DispatchOrigin(boolean tagged, String username, boolean commandFeedback, Player2Feature feature,
+            @Nullable String requester) {
         DispatchOrigin {
             Objects.requireNonNull(feature, "feature");
+        }
+
+        DispatchOrigin(boolean tagged, String username, boolean commandFeedback, Player2Feature feature) {
+            this(tagged, username, commandFeedback, feature, null);
         }
 
         /** Derives the feature from {@code commandFeedback}: Doing Tasks for command feedback, else Chat. */
@@ -295,21 +327,32 @@ public class AgentConversationData {
         }
     }
 
+    /** One model command line's frozen terminal callback and the requester give/get read while it runs (M1). */
+    record ModelCommandDispatch(Consumer<CommandExecutionStopReason> callback, @Nullable String requester) {
+    }
+
     private static Player2Feature featureForCommandFeedback(boolean commandFeedback) {
         return commandFeedback ? Player2Feature.DOING_TASKS : Player2Feature.CHAT_AND_PERSONALITY;
     }
 
-    /** A queued parse-failure retry and the feature of the turn whose reply could not be parsed. */
-    record ParseRetryCarry(Event.InfoMessage retryEvent, Player2Feature feature) {
+    /**
+     * A queued parse-failure retry with the feature and the requester (M1) of the turn whose reply could not be
+     * parsed, so the retry turn keeps both.
+     */
+    record ParseRetryCarry(Event.InfoMessage retryEvent, Player2Feature feature, @Nullable String requester) {
         ParseRetryCarry {
             Objects.requireNonNull(retryEvent, "retryEvent");
             Objects.requireNonNull(feature, "feature");
+        }
+
+        ParseRetryCarry(Event.InfoMessage retryEvent, Player2Feature feature) {
+            this(retryEvent, feature, null);
         }
     }
 
     static ParseRetryCarry parseRetryCarry(Event.InfoMessage retry, DispatchOrigin failedTurn) {
         Objects.requireNonNull(failedTurn, "failedTurn");
-        return new ParseRetryCarry(retry, failedTurn.feature());
+        return new ParseRetryCarry(retry, failedTurn.feature(), failedTurn.requester());
     }
 
     /**
@@ -320,11 +363,22 @@ public class AgentConversationData {
     static Player2Feature featureForTurn(DispatchSlice slice, Collection<? extends Event> batch,
             @Nullable ParseRetryCarry carry) {
         Objects.requireNonNull(slice, "slice");
-        if (carry != null && batch != null && containsSameEvent(batch, carry.retryEvent())
-                && batch.stream().noneMatch(event -> event instanceof Event.UserMessage)) {
+        if (carryApplies(batch, carry)) {
             return carry.feature();
         }
         return featureForCommandFeedback(slice.commandFeedback());
+    }
+
+    /** The batch's requester (M1): a retry batch with no player message keeps the failed turn's requester. */
+    static @Nullable String requesterForTurn(DispatchSlice slice, Collection<? extends Event> batch,
+            @Nullable ParseRetryCarry carry) {
+        Objects.requireNonNull(slice, "slice");
+        return carryApplies(batch, carry) ? carry.requester() : turnRequester(slice);
+    }
+
+    private static boolean carryApplies(Collection<? extends Event> batch, @Nullable ParseRetryCarry carry) {
+        return carry != null && batch != null && containsSameEvent(batch, carry.retryEvent())
+                && batch.stream().noneMatch(event -> event instanceof Event.UserMessage);
     }
 
     /** One selected turn: the head slice, the events taken for it, its frozen origin, and whether it took the carry. */
@@ -342,7 +396,8 @@ public class AgentConversationData {
             return null;
         }
         Deque<Event> events = takeDispatchSlice(queue, slice.count());
-        DispatchOrigin origin = freezeSelectedTurnOrigin(slice, featureForTurn(slice, events, carry));
+        DispatchOrigin origin = freezeSelectedTurnOrigin(slice, featureForTurn(slice, events, carry),
+                requesterForTurn(slice, events, carry));
         boolean carryConsumed = carry != null && containsSameEvent(events, carry.retryEvent());
         return new TurnSelection(slice, events, origin, carryConsumed);
     }
@@ -369,14 +424,18 @@ public class AgentConversationData {
             @Nullable ParseRetryCarry consumedCarry) {
     }
 
-    /** Pure head-slice result shared by dispatcher billing preview and process. */
+    /**
+     * Pure head-slice result shared by dispatcher billing preview and process. {@code commandRequester} is the
+     * requester a tagged event carries (M1), never the relay initiator; null for untagged slices.
+     */
     record DispatchSlice(
             int count,
             boolean tagged,
             String originUsername,
             String lastUserUsername,
             String relayInitiator,
-            boolean commandFeedback) {
+            boolean commandFeedback,
+            String commandRequester) {
     }
 
     /**
@@ -385,7 +444,7 @@ public class AgentConversationData {
      */
     static DispatchSlice selectDispatchSlice(Iterable<Event> events, String existingChainInitiator) {
         if (events == null) {
-            return new DispatchSlice(0, false, null, null, existingChainInitiator, false);
+            return new DispatchSlice(0, false, null, null, existingChainInitiator, false, null);
         }
         int count = 0;
         String lastUser = null;
@@ -396,7 +455,7 @@ public class AgentConversationData {
                     boolean tagged = info.dispatchOriginTagged();
                     String relay = tagged ? info.dispatchOriginUsername() : existingChainInitiator;
                     return new DispatchSlice(1, tagged, info.dispatchOriginUsername(), null,
-                            relay, commandFeedback);
+                            relay, commandFeedback, info.commandRequester());
                 }
             }
             if (count > 0 && event instanceof Event.InfoMessage info && info.dispatchOriginTagged()) {
@@ -408,7 +467,7 @@ public class AgentConversationData {
             }
         }
         return new DispatchSlice(count, false, null, lastUser,
-                lastUser != null ? lastUser : existingChainInitiator, false);
+                lastUser != null ? lastUser : existingChainInitiator, false, null);
     }
 
     /**
@@ -424,10 +483,19 @@ public class AgentConversationData {
 
     /** As {@link #freezeSelectedTurnOrigin(DispatchSlice)} with the feature chosen by {@link #featureForTurn}. */
     static DispatchOrigin freezeSelectedTurnOrigin(DispatchSlice slice, Player2Feature feature) {
+        return freezeSelectedTurnOrigin(slice, feature, turnRequester(slice));
+    }
+
+    /**
+     * Only the relay/billing username is promoted from the relay initiator; the requester stays the slice's
+     * own (M1), so a system-only turn keeps an explicitly absent requester.
+     */
+    static DispatchOrigin freezeSelectedTurnOrigin(DispatchSlice slice, Player2Feature feature,
+            @Nullable String requester) {
         Objects.requireNonNull(slice, "slice");
         return new DispatchOrigin(true,
                 slice.tagged() ? slice.originUsername() : slice.relayInitiator(),
-                slice.commandFeedback(), feature);
+                slice.commandFeedback(), feature, requester);
     }
 
     /** True only while dispatching a model response whose selected event is command feedback. */
@@ -458,6 +526,14 @@ public class AgentConversationData {
      * cannot reopen this conversation after a later cancellation.
      */
     synchronized Consumer<CommandExecutionStopReason> captureCommandExecutionCallback() {
+        return captureModelCommandDispatch().callback();
+    }
+
+    /**
+     * Freezes one model command line from a single active-origin snapshot: its terminal callback (whose
+     * feedback is tagged with that origin's relay user and requester) and the requester give/get read (M1).
+     */
+    synchronized ModelCommandDispatch captureModelCommandDispatch() {
         DispatchOrigin frozen = activeTurnOrigin;
         long cancellationWatermark = conversationTurnGate.captureCancellationWatermark();
         // F2 (ZAR-656 R11, ZAR-669 S5): each captured command is its own identity: it owns its start time, its one
@@ -477,7 +553,8 @@ public class AgentConversationData {
             onCommandFinishIfCurrent(reason, origin, cancellationWatermark);
         });
         // the dispatch (AgentSideEffects) recognises the command by its callback and runs it in its scope
-        return command == null ? callback : TaskOutcomeTelemetry.owned(command, callback);
+        return new ModelCommandDispatch(command == null ? callback : TaskOutcomeTelemetry.owned(command, callback),
+                frozen.requester());
     }
 
     /** Drops a delayed completion captured before cancellation before it can mutate or wake this conversation. */
@@ -652,6 +729,7 @@ public class AgentConversationData {
             deferredInfoQueue.clear();
         }
         chainInitiatorUsername = null;
+        commandRequester = null;
         clearTtsCooldown();
         cachedRetrievalHits = List.of();
         cachedPromptIdHash = 0;
@@ -710,11 +788,7 @@ public class AgentConversationData {
         this.lastProcessTime = System.nanoTime();
         resetB5TurnState();
 
-        if (turnSlice.tagged()) {
-            chainInitiatorUsername = turnSlice.originUsername();
-        } else if (turnSlice.lastUserUsername() != null) {
-            chainInitiatorUsername = turnSlice.lastUserUsername();
-        }
+        updateChainInitiator(turnSlice);
 
         final String relayInitiator = turnSlice.relayInitiator();
         if (relayInitiator != null && !relayInitiator.isBlank()) {
@@ -852,6 +926,15 @@ public class AgentConversationData {
             pendingParseRetry = null;
         }
         return new TurnStart(turnTicket, selection.slice(), selection.events(), selection.origin(), consumed);
+    }
+
+    /** The started turn's relay/billing chain initiator (prompter-pays); never the command requester (M1). */
+    void updateChainInitiator(DispatchSlice turnSlice) {
+        if (turnSlice.tagged()) {
+            chainInitiatorUsername = turnSlice.originUsername();
+        } else if (turnSlice.lastUserUsername() != null) {
+            chainInitiatorUsername = turnSlice.lastUserUsername();
+        }
     }
 
     /** History admission put the batch back: give back the carry it took, unless the turn was cancelled since. */
@@ -1334,6 +1417,10 @@ public class AgentConversationData {
         activeTurnTicket = NO_ACTIVE_TURN;
         isProcessing = false;
         activeTurnOrigin = DispatchOrigin.untagged();
+        if (invalidateCommandCallbacks) {
+            // M1: a stopped command line's requester must not reach a later give/get
+            commandRequester = null;
+        }
         pendingParseRetry = null;
         if (completer != null && submission != null) {
             return completer.cancel(submission);
@@ -2488,24 +2575,27 @@ public class AgentConversationData {
         commandAwaitingFinishAck = normalizeCommandNameForFinishAck(commandName);
     }
 
+    /** Tagged with the command's relay origin and, separately, its frozen requester (M1). */
     private static InfoMessage commandFeedback(DispatchOrigin origin, String message) {
         return origin != null && origin.tagged()
-                ? InfoMessage.originTagged(message, origin.username())
+                ? InfoMessage.commandFeedbackTagged(message, origin.username(), origin.requester())
                 : new InfoMessage(message);
     }
 
     static InfoMessage controlledFailureFeedback(DispatchOrigin origin, String message) {
         return origin != null && origin.tagged()
-                ? InfoMessage.controlledFailureOriginTagged(message, origin.username())
+                ? InfoMessage.controlledFailureOriginTagged(message, origin.username(), origin.requester())
                 : InfoMessage.controlledFailure(message);
     }
 
     private boolean hasQueuedSameOrigin(DispatchOrigin origin) {
         if (origin == null || !origin.tagged()) return false;
         for (Event event : eventQueue) {
+            // a skipped finish must not hand its turn to an event naming a different requester (M1)
             if (event instanceof InfoMessage info
                     && info.dispatchOriginTagged()
-                    && Objects.equals(info.dispatchOriginUsername(), origin.username())) {
+                    && Objects.equals(info.dispatchOriginUsername(), origin.username())
+                    && Objects.equals(info.commandRequester(), origin.requester())) {
                 return true;
             }
         }

@@ -63,7 +63,8 @@ public class LocateStorageCommand extends Command {
                 "locate_storage. Instantly reports the coordinates of nearby storage containers"
                         + " (chest, trapped chest, barrel, shulker box): the container the prompting"
                         + " user is looking at, the one nearest the user, and the one nearest you."
-                        + " Takes no arguments, never moves you. Feed the returned coordinates to"
+                        + " Use this for a live chest the user is looking at or one nearby, not a place"
+                        + " saved in EllieGPS. Takes no arguments, never moves you. Feed the returned coordinates to"
                         + " scan_storage / withdraw_from_storage / deposit_to_storage."
                         + MODEL_STORAGE_ITEM_GUIDANCE);
     }

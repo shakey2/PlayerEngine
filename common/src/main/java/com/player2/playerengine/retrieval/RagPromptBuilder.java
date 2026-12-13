@@ -28,6 +28,14 @@ public final class RagPromptBuilder {
     public static final Set<String> ALWAYS_INCLUDE_IDS = Collections.unmodifiableSet(
             new LinkedHashSet<>(List.of("set_default_state", "idle", "stop", "bodylang")));
 
+    /**
+     * Companion commands exposed right after a retrieved command whose partner retrieval rarely ranks:
+     * {@code get} only fills the NPC's own inventory, so a "get it for me" request needs {@code give} in the
+     * same turn's list (and in the cached list its completion feedback reuses); a "bring me X" request that
+     * ranks {@code give} keeps {@code get} available for the gather-then-hand-over path.
+     */
+    public static final Map<String, String> FOLLOW_UP_COMPANION_IDS = Map.of("get", "give", "give", "get");
+
     public static final int MAX_INJECTED_COMMANDS = 25;
     /** Bounds the complete per-turn validCommands block, including controls, syntax and recovery. */
     public static final int MAX_VALID_COMMANDS_CHARS = 12_000;
@@ -128,6 +136,10 @@ public final class RagPromptBuilder {
             for (RetrievalHit hit : hits) {
                 if (hit != null && hit.toolId() != null && !hit.toolId().isBlank()) {
                     orderedIds.add(hit.toolId());
+                    String companion = FOLLOW_UP_COMPANION_IDS.get(hit.toolId());
+                    if (companion != null) {
+                        orderedIds.add(companion);
+                    }
                 }
             }
         }

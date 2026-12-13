@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -38,6 +39,52 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
 
     private enum Phase {
         SCANNING, MOVING_TO_DROP, FREEING_INVENTORY, SETTLING, DONE, PARTIAL, FAILED
+    }
+
+    /**
+     * Ending lifecycle. RUNNING covers transient suspension (same root, no terminal report). STOPPING
+     * means inputs are quiesced and children are being stopped; nothing is decided yet. FINALIZED means
+     * the receipts were reconciled and one count/outcome/reason was frozen and reported, exactly once.
+     */
+    private enum Lifecycle {
+        RUNNING, STOPPING, FINALIZED
+    }
+
+    /** Why a run ends. The final phase and reason come from the count reconciled after child cleanup. */
+    enum EndCause {
+        TIMEOUT(Phase.PARTIAL, "timeout after partial gather", Phase.FAILED, "timeout with drops still nearby"),
+        INVENTORY_FULL(Phase.PARTIAL, "inventory full", Phase.FAILED, "inventory full"),
+        NO_REACHABLE_DROPS(Phase.PARTIAL, "no reachable drops", Phase.DONE, "no reachable drops"),
+        SETTLED(Phase.DONE, "gather complete", Phase.DONE, "no eligible drops nearby"),
+        REACHED_MAX_ITEMS(Phase.DONE, "reached maxItems", Phase.DONE, "reached maxItems"),
+        REACHED_MAX_STACKS(Phase.DONE, "reached maxStacks", Phase.DONE, "reached maxStacks"),
+        INTERRUPTED(Phase.FAILED, "interrupted", Phase.FAILED, "interrupted"),
+        CANCELLED(Phase.FAILED, "cancelled", Phase.FAILED, "cancelled");
+
+        private final Phase withPickups;
+        private final String withPickupsReason;
+        private final Phase withoutPickups;
+        private final String withoutPickupsReason;
+
+        EndCause(Phase withPickups, String withPickupsReason, Phase withoutPickups, String withoutPickupsReason) {
+            this.withPickups = withPickups;
+            this.withPickupsReason = withPickupsReason;
+            this.withoutPickups = withoutPickups;
+            this.withoutPickupsReason = withoutPickupsReason;
+        }
+    }
+
+    /** Public view of a frozen ending; NOT_FINISHED only when no ending was finalized. */
+    public enum Ending {
+        DONE, PARTIAL, FAILED, NOT_FINISHED
+    }
+
+    /**
+     * The one count, outcome and reason both the player line and the AI feedback use. {@code countsVerified}
+     * is false when the last receipt check could not run, so the counts are only those confirmed so far.
+     */
+    public record EndingFacts(
+            Ending ending, String reason, String playerLine, Map<String, Integer> acquired, boolean countsVerified) {
     }
 
     private final GatherLooseItemsParams params;
@@ -70,6 +117,11 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
     private int confirmedStacks;
     private boolean resumeStartPending;
     private RecoverableTaskInterruptSource.Signal pendingRecoverableInterrupt;
+    /** Offline-test seam: stands in for the live cohort/inventory observation (never set in production). */
+    private Runnable pickupObserverOverride;
+    private Lifecycle lifecycle = Lifecycle.RUNNING;
+    private EndCause endCause;
+    private EndingFacts terminalFacts;
 
     public GatherLooseItemsTask(GatherLooseItemsParams params, AgenticRunRegistry.AgenticRunState runState) {
         this(params, runState, params.maxItems(), params.maxStacks(), 0L, 0);
@@ -114,6 +166,49 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
         }
         this.recoveryPilotBoundary = recoveryAttemptId == null
                 ? null : new GatherRecoveryPilotBoundary(recoveryAttemptId, recoveryFaults);
+    }
+
+    /**
+     * The facts of this run's ending, from this task's own pickup records (item id to units, zero never
+     * recorded; never an inventory difference). Once the ending is finalized this is the frozen record the
+     * player line was built from, so later observations cannot change it. Before that (a task that never
+     * ended, e.g. never started) it is a provisional copy, marked unverified while an ending is in progress.
+     */
+    public EndingFacts endingFacts() {
+        if (terminalFacts != null) return terminalFacts;
+        boolean observed = reconcilePickupReceipts();
+        return new EndingFacts(Ending.NOT_FINISHED, null, null,
+                java.util.Collections.unmodifiableMap(new LinkedHashMap<>(confirmedAcquired)),
+                observed && lifecycle == Lifecycle.RUNNING);
+    }
+
+    /**
+     * Credits a pickup that landed since the last check, using the same corroborated cohort receipts as
+     * the per-tick path (never a bare inventory difference). Idempotent: once the cohort baseline is
+     * updated, a repeat call records nothing. A finalized run is frozen and observes nothing more.
+     *
+     * @return false when the check could not run (body/controller gone), so counts are only those so far
+     */
+    private boolean reconcilePickupReceipts() {
+        if (lifecycle == Lifecycle.FINALIZED) return true;
+        try {
+            if (pickupObserverOverride != null) {
+                pickupObserverOverride.run();
+                return true;
+            }
+            if (pickupCohort.isEmpty()) return true;
+            if (controller == null) return false;
+            detectGatheredFromInventory();
+            return true;
+        } catch (RuntimeException unreachableInventory) {
+            // Body or controller already gone (disconnect/despawn): keep the receipts confirmed so far.
+            return false;
+        }
+    }
+
+    /** Offline-test seam: replaces the live pickup observation, which needs a controller and world entities. */
+    void overridePickupObserverForTest(Runnable observer) {
+        this.pickupObserverOverride = observer;
     }
 
     /** Durable recovery state deliberately excludes transient entity/path/child identity. */
@@ -162,7 +257,7 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
 
     @Override
     public String describeProgress() {
-        int remaining = countEligibleDrops();
+        int remaining = controller == null ? 0 : countEligibleDrops();
         String target = currentTarget != null && !currentTarget.getItem().isEmpty()
                 ? ItemHelper.stripItemName(currentTarget.getItem().getItem())
                 : "none";
@@ -192,7 +287,7 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
 
     @Override
     protected Task onTick() {
-        if (finished) {
+        if (finished || lifecycle != Lifecycle.RUNNING) {
             return null;
         }
         if (pendingRecoverableInterrupt != null) {
@@ -201,11 +296,8 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
         }
         double elapsedSec = (System.currentTimeMillis() - startMs) / 1000.0;
         if (elapsedSec >= params.timeoutSeconds()) {
-            if (gatheredItems > 0) {
-                finishRun(Phase.PARTIAL, "timeout after partial gather");
-            } else {
-                finishRun(Phase.FAILED, "timeout with drops still nearby");
-            }
+            // Partial or failed is decided only after child cleanup and the last receipt check.
+            endRun(EndCause.TIMEOUT);
             return null;
         }
         int beforeGathered = gatheredItems;
@@ -218,12 +310,12 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
         }
         if (confirmedUnitTotal() >= durableMaximumItems
                 || currentAttemptConfirmedUnits() >= params.maxItems()) {
-            finishRun(Phase.DONE, "reached maxItems");
+            endRun(EndCause.REACHED_MAX_ITEMS);
             return null;
         }
         if (priorConfirmedStacks + confirmedStacks >= durableMaximumStacks
                 || confirmedStacks >= params.maxStacks()) {
-            finishRun(Phase.DONE, "reached maxStacks");
+            endRun(EndCause.REACHED_MAX_STACKS);
             return null;
         }
 
@@ -235,11 +327,8 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
             }
             double settleElapsed = (System.currentTimeMillis() - settleStartMs) / 1000.0;
             if (settleElapsed >= params.settleSeconds()) {
-                if (gatheredItems == 0) {
-                    finishRun(Phase.DONE, "no eligible drops nearby");
-                } else {
-                    finishRun(Phase.DONE, "gather complete");
-                }
+                endRun(EndCause.SETTLED);
+                return null;
             }
             updateRunProgress();
             return null;
@@ -253,9 +342,7 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
                 params.maxItems() - currentAttemptConfirmedUnits(),
                 durableMaximumStacks - priorConfirmedStacks - confirmedStacks,
                 params.maxStacks() - confirmedStacks)) {
-            clearCurrentTarget();
-            quiesceMovement();
-            finishRun(gatheredItems > 0 ? Phase.PARTIAL : Phase.DONE, "no reachable drops");
+            endRun(EndCause.NO_REACHABLE_DROPS);
             return null;
         }
         refreshPickupCohort(physicalDrops);
@@ -270,18 +357,14 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
                 report("inventory full; freeing a slot", false);
                 return new EnsureFreeInventorySlotTask();
             }
-            if (gatheredItems > 0) {
-                finishRun(Phase.PARTIAL, "inventory full");
-            } else {
-                finishRun(Phase.FAILED, "inventory full");
-            }
+            endRun(EndCause.INVENTORY_FULL);
             return null;
         }
         triedFreeInventory = false;
 
         ItemEntity nearest = pickNearest(drops);
         if (nearest == null) {
-            finishRun(gatheredItems > 0 ? Phase.PARTIAL : Phase.DONE, "no reachable drops");
+            endRun(EndCause.NO_REACHABLE_DROPS);
             return null;
         }
 
@@ -329,19 +412,20 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
 
     @Override
     protected void onStop(Task interruptTask) {
-        // Only treat this as a fresh interruption if the task has not already reached a terminal
-        // phase. finishRun(Phase.FAILED, ...) self-stops, which re-enters onStop; without this
-        // guard that would recurse and overwrite the real failure reason with "interrupted".
-        if (!finished && !isTerminalPhase()) {
-            finishRun(Phase.FAILED, "interrupted");
+        // An outside stop (operator, replacement, disconnect): quiesce and record why, but decide nothing
+        // yet. Task.stop() stops the children next and then calls afterChildrenStopped(), which reconciles
+        // the last receipts and freezes the outcome. A finalized run (including the self-stop a FAILED
+        // ending issues) is left alone, so the real failure reason is never overwritten.
+        if (lifecycle == Lifecycle.RUNNING && !finished) {
+            beginEnding(EndCause.INTERRUPTED);
         }
     }
 
     @Override
     public boolean prepareForTransientResume(TaskSuspensionCause cause) {
         java.util.Objects.requireNonNull(cause, "cause");
-        if (finished || isTerminalPhase()) return false;
-        if (controller != null) detectGatheredFromInventory();
+        if (lifecycle != Lifecycle.RUNNING || finished || isTerminalPhase()) return false;
+        reconcilePickupReceipts();
         resumeStartPending = true;
         quiesceMovement();
         return true;
@@ -350,19 +434,70 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
     @Override
     public void onTransientResumeAbandoned() {
         resumeStartPending = false;
-        if (!finished && !isTerminalPhase()) {
-            finishRun(Phase.FAILED, "cancelled");
+        // Task.stop() follows this with child cleanup and afterChildrenStopped(), which finalizes.
+        if (lifecycle == Lifecycle.RUNNING && !finished) {
+            beginEnding(EndCause.CANCELLED);
         }
         quiesceMovement();
     }
 
     @Override
     public void afterChildrenStopped() {
-        // Child cleanup may land one final pickup. Observe it before discarding every transient
-        // entity/path identity; the resumed root always performs a fresh bounded scan.
-        if (controller != null && resumeStartPending) detectGatheredFromInventory();
+        if (lifecycle == Lifecycle.STOPPING) {
+            // Outside stop: children are stopped now, so their cleanup has landed. Reconcile, then freeze.
+            finalizeEnding(true, false);
+            return;
+        }
+        // Transient suspension: the same root resumes later with a fresh bounded scan and reports nothing
+        // terminal now. Child cleanup may still land one pickup, so observe it before discarding every
+        // transient entity/path identity. A finalized run is frozen and observes nothing.
+        reconcilePickupReceipts();
         clearCurrentTarget();
         quiesceMovement();
+    }
+
+    /**
+     * Ending decided by this task's own tick. Stops inputs and the active child first (its cleanup may
+     * land one last pickup), reconciles this task's own receipts, and only then freezes one outcome.
+     */
+    private void endRun(EndCause cause) {
+        beginEnding(cause);
+        boolean childrenQuiesced = false;
+        try {
+            Task child = getSub();
+            if (child != null && !child.stopped()) {
+                child.stop(this);
+            }
+            childrenQuiesced = true;
+        } finally {
+            finalizeEnding(childrenQuiesced, true);
+        }
+    }
+
+    private void beginEnding(EndCause cause) {
+        lifecycle = Lifecycle.STOPPING;
+        endCause = cause;
+        quiesceMovement();
+        // Observation before child cleanup. Idempotent; it keeps these receipts if cleanup throws.
+        reconcilePickupReceipts();
+    }
+
+    /**
+     * Final receipt check, then one frozen count/outcome/reason, then the terminal report. Runs once:
+     * every later hook sees FINALIZED and changes nothing.
+     */
+    private void finalizeEnding(boolean childrenQuiesced, boolean selfStopOnFailure) {
+        if (lifecycle != Lifecycle.STOPPING) return;
+        boolean countsVerified = reconcilePickupReceipts() && childrenQuiesced;
+        lifecycle = Lifecycle.FINALIZED;
+        clearCurrentTarget();
+        quiesceMovement();
+        boolean pickedUp = currentAttemptConfirmedUnits() > 0;
+        finishRun(
+                pickedUp ? endCause.withPickups : endCause.withoutPickups,
+                pickedUp ? endCause.withPickupsReason : endCause.withoutPickupsReason,
+                countsVerified,
+                selfStopOnFailure);
     }
 
     private boolean isTerminalPhase() {
@@ -652,7 +787,8 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
         return false;
     }
 
-    private void finishRun(Phase endPhase, String message) {
+    /** Only {@link #finalizeEnding} calls this, after the last receipt check. */
+    private void finishRun(Phase endPhase, String message, boolean countsVerified, boolean selfStopOnFailure) {
         this.phase = endPhase;
         // Map the outcome to the correct tracked step state (see TaskStepExecutorAdapter):
         //  - DONE (clean) and PARTIAL (some items gathered) -> finished=true -> SUCCEEDED step,
@@ -671,7 +807,9 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
                         AgenticRunRegistry.DegradationLevel.PARTIAL, message);
             }
         }
-        this.controller.log("[Agentic] gather_loose_items: " + message + " (" + describeProgress() + ")");
+        if (this.controller != null) {
+            this.controller.log("[Agentic] gather_loose_items: " + message + " (" + describeProgress() + ")");
+        }
         // Terminal player note (milestone -> bypasses the interval throttle). PARTIAL outcomes are
         // surfaced explicitly so a degraded gather is visible, not silently treated as a clean done.
         String prefix = switch (endPhase) {
@@ -679,8 +817,17 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
             case FAILED -> "gather failed: ";
             default -> "gathered " + gatheredItems + " item(s): ";
         };
-        report(prefix + message, true);
-        if (failure && !this.stopped()) {
+        String playerLine = prefix + message;
+        // Freeze before reporting: the player line and the AI feedback read the same record.
+        this.terminalFacts = new EndingFacts(
+                Ending.valueOf(endPhase.name()), message, playerLine,
+                java.util.Collections.unmodifiableMap(new LinkedHashMap<>(confirmedAcquired)), countsVerified);
+        report(playerLine, true);
+        if (!countsVerified && (runState == null || !runState.isTerminal()) && this.controller != null) {
+            this.controller.reportAgenticProgress(Component.translatable("message.playerengine.gather.counts_unverified"), true);
+        }
+        // An outside stop is already stopping this task; only an ending decided here self-stops.
+        if (failure && selfStopOnFailure && !this.stopped()) {
             this.stop(this);
         }
     }
@@ -709,7 +856,9 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
         if (runState != null && runState.isTerminal()) {
             return;
         }
-        this.controller.reportAgenticProgress(message, milestone);
+        if (this.controller != null) {
+            this.controller.reportAgenticProgress(message, milestone);
+        }
     }
 
     @Override

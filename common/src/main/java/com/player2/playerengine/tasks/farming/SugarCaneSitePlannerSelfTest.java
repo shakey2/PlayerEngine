@@ -3,7 +3,10 @@ package com.player2.playerengine.tasks.farming;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Fallable;
+import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.SugarCaneBlock;
+import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -25,6 +28,206 @@ public final class SugarCaneSitePlannerSelfTest {
         unavailableProtectionFailsClosed();
         automaticSearchHonorsCandidateAndReadBounds();
         selectionWatchdogIsBounded();
+        snowLayerInWarmLitSiteIsAcceptedAndCleared();
+        coldDarkSiteReportsFreezeRiskAsItsMainReason();
+        carriedLightMakesColdSiteViable();
+        existingLightPassesTheFreezeRule();
+        otherSnowFormsAreNotWidenedIntoGroundCover();
+        siteRejectionReasonsMapToPlayerAndModelReasons();
+    }
+
+    /** Reproduction row 1: one snow layer on every cane base in a warm, lit spot is not a refusal. */
+    private static void snowLayerInWarmLitSiteIsAcceptedAndCleared() {
+        FakeWorld view = new FakeWorld();
+        prepareNorthSite(view);
+        BlockState oneLayer = Blocks.SNOW.defaultBlockState();
+        require(oneLayer.getValue(SnowLayerBlock.LAYERS) == 1
+                        && FarmSiteWorldView.classifyBlock(oneLayer, oneLayer.getFluidState())
+                        == FarmSiteWorldView.BlockKind.REPLACEABLE_VEGETATION
+                        && FarmSiteWorldView.isClearableGroundCover(oneLayer, oneLayer.getFluidState()),
+                "one snow layer is clearable ground cover");
+        for (BlockPos base : SugarCaneFarmGeometry.baseCells(SOURCE, Direction.NORTH)) {
+            view.set(base, view.realCell(oneLayer, false));
+        }
+        SugarCaneSitePlanner.TickResult result = runToEnd(
+                SugarCaneSitePlanner.resume(view, SOURCE, Direction.NORTH),
+                FarmPlotPolicy.MAX_WORLD_READS_PER_TICK);
+        require(result.status() == SugarCaneSitePlanner.Status.SELECTED
+                        && result.selectedPlan().lightCell() == null,
+                "warm lit site covered by one snow layer per base is accepted without a light");
+        require(result.selectedPlan().cost() >= SugarCaneFarmGeometry.PLANTING_POSITION_COUNT,
+                "every snow layer counts as one clear in the plan cost");
+    }
+
+    /** Reproduction row 2: the same site in a cold biome without block light fails the freeze rule. */
+    private static void coldDarkSiteReportsFreezeRiskAsItsMainReason() {
+        FakeWorld view = coldSnowSite();
+        SugarCaneSitePlanner.TickResult result = runToEnd(
+                SugarCaneSitePlanner.resume(view, SOURCE, Direction.NORTH),
+                FarmPlotPolicy.MAX_WORLD_READS_PER_TICK);
+        require(result.status() == SugarCaneSitePlanner.Status.NO_SAFE_SITE
+                        && "freeze_risk".equals(result.reasonToken()),
+                "cold dark snowy site is refused by the freeze rule, not by the snow");
+        // The freeze rule is the most actionable refusal: it outranks the lesser reasons.
+        FakeWorld mixed = coldSnowSite();
+        BlockPos clearance = SugarCaneFarmGeometry.baseCells(SOURCE, Direction.NORTH).get(1).above();
+        mixed.set(clearance, mixed.cell(FarmSiteWorldView.BlockKind.STONE, false, false));
+        SugarCaneSitePlanner.TickResult headroom = runToEnd(
+                SugarCaneSitePlanner.resume(mixed, SOURCE, Direction.NORTH),
+                FarmPlotPolicy.MAX_WORLD_READS_PER_TICK);
+        require("unsafe_headroom".equals(headroom.reasonToken()),
+                "a blocked cane column is reported as headroom, ahead of the freeze rule");
+        require(FarmTaskReason.forCaneSiteToken(result.reasonToken())
+                        == FarmTaskReason.NO_SITE_FREEZE_RISK,
+                "the freeze token maps to the plain-words cold-site reason");
+    }
+
+    /** Fix (b): a carried light turns the cold site into a planned site with one light cell. */
+    private static void carriedLightMakesColdSiteViable() {
+        FakeWorld view = coldSnowSite();
+        SugarCaneSitePlanner.TickResult withLight = runToEnd(
+                SugarCaneSitePlanner.resume(view, SOURCE, Direction.NORTH, true),
+                FarmPlotPolicy.MAX_WORLD_READS_PER_TICK);
+        require(withLight.status() == SugarCaneSitePlanner.Status.SELECTED,
+                "carried light makes the cold site acceptable");
+        BlockPos eastCorner = SOURCE.relative(Direction.SOUTH).relative(Direction.EAST).above();
+        SugarCaneSitePlanner.Plan plan = withLight.selectedPlan();
+        require(eastCorner.equals(plan.lightCell()),
+                "light goes on open ground diagonal to the source, outside every cane column");
+        require(!SugarCaneFarmGeometry.containsProtectedColumn(SOURCE, Direction.NORTH, plan.lightCell()),
+                "light cell is outside the protected cane columns");
+        FakeWorld warm = new FakeWorld();
+        prepareNorthSite(warm);
+        prepareCorners(warm);
+        SugarCaneSitePlanner.Plan warmPlan = runToEnd(
+                SugarCaneSitePlanner.resume(warm, SOURCE, Direction.NORTH, true),
+                FarmPlotPolicy.MAX_WORLD_READS_PER_TICK).selectedPlan();
+        require(warmPlan.lightCell() == null,
+                "a warm site never asks for a light even when one is carried");
+
+        // Only a snow layer covers the first corner: open air elsewhere wins, a cover is allowed.
+        FakeWorld cover = coldSnowSite();
+        cover.set(eastCorner, cover.realCell(Blocks.SNOW.defaultBlockState(), false));
+        require(SOURCE.relative(Direction.SOUTH).relative(Direction.WEST).above().equals(
+                        runToEnd(SugarCaneSitePlanner.resume(cover, SOURCE, Direction.NORTH, true),
+                                FarmPlotPolicy.MAX_WORLD_READS_PER_TICK).selectedPlan().lightCell()),
+                "open air is preferred over a snow-covered corner");
+        BlockPos westCorner = SOURCE.relative(Direction.SOUTH).relative(Direction.WEST).above();
+        cover.set(westCorner, cover.cell(FarmSiteWorldView.BlockKind.STONE, false, false));
+        require(eastCorner.equals(runToEnd(
+                        SugarCaneSitePlanner.resume(cover, SOURCE, Direction.NORTH, true),
+                        FarmPlotPolicy.MAX_WORLD_READS_PER_TICK).selectedPlan().lightCell()),
+                "a single snow layer is replaced by the placed light");
+        require(SugarCaneLightSupply.isSingleSnowLayer(cover.observe(eastCorner)),
+                "the chosen snow-covered light cell holds exactly one layer");
+
+        // Only one layer is accepted as cover: stacked layers, snow blocks, powder snow and plants
+        // at the corner never become the light cell, so the cold site keeps its freeze refusal.
+        BlockState[] notCover = {
+                Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, 2),
+                Blocks.SNOW_BLOCK.defaultBlockState(), Blocks.POWDER_SNOW.defaultBlockState(),
+                Blocks.FERN.defaultBlockState()};
+        for (BlockState other : notCover) {
+            FakeWorld covered = coldSnowSite();
+            covered.set(eastCorner, covered.realCell(other, false));
+            covered.set(westCorner, covered.realCell(other, false));
+            SugarCaneSitePlanner.TickResult refused = runToEnd(
+                    SugarCaneSitePlanner.resume(covered, SOURCE, Direction.NORTH, true),
+                    FarmPlotPolicy.MAX_WORLD_READS_PER_TICK);
+            require(refused.status() == SugarCaneSitePlanner.Status.NO_SAFE_SITE
+                            && "freeze_risk".equals(refused.reasonToken()),
+                    "only a single snow layer counts as light-cell cover: " + other);
+        }
+
+        // No usable corner: the freeze rule still refuses, with its reason.
+        cover.set(eastCorner, cover.cell(FarmSiteWorldView.BlockKind.STONE, false, false));
+        SugarCaneSitePlanner.TickResult blocked = runToEnd(
+                SugarCaneSitePlanner.resume(cover, SOURCE, Direction.NORTH, true),
+                FarmPlotPolicy.MAX_WORLD_READS_PER_TICK);
+        require(blocked.status() == SugarCaneSitePlanner.Status.NO_SAFE_SITE
+                        && "freeze_risk".equals(blocked.reasonToken()),
+                "no usable light cell keeps the freeze refusal");
+
+        // The live check the setup uses after placing the light.
+        FakeWorld live = coldSnowSite();
+        require(!SugarCaneSitePlanner.sourceLightSufficient(live, SOURCE),
+                "dark cold source is not freeze-safe");
+        live.set(SOURCE.above(), live.cell(FarmSiteWorldView.BlockKind.AIR, false, true, 11));
+        require(SugarCaneSitePlanner.sourceLightSufficient(live, SOURCE),
+                "neighbour light 11 lights the source to 10, which is freeze-safe");
+        live.set(SOURCE.above(), live.cell(FarmSiteWorldView.BlockKind.AIR, false, true, 10));
+        require(!SugarCaneSitePlanner.sourceLightSufficient(live, SOURCE),
+                "neighbour light 10 leaves the source at 9, which still freezes");
+    }
+
+    /** A cold site that already has enough light (a torch placed earlier) needs no new one. */
+    private static void existingLightPassesTheFreezeRule() {
+        FakeWorld view = coldSnowSite();
+        view.set(SOURCE.above(), view.cell(FarmSiteWorldView.BlockKind.AIR, false, true, 13));
+        SugarCaneSitePlanner.TickResult result = runToEnd(
+                SugarCaneSitePlanner.resume(view, SOURCE, Direction.NORTH),
+                FarmPlotPolicy.MAX_WORLD_READS_PER_TICK);
+        require(result.status() == SugarCaneSitePlanner.Status.SELECTED
+                        && result.selectedPlan().lightCell() == null,
+                "light reaching the source keeps the freeze rule satisfied without a light plan");
+    }
+
+    /** Stacked snow's relatives stay refused where the planner refuses them today. */
+    private static void otherSnowFormsAreNotWidenedIntoGroundCover() {
+        BlockState[] others = {Blocks.SNOW_BLOCK.defaultBlockState(), Blocks.POWDER_SNOW.defaultBlockState()};
+        for (BlockState other : others) {
+            require(FarmSiteWorldView.classifyBlock(other, other.getFluidState())
+                            == FarmSiteWorldView.BlockKind.OTHER
+                            && !FarmSiteWorldView.isClearableGroundCover(other, other.getFluidState()),
+                    "full snow blocks and powder snow are not clearable ground cover");
+            FakeWorld view = new FakeWorld();
+            prepareNorthSite(view);
+            view.set(SugarCaneFarmGeometry.baseCells(SOURCE, Direction.NORTH).get(0),
+                    view.realCell(other, true));
+            SugarCaneSitePlanner.TickResult result = runToEnd(
+                    SugarCaneSitePlanner.resume(view, SOURCE, Direction.NORTH),
+                    FarmPlotPolicy.MAX_WORLD_READS_PER_TICK);
+            require(result.status() == SugarCaneSitePlanner.Status.NO_SAFE_SITE
+                            && "unsafe_headroom".equals(result.reasonToken()),
+                    "snow block or powder snow in a cane column still refuses the site");
+        }
+    }
+
+    private static void siteRejectionReasonsMapToPlayerAndModelReasons() {
+        String[][] expected = {
+                {"freeze_risk", "NO_SITE_FREEZE_RISK"}, {"unsafe_soil", "NO_SITE_UNSAFE_GROUND"},
+                {"unsafe_floor", "NO_SITE_UNSAFE_GROUND"}, {"unsafe_site", "NO_SITE_UNSAFE_OBSTRUCTION"},
+                {"unsafe_headroom", "NO_SITE_BLOCKED_HEADROOM"}, {"blocked_flow", "NO_SITE_WATER_CONFLICT"},
+                {"protected", "NO_SITE_PROTECTED"}, {"ultra_warm", "WATER_EVAPORATES"},
+                {"unloaded", "CHUNK_UNLOADED"}, {"protection_unavailable", "STORE_UNAVAILABLE"},
+                {"no_safe_site", "NO_SUITABLE_SITE"}, {"selection_timeout", "NO_SUITABLE_SITE"}};
+        for (String[] pair : expected) {
+            require(FarmTaskReason.forCaneSiteToken(pair[0]).name().equals(pair[1]),
+                    "site token " + pair[0] + " maps to " + pair[1]);
+        }
+    }
+
+    private static FakeWorld coldSnowSite() {
+        FakeWorld view = new FakeWorld();
+        view.warm = false;
+        view.lightLevel = 0;
+        prepareNorthSite(view);
+        prepareCorners(view);
+        BlockState oneLayer = Blocks.SNOW.defaultBlockState();
+        for (BlockPos base : SugarCaneFarmGeometry.baseCells(SOURCE, Direction.NORTH)) {
+            view.set(base, view.realCell(oneLayer, false));
+        }
+        return view;
+    }
+
+    /** Solid ground beside the cap behind the source, where a carried light can stand. */
+    private static void prepareCorners(FakeWorld view) {
+        BlockPos cap = SOURCE.relative(Direction.SOUTH);
+        for (Direction side : new Direction[] {Direction.EAST, Direction.WEST}) {
+            BlockPos ground = cap.relative(side);
+            view.set(ground, view.cell(FarmSiteWorldView.BlockKind.DIRT, true, false));
+            view.set(ground.below(), view.cell(FarmSiteWorldView.BlockKind.STONE, true, false));
+        }
     }
 
     private static void explicitSelectionIsIncrementalAndRevalidates() {
@@ -333,6 +536,8 @@ public final class SugarCaneSitePlannerSelfTest {
     private static final class FakeWorld implements FarmSiteWorldView {
         private final Map<BlockPos, CellObservation> cells = new HashMap<>();
         private WorldObservation worldObservation = new WorldObservation(false, true, true, false);
+        private boolean warm = true;
+        private int lightLevel = 15;
 
         @Override
         public void assertServerThread() {
@@ -350,6 +555,37 @@ public final class SugarCaneSitePlannerSelfTest {
 
         private void set(BlockPos position, CellObservation facts) {
             cells.put(position.immutable(), facts);
+        }
+
+        private CellObservation cell(
+                BlockKind kind, boolean solidTop, boolean replaceable, int light) {
+            CellObservation base = cell(kind, solidTop, replaceable);
+            return new CellObservation(
+                    base.loaded(), base.inBuildHeight(), base.withinWorldBorder(), base.blockKind(),
+                    base.fluidKind(), base.replaceable(), base.collisionEmpty(), base.recognizedCrop(),
+                    base.blockEntity(), base.fallingHazard(), base.unbreakable(), base.solidTopSupport(),
+                    base.nonWaterloggable(), base.playerProtected(), base.warmEnoughToRain(), light,
+                    base.stateFingerprint());
+        }
+
+        /** Observation of a real block state, classified by the production classifier. */
+        private CellObservation realCell(BlockState state, boolean solidTop) {
+            return new CellObservation(
+                    true, true, true,
+                    FarmSiteWorldView.classifyBlock(state, state.getFluidState()),
+                    FluidKind.NONE,
+                    state.canBeReplaced(),
+                    state.isAir(),
+                    false,
+                    false,
+                    state.getBlock() instanceof Fallable,
+                    false,
+                    solidTop,
+                    true,
+                    false,
+                    warm,
+                    lightLevel,
+                    FarmSiteWorldView.caneActionFingerprint(state));
         }
 
         private CellObservation cell(BlockKind kind, boolean solidTop, boolean replaceable) {
@@ -422,8 +658,8 @@ public final class SugarCaneSitePlannerSelfTest {
                     solidTop,
                     true,
                     false,
-                    true,
-                    15,
+                    warm,
+                    lightLevel,
                     fingerprint);
         }
     }

@@ -280,5 +280,17 @@
   "message.playerengine.elliegps.audit_failed": "não foi possível auditar o waypoint - %s",
   "message.playerengine.elliegps.compare_failed": "não foi possível comparar o waypoint - %s",
   "message.playerengine.elliegps.waypoint_stale_missing": "waypoint desatualizado: nenhum recipiente em %1$s; use delete_waypoint %2$s para removê-lo.",
-  "message.playerengine.elliegps.no_snapshot_stored": "nenhum snapshot registrado; execute audit_waypoint para gravar um."
+  "message.playerengine.elliegps.no_snapshot_stored": "nenhum snapshot registrado; execute audit_waypoint para gravar um.",
+  "message.playerengine.give.recipient_not_nearby": "Não foi possível entregar %2$s a %1$s: esse jogador não está por perto, então nada foi entregue e os itens continuam com o companheiro.",
+  "message.playerengine.farming.reason.no_site_freeze_risk": "a água congelaria aqui (está frio e escuro demais); coloque uma tocha perto do local ou escolha um lugar mais quente",
+  "message.playerengine.farming.reason.no_site_unsafe_ground": "não havia por perto um terreno seguro e firme de terra, grama ou areia para abrir uma vala",
+  "message.playerengine.farming.reason.no_site_unsafe_obstruction": "um contêiner, um bloco indestrutível ou areia ou cascalho solto estava no caminho da vala; escolha outro local",
+  "message.playerengine.farming.reason.no_site_blocked_headroom": "não foi possível remover os blocos acima das fileiras de cana-de-açúcar; escolha um local mais aberto",
+  "message.playerengine.farming.reason.no_site_water_conflict": "outra água ou lava estava no caminho; escolha um local sem líquidos por perto",
+  "message.playerengine.farming.reason.no_site_protected": "todos os locais próximos ficavam dentro de uma construção ou fazenda protegida; escolha outra área",
+  "message.playerengine.farming.reason.light_not_placed": "não foi possível colocar uma fonte de luz perto da água, que congelaria; coloque uma tocha perto do local ou escolha um lugar mais quente",
+  "message.playerengine.gather.counts_unverified": "Não foi possível fazer a verificação final dos itens coletados, então talvez mais itens tenham sido coletados do que o informado.",
+  "message.playerengine.farming.setup.cane.preflight_failed": "Falha ao escolher o local para a cana-de-açúcar: %s. A plantação não foi alterada.",
+  "message.playerengine.farming.setup.cane.failed": "Falha ao preparar a vala de cana-de-açúcar em %s: %s (%s bases de cana vivas, %s espaços livres; %s plantadas desta vez).",
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "Falha ao preparar a vala de cana-de-açúcar em %s: %s. Não foi possível verificar a quantidade atual de bases de cana vivas e espaços livres; %s plantadas desta vez."
 }
