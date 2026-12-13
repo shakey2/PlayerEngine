@@ -30,11 +30,11 @@ public final class MemoryExplicitFactExtractorSelfTest {
 
     private static void favoriteColorAddressedToCompanion() {
         List<MemoryExplicitFactExtractor.ExplicitMemory> facts = MemoryExplicitFactExtractor.extract(
-                "User Message: [shakey2]: ellie my favorite color is green",
+                "User Message: [player1]: ellie my favorite color is green",
                 "owner", "Ellie", "Ellie");
         assert facts.size() == 1;
         assert facts.get(0).type().equals(MemoryNodeType.PREFERENCE.wire());
-        assert facts.get(0).content().equals("shakey2's favorite color is green.");
+        assert facts.get(0).content().equals("player1's favorite color is green.");
         MergePlan plan = MemoryExplicitFactExtractor.buildPlan(facts, 42L);
         assert plan != null;
         assert plan.upserts().size() == 1;
@@ -43,32 +43,32 @@ public final class MemoryExplicitFactExtractorSelfTest {
 
     private static void likedColorAddressedToCompanion() {
         List<MemoryExplicitFactExtractor.ExplicitMemory> facts = MemoryExplicitFactExtractor.extract(
-                "User Message: [shakey2]: Ellie, I like the color green.",
+                "User Message: [player1]: Ellie, I like the color green.",
                 "owner", "Ellie", "Ellie");
         assert facts.size() == 1;
-        assert facts.get(0).canonicalName().equals("shakey2 favorite color");
-        assert facts.get(0).content().equals("shakey2 likes the color green.");
+        assert facts.get(0).canonicalName().equals("player1 favorite color");
+        assert facts.get(0).content().equals("player1 likes the color green.");
     }
 
     private static void likedNamedColorWithoutColorWord() {
         List<MemoryExplicitFactExtractor.ExplicitMemory> facts = MemoryExplicitFactExtractor.extract(
-                "User Message: [shakey2]: I like green.",
+                "User Message: [player1]: I like green.",
                 "owner", "Ellie", "Ellie");
         assert facts.size() == 1;
-        assert facts.get(0).canonicalName().equals("shakey2 favorite color");
-        assert facts.get(0).content().equals("shakey2 likes the color green.");
+        assert facts.get(0).canonicalName().equals("player1 favorite color");
+        assert facts.get(0).content().equals("player1 likes the color green.");
     }
 
     private static void colorPhrasingsShareCanonicalNode() {
         List<MemoryExplicitFactExtractor.ExplicitMemory> liked = MemoryExplicitFactExtractor.extract(
-                "User Message: [shakey2]: I like the color green.",
+                "User Message: [player1]: I like the color green.",
                 "owner", "Ellie", "Ellie");
         List<MemoryExplicitFactExtractor.ExplicitMemory> favorite = MemoryExplicitFactExtractor.extract(
-                "User Message: [shakey2]: my favourite colour is blue",
+                "User Message: [player1]: my favourite colour is blue",
                 "owner", "Ellie", "Ellie");
         assert liked.size() == 1;
         assert favorite.size() == 1;
-        assert liked.get(0).canonicalName().equals("shakey2 favorite color");
+        assert liked.get(0).canonicalName().equals("player1 favorite color");
         assert favorite.get(0).canonicalName().equals(liked.get(0).canonicalName());
 
         MemoryGraph graph = new MemoryGraph();
@@ -85,7 +85,7 @@ public final class MemoryExplicitFactExtractorSelfTest {
         MemoryNode corrected = graph.node(id);
         assert graph.nodeCount() == 1;
         assert corrected != null;
-        assert corrected.content().equals("shakey2's favorite color is blue.") : corrected.content();
+        assert corrected.content().equals("player1's favorite color is blue.") : corrected.content();
         assert corrected.tags().contains("blue") : corrected.tags();
         assert !corrected.tags().contains("green") : corrected.tags();
         assert !corrected.hasVector();
@@ -93,29 +93,29 @@ public final class MemoryExplicitFactExtractorSelfTest {
 
     private static void favoriteVideoGameTopicNormalizes() {
         List<MemoryExplicitFactExtractor.ExplicitMemory> compact = MemoryExplicitFactExtractor.extract(
-                "User Message: [shakey2]: my favorite videogame is Minecraft",
+                "User Message: [player1]: my favorite videogame is Minecraft",
                 "owner", "Ellie", "Ellie");
         List<MemoryExplicitFactExtractor.ExplicitMemory> spaced = MemoryExplicitFactExtractor.extract(
-                "User Message: [shakey2]: my favorite video game is Minecraft",
+                "User Message: [player1]: my favorite video game is Minecraft",
                 "owner", "Ellie", "Ellie");
         assert compact.size() == 1;
         assert spaced.size() == 1;
-        assert compact.get(0).canonicalName().equals("shakey2 favorite video game");
+        assert compact.get(0).canonicalName().equals("player1 favorite video game");
         assert spaced.get(0).canonicalName().equals(compact.get(0).canonicalName());
     }
 
     private static void rememberFact() {
         List<MemoryExplicitFactExtractor.ExplicitMemory> facts = MemoryExplicitFactExtractor.extract(
-                "User Message: [shakey2]: remember that my birthday is May 4",
+                "User Message: [player1]: remember that my birthday is May 4",
                 "owner", "Ellie", "Ellie");
         assert facts.size() == 1;
         assert facts.get(0).type().equals(MemoryNodeType.FACT.wire());
-        assert facts.get(0).content().equals("shakey2's birthday is May 4.");
+        assert facts.get(0).content().equals("player1's birthday is May 4.");
     }
 
     private static void questionDoesNotBecomeFact() {
         List<MemoryExplicitFactExtractor.ExplicitMemory> facts = MemoryExplicitFactExtractor.extract(
-                "User Message: [shakey2]: do you remember my favorite color?",
+                "User Message: [player1]: do you remember my favorite color?",
                 "owner", "Ellie", "Ellie");
         assert facts.isEmpty();
     }
@@ -124,7 +124,7 @@ public final class MemoryExplicitFactExtractorSelfTest {
         MemoryGraph graph = new MemoryGraph();
 
         MergePlan first = MemoryExplicitFactExtractor.buildPlan(MemoryExplicitFactExtractor.extract(
-                "User Message: [shakey2]: my favorite color is green",
+                "User Message: [player1]: my favorite color is green",
                 "owner", "Ellie", "Ellie"), 10L);
         assert first != null;
         String id = first.upserts().get(0).id;
@@ -132,7 +132,7 @@ public final class MemoryExplicitFactExtractorSelfTest {
         graph.setNodeVector(id, new float[] { 1.0f, 0.0f }, "test-model");
 
         MergePlan correction = MemoryExplicitFactExtractor.buildPlan(MemoryExplicitFactExtractor.extract(
-                "User Message: [shakey2]: actually my favorite color is blue",
+                "User Message: [player1]: actually my favorite color is blue",
                 "owner", "Ellie", "Ellie"), 20L);
         assert correction != null;
         graph.apply(correction);
@@ -140,7 +140,7 @@ public final class MemoryExplicitFactExtractorSelfTest {
         MemoryNode corrected = graph.node(id);
         assert graph.nodeCount() == 1;
         assert corrected != null;
-        assert corrected.content().equals("shakey2's favorite color is blue.") : corrected.content();
+        assert corrected.content().equals("player1's favorite color is blue.") : corrected.content();
         assert corrected.tags().contains("blue") : corrected.tags();
         assert !corrected.tags().contains("green") : corrected.tags();
         assert !corrected.hasVector();
@@ -151,9 +151,9 @@ public final class MemoryExplicitFactExtractorSelfTest {
         MemoryGraph graph = new MemoryGraph();
         graph.mergeNode(new MemoryNode(
                 "legacy-color",
-                "shakey2 likes the color green.",
+                "player1 likes the color green.",
                 MemoryNodeType.PREFERENCE.wire(),
-                "shakey2 color preference",
+                "player1 color preference",
                 new String[0],
                 new String[] { "preference", "color", "green" },
                 6,
@@ -168,10 +168,10 @@ public final class MemoryExplicitFactExtractorSelfTest {
 
         MemoryNode migrated = graph.node("legacy-color");
         assert migrated != null;
-        assert migrated.canonicalName().equals("shakey2 favorite color") : migrated.canonicalName();
+        assert migrated.canonicalName().equals("player1 favorite color") : migrated.canonicalName();
 
         MergePlan correction = MemoryExplicitFactExtractor.buildPlan(MemoryExplicitFactExtractor.extract(
-                "User Message: [shakey2]: my favourite colour is blue",
+                "User Message: [player1]: my favourite colour is blue",
                 "owner", "Ellie", "Ellie"), 20L);
         assert correction != null;
         graph.apply(correction);
@@ -179,7 +179,7 @@ public final class MemoryExplicitFactExtractorSelfTest {
         MemoryNode corrected = graph.node("legacy-color");
         assert graph.nodeCount() == 1;
         assert corrected != null;
-        assert corrected.content().equals("shakey2's favorite color is blue.") : corrected.content();
+        assert corrected.content().equals("player1's favorite color is blue.") : corrected.content();
         assert corrected.tags().contains("blue") : corrected.tags();
         assert !corrected.tags().contains("green") : corrected.tags();
         assert !corrected.hasVector();

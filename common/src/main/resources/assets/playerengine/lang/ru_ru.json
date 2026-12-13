@@ -329,5 +329,17 @@
   "message.playerengine.elliegps.audit_failed": "не удалось проверить путевую точку — %s",
   "message.playerengine.elliegps.compare_failed": "не удалось сравнить путевую точку — %s",
   "message.playerengine.elliegps.waypoint_stale_missing": "путевая точка устарела: контейнер в %1$s отсутствует; чтобы удалить её, используйте delete_waypoint %2$s.",
-  "message.playerengine.elliegps.no_snapshot_stored": "снимок не сохранён; выполните audit_waypoint, чтобы его записать."
+  "message.playerengine.elliegps.no_snapshot_stored": "снимок не сохранён; выполните audit_waypoint, чтобы его записать.",
+  "message.playerengine.give.recipient_not_nearby": "Не удалось передать %2$s игроку %1$s: его нет поблизости, поэтому предметы не переданы и остаются у спутника.",
+  "message.playerengine.farming.reason.no_site_freeze_risk": "здесь вода замёрзнет (слишком холодно и темно); поставь факел рядом с местом или выбери место потеплее",
+  "message.playerengine.farming.reason.no_site_unsafe_ground": "поблизости не нашлось безопасной твёрдой земли, травы или песка для траншеи",
+  "message.playerengine.farming.reason.no_site_unsafe_obstruction": "контейнер, неразрушаемый блок или рыхлый песок либо гравий мешает траншее; выбери другое место",
+  "message.playerengine.farming.reason.no_site_blocked_headroom": "не удалось убрать блоки над рядами сахарного тростника; выбери более открытое место",
+  "message.playerengine.farming.reason.no_site_water_conflict": "мешает другая вода или лава; выбери место, где поблизости нет жидкостей",
+  "message.playerengine.farming.reason.no_site_protected": "все места поблизости находились внутри защищённой постройки или фермы; выбери другой участок",
+  "message.playerengine.farming.reason.light_not_placed": "не удалось поставить источник света у источника воды, поэтому вода замёрзнет; поставь рядом факел или выбери место потеплее",
+  "message.playerengine.gather.counts_unverified": "Не удалось выполнить последнюю проверку поднятых предметов, поэтому их могло быть поднято больше, чем указано.",
+  "message.playerengine.farming.setup.cane.preflight_failed": "Не удалось выбрать место для сахарного тростника: %s. Ферма не была изменена.",
+  "message.playerengine.farming.setup.cane.failed": "Не удалось подготовить траншею для сахарного тростника у %s: %s (живых оснований тростника: %s, свободных мест: %s; посажено в этот раз: %s).",
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "Не удалось подготовить траншею для сахарного тростника у %s: %s. Не удалось проверить текущее число живых оснований тростника и свободных мест; посажено в этот раз: %s."
 }

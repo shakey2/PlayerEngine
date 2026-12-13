@@ -280,5 +280,17 @@
   "message.playerengine.elliegps.audit_failed": "வேப்பாயிண்டை ஆடிட் செய்ய முடியவில்லை - %s",
   "message.playerengine.elliegps.compare_failed": "வேப்பாயிண்டை ஒப்பிட முடியவில்லை - %s",
   "message.playerengine.elliegps.waypoint_stale_missing": "வேப்பாயிண்ட் காலாவதியானது: %1$s இல் கொள்கலன் இல்லை; அதை நீக்க delete_waypoint %2$s ஐப் பயன்படுத்தவும்.",
-  "message.playerengine.elliegps.no_snapshot_stored": "ஸ்னாப்ஷாட் எதுவும் சேமிக்கப்படவில்லை; ஒன்றைப் பதிவு செய்ய audit_waypoint ஐ இயக்கவும்."
+  "message.playerengine.elliegps.no_snapshot_stored": "ஸ்னாப்ஷாட் எதுவும் சேமிக்கப்படவில்லை; ஒன்றைப் பதிவு செய்ய audit_waypoint ஐ இயக்கவும்.",
+  "message.playerengine.give.recipient_not_nearby": "%1$s அருகில் இல்லாததால் %2$s வழங்கப்படவில்லை; எதுவும் கொடுக்கப்படவில்லை, பொருட்கள் துணையிடமே இருக்கும்.",
+  "message.playerengine.farming.reason.no_site_freeze_risk": "இங்கே தண்ணீர் உறைந்துவிடும் (குளிராகவும் மிகவும் இருட்டாகவும் உள்ளது); இடத்தின் அருகே ஜோதி வையுங்கள் அல்லது வெப்பமான இடத்தைத் தேர்ந்தெடுங்கள்",
+  "message.playerengine.farming.reason.no_site_unsafe_ground": "அகழிக்காக அருகில் பாதுகாப்பான, உறுதியான மண், புல் அல்லது மணல் தரை இல்லை",
+  "message.playerengine.farming.reason.no_site_unsafe_obstruction": "பொருள் சேமிப்புக் கொள்கலன், உடைக்க முடியாத கட்டம், அல்லது தளர்ந்த மணல் அல்லது சரளை அகழிக்குத் தடையாக இருந்தது; வேறு இடத்தைத் தேர்ந்தெடுங்கள்",
+  "message.playerengine.farming.reason.no_site_blocked_headroom": "கரும்பு வரிசைகளுக்கு மேலுள்ள கட்டங்களை அகற்ற முடியவில்லை; திறந்த இடத்தைத் தேர்ந்தெடுங்கள்",
+  "message.playerengine.farming.reason.no_site_water_conflict": "வேறு தண்ணீர் அல்லது எரிமலைக்குழம்பு தடையாக உள்ளது; அருகில் திரவம் இல்லாத இடத்தைத் தேர்ந்தெடுங்கள்",
+  "message.playerengine.farming.reason.no_site_protected": "அருகிலுள்ள எல்லா இடங்களும் பாதுகாக்கப்பட்ட கட்டிடம் அல்லது பண்ணைக்குள் இருந்தன; வேறு பகுதியைத் தேர்ந்தெடுங்கள்",
+  "message.playerengine.farming.reason.light_not_placed": "நீர் மூலத்தின் அருகே ஒளி மூலத்தை வைக்க முடியவில்லை; தண்ணீர் உறைந்துவிடும். அருகே ஜோதி வையுங்கள் அல்லது வெப்பமான இடத்தைத் தேர்ந்தெடுங்கள்",
+  "message.playerengine.gather.counts_unverified": "எடுத்த பொருட்களின் இறுதிச் சரிபார்ப்பைச் செய்ய முடியவில்லை; தெரிவிக்கப்பட்டதைவிட அதிகப் பொருட்கள் எடுக்கப்பட்டிருக்கலாம்.",
+  "message.playerengine.farming.setup.cane.preflight_failed": "கரும்பு இடத்தைத் தேர்ந்தெடுக்க முடியவில்லை: %s. பண்ணையில் எந்த மாற்றமும் செய்யப்படவில்லை.",
+  "message.playerengine.farming.setup.cane.failed": "%s இடத்தில் கரும்பு அகழியை அமைக்க முடியவில்லை: %s (உயிருள்ள கரும்புகளின் அடிப்பகுதிகள் %s, காலியிடங்கள் %s; இம்முறை நடப்பட்டவை %s).",
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%s இடத்தில் கரும்பு அகழியை அமைக்க முடியவில்லை: %s. உயிருள்ள கரும்புகளின் அடிப்பகுதிகள் மற்றும் காலியிடங்களின் தற்போதைய எண்ணிக்கையைச் சரிபார்க்க முடியவில்லை; இம்முறை நடப்பட்டவை %s."
 }

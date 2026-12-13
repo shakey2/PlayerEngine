@@ -30,6 +30,29 @@ public final class SugarCaneDurablePreflightTaskSelfTest {
         transientPauseRetainsCursorAndDeadline();
         unavailableAndInvalidSequencesFailClosed();
         productionCallbackOwnsAdmissionAndTerminalDelivery();
+        coldDarkAutomaticSiteReportsFreezeReasonToBothAudiences();
+    }
+
+    /** M4: the freeze refusal is named, and reaches the player (keyed) and the model (with the fix). */
+    private static void coldDarkAutomaticSiteReportsFreezeReasonToBothAudiences() {
+        ReadOnlyWorld warm = new ReadOnlyWorld();
+        drive(task(automatic(), warm), warm);
+        ReadOnlyWorld cold = new ReadOnlyWorld();
+        cold.cold = true;
+        SugarCaneDurablePreflightTask task = task(automatic(), cold);
+        driveToTerminal(task, cold);
+        check(!task.isSuccessful() && task.reason() == FarmTaskReason.NO_SITE_FREEZE_RISK,
+                "same site in a cold dark spot is refused with the freeze reason, not the generic one");
+        check(FarmFeedback.canePreflightModel(task.reason()).contains("torch")
+                        && FarmFeedback.canePreflightPlayer(task.reason()) != null,
+                "player and model both get the cold-site reason and its fix");
+        ReadOnlyWorld lit = new ReadOnlyWorld();
+        lit.cold = true;
+        SugarCaneDurablePreflightTask carried = new SugarCaneDurablePreflightTask(automatic(), ANCHOR,
+                DIMENSION, 10_000L, () -> 1L, SugarCaneSitePlanner.auto(lit, ANCHOR, true));
+        driveToTerminal(carried, lit);
+        check(carried.isSuccessful() && carried.reason() == FarmTaskReason.NONE,
+                "flat cold site with open corners is accepted when a light is carried");
     }
 
     private static AgenticPlan automatic() {
@@ -286,6 +309,7 @@ public final class SugarCaneDurablePreflightTaskSelfTest {
     private static final class ReadOnlyWorld implements FarmSiteWorldView {
         int reads;
         boolean available = true;
+        boolean cold;
         public void assertServerThread() {}
         public WorldObservation observeWorld(BlockPos source) {
             reads++;
@@ -298,7 +322,7 @@ public final class SugarCaneDurablePreflightTaskSelfTest {
             BlockKind kind = stone ? BlockKind.STONE : dirt ? BlockKind.DIRT : BlockKind.AIR;
             boolean solid = stone || dirt;
             return new CellObservation(true, true, true, kind, FluidKind.NONE, !solid, !solid,
-                    false, false, false, false, solid, true, pos.equals(ANCHOR), true, 15,
+                    false, false, false, false, solid, true, pos.equals(ANCHOR), !cold, cold ? 0 : 15,
                     "minecraft:" + (stone ? "stone" : dirt ? "dirt" : "air") + "|fixture");
         }
     }

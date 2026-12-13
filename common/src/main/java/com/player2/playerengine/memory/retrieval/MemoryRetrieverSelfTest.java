@@ -85,7 +85,7 @@ public final class MemoryRetrieverSelfTest {
     private static void durablePreferenceRetrievesThroughNormalizedQuery() {
         MemoryGraph graph = new MemoryGraph();
         MergePlan plan = MemoryExplicitFactExtractor.buildPlan(MemoryExplicitFactExtractor.extract(
-                "User Message: [shakey2]: my favorite color is green",
+                "User Message: [player1]: my favorite color is green",
                 "owner", "Ellie", "Ellie"), 100L);
         assert plan != null;
         String nodeId = plan.upserts().get(0).id;
@@ -108,7 +108,7 @@ public final class MemoryRetrieverSelfTest {
                 thresholds.gameTimeUnit,
                 deadline);
         List<RetrievalHit> ranked = EpisodicReranker.rerank(ego, 101L, thresholds.topK, null);
-        int specificSeedMatches = MemoryRetriever.countSpecificSeedMatches(graph, seedIds, "Ellie", "shakey2");
+        int specificSeedMatches = MemoryRetriever.countSpecificSeedMatches(graph, seedIds, "Ellie", "player1");
         double confidence = MemoryRetrievalConfidence.confidence(
                 normalizedTopScore(ranked), ranked.size(), seedIds.size());
         BoundaryVerdict verdict = MemoryRetrievalConfidence.verdict(
@@ -118,7 +118,7 @@ public final class MemoryRetrieverSelfTest {
         Optional<String> block = MemoryBlockSerializer.serialize(
                 verdict, ranked, graph, thresholds.blockCharCap, true);
         assert block.isPresent();
-        assert block.get().contains("shakey2 favorite color") : block.get();
+        assert block.get().contains("player1 favorite color") : block.get();
         assert block.get().contains("green") : block.get();
     }
 

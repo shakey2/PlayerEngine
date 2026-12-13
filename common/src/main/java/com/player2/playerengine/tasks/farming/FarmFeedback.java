@@ -75,7 +75,7 @@ public final class FarmFeedback {
         String result = outcome.success()
                 ? "sugar cane trench setup succeeded at " + source + " (" + counts + ")"
                 : "sugar cane trench setup failed at " + source + ": "
-                        + humanize(outcome.reason().name()) + " (" + counts + ")";
+                        + caneReasonForModel(outcome.reason()) + " (" + counts + ")";
         if (outcome.success() && outcome.openSlots() > 0 && outcome.plantedThisRun() == 0) {
             result += "; no unreserved sugar cane was on hand, so the remaining bases were not planted";
         }
@@ -92,7 +92,34 @@ public final class FarmFeedback {
 
     public static String canePreflightModel(FarmTaskReason reason) {
         return bound("sugar cane site selection failed before any farm changes: "
-                + humanize(reason == null ? "unknown" : reason.name()), MAX_MODEL_LENGTH);
+                + caneReasonForModel(reason), MAX_MODEL_LENGTH);
+    }
+
+    /**
+     * Short curated English for the cane site-search reasons, each with the fix the model can pass
+     * on; any other reason keeps the generic humanized token. Never carries world or log text.
+     */
+    static String caneReasonForModel(FarmTaskReason reason) {
+        if (reason == null) {
+            return humanize("unknown");
+        }
+        return switch (reason) {
+            case NO_SITE_FREEZE_RISK -> "the water source would freeze (cold biome, not bright enough);"
+                    + " place a torch or other light by the spot, or pick a warmer place";
+            case NO_SITE_UNSAFE_GROUND -> "no spot had safe solid dirt, grass or sand ground for the"
+                    + " trench; pick flatter, solid ground";
+            case NO_SITE_UNSAFE_OBSTRUCTION -> "a container, unbreakable block or loose falling block"
+                    + " was in the way of the trench; pick another spot";
+            case NO_SITE_BLOCKED_HEADROOM -> "blocks above the cane rows could not be cleared;"
+                    + " pick a more open spot";
+            case NO_SITE_WATER_CONFLICT -> "other water or lava was in the way; pick a spot without"
+                    + " fluids nearby";
+            case NO_SITE_PROTECTED -> "every spot was inside a protected build or farm; pick another area";
+            case LIGHT_NOT_PLACED -> "the light could not be placed, or did not brighten the water"
+                    + " source enough, so the water would freeze; place a torch by the spot or pick a"
+                    + " warmer place";
+            default -> humanize(reason.name());
+        };
     }
     public static Component setupPlayer(FarmTaskOutcome outcome) {
         if (outcome == null) {

@@ -320,5 +320,17 @@
   "message.playerengine.elliegps.audit_failed": "웨이포인트를 감사하지 못했습니다 - %s",
   "message.playerengine.elliegps.compare_failed": "웨이포인트를 비교하지 못했습니다 - %s",
   "message.playerengine.elliegps.waypoint_stale_missing": "웨이포인트가 오래되었습니다: %1$s에 컨테이너가 없습니다. 삭제하려면 delete_waypoint %2$s 명령을 사용하십시오.",
-  "message.playerengine.elliegps.no_snapshot_stored": "저장된 스냅샷이 없습니다. 기록하려면 audit_waypoint 명령을 실행하십시오."
+  "message.playerengine.elliegps.no_snapshot_stored": "저장된 스냅샷이 없습니다. 기록하려면 audit_waypoint 명령을 실행하십시오.",
+  "message.playerengine.give.recipient_not_nearby": "%1$s님이 가까이 있지 않아 %2$s을(를) 전달하지 못했습니다. 아무것도 전달되지 않았으며 아이템은 동료가 가지고 있습니다.",
+  "message.playerengine.farming.reason.no_site_freeze_risk": "춥고 너무 어두워 이곳의 물은 얼게 됩니다. 장소 옆에 횃불을 놓거나 더 따뜻한 곳을 선택하세요",
+  "message.playerengine.farming.reason.no_site_unsafe_ground": "도랑을 팔 만한 안전하고 단단한 흙, 잔디 블록 또는 모래 지면이 근처에 없습니다",
+  "message.playerengine.farming.reason.no_site_unsafe_obstruction": "보관 용기, 부술 수 없는 블록, 떨어질 수 있는 모래나 자갈이 도랑을 막고 있습니다. 다른 장소를 선택하세요",
+  "message.playerengine.farming.reason.no_site_blocked_headroom": "사탕수수 줄 위의 블록을 치울 수 없습니다. 더 탁 트인 장소를 선택하세요",
+  "message.playerengine.farming.reason.no_site_water_conflict": "다른 물이나 용암이 방해됩니다. 근처에 액체가 없는 장소를 선택하세요",
+  "message.playerengine.farming.reason.no_site_protected": "근처의 모든 장소가 보호된 건축물이나 농장 안에 있습니다. 다른 지역을 선택하세요",
+  "message.playerengine.farming.reason.light_not_placed": "수원 옆에 광원을 놓을 수 없어 물이 얼게 됩니다. 근처에 횃불을 놓거나 더 따뜻한 곳을 선택하세요",
+  "message.playerengine.gather.counts_unverified": "주운 아이템의 최종 확인을 실행할 수 없어, 보고된 것보다 더 많은 아이템을 주웠을 수 있습니다.",
+  "message.playerengine.farming.setup.cane.preflight_failed": "사탕수수 장소를 선택하지 못했습니다: %s. 농장은 변경되지 않았습니다.",
+  "message.playerengine.farming.setup.cane.failed": "%s에서 사탕수수 도랑을 만들지 못했습니다: %s (살아 있는 사탕수수 밑동 %s개, 빈 자리 %s곳; 이번에 심은 수 %s개).",
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%s에서 사탕수수 도랑을 만들지 못했습니다: %s. 살아 있는 사탕수수 밑동과 빈 자리의 현재 수를 확인할 수 없습니다; 이번에 %s개를 심었습니다."
 }

@@ -280,5 +280,17 @@
   "message.playerengine.elliegps.audit_failed": "वेपॉइंट ऑडिट नहीं किया जा सका - %s",
   "message.playerengine.elliegps.compare_failed": "वेपॉइंट की तुलना नहीं की जा सकी - %s",
   "message.playerengine.elliegps.waypoint_stale_missing": "वेपॉइंट पुराना है: %1$s पर कोई कंटेनर नहीं है; इसे हटाने के लिए delete_waypoint %2$s का उपयोग करें।",
-  "message.playerengine.elliegps.no_snapshot_stored": "कोई स्नैपशॉट संग्रहीत नहीं है; एक रिकॉर्ड करने के लिए audit_waypoint चलाएँ।"
+  "message.playerengine.elliegps.no_snapshot_stored": "कोई स्नैपशॉट संग्रहीत नहीं है; एक रिकॉर्ड करने के लिए audit_waypoint चलाएँ।",
+  "message.playerengine.give.recipient_not_nearby": "%1$s को %2$s नहीं दिया जा सका: वह खिलाड़ी पास में नहीं है, इसलिए कुछ भी नहीं दिया गया और चीज़ें साथी के पास ही हैं।",
+  "message.playerengine.farming.reason.no_site_freeze_risk": "यहाँ पानी जम जाएगा (ठंड है और रोशनी बहुत कम है); जगह के पास मशाल रखें या कोई गर्म जगह चुनें",
+  "message.playerengine.farming.reason.no_site_unsafe_ground": "खाई के लिए पास में मिट्टी, घास या रेत की सुरक्षित और ठोस ज़मीन नहीं मिली",
+  "message.playerengine.farming.reason.no_site_unsafe_obstruction": "खाई के रास्ते में कोई भंडारण पात्र, न टूटने वाला ब्लॉक, ढीली रेत या बजरी थी; दूसरी जगह चुनें",
+  "message.playerengine.farming.reason.no_site_blocked_headroom": "गन्ने की कतारों के ऊपर के ब्लॉक हटाए नहीं जा सके; ज़्यादा खुली जगह चुनें",
+  "message.playerengine.farming.reason.no_site_water_conflict": "रास्ते में दूसरा पानी या लावा था; पास में तरल न हो ऐसी जगह चुनें",
+  "message.playerengine.farming.reason.no_site_protected": "पास की हर जगह किसी संरक्षित निर्माण या खेत के भीतर थी; दूसरा इलाका चुनें",
+  "message.playerengine.farming.reason.light_not_placed": "पानी के स्रोत के पास रोशनी नहीं रखी जा सकी, इसलिए पानी जम जाएगा; पास में मशाल रखें या गर्म जगह चुनें",
+  "message.playerengine.gather.counts_unverified": "उठाई गई चीज़ों की अंतिम जाँच नहीं हो सकी, इसलिए बताई गई संख्या से ज़्यादा चीज़ें उठाई गई हो सकती हैं।",
+  "message.playerengine.farming.setup.cane.preflight_failed": "गन्ने की जगह चुनना विफल रहा: %s। खेत में कोई बदलाव नहीं किया गया।",
+  "message.playerengine.farming.setup.cane.failed": "%s पर गन्ने की खाई बनाना विफल रहा: %s (%s जीवित गन्ने के आधार, %s खाली जगहें; इस बार %s लगाए गए)।",
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%s पर गन्ने की खाई बनाना विफल रहा: %s। जीवित गन्ने के आधारों और खाली जगहों की मौजूदा संख्या जाँची नहीं जा सकी; इस बार %s लगाए गए।"
 }

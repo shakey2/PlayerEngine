@@ -130,12 +130,38 @@ def getCommandMiningFailureSelfTest = tasks.register('getCommandMiningFailureSel
     enableAssertions = true
 }
 
+def getGiveFollowUpSelfTest = tasks.register('getGiveFollowUpSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Offline M1 check: a get-for-a-player request offers give and its feedback names the requester.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.GetGiveFollowUpSelfTest')
+    args '--report', layout.buildDirectory.file('reports/m1-get-give/report.json').get().asFile.absolutePath
+    systemProperty 'file.encoding', 'UTF-8'
+    enableAssertions = true
+}
+
 def commandLocaleSelfTest = tasks.register('commandLocaleSelfTest', JavaExec) {
     group = 'verification'
     description = 'Runs deterministic production command-locale retrieval and lifecycle checks.'
     dependsOn tasks.named('classes')
     classpath = sourceSets.main.runtimeClasspath
     mainClass.set('com.player2.playerengine.retrieval.locale.CommandLocaleSelfTestSuite')
+    enableAssertions = true
+}
+
+// Frozen core/survey/M2 observations. Known-bad rows report without failing; setup errors still fail.
+// Later fixes may enable core assertions through ORG_GRADLE_PROJECT_retrievalReplayAssertCore=true.
+def retrievalProbeReplaySelfTest = tasks.register('retrievalProbeReplaySelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Reports frozen retrieval probes through production retrieval and prompt rendering.'
+    dependsOn tasks.named('classes'), commandLocaleSelfTest
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.RetrievalProbeReplaySelfTest')
+    workingDir rootProject.projectDir
+    args '--report', layout.buildDirectory.file('reports/retrieval-probes/replay.json').get().asFile.absolutePath
+    systemProperty 'retrievalReplay.assertCore', providers.gradleProperty('retrievalReplayAssertCore').getOrElse('false')
+    systemProperty 'file.encoding', 'UTF-8'
     enableAssertions = true
 }
 
@@ -154,6 +180,24 @@ def memoryRetrieverSelfTest = tasks.register('memoryRetrieverSelfTest', JavaExec
     dependsOn tasks.named('classes')
     classpath = sourceSets.main.runtimeClasspath
     mainClass.set('com.player2.playerengine.memory.retrieval.MemoryRetrieverSelfTest')
+    enableAssertions = true
+}
+
+def memoryExplicitFactExtractorSelfTest = tasks.register('memoryExplicitFactExtractorSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic explicit durable memory fact and preference extraction checks.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.memory.ingest.MemoryExplicitFactExtractorSelfTest')
+    enableAssertions = true
+}
+
+def memoryExtractionValidatorSelfTest = tasks.register('memoryExtractionValidatorSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic durable fact and preference validation checks.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.memory.ingest.MemoryExtractionValidatorSelfTest')
     enableAssertions = true
 }
 
@@ -432,9 +476,13 @@ tasks.named('check') {
     dependsOn playerEngineControllerSelfTest
     dependsOn miningProgressBudgetSelfTest
     dependsOn getCommandMiningFailureSelfTest
+    dependsOn getGiveFollowUpSelfTest
     dependsOn commandLocaleSelfTest
+    dependsOn retrievalProbeReplaySelfTest
     dependsOn player2ResponseModelLoggerSelfTest
     dependsOn memoryRetrieverSelfTest
+    dependsOn memoryExplicitFactExtractorSelfTest
+    dependsOn memoryExtractionValidatorSelfTest
     dependsOn enchantingSelfTest
     dependsOn experienceRewardSelfTest
     dependsOn player2RoutingSelfTests

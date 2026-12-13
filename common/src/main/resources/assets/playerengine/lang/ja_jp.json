@@ -319,5 +319,17 @@
   "message.playerengine.elliegps.audit_failed": "ウェイポイントを監査できませんでした - %s",
   "message.playerengine.elliegps.compare_failed": "ウェイポイントを比較できませんでした - %s",
   "message.playerengine.elliegps.waypoint_stale_missing": "ウェイポイントは古くなっています：%1$sにコンテナが見つからないため、削除するには delete_waypoint %2$s を使用してください。",
-  "message.playerengine.elliegps.no_snapshot_stored": "スナップショットが保存されていません。記録するには audit_waypoint を実行してください。"
+  "message.playerengine.elliegps.no_snapshot_stored": "スナップショットが保存されていません。記録するには audit_waypoint を実行してください。",
+  "message.playerengine.give.recipient_not_nearby": "%1$sに%2$sを渡せませんでした。このプレイヤーは近くにいないため、何も渡されず、アイテムは仲間が持ったままです。",
+  "message.playerengine.farming.reason.no_site_freeze_risk": "ここでは水が凍ってしまいます（寒く、暗すぎます）。場所の近くに松明を置くか、もっと暖かい場所を選んでください",
+  "message.playerengine.farming.reason.no_site_unsafe_ground": "溝を掘るための安全で固い土、草ブロック、砂の地面が近くにありませんでした",
+  "message.playerengine.farming.reason.no_site_unsafe_obstruction": "コンテナ、壊せないブロック、または崩れやすい砂や砂利が溝の邪魔です。別の場所を選んでください",
+  "message.playerengine.farming.reason.no_site_blocked_headroom": "サトウキビの列の上のブロックを取り除けませんでした。もっと開けた場所を選んでください",
+  "message.playerengine.farming.reason.no_site_water_conflict": "ほかの水や溶岩が邪魔です。近くに液体がない場所を選んでください",
+  "message.playerengine.farming.reason.no_site_protected": "近くの場所はすべて保護された建築物か農場の中でした。別の場所を選んでください",
+  "message.playerengine.farming.reason.light_not_placed": "水源の近くに光源を置けず、水が凍ってしまいます。近くに松明を置くか、もっと暖かい場所を選んでください",
+  "message.playerengine.gather.counts_unverified": "拾ったアイテムの最終確認を実行できなかったため、報告された数より多く拾っている可能性があります。",
+  "message.playerengine.farming.setup.cane.preflight_failed": "サトウキビの設置場所を選べませんでした：%s。農場には何も変更を加えていません。",
+  "message.playerengine.farming.setup.cane.failed": "%sでサトウキビの溝を作れませんでした：%s（生育中のサトウキビの基部%s個、空き位置%sか所；今回植えた数%s個）。",
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%sでサトウキビの溝を作れませんでした：%s。生育中のサトウキビの基部と空き位置の現在数を確認できませんでした；今回植えた数%s個。"
 }

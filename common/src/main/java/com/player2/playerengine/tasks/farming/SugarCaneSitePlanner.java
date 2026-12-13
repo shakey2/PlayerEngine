@@ -42,6 +42,7 @@ public final class SugarCaneSitePlanner {
         private final BlockPos source;
         private final Direction direction;
         private final int cost;
+        private final BlockPos lightCell;
         private final FarmSiteWorldView.WorldObservation worldObservation;
         private final Map<BlockPos, FarmSiteWorldView.CellObservation> observations;
 
@@ -49,6 +50,7 @@ public final class SugarCaneSitePlanner {
                 BlockPos source,
                 Direction direction,
                 int cost,
+                BlockPos lightCell,
                 FarmSiteWorldView.WorldObservation worldObservation,
                 Map<BlockPos, FarmSiteWorldView.CellObservation> observations) {
             this.source = Objects.requireNonNull(source, "source").immutable();
@@ -58,6 +60,7 @@ public final class SugarCaneSitePlanner {
                 throw new IllegalArgumentException("candidate cost cannot be negative");
             }
             this.cost = cost;
+            this.lightCell = lightCell == null ? null : lightCell.immutable();
             this.worldObservation = Objects.requireNonNull(worldObservation, "worldObservation");
             this.observations = Collections.unmodifiableMap(new LinkedHashMap<>(observations));
         }
@@ -86,6 +89,14 @@ public final class SugarCaneSitePlanner {
             return cost;
         }
 
+        /**
+         * Cell beside the water source where the companion must place a carried light before the
+         * source, or {@code null} when the site already passes the freeze rule without one.
+         */
+        public BlockPos lightCell() {
+            return lightCell;
+        }
+
         public Map<BlockPos, FarmSiteWorldView.CellObservation> observations() {
             return observations;
         }
@@ -109,6 +120,8 @@ public final class SugarCaneSitePlanner {
 
     private final FarmSiteWorldView worldView;
     private final BlockPos anchor;
+    private final boolean lightAvailable;
+    private final BlockPos retainedLight;
     private final List<Candidate> candidates;
     private CandidateCursor cursor;
     private int nextCandidate;
@@ -123,9 +136,13 @@ public final class SugarCaneSitePlanner {
     private SugarCaneSitePlanner(
             FarmSiteWorldView worldView,
             BlockPos anchor,
+            boolean lightAvailable,
+            BlockPos retainedLight,
             List<Candidate> candidates) {
         this.worldView = Objects.requireNonNull(worldView, "worldView");
         this.anchor = Objects.requireNonNull(anchor, "anchor").immutable();
+        this.lightAvailable = lightAvailable;
+        this.retainedLight = retainedLight == null ? null : retainedLight.immutable();
         if (candidates.isEmpty()
                 || candidates.size() > FarmPlotPolicy.MAX_CANDIDATE_CENTERS) {
             throw new IllegalArgumentException("sugar-cane candidate list is outside fixed bounds");
@@ -135,6 +152,15 @@ public final class SugarCaneSitePlanner {
 
     /** Searches the nearest 128 deterministic source positions, each in N/E/S/W direction order. */
     public static SugarCaneSitePlanner auto(FarmSiteWorldView worldView, BlockPos anchor) {
+        return auto(worldView, anchor, false);
+    }
+
+    /**
+     * Same search; when {@code lightAvailable} the companion carries a light source, so a cold,
+     * dark site that is otherwise valid is accepted with a planned {@link Plan#lightCell()}.
+     */
+    public static SugarCaneSitePlanner auto(
+            FarmSiteWorldView worldView, BlockPos anchor, boolean lightAvailable) {
         Objects.requireNonNull(anchor, "anchor");
         List<BlockPos> sampled = FarmPlotGeometry.autoCandidateCenters(anchor);
         ArrayList<Candidate> candidates = new ArrayList<>(MAX_SOURCE_CANDIDATES * 4);
@@ -146,19 +172,26 @@ public final class SugarCaneSitePlanner {
         if (candidates.size() > FarmPlotPolicy.MAX_CANDIDATE_CENTERS) {
             throw new IllegalStateException("sugar-cane candidate pairs exceeded the shared cap");
         }
-        return new SugarCaneSitePlanner(worldView, anchor, candidates);
+        return new SugarCaneSitePlanner(worldView, anchor, lightAvailable, null, candidates);
     }
 
     /** Evaluates the four cardinal layouts rooted at the exact requested source cell. */
     public static SugarCaneSitePlanner explicit(
             FarmSiteWorldView worldView,
             BlockPos source) {
+        return explicit(worldView, source, false);
+    }
+
+    public static SugarCaneSitePlanner explicit(
+            FarmSiteWorldView worldView,
+            BlockPos source,
+            boolean lightAvailable) {
         Objects.requireNonNull(source, "source");
         ArrayList<Candidate> candidates = new ArrayList<>(4);
         for (Direction direction : DIRECTION_ORDER) {
             candidates.add(new Candidate(source, direction));
         }
-        return new SugarCaneSitePlanner(worldView, source, candidates);
+        return new SugarCaneSitePlanner(worldView, source, lightAvailable, null, candidates);
     }
 
     /** Rechecks exactly the already-frozen orientation after a transient interruption. */
@@ -166,11 +199,36 @@ public final class SugarCaneSitePlanner {
             FarmSiteWorldView worldView,
             BlockPos source,
             Direction frozenDirection) {
+        return resume(worldView, source, frozenDirection, false);
+    }
+
+    public static SugarCaneSitePlanner resume(
+            FarmSiteWorldView worldView,
+            BlockPos source,
+            Direction frozenDirection,
+            boolean lightAvailable) {
+        return resume(worldView, source, frozenDirection, lightAvailable, null);
+    }
+
+    /**
+     * Same-root resume after this root already placed its light: {@code retainedLight} is the frozen
+     * light cell whose placed light the caller observed. A cold site keeps that light as its plan's
+     * light cell (it must still be one of the two light corners with a usable floor and no fluid or
+     * protection) instead of asking for a second, empty cell; the freeze rule itself is unchanged.
+     */
+    public static SugarCaneSitePlanner resume(
+            FarmSiteWorldView worldView,
+            BlockPos source,
+            Direction frozenDirection,
+            boolean lightAvailable,
+            BlockPos retainedLight) {
         Objects.requireNonNull(source, "source");
         requireHorizontal(frozenDirection);
         return new SugarCaneSitePlanner(
                 worldView,
                 source,
+                lightAvailable,
+                retainedLight,
                 List.of(new Candidate(source, frozenDirection)));
     }
 
@@ -440,9 +498,73 @@ public final class SugarCaneSitePlanner {
 
         FarmSiteWorldView.CellObservation sourceFacts = candidate.observations.get(source);
         if (wouldFreeze(source, sourceFacts, candidate.observations)) {
-            return "freeze_risk";
+            // A retained light never falls back to a second cell: one light per root.
+            BlockPos light = retainedLight != null
+                    ? retainedLightCell(source, direction, retainedLight, candidate.observations)
+                    : lightAvailable ? chooseLightCell(source, direction, candidate.observations) : null;
+            if (light == null) {
+                return "freeze_risk";
+            }
+            candidate.lightCell = light;
         }
         return null;
+    }
+
+    /**
+     * A carried light goes on the ground beside the cap behind the source (diagonal to the water
+     * source, so it is about three light steps away and outside every planted/protected column).
+     * Open air is preferred; the only accepted cover is one snow layer, which the placement itself
+     * replaces ({@link PlaceFarmLightTask#aimFor}). Stacked layers, snow blocks, powder snow and
+     * other plants are never a light cell.
+     */
+    private static BlockPos chooseLightCell(
+            BlockPos source,
+            Direction direction,
+            Map<BlockPos, FarmSiteWorldView.CellObservation> observations) {
+        BlockPos cap = source.relative(direction.getOpposite());
+        BlockPos coverCell = null;
+        for (Direction side : List.of(direction.getClockWise(), direction.getCounterClockWise())) {
+            BlockPos ground = cap.relative(side);
+            BlockPos cell = ground.above();
+            FarmSiteWorldView.CellObservation open = observations.get(cell);
+            if (!lightCellUsable(observations.get(ground), open)) {
+                continue;
+            }
+            if (open.blockKind() == FarmSiteWorldView.BlockKind.AIR) {
+                return cell;
+            }
+            if (coverCell == null && open.replaceable()
+                    && open.blockKind() == FarmSiteWorldView.BlockKind.REPLACEABLE_VEGETATION
+                    && SugarCaneLightSupply.isSingleSnowLayer(open)) {
+                coverCell = cell;
+            }
+        }
+        return coverCell;
+    }
+
+    /** The retained light cell, if it is still one of the two light corners and still usable. */
+    private static BlockPos retainedLightCell(
+            BlockPos source,
+            Direction direction,
+            BlockPos retained,
+            Map<BlockPos, FarmSiteWorldView.CellObservation> observations) {
+        BlockPos cap = source.relative(direction.getOpposite());
+        for (Direction side : List.of(direction.getClockWise(), direction.getCounterClockWise())) {
+            BlockPos ground = cap.relative(side);
+            if (ground.above().equals(retained)
+                    && lightCellUsable(observations.get(ground), observations.get(retained))) {
+                return retained;
+            }
+        }
+        return null;
+    }
+
+    private static boolean lightCellUsable(
+            FarmSiteWorldView.CellObservation floor, FarmSiteWorldView.CellObservation open) {
+        return floor != null && open != null && floor.isReadable() && open.isReadable()
+                && floor.solidTopSupport() && !floor.hasFluid() && !floor.blockEntity()
+                && !floor.playerProtected() && !open.hasFluid() && !open.blockEntity()
+                && !open.playerProtected() && !open.fallingHazard();
     }
 
     private Plan createPlan(CandidateCursor cursor) {
@@ -470,10 +592,14 @@ public final class SugarCaneSitePlanner {
                 cost++;
             }
         }
+        if (cursor.lightCell != null) {
+            cost++; // one light placement before the water source
+        }
         return new Plan(
                 cursor.candidate.source(),
                 cursor.candidate.direction(),
                 cost,
+                cursor.lightCell,
                 cursor.worldObservation,
                 cursor.observations);
     }
@@ -584,11 +710,57 @@ public final class SugarCaneSitePlanner {
         return facts.stateFingerprint().startsWith("minecraft:sugar_cane|");
     }
 
+    /**
+     * Block light the source cell has once it holds water. A solid ground cell stores no light, so
+     * the value it would get after the dig is the brightest neighbour minus one step.
+     */
+    private static int effectiveSourceLight(
+            BlockPos source,
+            FarmSiteWorldView.CellObservation sourceFacts,
+            Map<BlockPos, FarmSiteWorldView.CellObservation> observations) {
+        int light = sourceFacts.blockLight();
+        for (Direction side : Direction.values()) {
+            FarmSiteWorldView.CellObservation neighbor = observations.get(source.relative(side));
+            if (neighbor != null && neighbor.isReadable()) {
+                light = Math.max(light, neighbor.blockLight() - 1);
+            }
+        }
+        return light;
+    }
+
+    /**
+     * Live check used after a light is placed and the channel is cleared: the water source cell
+     * must reach block light 10 or more (the vanilla freeze threshold) in a cold biome.
+     */
+    public static boolean sourceLightSufficient(FarmSiteWorldView worldView, BlockPos source) {
+        Objects.requireNonNull(worldView, "worldView");
+        Objects.requireNonNull(source, "source");
+        worldView.assertServerThread();
+        try {
+            Map<BlockPos, FarmSiteWorldView.CellObservation> around = new LinkedHashMap<>();
+            FarmSiteWorldView.CellObservation sourceFacts = worldView.observe(source);
+            if (!sourceFacts.isReadable()) {
+                return false;
+            }
+            if (sourceFacts.warmEnoughToRain()) {
+                return true;
+            }
+            for (Direction side : Direction.values()) {
+                BlockPos neighbor = source.relative(side);
+                around.put(neighbor, worldView.observe(neighbor));
+            }
+            return effectiveSourceLight(source, sourceFacts, around) > 9;
+        } catch (RuntimeException failure) {
+            return false;
+        }
+    }
+
     private static boolean wouldFreeze(
             BlockPos source,
             FarmSiteWorldView.CellObservation sourceFacts,
             Map<BlockPos, FarmSiteWorldView.CellObservation> observations) {
-        if (sourceFacts.warmEnoughToRain() || sourceFacts.blockLight() > 9) {
+        if (sourceFacts.warmEnoughToRain()
+                || effectiveSourceLight(source, sourceFacts, observations) > 9) {
             return false;
         }
         for (Direction direction : DIRECTION_ORDER) {
@@ -631,7 +803,7 @@ public final class SugarCaneSitePlanner {
             case "unsafe_soil", "unsafe_floor", "unsafe_site" -> 70;
             case "blocked_flow" -> 60;
             case "unsafe_headroom" -> 50;
-            case "freeze_risk" -> 40;
+            case "freeze_risk" -> 95; // every other rule passed: the most actionable refusal
             default -> 1;
         };
     }
@@ -681,6 +853,7 @@ public final class SugarCaneSitePlanner {
         private final LinkedHashMap<BlockPos, FarmSiteWorldView.CellObservation> observations =
                 new LinkedHashMap<>();
         private FarmSiteWorldView.WorldObservation worldObservation;
+        private BlockPos lightCell;
         private int nextPosition;
 
         private CandidateCursor(Candidate candidate) {

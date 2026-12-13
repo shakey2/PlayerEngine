@@ -52,6 +52,262 @@ public final class SugarCaneSetupTaskSelfTest {
         terminalStopIsIdempotent();
         productionRootTransitions();
         recoveryAdapterAllowsOnlyWaterSettleFlowDrift();
+        snowLayersAreClearedAndColdSitesGetACarriedLight();
+        lightTargetingReplacesOnlyOneSnowLayer();
+        existingWaterStillGetsTheColdSiteLight();
+        lightPlacementIsObservedNotAssumed();
+        settlingLightSurvivesResumeWithOneUsableCorner();
+    }
+
+    /**
+     * Repair round 3 (H1): only one usable light corner (one snow layer; stacked snow on the other).
+     * A pause after the torch is placed but before its light reaches the source must keep that light
+     * on resume, acknowledged or not, instead of asking the planner for a second, empty corner.
+     */
+    private static void settlingLightSurvivesResumeWithOneUsableCorner() {
+        try {
+            for (boolean acknowledged : new boolean[] {false, true}) {
+                try (RootScript io = new RootScript(1)) {
+                    io.coldSite(Items.TORCH); io.lightDelay = 30; io.lightHoldAck = !acknowledged;
+                    io.blocks.put(io.lightCorner(Direction.EAST), Blocks.SNOW.defaultBlockState());
+                    io.blocks.put(io.lightCorner(Direction.WEST), Blocks.SNOW.defaultBlockState()
+                            .setValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS, 2));
+                    io.start(RecoveryFaultInjector.NONE);
+                    io.until(() -> io.lightInputs == 1);
+                    if (acknowledged) io.step();
+                    require(io.state(io.lightCorner(Direction.EAST)).is(Blocks.TORCH)
+                                    && !SugarCaneSitePlanner.sourceLightSufficient(io, io.at),
+                            "pause lands after the torch is placed, inside its settle window");
+                    require("freeze_risk".equals(plan(SugarCaneSitePlanner.resume(
+                                    io, io.at, Direction.NORTH, true, null)).reasonToken()),
+                            "without the retained light the only other corner (stacked snow) is refused");
+                    var kept = plan(SugarCaneSitePlanner.resume(
+                            io, io.at, Direction.NORTH, true, io.lightCorner(Direction.EAST)));
+                    require(kept.status() == SugarCaneSitePlanner.Status.SELECTED
+                                    && io.lightCorner(Direction.EAST).equals(kept.selectedPlan().lightCell()),
+                            "the retained, still-settling light is the resumed plan's light cell");
+                    require(plan(SugarCaneSitePlanner.resume(io, io.at, Direction.NORTH, true,
+                                    io.lightCorner(Direction.EAST).above())).status()
+                                    != SugarCaneSitePlanner.Status.SELECTED,
+                            "a retained cell that is not a light corner is never accepted");
+                    long deadline = io.capture().hardDeadlineEpochMs();
+                    io.resumeSameRoot();
+                    require(io.capture().hardDeadlineEpochMs() == deadline, "resume keeps the whole-setup deadline");
+                    io.finish();
+                    require(io.task.isSuccessful() && io.lightInputs == 1 && io.lightChildren == 1
+                                    && io.lastLightBudget == FarmPlotPolicy.MUTATION_MAX_ATTEMPTS
+                                    && io.lightLeft == 0 && io.torchCount() == 1
+                                    && io.state(io.lightCorner(Direction.EAST)).is(Blocks.TORCH)
+                                    && io.state(io.lightCorner(Direction.WEST)).is(Blocks.SNOW)
+                                    && io.at.equals(io.task.outcome().source())
+                                    && io.task.outcome().direction() == Direction.NORTH
+                                    && io.bucketInputs == 1,
+                            "settling light kept across the pause (acknowledged=" + acknowledged
+                                    + "): one input, one item, same destination, setup completes");
+                }
+            }
+        } catch (Exception failure) {
+            throw new AssertionError("settling-light resume fixture failed", failure);
+        }
+    }
+
+    private static SugarCaneSitePlanner.TickResult plan(SugarCaneSitePlanner planner) {
+        SugarCaneSitePlanner.TickResult result = planner.onTick(FarmPlotPolicy.MAX_WORLD_READS_PER_TICK);
+        for (int i = 0; i < 200 && result.status() == SugarCaneSitePlanner.Status.RUNNING; i++)
+            result = planner.onTick(FarmPlotPolicy.MAX_WORLD_READS_PER_TICK);
+        return result;
+    }
+
+    /** Repair 1: a light cell under one snow layer is clicked on the layer, which vanilla replaces. */
+    private static void lightTargetingReplacesOnlyOneSnowLayer() {
+        BlockPos cell = new BlockPos(3, 65, 3);
+        var open = PlaceFarmLightTask.aimFor(cell, Blocks.AIR.defaultBlockState());
+        require(open != null && open.clicked().equals(cell.below()) && open.face() == Direction.UP
+                        && !open.replacesCover(),
+                "open light cell: click the top face of the ground below it");
+        var snow = PlaceFarmLightTask.aimFor(cell, Blocks.SNOW.defaultBlockState());
+        require(snow != null && snow.clicked().equals(cell) && snow.face() == Direction.UP
+                        && snow.replacesCover(),
+                "one snow layer: click the layer itself (its outline is hit first) so it is replaced");
+        BlockState[] refused = {
+                Blocks.SNOW.defaultBlockState().setValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS, 2),
+                Blocks.SNOW_BLOCK.defaultBlockState(), Blocks.POWDER_SNOW.defaultBlockState(),
+                Blocks.FERN.defaultBlockState(), Blocks.WATER.defaultBlockState(),
+                Blocks.STONE.defaultBlockState()};
+        for (BlockState other : refused) {
+            require(PlaceFarmLightTask.aimFor(cell, other) == null,
+                    "only open air or a single snow layer is a light target: " + other);
+        }
+        require(SugarCaneLightSupply.isPlacedLight(Blocks.WALL_TORCH.defaultBlockState(), Items.TORCH)
+                        && SugarCaneLightSupply.isPlacedLight(Blocks.TORCH.defaultBlockState(), Items.TORCH)
+                        && !SugarCaneLightSupply.isPlacedLight(Blocks.SNOW.defaultBlockState(), Items.TORCH),
+                "a standing or wall torch is the observed receipt; snow is not");
+        try {
+            try (RootScript io = new RootScript(1)) {
+                io.coldSite(Items.TORCH); io.snowyBases(); io.snowyCorners();
+                io.start(RecoveryFaultInjector.NONE); io.finish();
+                require(io.task.isSuccessful() && io.lightInputs == 1 && io.torchCount() == 1
+                                && io.state(io.lightCorner(Direction.EAST)).is(Blocks.TORCH)
+                                && io.state(io.lightCorner(Direction.WEST)).is(Blocks.SNOW),
+                        "snow on both light corners: one layer is replaced by the one light, setup completes");
+            }
+        } catch (Exception failure) {
+            throw new AssertionError("snow-covered light cell fixture failed", failure);
+        }
+    }
+
+    /** Repair 2: the freeze rule is a site-safety step even when no bucket is needed. */
+    private static void existingWaterStillGetsTheColdSiteLight() {
+        try {
+            try (RootScript io = new RootScript(1)) {
+                io.coldSite(Items.TORCH); io.existingWater();
+                io.start(RecoveryFaultInjector.NONE); io.finish();
+                require(io.task.isSuccessful() && io.lightInputs == 1 && io.torchCount() == 1
+                                && io.bucketInputs == 0 && io.events.indexOf("light") >= 0
+                                && io.events.indexOf("light") < io.events.indexOf("plant"),
+                        "cold dark site with water already in the source: one light, no bucket, then planting");
+            }
+            try (RootScript io = new RootScript(1)) {
+                io.coldSite(Items.TORCH); io.existingWater(); io.lightFails = true;
+                io.start(RecoveryFaultInjector.NONE); io.finish();
+                require(!io.task.isSuccessful()
+                                && io.task.outcome().reason() == FarmTaskReason.LIGHT_NOT_PLACED
+                                && io.bucketInputs == 0 && io.plantInputs == 0,
+                        "existing water and a failed light: setup stops before planting or committing");
+            }
+        } catch (Exception failure) {
+            throw new AssertionError("existing-water cold-site fixture failed", failure);
+        }
+    }
+
+    /** Repair 3: input sent is not placement observed; resume looks at the world and inventory. */
+    private static void lightPlacementIsObservedNotAssumed() {
+        try {
+            try (RootScript io = new RootScript(1)) {
+                io.coldSite(Items.TORCH); io.lightHoldInput = true;
+                io.start(RecoveryFaultInjector.NONE);
+                io.until(() -> io.lightChildren == 1);
+                io.resumeSameRoot(); io.lightHoldInput = false; io.finish();
+                require(io.task.isSuccessful() && io.lightInputs == 1 && io.torchCount() == 1
+                                && io.lastLightBudget == FarmPlotPolicy.MUTATION_MAX_ATTEMPTS,
+                        "pause before the input: nothing was spent, one light after resume");
+            }
+            try (RootScript io = new RootScript(1)) {
+                io.coldSite(Items.TORCH); io.lightNoEffect = true;
+                io.start(RecoveryFaultInjector.NONE);
+                io.until(() -> io.lightInputs == 1);
+                io.resumeSameRoot(); io.lightNoEffect = false; io.finish();
+                require(io.task.isSuccessful() && io.lightInputs == 2 && io.torchCount() == 1
+                                && io.lightChildren == 2
+                                && io.lastLightBudget == FarmPlotPolicy.MUTATION_MAX_ATTEMPTS - 1,
+                        "input with no effect (no light, item still carried) is retried once within the bound");
+            }
+            try (RootScript io = new RootScript(1)) {
+                io.coldSite(Items.TORCH); io.lightNoEffect = true; io.lightSpendsItem = true;
+                io.start(RecoveryFaultInjector.NONE);
+                io.until(() -> io.lightInputs == 1);
+                io.resumeSameRoot(); io.lightNoEffect = false; io.finish();
+                require(!io.task.isSuccessful()
+                                && io.task.outcome().reason() == FarmTaskReason.LIGHT_NOT_PLACED
+                                && io.lightInputs == 1 && io.torchCount() == 0 && io.bucketInputs == 0,
+                        "no light but the item is gone: ambiguous, fails without a second light");
+            }
+            try (RootScript io = new RootScript(1)) {
+                io.coldSite(Items.TORCH); io.lightHoldAck = true; io.lightDelay = 5;
+                io.start(RecoveryFaultInjector.NONE);
+                io.until(() -> io.lightInputs == 1);
+                io.resumeSameRoot(); io.finish();
+                require(io.task.isSuccessful() && io.lightInputs == 1 && io.torchCount() == 1
+                                && io.lightChildren == 1 && io.bucketInputs == 1,
+                        "light placed before acknowledgment is observed at its frozen cell; no second light");
+            }
+            try (RootScript io = new RootScript(1)) {
+                io.coldSite(Items.TORCH); io.lightDelay = 5;
+                io.start(RecoveryFaultInjector.NONE);
+                io.until(() -> io.lightInputs == 1);
+                io.step(); // the root consumes the child's observed placement
+                io.resumeSameRoot(); io.finish();
+                require(io.task.isSuccessful() && io.lightInputs == 1 && io.torchCount() == 1
+                                && io.lightChildren == 1 && io.bucketInputs == 1,
+                        "acknowledged placement survives a pause and is re-checked, not re-placed");
+            }
+            try (RootScript io = new RootScript(1)) {
+                io.coldSite(Items.TORCH); io.lightDelay = 5;
+                io.start(RecoveryFaultInjector.NONE);
+                io.until(() -> io.lightInputs == 1);
+                io.step();
+                io.blocks.remove(io.lightCorner(Direction.EAST)); io.torches.clear();
+                io.resumeSameRoot(); io.finish();
+                require(!io.task.isSuccessful()
+                                && io.task.outcome().reason() == FarmTaskReason.LIGHT_NOT_PLACED
+                                && io.lightChildren == 1 && io.bucketInputs == 0,
+                        "a kept placed flag is re-checked: a light gone during the pause fails, no water");
+            }
+        } catch (Exception failure) {
+            throw new AssertionError("light receipt fixture failed", failure);
+        }
+    }
+
+    /** M4: one snow layer on every base is cleared; a cold dark site gets its light before water. */
+    private static void snowLayersAreClearedAndColdSitesGetACarriedLight() {
+        try {
+            try (RootScript io = new RootScript(1)) {
+                io.snowyBases();
+                io.start(RecoveryFaultInjector.NONE); io.finish();
+                require(io.task.isSuccessful() && io.clearInputs == 19 && io.lightInputs == 0
+                                && SugarCaneFarmGeometry.baseCells(io.at, Direction.NORTH).stream()
+                                .noneMatch(base -> io.state(base).is(Blocks.SNOW)),
+                        "warm snowy site: setup clears the source ground plus all 18 snow layers, no light");
+            }
+            try (RootScript io = new RootScript(1)) {
+                io.coldSite(Items.TORCH); io.snowyBases();
+                io.start(RecoveryFaultInjector.NONE); io.finish();
+                int light = io.events.indexOf("light");
+                require(io.task.isSuccessful() && io.lightInputs == 1 && light >= 0
+                                && io.state(io.at.relative(Direction.SOUTH).relative(Direction.EAST).above())
+                                .is(Blocks.TORCH)
+                                && light > io.events.lastIndexOf("clear")
+                                && light < io.events.indexOf("source")
+                                && io.events.indexOf("plant") > io.events.indexOf("source"),
+                        "cold snowy site: clear, then the carried torch, then water, then planting");
+                require(io.task.outcome().livingBases() == 1 && io.bucketInputs == 1,
+                        "setup carries on to the normal outcome after the light");
+            }
+            try (RootScript io = new RootScript(1)) {
+                io.coldSite(null); io.snowyBases();
+                io.start(RecoveryFaultInjector.NONE); io.finish();
+                require(!io.task.isSuccessful()
+                                && io.task.outcome().reason() == FarmTaskReason.NO_SITE_FREEZE_RISK
+                                && io.clearInputs == 0 && io.bucketInputs == 0 && io.lightInputs == 0,
+                        "cold site without a light is refused with its own reason before any change");
+            }
+            try (RootScript io = new RootScript(1)) {
+                io.coldSite(Items.TORCH); io.lightDelay = Integer.MAX_VALUE;
+                io.start(RecoveryFaultInjector.NONE); io.finish();
+                require(!io.task.isSuccessful()
+                                && io.task.outcome().reason() == FarmTaskReason.LIGHT_NOT_PLACED
+                                && io.lightInputs == 1 && io.bucketInputs == 0,
+                        "a light that never brightens the source fails before water is placed");
+            }
+            try (RootScript io = new RootScript(1)) {
+                io.coldSite(Items.TORCH); io.lightFails = true;
+                io.start(RecoveryFaultInjector.NONE); io.finish();
+                require(!io.task.isSuccessful()
+                                && io.task.outcome().reason() == FarmTaskReason.LIGHT_NOT_PLACED
+                                && io.bucketInputs == 0,
+                        "a light that cannot be placed fails with the light reason");
+            }
+            try (RootScript io = new RootScript(1)) {
+                io.coldSite(Items.TORCH); io.lightDelay = 3;
+                io.start(RecoveryFaultInjector.NONE);
+                io.until(() -> io.lightInputs == 1);
+                io.resumeSameRoot(); io.finish();
+                require(io.task.isSuccessful() && io.lightInputs == 1 && io.bucketInputs == 1,
+                        "transient pause right after the light: no second light, setup completes");
+            }
+        } catch (Exception failure) {
+            throw new AssertionError("cold-site cane fixture failed", failure);
+        }
     }
 
     private static SugarCaneSetupRecoveryAdapter.Checkpoint checkpoint(
@@ -796,6 +1052,11 @@ public final class SugarCaneSetupTaskSelfTest {
         int flowDelay, waterAge = -1;
         long now = 1_000, ticks, grantedGeneration = -1;
         boolean noEffect, failBudgetWrite, scanUnavailable, scanThrows;
+        boolean cold, lightFails, lightHoldInput, lightNoEffect, lightSpendsItem, lightHoldAck;
+        Item lightCarried;
+        int lightLeft, lightInputs, lightDelay, lightChildren, lastLightBudget;
+        final Map<BlockPos, Long> torches = new HashMap<>();
+        final List<String> events = new java.util.ArrayList<>();
         RootScript(int cane) throws Exception {
             this.cane = cane;
             directory = Files.createTempDirectory("cane-root-transitions-");
@@ -808,6 +1069,45 @@ public final class SugarCaneSetupTaskSelfTest {
             }
             blocks.put(at, Blocks.DIRT.defaultBlockState());
         }
+        /** Cold biome, no block light anywhere, solid ground beside the cap for a carried light. */
+        void coldSite(Item carried) {
+            cold = true; lightCarried = carried; lightLeft = carried == null ? 0 : 1;
+            BlockPos cap = at.relative(Direction.SOUTH);
+            for (Direction side : new Direction[] {Direction.EAST, Direction.WEST}) {
+                blocks.put(cap.relative(side), Blocks.DIRT.defaultBlockState());
+                blocks.put(cap.relative(side).below(), Blocks.STONE.defaultBlockState());
+            }
+        }
+        void snowyBases() {
+            for (BlockPos base : SugarCaneFarmGeometry.baseCells(at, Direction.NORTH))
+                blocks.put(base, Blocks.SNOW.defaultBlockState());
+        }
+        BlockPos lightCorner(Direction side) { return at.relative(Direction.SOUTH).relative(side).above(); }
+        /** One snow layer on both light corners, as snowfall leaves them. */
+        void snowyCorners() {
+            blocks.put(lightCorner(Direction.EAST), Blocks.SNOW.defaultBlockState());
+            blocks.put(lightCorner(Direction.WEST), Blocks.SNOW.defaultBlockState());
+        }
+        /** The source already holds still water and the channel already flows. */
+        void existingWater() {
+            blocks.put(at, Blocks.WATER.defaultBlockState());
+            installFlow();
+        }
+        long torchCount() { return blocks.values().stream().filter(state -> state.is(Blocks.TORCH)).count(); }
+        int lightAt(BlockPos pos) {
+            if (!cold) return 15;
+            BlockState state = state(pos);
+            if (state.is(Blocks.DIRT) || state.is(Blocks.STONE)) return 0;
+            int best = 0;
+            for (Map.Entry<BlockPos, Long> torch : torches.entrySet()) {
+                if (ticks < torch.getValue() + lightDelay) continue;
+                long distance = Math.abs(pos.getX() - torch.getKey().getX())
+                        + Math.abs(pos.getY() - torch.getKey().getY())
+                        + Math.abs(pos.getZ() - torch.getKey().getZ());
+                best = Math.max(best, (int) Math.max(0, 14 - distance));
+            }
+            return best;
+        }
         void start(RecoveryFaultInjector faults) {
             task = new SugarCaneSetupTask(at, SOURCE.dimensionId(), at, OPERATION,
                     RecoveryIds.newAttemptId(), faults, null, this);
@@ -818,6 +1118,7 @@ public final class SugarCaneSetupTaskSelfTest {
             if (waterAge >= 0 && ++waterAge >= flowDelay) installFlow();
             Task child = task.onTick();
             if (child instanceof ScriptChild scripted) scripted.input();
+            if (child instanceof ScriptLight light) light.input();
         }
         void until(java.util.function.BooleanSupplier condition) {
             for (int i = 0; i < 2_000 && !condition.getAsBoolean() && !task.isTerminal(); i++) step();
@@ -887,9 +1188,20 @@ public final class SugarCaneSetupTaskSelfTest {
         }
         @Override public boolean projectionReady() { return true; }
         @Override public UUID botId() { return bot; }
-        @Override public int count(Item item) { return item == Items.SUGAR_CANE ? cane : bucket; }
+        @Override public int count(Item item) {
+            return item == Items.SUGAR_CANE ? cane : item == lightCarried ? lightLeft : bucket;
+        }
         @Override public int freeCane() { return Math.max(0, cane - reserved); }
         @Override public BlockPos stance(BlockPos target) { return at.offset(2, 1, 0); }
+        @Override public Item lightItem() { return lightLeft > 0 ? lightCarried : null; }
+        @Override public BlockPos lightStance(BlockPos target) { return at.offset(3, 1, 3); }
+        @Override public Task placeLight(Item item, BlockPos target, BlockPos stance, int budget) {
+            require(item == lightCarried, "root places the carried light item");
+            require(budget >= 1 && budget <= FarmPlotPolicy.MUTATION_MAX_ATTEMPTS,
+                    "light child gets what remains of the one attempt bound");
+            lightChildren++; lastLightBudget = budget;
+            return new ScriptLight(target, budget);
+        }
         @Override public Task child(SugarCaneSetupRecoveryAdapter.MutationKind kind, BlockPos target,
                 BlockPos stance, String before, int sequence, java.util.function.BooleanSupplier gate) {
             return new ScriptChild(kind, target, gate);
@@ -954,12 +1266,18 @@ public final class SugarCaneSetupTaskSelfTest {
                 require(grantedGeneration == access.mutationGeneration(), "permit refreshed after durable attempt write");
                 issued = true;
                 switch (kind) {
-                    case CLEAR_CHANNEL -> clearInputs++;
-                    case PLACE_SOURCE -> bucketInputs++;
+                    case CLEAR_CHANNEL -> { clearInputs++; events.add("clear"); }
+                    case PLACE_SOURCE -> {
+                        bucketInputs++; events.add("source");
+                        require(!cold || SugarCaneSitePlanner.sourceLightSufficient(RootScript.this, at),
+                                "cold source is never poured before it is lit");
+                    }
                     case PLANT_BASE -> {
                         require(SugarCaneSitePlanner.waterReady(RootScript.this, at, Direction.NORTH).valid(),
                                 "production root never constructs planting input before water");
-                        plantInputs++;
+                        require(!cold || SugarCaneSitePlanner.sourceLightSufficient(RootScript.this, at),
+                                "cold site is never planted before its source is lit");
+                        plantInputs++; events.add("plant");
                     }
                 }
                 if (noEffect) return;
@@ -987,18 +1305,57 @@ public final class SugarCaneSetupTaskSelfTest {
             @Override protected boolean isEqual(Task other) { return other == this; }
             @Override protected String toDebugString() { return "scripted external cane input"; }
         }
+        /** Scripted light child: models input sent, no effect, item spent, and late acknowledgment. */
+        final class ScriptLight extends Task implements SugarCaneLightSupply.Receipt {
+            final BlockPos target;
+            final int budget;
+            int inputs;
+            boolean done, placed;
+            ScriptLight(BlockPos target, int budget) { this.target = target; this.budget = budget; }
+            void input() {
+                if (done || placed || lightHoldInput) return;
+                require(PlaceFarmLightTask.aimFor(target, state(target)) != null,
+                        "light cell is open air or one snow layer when the input is sent");
+                inputs++; lightInputs++; events.add("light");
+                if (lightFails) { done = true; return; }
+                if (lightNoEffect) {
+                    if (lightSpendsItem) lightLeft--;
+                    if (inputs >= budget) done = true;
+                    return;
+                }
+                // Vanilla replaces a single snow layer in place, so the torch lands in the cell.
+                blocks.put(target, Blocks.TORCH.defaultBlockState());
+                torches.put(target, ticks); lightLeft--; placed = true;
+                if (!lightHoldAck) done = true;
+            }
+            @Override public int inputsSent() { return inputs; }
+            @Override protected void onStart() {}
+            @Override protected Task onTick() { input(); return null; }
+            @Override protected void onStop(Task other) {}
+            @Override public boolean isFinished() { return done; }
+            @Override public boolean hasIssuedMutation() { return inputs > 0; }
+            @Override public boolean settlePendingTransition() { return true; }
+            @Override public void prepareForTransientDetach() {}
+            @Override public boolean isSuccessful() { return done && placed; }
+            @Override public FarmTaskReason reason() { return placed ? FarmTaskReason.NONE : FarmTaskReason.LIGHT_NOT_PLACED; }
+            @Override protected boolean isEqual(Task other) { return other == this; }
+            @Override protected String toDebugString() { return "scripted external light input"; }
+        }
         @Override public void assertServerThread() {}
         @Override public WorldObservation observeWorld(BlockPos source) { return new WorldObservation(false, true, true, false); }
         @Override public CellObservation observe(BlockPos pos) {
             BlockState state = state(pos);
             boolean water = state.is(Blocks.WATER), caneBlock = state.is(Blocks.SUGAR_CANE);
             boolean solid = state.is(Blocks.STONE) || state.is(Blocks.DIRT);
+            boolean snow = state.is(Blocks.SNOW);
             BlockKind kind = state.isAir() ? BlockKind.AIR : state.is(Blocks.DIRT) ? BlockKind.DIRT
-                    : state.is(Blocks.STONE) ? BlockKind.STONE : water ? BlockKind.STANDALONE_WATER : BlockKind.OTHER;
+                    : state.is(Blocks.STONE) ? BlockKind.STONE : water ? BlockKind.STANDALONE_WATER
+                    : snow ? BlockKind.REPLACEABLE_VEGETATION : BlockKind.OTHER;
             FluidKind fluid = !water ? FluidKind.NONE : state.getFluidState().isSource()
                     ? FluidKind.STANDALONE_WATER_SOURCE : FluidKind.FLOWING_WATER;
-            return new CellObservation(true, true, true, kind, fluid, state.isAir(), state.isAir() || caneBlock,
-                    caneBlock, false, false, false, solid, true, false, true, 15,
+            return new CellObservation(true, true, true, kind, fluid, state.isAir() || snow,
+                    state.isAir() || caneBlock || snow || state.is(Blocks.TORCH),
+                    caneBlock, false, false, false, solid, true, false, !cold, lightAt(pos),
                     FarmSiteWorldView.caneActionFingerprint(state), FarmSiteWorldView.canePlanningToolRequirement(state));
         }
         @Override public void close() throws Exception {

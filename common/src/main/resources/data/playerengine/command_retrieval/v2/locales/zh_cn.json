@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "zh_cn",
-  "resourceVersion": "2.3.1",
+  "resourceVersion": "2.4.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -541,13 +541,7 @@
       "canonicalContractHash": "280ebce784f633b78347dee41859d48af95cb4b4771fb4cea784fd4c2e0d73dc",
       "aliases": [
         {
-          "text": "把物品存入附近容器",
-          "matchForms": [
-            "PRIMARY"
-          ]
-        },
-        {
-          "text": "将资源放入附近容器",
+          "text": "把身上携带的物资存到最近的箱子",
           "matchForms": [
             "PRIMARY"
           ]
@@ -596,12 +590,12 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "zh_cn/deposit-author.json",
-        "fluentReviewId": "zh_cn/deposit-fluent-review.json",
-        "blindBacktranslationId": "zh_cn/opaque-deposit-blind-backtranslation.json",
-        "adjudicationId": "zh_cn/deposit-adjudication.json"
+        "authoringId": "zh_cn/zar1072-20261213-deposit-author-r3.json",
+        "fluentReviewId": "zh_cn/zar1072-20261213-deposit-fluent-review-r3.json",
+        "blindBacktranslationId": "zh_cn/zar1072-20261213-opaque-blind-backtranslation-r3.json",
+        "adjudicationId": "zh_cn/zar1072-20261213-deposit-adjudication-r3.json"
       }
     },
     {
@@ -1360,13 +1354,7 @@
       "canonicalContractHash": "f473253f69a4716e1758c4652001261ef093271842b57573ab7da66bdc811d6a",
       "aliases": [
         {
-          "text": "查找附近储存容器",
-          "matchForms": [
-            "PRIMARY"
-          ]
-        },
-        {
-          "text": "报告附近储存容器的位置",
+          "text": "报告周边现有箱子的坐标",
           "matchForms": [
             "PRIMARY"
           ]
@@ -1381,12 +1369,12 @@
         }
       ],
       "slots": [],
-      "reviewVersion": 2,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "zh_cn/locate_storage-author.json",
-        "fluentReviewId": "zh_cn/locate_storage-fluent-review.json",
-        "blindBacktranslationId": "zh_cn/opaque-locate_storage-blind-backtranslation.json",
-        "adjudicationId": "zh_cn/locate_storage-adjudication.json"
+        "authoringId": "zh_cn/zar1072-20261213-locate_storage-author-r3.json",
+        "fluentReviewId": "zh_cn/zar1072-20261213-locate_storage-fluent-review-r3.json",
+        "blindBacktranslationId": "zh_cn/zar1072-20261213-opaque-blind-backtranslation-r3.json",
+        "adjudicationId": "zh_cn/zar1072-20261213-locate_storage-adjudication-r3.json"
       }
     },
     {
@@ -1452,6 +1440,12 @@
           "matchForms": [
             "PRIMARY"
           ]
+        },
+        {
+          "text": "在 EllieGPS 中查询已记录的箱子位置",
+          "matchForms": [
+            "PRIMARY"
+          ]
         }
       ],
       "glosses": [
@@ -1475,12 +1469,12 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "zh_cn/locate_waypoints-author-v2.json",
-        "fluentReviewId": "zh_cn/locate_waypoints-fluent-review-v2.json",
-        "blindBacktranslationId": "zh_cn/opaque-locate_waypoints-v2-blind-backtranslation.json",
-        "adjudicationId": "zh_cn/locate_waypoints-adjudication-v2.json"
+        "authoringId": "zh_cn/zar1072-20261213-locate_waypoints-author-r3.json",
+        "fluentReviewId": "zh_cn/zar1072-20261213-locate_waypoints-fluent-review-r3.json",
+        "blindBacktranslationId": "zh_cn/zar1072-20261213-opaque-blind-backtranslation-r3.json",
+        "adjudicationId": "zh_cn/zar1072-20261213-locate_waypoints-adjudication-r3.json"
       }
     },
     {
@@ -1590,8 +1584,8 @@
     },
     {
       "commandId": "pickup_drops",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "e55c76095621632cf77aebec049d9a7b780ec6db236e0f9ba7f0b94c0ec120a4",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "8d104946e9f6a2fe12b5dab1b55c86f1f89e837450bdc6b35fd783b596b8eb48",
       "aliases": [
         {
           "text": "捡起地上的掉落物",
@@ -1600,7 +1594,7 @@
           ]
         },
         {
-          "text": "收集附近掉落物",
+          "text": "捡起附近地面上的掉落物",
           "matchForms": [
             "PRIMARY"
           ]
@@ -1608,19 +1602,19 @@
       ],
       "glosses": [
         {
-          "text": "收集机器人附近的掉落物",
+          "text": "只收集附近已经掉在地上的物品",
           "matchForms": [
             "PRIMARY"
           ]
         }
       ],
       "slots": [],
-      "reviewVersion": 1,
+      "reviewVersion": 2,
       "provenance": {
-        "authoringId": "zh_cn/pickup_drops-author.json",
-        "fluentReviewId": "zh_cn/pickup_drops-fluent-review.json",
-        "blindBacktranslationId": "zh_cn/opaque-pickup_drops-blind-backtranslation.json",
-        "adjudicationId": "zh_cn/pickup_drops-adjudication.json"
+        "authoringId": "zh_cn/zar1072-20261213-pickup_drops-author.json",
+        "fluentReviewId": "zh_cn/zar1072-20261213-pickup_drops-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/zar1072-20261213-opaque-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/zar1072-20261213-pickup_drops-adjudication.json"
       }
     },
     {
@@ -2278,8 +2272,8 @@
     },
     {
       "commandId": "setup_farm",
-      "sourceIntentRevision": 2,
-      "canonicalContractHash": "3cb9928c0de18cbe6bd4024ebd7be437cc2db3fd53a65e152d2a5cb280b23844",
+      "sourceIntentRevision": 3,
+      "canonicalContractHash": "e941d6b26c36f4c9584083d833b06ff055504d0346587ad1053b885071d957a8",
       "aliases": [
         {
           "text": "建造并记录一块固定大小的农田",
@@ -2314,7 +2308,7 @@
           ]
         },
         {
-          "text": "新建并登记八格单水源甘蔗沟，留十八个种植位；新建时用一桶水，已有沟完好时再次运行不再放水。只种手头未预留的甘蔗，不另行获取缺少的甘蔗，零株也可完成",
+          "text": "新建并登记八格单水源甘蔗沟，留十八个种植位；只种手头未预留的甘蔗，不另行获取缺少的甘蔗，零株也可完成。寒冷阴暗且水源有结冰风险时，在水源旁放置手头携带的光源；没有可用光源或场地有容器、不可破坏方块、松散下落方块时，改造前拒绝。",
           "matchForms": [
             "PRIMARY"
           ]
@@ -2367,12 +2361,12 @@
           ]
         }
       ],
-      "reviewVersion": 4,
+      "reviewVersion": 5,
       "provenance": {
-        "authoringId": "zh_cn/sugarcane-20260923-r2-setup_farm-author.json",
-        "fluentReviewId": "zh_cn/sugarcane-20260923-r2-setup_farm-fluent-review.json",
-        "blindBacktranslationId": "zh_cn/sugarcane-20260923-r2-opaque-a-blind-backtranslation.json",
-        "adjudicationId": "zh_cn/sugarcane-20260923-r2-setup_farm-adjudication.json"
+        "authoringId": "zh_cn/zar1072-20261213-setup_farm-author.json",
+        "fluentReviewId": "zh_cn/zar1072-20261213-setup_farm-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/zar1072-20261213-opaque-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/zar1072-20261213-setup_farm-adjudication-r3.json"
       }
     },
     {
@@ -2528,17 +2522,35 @@
     },
     {
       "commandId": "withdraw_from_storage",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "a331ea3c1874b7d118f8f870d28c293566e3e33f41d7f17643e33da54d56805c",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "aaf92430425ea8da429f0a798c0d8270d0a1f31390f1c059a19a81f2433598ef",
       "aliases": [
         {
-          "text": "从储存处取出物品",
+          "text": "取出容器内的指定物品",
           "matchForms": [
             "PRIMARY"
           ]
         },
         {
-          "text": "按坐标取出资源",
+          "text": "取出坐标处容器中的指定物品",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "拿出坐标处箱子中的指定物品",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "取出木桶中的指定物品",
+          "matchForms": [
+            "PRIMARY"
+          ]
+        },
+        {
+          "text": "拿出潜影盒中的指定物品",
           "matchForms": [
             "PRIMARY"
           ]
@@ -2546,7 +2558,7 @@
       ],
       "glosses": [
         {
-          "text": "从储存处取出指定物品",
+          "text": "从给定坐标的箱子、木桶或潜影盒中取出指定物品，放入伙伴的物品栏",
           "matchForms": [
             "PRIMARY"
           ]
@@ -2579,7 +2591,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "来源储存坐标",
+              "text": "箱子、木桶或潜影盒的坐标",
               "matchForms": [
                 "PRIMARY"
               ]
@@ -2587,12 +2599,12 @@
           ]
         }
       ],
-      "reviewVersion": 1,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "zh_cn/withdraw_from_storage-author.json",
-        "fluentReviewId": "zh_cn/withdraw_from_storage-fluent-review.json",
-        "blindBacktranslationId": "zh_cn/opaque-withdraw_from_storage-blind-backtranslation.json",
-        "adjudicationId": "zh_cn/withdraw_from_storage-adjudication.json"
+        "authoringId": "zh_cn/zar1072-20261213-withdraw_from_storage-author-r3.json",
+        "fluentReviewId": "zh_cn/zar1072-20261213-withdraw_from_storage-fluent-review-r3.json",
+        "blindBacktranslationId": "zh_cn/zar1072-20261213-opaque-blind-backtranslation-r3.json",
+        "adjudicationId": "zh_cn/zar1072-20261213-withdraw_from_storage-adjudication-r3.json"
       }
     },
     {

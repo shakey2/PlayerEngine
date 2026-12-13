@@ -52,6 +52,8 @@ public class ScanStorageCommand extends Command {
                         + " count (cheapest; prefer first); deep = every occupied slot with its slot index (large"
                         + " output; only when exact slot positions are needed); targeted = live counts for"
                         + " specific items only, e.g. scan_storage 120 64 -33 targeted iron_ingot 60, oak_planks."
+                        + " For looting/taking items OUT, use withdraw_from_storage with these same coordinates"
+                        + " and the exact scanned item IDs; deposit puts items INTO storage."
                         + " Items are registry ids (namespace optional), comma-separated, with an optional"
                         + " wanted count after the name."
                         + MODEL_STORAGE_ITEM_GUIDANCE,

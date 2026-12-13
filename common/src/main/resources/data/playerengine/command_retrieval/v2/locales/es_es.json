@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "es_es",
-  "resourceVersion": "2.3.0",
+  "resourceVersion": "2.4.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -1305,11 +1305,25 @@
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
           ]
+        },
+        {
+          "text": "dime dónde está el cofre al que estoy mirando",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "indica dónde hay cofres cerca de mí",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
         }
       ],
       "glosses": [
         {
-          "text": "informar de las coordenadas del almacén cercano",
+          "text": "informar de las coordenadas de contenedores del mundo cargado próximos al usuario o al bot, sin mover objetos ni ir hasta ellos",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
@@ -1317,12 +1331,12 @@
         }
       ],
       "slots": [],
-      "reviewVersion": 1,
+      "reviewVersion": 2,
       "provenance": {
-        "authoringId": "es_es/locate_storage-author.json",
-        "fluentReviewId": "es_es/locate_storage-fluent-review.json",
-        "blindBacktranslationId": "es_es/opaque-locate_storage-blind-backtranslation.json",
-        "adjudicationId": "es_es/locate_storage-adjudication.json"
+        "authoringId": "es_es/zar1072-20261213-locate_storage-author.json",
+        "fluentReviewId": "es_es/zar1072-20261213-locate_storage-fluent-review.json",
+        "blindBacktranslationId": "es_es/zar1072-20261213-opaque-blind-backtranslation.json",
+        "adjudicationId": "es_es/zar1072-20261213-locate_storage-adjudication.json"
       }
     },
     {
@@ -1394,6 +1408,13 @@
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
           ]
+        },
+        {
+          "text": "busca los lugares que tengo guardados",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
         }
       ],
       "glosses": [
@@ -1419,12 +1440,12 @@
           ]
         }
       ],
-      "reviewVersion": 3,
+      "reviewVersion": 4,
       "provenance": {
-        "authoringId": "es_es/locate_waypoints-author-v3.json",
-        "fluentReviewId": "es_es/locate_waypoints-fluent-review-v3.json",
-        "blindBacktranslationId": "es_es/opaque-locate_waypoints-v3-blind-backtranslation.json",
-        "adjudicationId": "es_es/locate_waypoints-adjudication-v3.json"
+        "authoringId": "es_es/zar1072-20261213-locate_waypoints-author.json",
+        "fluentReviewId": "es_es/zar1072-20261213-locate_waypoints-fluent-review.json",
+        "blindBacktranslationId": "es_es/zar1072-20261213-opaque-blind-backtranslation.json",
+        "adjudicationId": "es_es/zar1072-20261213-locate_waypoints-adjudication.json"
       }
     },
     {
@@ -1543,8 +1564,8 @@
     },
     {
       "commandId": "pickup_drops",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "e55c76095621632cf77aebec049d9a7b780ec6db236e0f9ba7f0b94c0ec120a4",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "8d104946e9f6a2fe12b5dab1b55c86f1f89e837450bdc6b35fd783b596b8eb48",
       "aliases": [
         {
           "text": "recoge los objetos del suelo",
@@ -1554,7 +1575,7 @@
           ]
         },
         {
-          "text": "junta los botines cercanos",
+          "text": "recoge los objetos que hay tirados cerca",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
@@ -1563,7 +1584,7 @@
       ],
       "glosses": [
         {
-          "text": "recoger los objetos caídos cerca del bot",
+          "text": "recoger únicamente objetos sueltos que ya están en el suelo cerca del bot",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
@@ -1571,12 +1592,12 @@
         }
       ],
       "slots": [],
-      "reviewVersion": 1,
+      "reviewVersion": 2,
       "provenance": {
-        "authoringId": "es_es/pickup_drops-author.json",
-        "fluentReviewId": "es_es/pickup_drops-fluent-review.json",
-        "blindBacktranslationId": "es_es/opaque-pickup_drops-blind-backtranslation.json",
-        "adjudicationId": "es_es/pickup_drops-adjudication.json"
+        "authoringId": "es_es/zar1072-20261213-pickup_drops-author.json",
+        "fluentReviewId": "es_es/zar1072-20261213-pickup_drops-fluent-review.json",
+        "blindBacktranslationId": "es_es/zar1072-20261213-opaque-blind-backtranslation.json",
+        "adjudicationId": "es_es/zar1072-20261213-pickup_drops-adjudication.json"
       }
     },
     {
@@ -2175,25 +2196,25 @@
     },
     {
       "commandId": "setup_farm",
-      "sourceIntentRevision": 2,
-      "canonicalContractHash": "3cb9928c0de18cbe6bd4024ebd7be437cc2db3fd53a65e152d2a5cb280b23844",
+      "sourceIntentRevision": 3,
+      "canonicalContractHash": "e941d6b26c36f4c9584083d833b06ff055504d0346587ad1053b885071d957a8",
       "aliases": [
         {
-          "text": "prepara una granja",
+          "text": "granja de cultivo de regadío",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
           ]
         },
         {
-          "text": "construye la parcela",
+          "text": "parcela de cultivo de regadío",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
           ]
         },
         {
-          "text": "monta una zanja de caña de azúcar a partir de una única fuente de agua",
+          "text": "zanja de caña de azúcar: monta junto a una única fuente de agua",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
@@ -2209,7 +2230,14 @@
           ]
         },
         {
-          "text": "la zanja puede quedar sin caña; plantar solo la caña no reservada del inventario, sin buscar más",
+          "text": "la zanja puede quedar sin caña; planta solo la caña disponible que no esté reservada, sin buscar más",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "en un sitio frío y oscuro, coloca junto al agua una luz que lleves para evitar que se congele",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
@@ -2245,7 +2273,7 @@
           "slotId": "position",
           "terms": [
             {
-              "text": "centro de la parcela de cultivo o coordenadas de la única fuente de agua A de la zanja de caña de azúcar",
+              "text": "centro de la parcela o coordenadas de la única fuente de agua de la zanja",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -2254,12 +2282,12 @@
           ]
         }
       ],
-      "reviewVersion": 3,
+      "reviewVersion": 5,
       "provenance": {
-        "authoringId": "es_es/sugarcane-20260923-r2-setup_farm-author.json",
-        "fluentReviewId": "es_es/sugarcane-20260923-r2-setup_farm-fluent-review.json",
-        "blindBacktranslationId": "es_es/sugarcane-20260923-r2-opaque-a-blind-backtranslation.json",
-        "adjudicationId": "es_es/sugarcane-20260923-r2-setup_farm-adjudication.json"
+        "authoringId": "es_es/zar1072-20261213-setup_farm-author-r3.json",
+        "fluentReviewId": "es_es/zar1072-20261213-setup_farm-fluent-review-r3.json",
+        "blindBacktranslationId": "es_es/zar1072-20261213-opaque-blind-backtranslation-r3.json",
+        "adjudicationId": "es_es/zar1072-20261213-setup_farm-adjudication-r3.json"
       }
     },
     {
@@ -2428,8 +2456,8 @@
     },
     {
       "commandId": "withdraw_from_storage",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "a331ea3c1874b7d118f8f870d28c293566e3e33f41d7f17643e33da54d56805c",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "aaf92430425ea8da429f0a798c0d8270d0a1f31390f1c059a19a81f2433598ef",
       "aliases": [
         {
           "text": "retira este objeto del almacén",
@@ -2444,11 +2472,39 @@
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
           ]
+        },
+        {
+          "text": "saca los objetos del cofre",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "vacía el barril y quédate con lo que tenga",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "saquea la caja de shulker",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
         }
       ],
       "glosses": [
         {
           "text": "retirar objetos nombrados de un almacén",
+          "matchForms": [
+            "PRIMARY",
+            "LATIN_DIACRITIC_FOLD"
+          ]
+        },
+        {
+          "text": "saquear o vaciar un cofre, barril o caja de shulker y pasar sus objetos al inventario",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
@@ -2493,12 +2549,12 @@
           ]
         }
       ],
-      "reviewVersion": 1,
+      "reviewVersion": 2,
       "provenance": {
-        "authoringId": "es_es/withdraw_from_storage-author.json",
-        "fluentReviewId": "es_es/withdraw_from_storage-fluent-review.json",
-        "blindBacktranslationId": "es_es/opaque-withdraw_from_storage-blind-backtranslation.json",
-        "adjudicationId": "es_es/withdraw_from_storage-adjudication.json"
+        "authoringId": "es_es/zar1072-20261213-withdraw_from_storage-author.json",
+        "fluentReviewId": "es_es/zar1072-20261213-withdraw_from_storage-fluent-review.json",
+        "blindBacktranslationId": "es_es/zar1072-20261213-opaque-blind-backtranslation.json",
+        "adjudicationId": "es_es/zar1072-20261213-withdraw_from_storage-adjudication.json"
       }
     },
     {

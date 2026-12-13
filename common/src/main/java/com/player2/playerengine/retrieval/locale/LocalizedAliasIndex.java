@@ -257,6 +257,37 @@ public final class LocalizedAliasIndex {
         return completeSlotPhrase && secondSlotOwner;
     }
 
+    /**
+     * A lone ranking word must also cover at least a third of one reviewed alias phrase.
+     * Query-side coverage alone drops unknown object words and can rate one word from a long,
+     * contextual farm alias as full support. Compact aliases such as "récupère la ressource"
+     * deliberately leave the requested resource open, so their action word remains sufficient.
+     * Measure raw phrase overlap, independently of query length and generic-token filtering.
+     * A different alias can corroborate the candidate with at least two raw features of its own;
+     * never pool features across phrases or let gloss/slot evidence manufacture phrase coverage.
+     */
+    public boolean singleTokenAliasFragment(PreparedQuery query, String commandId) {
+        if (query.owner != this) throw new IllegalArgumentException("prepared query belongs to another index");
+        Set<String> support = query.preAdmissionAliasMatches.getOrDefault(commandId, Set.of());
+        if (support.size() != 1) return false;
+        String token = support.iterator().next();
+        for (Map.Entry<String, List<String>> entry : aliases.entrySet()) {
+            if (!entry.getValue().contains(commandId)) continue;
+            Set<String> phrase = new LinkedHashSet<>(tokensFor(entry.getKey()));
+            // The segmented profile also indexes composite words; count its character evidence once.
+            if (profile.chineseSegmentation()) phrase.removeIf(value ->
+                    value.codePointCount(0, value.length()) != 1
+                            || !Character.isLetterOrDigit(value.codePointAt(0)));
+            if (phrase.isEmpty()) continue;
+            boolean containsScoringToken = phrase.contains(token);
+            int phraseSize = phrase.size();
+            phrase.retainAll(query.queryTokens);
+            if (!containsScoringToken && phrase.size() < 2) continue;
+            if (phrase.size() * 3 >= phraseSize) return false;
+        }
+        return true;
+    }
+
     public List<String> rankedAliases(String query, int limit) {
         return rankedAliases(prepareQuery(query), limit);
     }

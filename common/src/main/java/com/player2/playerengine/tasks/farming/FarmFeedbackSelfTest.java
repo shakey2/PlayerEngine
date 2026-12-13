@@ -124,7 +124,57 @@ public final class FarmFeedbackSelfTest {
     }
 
 
+    /** M4: the cane site-search reasons reach the player (keyed, with the fix) and the model (bounded). */
+    private static void caneSiteReasonFeedback() {
+        FarmTaskReason[] reasons = {
+                FarmTaskReason.NO_SITE_FREEZE_RISK, FarmTaskReason.NO_SITE_UNSAFE_GROUND,
+                FarmTaskReason.NO_SITE_UNSAFE_OBSTRUCTION, FarmTaskReason.NO_SITE_BLOCKED_HEADROOM, FarmTaskReason.NO_SITE_WATER_CONFLICT,
+                FarmTaskReason.NO_SITE_PROTECTED, FarmTaskReason.LIGHT_NOT_PLACED};
+        String lang = null;
+        try (var stream = FarmFeedbackSelfTest.class.getResourceAsStream(
+                "/assets/playerengine/lang/en_us.json")) {
+            lang = stream == null ? null : new String(stream.readAllBytes(),
+                    java.nio.charset.StandardCharsets.UTF_8);
+        } catch (java.io.IOException unreadable) {
+            lang = null;
+        }
+        check(lang != null, "en_us.json is on the farming self-test classpath");
+        for (FarmTaskReason reason : reasons) {
+            String key = FarmFeedback.reasonKey(reason);
+            check(key.equals("message.playerengine.farming.reason."
+                            + reason.name().toLowerCase(java.util.Locale.ROOT)),
+                    "cane site reason key follows the reason name");
+            check(lang.contains("\"" + key + "\":"),
+                    "cane site reason has an en_us entry: " + key);
+            String model = FarmFeedback.canePreflightModel(reason);
+            check(model.startsWith("sugar cane site selection failed before any farm changes: ")
+                            && !model.contains("_") && model.length() <= 400,
+                    "cane site reason has short curated model text: " + reason);
+            SugarCaneSetupTask.Outcome outcome = new SugarCaneSetupTask.Outcome(
+                    true, false, reason, CENTER, net.minecraft.core.Direction.NORTH, 0, -1, -1, null);
+            check(FarmFeedback.sugarCaneSetupModel(outcome).contains(FarmFeedback.caneReasonForModel(reason))
+                            && FarmFeedback.sugarCaneSetupPlayer(outcome) != null,
+                    "setup failure carries the same reason to both audiences: " + reason);
+        }
+        check(FarmFeedback.canePreflightModel(FarmTaskReason.NO_SITE_FREEZE_RISK).contains("torch")
+                        && FarmFeedback.canePreflightModel(FarmTaskReason.NO_SITE_FREEZE_RISK)
+                        .contains("warmer place"),
+                "cold-site model text names the fix: light the spot or pick a warmer place");
+        net.minecraft.network.chat.Component player =
+                FarmFeedback.canePreflightPlayer(FarmTaskReason.NO_SITE_FREEZE_RISK);
+        check(player.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents translated
+                        && translated.getKey().equals(
+                                "message.playerengine.farming.setup.cane.preflight_failed")
+                        && translated.getArgs().length == 1
+                        && translated.getArgs()[0] instanceof net.minecraft.network.chat.Component inner
+                        && inner.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents reasonText
+                        && reasonText.getKey().equals(
+                                "message.playerengine.farming.reason.no_site_freeze_risk"),
+                "player text for the cold-site refusal is a translatable key with a keyed reason");
+    }
+
     private static void sugarCaneFeedback() {
+        caneSiteReasonFeedback();
         check(FarmFeedback.canePreflightPlayer(FarmTaskReason.NO_SUITABLE_SITE) != null
                         && FarmFeedback.canePreflightModel(FarmTaskReason.NO_SUITABLE_SITE)
                         .contains("before any farm changes"),

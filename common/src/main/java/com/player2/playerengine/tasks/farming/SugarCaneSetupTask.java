@@ -48,6 +48,17 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
     private int clearIndex, mutationUnits, sequenceHighWater, repairPasses, waterTicks;
     private int starterBudget = -1, plantedThisRun, livingBases = -1, openSlots = -1, settleTicks;
     private boolean sourceIssued, resumePending, terminal, successful;
+    /**
+     * Light facts of this root. {@code lightPlaced} means the light block was observed, never just
+     * that an input was sent; {@code lightInputs} counts sent inputs across resumes against the one
+     * attempt bound. The cell, item and pre-input count freeze with the first light child.
+     */
+    private boolean lightPlaced, lightDone;
+    private int lightWaitTicks, lightInputs, lightCountBefore = -1;
+    private BlockPos lightTarget;
+    private net.minecraft.world.item.Item lightItemUsed;
+    private Task lightChild;
+    private static final int LIGHT_SETTLE_TICKS = 40;
     private FarmTaskReason reason = FarmTaskReason.NONE;
     private Task mutationChild, resourceChild;
     private WaypointMutationResult waypointResult;
@@ -76,6 +87,13 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
         int count(net.minecraft.world.item.Item item);
         int freeCane();
         BlockPos stance(BlockPos target);
+        /** Carried, unreserved light-source item for a cold site, or {@code null}. */
+        net.minecraft.world.item.Item lightItem();
+        /** Feet position to stand on while placing the light; never the light cell itself. */
+        BlockPos lightStance(BlockPos target);
+        /** Child must implement {@link SugarCaneLightSupply.Receipt}; budget is what remains. */
+        Task placeLight(net.minecraft.world.item.Item item, BlockPos target, BlockPos stance,
+                int attemptBudget);
         Task child(SugarCaneSetupRecoveryAdapter.MutationKind kind, BlockPos target,
                 BlockPos stance, String before, int sequence, java.util.function.BooleanSupplier attemptGate);
         Task acquireWater(BlockPos stance);
@@ -148,6 +166,9 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
         }
         view = io.view(null);
         planner = null; plan = null; mutationChild = null; resourceChild = null;
+        // Light target/item/inputs are kept across a same-root resume; whether the light stands and
+        // whether the source is lit are observed again before anything trusts them.
+        lightChild = null; lightWaitTicks = 0; lightDone = false;
         clearQueue = List.of(); clearIndex = 0;
         phase = SugarCaneSetupRecoveryAdapter.Phase.PRECHECK;
         if (resumePending) { revoke(); resumePending = false; recoverySignal = null; }
@@ -192,14 +213,20 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
                 waypointId = existing.id;
                 view = io.view(existing);
             }
-            planner = source != null ? SugarCaneSitePlanner.resume(view, source, direction)
-                    : exactSource != null ? SugarCaneSitePlanner.explicit(view, exactSource)
-                    : SugarCaneSitePlanner.auto(view, anchor);
+            boolean light = lightTarget != null || io.lightItem() != null;
+            // Same-root resume: a light this root placed at its frozen cell is reconciled from the
+            // world, so a still-settling light is kept instead of asking for a second, empty cell.
+            BlockPos retained = lightTarget != null
+                    && SugarCaneLightSupply.isPlacedLight(io.state(lightTarget), lightItemUsed)
+                    ? lightTarget : null;
+            planner = source != null ? SugarCaneSitePlanner.resume(view, source, direction, light, retained)
+                    : exactSource != null ? SugarCaneSitePlanner.explicit(view, exactSource, light)
+                    : SugarCaneSitePlanner.auto(view, anchor, light);
         }
         var result = planner.onTick(FarmPlotPolicy.MAX_WORLD_READS_PER_TICK);
         if (result.status() == SugarCaneSitePlanner.Status.RUNNING) return null;
         if (result.status() != SugarCaneSitePlanner.Status.SELECTED || result.selectedPlan() == null) {
-            fail(FarmTaskReason.NO_SUITABLE_SITE); return null;
+            fail(FarmTaskReason.forCaneSiteToken(result.reasonToken())); return null;
         }
         plan = result.selectedPlan();
         if (source != null && (!source.equals(plan.source()) || direction != plan.direction())) {
@@ -251,6 +278,8 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
     private boolean completeAlreadyCommitted() {
         if (restoredPhase != SugarCaneSetupRecoveryAdapter.Phase.COMMIT
                 && restoredPhase != SugarCaneSetupRecoveryAdapter.Phase.DONE) return false;
+        // A committed site whose source would now freeze takes the normal path through its light step.
+        if (lightRequired() && !SugarCaneSitePlanner.sourceLightSufficient(view, source)) return false;
         WaypointRecord record = io.record(source);
         if (record == null || record.stale || !waypointId.equals(record.id)) return false;
         if (!SugarCaneSitePlanner.waterReady(view, source, direction).valid()) {
@@ -353,6 +382,11 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
 
     private Task source() {
         if (mutationChild != null) return settleChild(SugarCaneSetupRecoveryAdapter.Phase.SOURCE);
+        // Site safety, independent of the bucket: water already standing in the source freezes too.
+        if (lightRequired() && !lightDone) {
+            Task light = lightStep();
+            if (light != null || terminal || !lightDone) return light;
+        }
         if (!sourceNeedsBucket(io.state(source))) {
             phase = SugarCaneSetupRecoveryAdapter.Phase.WATER_SETTLE; return null;
         }
@@ -374,6 +408,68 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
         mutationChild = io.child(pending.kind(), source, stance, null,
                 pending.sequence(), this::reserveAttempt);
         return mutationChild;
+    }
+
+    /**
+     * Cold site: put the carried light beside the source cell, then wait for the light engine until
+     * the source reaches freeze-safe block light. Not a durable farm mutation: the light cell is
+     * outside the protected cane columns and the live block is the receipt. After a pause the world
+     * and inventory are observed again: a light standing at the frozen cell is "placed"; an absent
+     * light with the item still on hand is a proven unapplied input and is retried within the one
+     * attempt bound; an absent light with the item gone is ambiguous and fails, never a second light.
+     */
+    private Task lightStep() {
+        if (lightChild != null) {
+            if (!lightChild.isFinished()) return lightChild;
+            var receipt = (SugarCaneLightSupply.Receipt) lightChild;
+            lightInputs += receipt.inputsSent();
+            boolean placed = receipt.isSuccessful();
+            lightChild = null;
+            if (!placed) { fail(FarmTaskReason.LIGHT_NOT_PLACED); return null; }
+            lightPlaced = true; lightWaitTicks = 0;
+        }
+        if (SugarCaneSitePlanner.sourceLightSufficient(view, source)) {
+            lightDone = true; return null;
+        }
+        if (lightTarget != null && !lightPlaced) {
+            if (SugarCaneLightSupply.isPlacedLight(io.state(lightTarget), lightItemUsed)) {
+                lightPlaced = true; lightWaitTicks = 0; // placed before this root saw it acknowledged
+            } else if (lightInputs > 0 && io.count(lightItemUsed) < lightCountBefore) {
+                fail(FarmTaskReason.LIGHT_NOT_PLACED); return null;
+            }
+        }
+        if (lightPlaced) {
+            if (!SugarCaneLightSupply.isPlacedLight(io.state(lightTarget), lightItemUsed)) {
+                fail(FarmTaskReason.LIGHT_NOT_PLACED); return null; // the kept flag no longer holds
+            }
+            if (++lightWaitTicks > LIGHT_SETTLE_TICKS) fail(FarmTaskReason.LIGHT_NOT_PLACED);
+            return null;
+        }
+        if (lightInputs >= FarmPlotPolicy.MUTATION_MAX_ATTEMPTS) {
+            fail(FarmTaskReason.LIGHT_NOT_PLACED); return null;
+        }
+        net.minecraft.world.item.Item item = lightTarget != null ? lightItemUsed : io.lightItem();
+        if (item == null) { fail(FarmTaskReason.NO_SITE_FREEZE_RISK); return null; }
+        BlockPos cell = lightTarget != null ? lightTarget : plan.lightCell();
+        if (cell == null) { fail(FarmTaskReason.NO_SITE_FREEZE_RISK); return null; }
+        BlockPos stance = io.lightStance(cell);
+        if (stance == null) { fail(FarmTaskReason.EXACT_SITE_NO_SAFE_STANCE); return null; }
+        if (lightTarget == null) {
+            lightTarget = cell.immutable(); lightItemUsed = item; lightCountBefore = io.count(item);
+        }
+        lightChild = io.placeLight(item, cell, stance, FarmPlotPolicy.MUTATION_MAX_ATTEMPTS - lightInputs);
+        return lightChild;
+    }
+
+    /** A planned light, or one this root already started, keeps the freeze rule in force. */
+    private boolean lightRequired() {
+        return (plan != null && plan.lightCell() != null) || lightTarget != null;
+    }
+
+    /** Before verify and commit: a site that needed a light must still be freeze-safe. */
+    private boolean lightSafe() {
+        if (!lightRequired() || SugarCaneSitePlanner.sourceLightSufficient(view, source)) return true;
+        fail(FarmTaskReason.LIGHT_NOT_PLACED); return false;
     }
 
     static boolean sourceNeedsBucket(BlockState sourceState) {
@@ -421,6 +517,7 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
     }
 
     private Task verify() {
+        if (!lightSafe()) return null;
         if (!SugarCaneSitePlanner.waterReady(view, source, direction).valid()) {
             fail(FarmTaskReason.MANIFEST_DRIFT); return null;
         }
@@ -444,6 +541,7 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
     }
 
     private Task commit() {
+        if (!lightSafe()) return null;
         WaypointRecord record = io.record(source);
         var scan = io.scan(record);
         if (scan.status() != FarmObservationStatus.OBSERVED
@@ -660,11 +758,13 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
     }
 
     private BlockPos stance(BlockPos target) { return io.stance(target); }
-    private BlockPos liveStance(BlockPos target) {
+    private BlockPos liveStance(BlockPos target) { return liveStance(target, null); }
+    private BlockPos liveStance(BlockPos target, BlockPos excluded) {
         PlayerPlacedBlockStore store = PlayerPlacedBlockStore.get();
         if (store == null || !store.farmProjectionReady()) return null;
         return selectPerimeterStance(source, direction, target, candidate ->
-                io.loaded(candidate.below())
+                !candidate.equals(excluded)
+                        && io.loaded(candidate.below())
                         && io.loaded(candidate)
                         && io.loaded(candidate.above())
                         && !store.contains(dimension, candidate.below())
@@ -757,6 +857,13 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
         if (terminal || cause == null) return false;
         restoredPhase = phase;
         quiesce();
+        // Inputs sent count against the bound; only an observed light counts as placed. A light
+        // that stands without the child's acknowledgment is found again by lightStep on resume.
+        if (lightChild instanceof SugarCaneLightSupply.Receipt light) {
+            lightInputs += light.inputsSent();
+            if (light.isSuccessful()) lightPlaced = true;
+            lightChild = null;
+        }
         if (mutationChild instanceof FarmMutationReceipt receipt) {
             if (receipt.hasIssuedMutation() && pending != null) pending = pending.issued();
             receipt.prepareForTransientDetach();
@@ -765,7 +872,7 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
     }
     @Override public void onTransientResumeAbandoned() { fail(FarmTaskReason.CANCELLED_OPERATOR); }
     @Override public void afterChildrenStopped() {
-        mutationChild = null; resourceChild = null; quiesce(); revoke();
+        mutationChild = null; resourceChild = null; lightChild = null; quiesce(); revoke();
     }
     @Override protected void onStop(Task other) {
         if (!terminal) fail(FarmTaskReason.CANCELLED_OPERATOR);
@@ -937,6 +1044,15 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
             return reservations == null ? count(Items.SUGAR_CANE) : reservations.freeInventoryOnly(controller, Items.SUGAR_CANE);
         }
         @Override public BlockPos stance(BlockPos target) { return liveStance(target); }
+        @Override public net.minecraft.world.item.Item lightItem() {
+            return SugarCaneLightSupply.find(
+                    item -> SugarCaneLightSupply.freeCount(controller, reservations, item));
+        }
+        @Override public BlockPos lightStance(BlockPos target) { return liveStance(target, target); }
+        @Override public Task placeLight(net.minecraft.world.item.Item item, BlockPos target,
+                BlockPos stance, int attemptBudget) {
+            return new PlaceFarmLightTask(target, stance, item, attemptBudget);
+        }
         @Override public Task child(SugarCaneSetupRecoveryAdapter.MutationKind kind, BlockPos target,
                 BlockPos stance, String before, int sequence, java.util.function.BooleanSupplier gate) {
             return switch (kind) {

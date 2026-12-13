@@ -318,5 +318,17 @@
   "message.playerengine.elliegps.audit_failed": "yol noktası denetlenemedi - %s",
   "message.playerengine.elliegps.compare_failed": "yol noktası karşılaştırılamadı - %s",
   "message.playerengine.elliegps.waypoint_stale_missing": "yol noktası eskimiş: %1$s konumunda kap yok; kaldırmak için delete_waypoint %2$s komutunu kullanın.",
-  "message.playerengine.elliegps.no_snapshot_stored": "kayıtlı anlık görüntü yok; bir tane kaydetmek için audit_waypoint komutunu çalıştırın."
+  "message.playerengine.elliegps.no_snapshot_stored": "kayıtlı anlık görüntü yok; bir tane kaydetmek için audit_waypoint komutunu çalıştırın.",
+  "message.playerengine.give.recipient_not_nearby": "%1$s yakında olmadığı için %2$s verilemedi; hiçbir şey teslim edilmedi ve eşyalar yoldaşta kaldı.",
+  "message.playerengine.farming.reason.no_site_freeze_risk": "burası soğuk ve çok karanlık olduğu için su donar; noktanın yanına bir meşale koy ya da daha sıcak bir yer seç",
+  "message.playerengine.farming.reason.no_site_unsafe_ground": "yakında hendek için güvenli ve sağlam toprak, çimen veya kum zemin bulunamadı",
+  "message.playerengine.farming.reason.no_site_unsafe_obstruction": "bir kap, kırılamaz blok ya da gevşek kum veya çakıl hendeğe engel oldu; başka bir yer seç",
+  "message.playerengine.farming.reason.no_site_blocked_headroom": "şeker kamışı sıralarının üzerindeki bloklar temizlenemedi; daha açık bir yer seç",
+  "message.playerengine.farming.reason.no_site_water_conflict": "başka su veya lav engel oldu; yakında sıvı olmayan bir yer seç",
+  "message.playerengine.farming.reason.no_site_protected": "yakındaki tüm yerler korunan bir yapı veya çiftliğin içindeydi; başka bir alan seç",
+  "message.playerengine.farming.reason.light_not_placed": "su kaynağının yanına ışık kaynağı konamadı ve su donacak; yakına bir meşale koy ya da daha sıcak bir yer seç",
+  "message.playerengine.gather.counts_unverified": "Toplanan eşyaların son kontrolü yapılamadı; bildirilenden daha fazla eşya toplanmış olabilir.",
+  "message.playerengine.farming.setup.cane.preflight_failed": "Şeker kamışı yeri seçilemedi: %s. Çiftlikte hiçbir değişiklik yapılmadı.",
+  "message.playerengine.farming.setup.cane.failed": "%s konumunda şeker kamışı hendeği kurulamadı: %s (canlı şeker kamışı kökü %s, boş konum %s; bu sefer ekilen %s).",
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%s konumunda şeker kamışı hendeği kurulamadı: %s. Canlı şeker kamışı köklerinin ve boş konumların güncel sayısı doğrulanamadı; bu sefer ekilen %s."
 }

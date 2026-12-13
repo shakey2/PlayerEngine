@@ -88,9 +88,12 @@ public final class SugarCaneDurablePreflightTask extends Task
             FarmSiteWorldView view = existing == null
                     ? FarmSiteWorldView.live(controller.getWorld(), access)
                     : FarmSiteWorldView.liveForOwnedCane(controller.getWorld(), access, existing);
-            planner = existing == null ? SugarCaneSitePlanner.auto(view, anchor)
+            // Same free-inventory count as the setup root (no reservation lease exists yet here).
+            boolean light = SugarCaneLightSupply.find(
+                    item -> SugarCaneLightSupply.freeCount(controller, null, item)) != null;
+            planner = existing == null ? SugarCaneSitePlanner.auto(view, anchor, light)
                     : SugarCaneSitePlanner.resume(view, existing.canonicalBlockPos(),
-                            existing.farmData().direction().orElseThrow());
+                            existing.farmData().direction().orElseThrow(), light);
         } catch (RuntimeException unavailable) {
             failPreflight(FarmTaskReason.STORE_UNAVAILABLE);
         }
@@ -122,9 +125,8 @@ public final class SugarCaneDurablePreflightTask extends Task
                     successful = true;
                     terminal = true;
                 }
-                case NO_SAFE_SITE -> failPreflight("protection_unavailable".equals(result.reasonToken())
-                        ? FarmTaskReason.STORE_UNAVAILABLE : "unloaded".equals(result.reasonToken())
-                        ? FarmTaskReason.CHUNK_UNLOADED : FarmTaskReason.NO_SUITABLE_SITE);
+                case NO_SAFE_SITE -> failPreflight(
+                        FarmTaskReason.forCaneSiteToken(result.reasonToken()));
                 case UNAVAILABLE -> failPreflight("selection_timeout".equals(result.reasonToken())
                         ? FarmTaskReason.SETUP_TIMEOUT : FarmTaskReason.STORE_UNAVAILABLE);
             }

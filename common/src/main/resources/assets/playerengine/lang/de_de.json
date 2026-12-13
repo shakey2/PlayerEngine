@@ -290,5 +290,17 @@
   "message.playerengine.elliegps.audit_failed": "Wegpunkt konnte nicht auditiert werden - %s",
   "message.playerengine.elliegps.compare_failed": "Wegpunkt konnte nicht verglichen werden - %s",
   "message.playerengine.elliegps.waypoint_stale_missing": "Wegpunkt veraltet: kein Container bei %1$s; verwende delete_waypoint %2$s, um ihn zu entfernen.",
-  "message.playerengine.elliegps.no_snapshot_stored": "Kein Snapshot gespeichert; führe audit_waypoint aus, um einen zu erfassen."
+  "message.playerengine.elliegps.no_snapshot_stored": "Kein Snapshot gespeichert; führe audit_waypoint aus, um einen zu erfassen.",
+  "message.playerengine.give.recipient_not_nearby": "%2$s konnte nicht an %1$s übergeben werden: Der Spieler ist nicht in der Nähe. Es wurde nichts übergeben und die Gegenstände bleiben beim Begleiter.",
+  "message.playerengine.farming.reason.no_site_freeze_risk": "Das Wasser würde hier gefrieren (es ist kalt und zu dunkel). Platziere eine Fackel neben der Stelle oder wähle einen wärmeren Ort",
+  "message.playerengine.farming.reason.no_site_unsafe_ground": "In der Nähe gab es keinen sicheren, festen Boden aus Erde, Gras oder Sand für einen Graben",
+  "message.playerengine.farming.reason.no_site_unsafe_obstruction": "Ein Behälter, ein unzerstörbarer Block oder loser Sand oder Kies war im Weg des Grabens. Wähle eine andere Stelle",
+  "message.playerengine.farming.reason.no_site_blocked_headroom": "Die Blöcke über den Zuckerrohrreihen konnten nicht entfernt werden. Wähle eine offenere Stelle",
+  "message.playerengine.farming.reason.no_site_water_conflict": "Anderes Wasser oder Lava war im Weg. Wähle eine Stelle ohne Flüssigkeiten in der Nähe",
+  "message.playerengine.farming.reason.no_site_protected": "Alle Stellen in der Nähe lagen in einem geschützten Bauwerk oder einer geschützten Farm. Wähle ein anderes Gebiet",
+  "message.playerengine.farming.reason.light_not_placed": "Neben der Wasserquelle konnte keine Lichtquelle platziert werden, sodass das Wasser gefrieren würde. Platziere eine Fackel neben der Stelle oder wähle einen wärmeren Ort",
+  "message.playerengine.gather.counts_unverified": "Die abschließende Prüfung der aufgesammelten Gegenstände konnte nicht ausgeführt werden. Es könnten also mehr Gegenstände aufgesammelt worden sein, als angegeben.",
+  "message.playerengine.farming.setup.cane.preflight_failed": "Die Auswahl eines Zuckerrohrstandorts ist fehlgeschlagen: %s. An der Farm wurden keine Änderungen vorgenommen.",
+  "message.playerengine.farming.setup.cane.failed": "Der Aufbau des Zuckerrohrgrabens bei %s ist fehlgeschlagen: %s (%s lebende Zuckerrohrbasen, %s freie Plätze; diesmal %s gepflanzt).",
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "Der Aufbau des Zuckerrohrgrabens bei %s ist fehlgeschlagen: %s. Die Zahl der lebenden Zuckerrohrbasen und freien Plätze konnte nicht überprüft werden; diesmal wurden %s gepflanzt."
 }

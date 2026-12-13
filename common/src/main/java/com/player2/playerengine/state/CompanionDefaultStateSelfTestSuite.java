@@ -14,6 +14,8 @@ public final class CompanionDefaultStateSelfTestSuite {
         DefaultStateChainSelfTest.runAll();
         CompanionStopLifecycleSelfTest.runAll();
         SetDefaultStateCommandSelfTest.runAll();
+        com.player2.playerengine.commands.PickupDropsCommandSelfTest.runAll();
+        com.player2.playerengine.tasks.agentic.GatherLooseItemsTerminalReconcileSelfTest.runAll();
         HeroStateExecutorSelfTest.runAll();
         HeroGuardStatusProjectionSelfTest.runAll();
         System.out.println("CompanionDefaultStateSelfTestSuite: all checks passed");

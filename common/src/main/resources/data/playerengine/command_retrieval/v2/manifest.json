@@ -1,54 +1,54 @@
 {
   "schemaVersion": 2,
   "normalizationVersion": 1,
-  "canonicalCommandSetHash": "4af9eb413116d0837211ea59bd01e8a567f89cdeceacfb9011fe92bc83f5bdb9",
+  "canonicalCommandSetHash": "491cd3b0ccd2a0bf6a8a5a97c442a255959dafd1ab7623bed809fdf959ef9903",
   "packs": [
     {
       "locale": "fr_fr",
       "path": "locales/fr_fr.json",
-      "resourceVersion": "2.3.2",
-      "sha256": "079f651074d07d53f7ac0f8337f7ca545cd5179f15609c13523ce01e2b349e2e",
-      "reviewBundleId": "fr_fr/woodcut-20261120-harvest_farm-review-bundle.json",
+      "resourceVersion": "2.4.0",
+      "sha256": "8c1baeaa1ce6f6451556be7e04361cc04f2958ee6efe1d69cccb0efcb45c1e7b",
+      "reviewBundleId": "fr_fr/zar1072-20261213-review-bundle-r4.json",
       "normalizationProfileId": "fr_fr.v1"
     },
     {
       "locale": "es_es",
       "path": "locales/es_es.json",
-      "resourceVersion": "2.3.0",
-      "sha256": "df42dca4789ca9a10306a2121e85d1efb799d2e7a3dba763900ba21c83c7f4f4",
-      "reviewBundleId": "es_es/sugarcane-20260923-r2-review-bundle.json",
+      "resourceVersion": "2.4.0",
+      "sha256": "91cf8285bd333edbf2215c00e790eacb7eddd0f7a5e0480ceaec90906bad7038",
+      "reviewBundleId": "es_es/zar1072-20261213-review-bundle-r4.json",
       "normalizationProfileId": "es_es.v1"
     },
     {
       "locale": "de_de",
       "path": "locales/de_de.json",
-      "resourceVersion": "2.3.1",
-      "sha256": "bc65259fa032233fc9c7c443d5ea0bcdd856cc7e9508d164e1014a070340e5cf",
-      "reviewBundleId": "de_de/sugarcane-20260923-r3-review-bundle.json",
+      "resourceVersion": "2.4.0",
+      "sha256": "7ea400d8753ab6c87d5730844e15d65cdfc10ee22a4528ace8244aa6ceb9c008",
+      "reviewBundleId": "de_de/zar1072-20261213-review-bundle-r4.json",
       "normalizationProfileId": "de_de.v1"
     },
     {
       "locale": "ru_ru",
       "path": "locales/ru_ru.json",
-      "resourceVersion": "2.3.3",
-      "sha256": "7a1dd701d4d402c1614710338cf54db18c3f9b1e373334c62024acdbdc7f84fc",
-      "reviewBundleId": "ru_ru/sugarcane-20260923-r5-review-bundle.json",
+      "resourceVersion": "2.4.0",
+      "sha256": "6528573122d486cf11c1eec7e7a0a46d86a9a93128bfc576959be93a824a5ac7",
+      "reviewBundleId": "ru_ru/zar1072-20261213-review-bundle.json",
       "normalizationProfileId": "ru_ru.v1"
     },
     {
       "locale": "zh_cn",
       "path": "locales/zh_cn.json",
-      "resourceVersion": "2.3.1",
-      "sha256": "41df48c5751772639afbc79fb503043c2b145a9bf119124bad84fba7bc81b881",
-      "reviewBundleId": "zh_cn/sugarcane-20260923-r3-review-bundle.json",
+      "resourceVersion": "2.4.0",
+      "sha256": "12b589f1152c4c84dd3d9d8c1703187c031109834c213c339a3ffea4424af05e",
+      "reviewBundleId": "zh_cn/zar1072-20261213-review-bundle-r4.json",
       "normalizationProfileId": "zh_cn.v1"
     },
     {
       "locale": "ar_sa",
       "path": "locales/ar_sa.json",
-      "resourceVersion": "2.3.1",
-      "sha256": "8297bb405b3921cd34ad2a99c50241e3694f2571a8e30d0d9ad79674aaa31f8c",
-      "reviewBundleId": "ar_sa/sugarcane-20260923-r3-review-bundle.json",
+      "resourceVersion": "2.4.0",
+      "sha256": "2bb7811675865754059e02c0e1d9670c3241ee33fb71cce448d3aa6cb422bd33",
+      "reviewBundleId": "ar_sa/zar1072-20261213-review-bundle-r4.json",
       "normalizationProfileId": "ar_sa.v1"
     }
   ]

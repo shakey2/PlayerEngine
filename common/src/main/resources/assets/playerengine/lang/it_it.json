@@ -320,5 +320,17 @@
   "message.playerengine.elliegps.audit_failed": "impossibile verificare il waypoint - %s",
   "message.playerengine.elliegps.compare_failed": "impossibile confrontare il waypoint - %s",
   "message.playerengine.elliegps.waypoint_stale_missing": "waypoint obsoleto: nessun contenitore in %1$s; usa delete_waypoint %2$s per rimuoverlo.",
-  "message.playerengine.elliegps.no_snapshot_stored": "nessuno snapshot salvato; esegui audit_waypoint per registrarne uno."
+  "message.playerengine.elliegps.no_snapshot_stored": "nessuno snapshot salvato; esegui audit_waypoint per registrarne uno.",
+  "message.playerengine.give.recipient_not_nearby": "Impossibile consegnare %2$s a %1$s: il giocatore non è nelle vicinanze, quindi non è stato consegnato nulla e gli oggetti restano con il compagno.",
+  "message.playerengine.farming.reason.no_site_freeze_risk": "l'acqua qui congelerebbe (fa freddo e c'è troppo buio); piazza una torcia vicino al punto o scegli un luogo più caldo",
+  "message.playerengine.farming.reason.no_site_unsafe_ground": "nelle vicinanze non c'era terreno sicuro e solido di terra, erba o sabbia per uno scavo",
+  "message.playerengine.farming.reason.no_site_unsafe_obstruction": "un contenitore, un blocco indistruttibile o sabbia o ghiaia sciolta intralciava lo scavo; scegli un altro punto",
+  "message.playerengine.farming.reason.no_site_blocked_headroom": "non è stato possibile rimuovere i blocchi sopra le file di canna da zucchero; scegli un luogo più aperto",
+  "message.playerengine.farming.reason.no_site_water_conflict": "c'era altra acqua o lava d'intralcio; scegli un punto senza liquidi nelle vicinanze",
+  "message.playerengine.farming.reason.no_site_protected": "tutti i punti vicini erano in una costruzione o fattoria protetta; scegli un'altra zona",
+  "message.playerengine.farming.reason.light_not_placed": "non è stato possibile piazzare una fonte di luce vicino alla sorgente d'acqua, che congelerebbe; piazza una torcia vicino al punto o scegli un luogo più caldo",
+  "message.playerengine.gather.counts_unverified": "Non è stato possibile controllare alla fine gli oggetti raccolti, quindi potrebbero esserne stati raccolti più di quanti ne siano stati riportati.",
+  "message.playerengine.farming.setup.cane.preflight_failed": "La scelta del sito per la canna da zucchero non è riuscita: %s. Non è stata apportata alcuna modifica alla fattoria.",
+  "message.playerengine.farming.setup.cane.failed": "La preparazione del fossato per la canna da zucchero in %s non è riuscita: %s (%s basi di canna vive, %s posizioni libere; %s piantate questa volta).",
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "La preparazione del fossato per la canna da zucchero in %s non è riuscita: %s. Non è stato possibile verificare il numero attuale di basi di canna vive e di posizioni libere; %s piantate questa volta."
 }

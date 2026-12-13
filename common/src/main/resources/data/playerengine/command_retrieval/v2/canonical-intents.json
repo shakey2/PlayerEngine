@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "normalizationVersion": 1,
-  "canonicalCommandSetHash": "4af9eb413116d0837211ea59bd01e8a567f89cdeceacfb9011fe92bc83f5bdb9",
+  "canonicalCommandSetHash": "491cd3b0ccd2a0bf6a8a5a97c442a255959dafd1ab7623bed809fdf959ef9903",
   "commands": [
     {
       "commandId": "agentic",
@@ -707,23 +707,25 @@
     {
       "commandId": "pickup_drops",
       "registrationClass": "PickupDropsCommand",
-      "sourceIntentRevision": 1,
+      "sourceIntentRevision": 2,
       "canonicalAction": "collect_nearby_item_drops",
-      "scope": "loaded world item entities and bot inventory",
+      "scope": "loose item entities on the ground in the loaded world, and bot inventory",
       "nonIntents": [
         "does not break blocks",
-        "does not search storage containers"
+        "does not search storage containers",
+        "does not take or loot items out of chests, barrels, or other containers"
       ],
       "confusableIds": [
         "get",
-        "mine"
+        "mine",
+        "withdraw_from_storage"
       ],
       "canonicalSlots": [],
       "contractSources": [
         "common/src/main/java/com/player2/playerengine/commands/PickupDropsCommand.java",
         "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
       ],
-      "canonicalContractHash": "e55c76095621632cf77aebec049d9a7b780ec6db236e0f9ba7f0b94c0ec120a4"
+      "canonicalContractHash": "8d104946e9f6a2fe12b5dab1b55c86f1f89e837450bdc6b35fd783b596b8eb48"
     },
     {
       "commandId": "place_sign",
@@ -995,15 +997,17 @@
     {
       "commandId": "setup_farm",
       "registrationClass": "SetupFarmCommand",
-      "sourceIntentRevision": 2,
+      "sourceIntentRevision": 3,
       "canonicalAction": "build_and_record_typed_farm",
-      "scope": "one selected ordinary 9x9 irrigated crop plot or one eight-cell single-source sugar cane trench with 18 planting positions and its farm waypoint; sugar cane setup plants only available unreserved on-hand starters, including zero",
+      "scope": "one selected ordinary 9x9 irrigated crop plot or one eight-cell single-source sugar cane trench with 18 planting positions and its farm waypoint; sugar cane setup plants only available unreserved on-hand starters, including zero; on a cold, dark sugar cane site it places one carried light source (torch, lantern, jack o'lantern, shroomlight, glowstone, or sea lantern) beside the water source so the water cannot freeze",
       "nonIntents": [
         "does not harvest crops",
         "does not plant ordinary crops during setup",
         "does not acquire missing sugar cane starters or require 18 cane",
         "does not create extra water sources",
-        "does not interpret a sugar cane source position as an ordinary plot center"
+        "does not interpret a sugar cane source position as an ordinary plot center",
+        "does not acquire or craft a light source; a cold, dark sugar cane site without a carried light is refused before any change",
+        "does not clear containers, unbreakable blocks, or loose falling blocks from the site"
       ],
       "confusableIds": [
         "harvest_farm",
@@ -1016,9 +1020,11 @@
       ],
       "contractSources": [
         "common/src/main/java/com/player2/playerengine/commands/SetupFarmCommand.java",
-        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java",
+        "common/src/main/java/com/player2/playerengine/tasks/farming/PlaceFarmLightTask.java",
+        "common/src/main/java/com/player2/playerengine/tasks/farming/SugarCaneSetupTask.java"
       ],
-      "canonicalContractHash": "3cb9928c0de18cbe6bd4024ebd7be437cc2db3fd53a65e152d2a5cb280b23844"
+      "canonicalContractHash": "e941d6b26c36f4c9584083d833b06ff055504d0346587ad1053b885071d957a8"
     },
     {
       "commandId": "smelt",
@@ -1092,15 +1098,17 @@
     {
       "commandId": "withdraw_from_storage",
       "registrationClass": "WithdrawFromStorageCommand",
-      "sourceIntentRevision": 1,
+      "sourceIntentRevision": 2,
       "canonicalAction": "withdraw_named_items_from_storage",
-      "scope": "container coordinates, live storage contents, and bot inventory",
+      "scope": "container coordinates, live storage contents, and bot inventory; taking or looting named items out of a chest, barrel, or shulker box",
       "nonIntents": [
         "does not deposit items",
-        "does not use a slot-precise transfer"
+        "does not use a slot-precise transfer",
+        "does not collect loose item drops from the ground"
       ],
       "confusableIds": [
         "deposit_to_storage",
+        "pickup_drops",
         "withdraw_storage_slot"
       ],
       "canonicalSlots": [
@@ -1112,7 +1120,7 @@
         "common/src/main/java/com/player2/playerengine/commands/WithdrawFromStorageCommand.java",
         "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
       ],
-      "canonicalContractHash": "a331ea3c1874b7d118f8f870d28c293566e3e33f41d7f17643e33da54d56805c"
+      "canonicalContractHash": "aaf92430425ea8da429f0a798c0d8270d0a1f31390f1c059a19a81f2433598ef"
     },
     {
       "commandId": "withdraw_storage_slot",

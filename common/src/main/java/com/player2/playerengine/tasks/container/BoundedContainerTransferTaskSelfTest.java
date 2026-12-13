@@ -39,6 +39,7 @@ public final class BoundedContainerTransferTaskSelfTest {
                         BlockPos.ZERO, Items.CARROT, 0),
                 "zero is not a legal UP_TO maximum");
         replacementRaceIdentityIsNotPresenceOnly();
+        StorageWithdrawExecutionSelfTest.runAll();
     }
 
     private static void replacementRaceIdentityIsNotPresenceOnly() {
