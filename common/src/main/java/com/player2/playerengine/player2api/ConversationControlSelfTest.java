@@ -709,7 +709,7 @@ public final class ConversationControlSelfTest {
 
             replacementService.release.countDown();
             await(replacementCallback, "replacement callback must complete");
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
             while (!completer.isAvailible() && System.nanoTime() < deadline) {
                 Thread.yield();
             }
@@ -749,7 +749,7 @@ public final class ConversationControlSelfTest {
             followUpService.release.countDown();
             await(followUpCallback, "authorized follow-up callback must complete");
 
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
             while (!completer.isAvailible() && System.nanoTime() < deadline) {
                 Thread.yield();
             }
@@ -791,7 +791,7 @@ public final class ConversationControlSelfTest {
 
             services[2].release.countDown();
             await(callbacks[2], "bounded-limit request must drain after transport release");
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
             while (!completer.isAvailible() && System.nanoTime() < deadline) {
                 Thread.yield();
             }

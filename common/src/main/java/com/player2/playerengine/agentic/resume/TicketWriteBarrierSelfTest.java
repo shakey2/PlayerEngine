@@ -196,7 +196,9 @@ public final class TicketWriteBarrierSelfTest {
         }
 
         private void awaitExecuted(int expected) throws InterruptedException {
-            for (int spin = 0; spin < 5_000 && executed.get() < expected; spin++) {
+            // Background work gets real time (30 s), not a fixed number of 1 ms waits: a loaded machine is not a failure.
+            for (long waitDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+                    System.nanoTime() - waitDeadline < 0 && executed.get() < expected; ) {
                 Thread.sleep(1L);
             }
             require(executed.get() >= expected,

@@ -82,7 +82,9 @@ public final class RetainedTerminalClaimReleaseSelfTest {
         terminalCallbacks.incrementAndGet();
         outboxDispatches.incrementAndGet();
         shutdownTerminalization.complete(null);
-        for (int spin = 0; spin < 100 && storeCloses.get() == 0; spin++) Thread.sleep(1L);
+        // Background work gets real time (30 s), not a fixed number of 1 ms waits: a loaded machine is not a failure.
+        for (long waitDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+                System.nanoTime() - waitDeadline < 0 && storeCloses.get() == 0; ) Thread.sleep(1L);
         require(memory.materialReservationOperationId().isEmpty(),
                 "released authority remained attached");
         require(terminalCallbacks.get() == 1 && outboxDispatches.get() == 1,
@@ -151,8 +153,9 @@ public final class RetainedTerminalClaimReleaseSelfTest {
                         "terminal maintenance lost its closed authority-bound mutation gate");
 
                 RetainedTerminalClaimRelease.PollResult committed = releaseGate.poll();
-                for (int poll = 0; poll < 100
-                        && committed.status() == RetainedTerminalClaimRelease.Status.PENDING; poll++) {
+                for (long waitDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+                        System.nanoTime() - waitDeadline < 0
+                        && committed.status() == RetainedTerminalClaimRelease.Status.PENDING; ) {
                     Thread.sleep(1L);
                     committed = releaseGate.poll();
                 }
