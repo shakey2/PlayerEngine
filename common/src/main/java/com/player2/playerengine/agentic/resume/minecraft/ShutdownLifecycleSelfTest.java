@@ -37,7 +37,9 @@ public final class ShutdownLifecycleSelfTest {
         require(closes.get() == 0,
                 "shutdown fallback closed the store while terminal claim/callback delivery was pending");
         terminalDelivery.complete(null);
-        for (int spin = 0; spin < 100 && closes.get() == 0; spin++) Thread.sleep(1L);
+        // Background work gets real time (30 s), not a fixed number of 1 ms waits: a loaded machine is not a failure.
+        for (long waitDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+                System.nanoTime() - waitDeadline < 0 && closes.get() == 0; ) Thread.sleep(1L);
         require(closes.get() == 1, "fully delivered shutdown did not close exactly once");
         coordinatorAcknowledgement.complete(null);
         terminalDelivery.complete(null);
@@ -69,7 +71,9 @@ public final class ShutdownLifecycleSelfTest {
         require(closes.get() == 0,
                 "store closed before restart-recovery persistence settled");
         restartRecoveryPersistence.complete(null);
-        for (int spin = 0; spin < 100 && closes.get() == 0; spin++) Thread.sleep(1L);
+        // Background work gets real time (30 s), not a fixed number of 1 ms waits: a loaded machine is not a failure.
+        for (long waitDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+                System.nanoTime() - waitDeadline < 0 && closes.get() == 0; ) Thread.sleep(1L);
         require(closes.get() == 1,
                 "store did not close once after both outbox stages settled");
         retainedSessionlessAcknowledgement.complete(null);

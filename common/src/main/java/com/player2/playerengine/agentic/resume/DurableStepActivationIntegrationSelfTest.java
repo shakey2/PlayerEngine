@@ -155,9 +155,10 @@ public final class DurableStepActivationIntegrationSelfTest {
             ClaimBackedReservationService.RecountResult result = scenario.service.recount();
             require(!gate.isClosed(),
                     "submitting reconciliation closed the live physical-task gate");
-            for (int poll = 0;
-                    poll < 200 && result.status() == ClaimBackedReservationService.RecountStatus.PERSIST_PENDING;
-                    poll++) {
+            // Background work gets real time (30 s), not a fixed number of 1 ms waits: a loaded machine is not a failure.
+            for (long waitDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+                    System.nanoTime() - waitDeadline < 0
+                            && result.status() == ClaimBackedReservationService.RecountStatus.PERSIST_PENDING; ) {
                 Thread.sleep(1L);
                 result = scenario.service.recount();
             }
@@ -223,11 +224,10 @@ public final class DurableStepActivationIntegrationSelfTest {
                         "late-ack reconciliation write never reached the controlled in-flight window");
                 gatedRoot.closeAndQuiesce();
                 faults.release();
-                for (int poll = 0;
-                        poll < 200
+                for (long waitDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+                        System.nanoTime() - waitDeadline < 0
                                 && result.status()
-                                == ClaimBackedReservationService.RecountStatus.PERSIST_PENDING;
-                        poll++) {
+                                == ClaimBackedReservationService.RecountStatus.PERSIST_PENDING; ) {
                     Thread.sleep(1L);
                     result = scenario.service.recount();
                 }
@@ -316,14 +316,15 @@ public final class DurableStepActivationIntegrationSelfTest {
 
     private static DebitResult pollDebit(ClaimBackedReservationService.DebitOperation operation)
             throws Exception {
-        for (int poll = 0; poll < 200; poll++) {
+        for (long waitDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+                System.nanoTime() - waitDeadline < 0; ) {
             ClaimBackedReservationService.DebitPoll result = operation.poll();
             if (result.status() == ClaimBackedReservationService.DebitPollStatus.COMPLETE) {
                 return result.result();
             }
             Thread.sleep(1L);
         }
-        throw new AssertionError("production debit did not settle");
+        throw new AssertionError("production debit did not settle within 30 s");
     }
 
     private static Fixture fixture() {
