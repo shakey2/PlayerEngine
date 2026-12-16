@@ -26,7 +26,9 @@ This makes PlayerEngine the ultimate "actuator" layer for an AI "brain" like the
 
 ## Key Features for Developers
 
-PlayerEngine can request command rankings through the Player2 API (`POST /v1/decisions`). This is off by default in the release; the companion model keeps the final choice.
+By default Jev ranks command options through Player2 (`POST /v1/decisions`) and the companion makes the final choice. Both ranking and recovery default to on in staging and release. Turning off `enableCommandDecisions` disables both. Player opt-outs are honored for the initiator and the payer.
+
+**Full-list recovery** (`enableCommandDecisionRecovery`) lets the companion ask for the complete command list once if it picks a command shown by name only. This adds one companion chat that can cost Joules. It requires the same payer, enough budget and time, and a current turn. You can turn off recovery while keeping Jev on.
 
 *   **🤖 Empower Your Mobs:** Designed for modders. Easily transform your own custom entities into player-like agents. Don't just reskin a vanilla mob—give your unique creations true agency.
 *   **⛏️ True World Interaction:** NPCs can mine blocks, use tools, and interact with objects. *(Note: complex building is not yet supported).*
