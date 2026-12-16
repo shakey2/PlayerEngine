@@ -2895,6 +2895,10 @@ public class AgentConversationData {
         if (!decisionSubsetActive || decisionRecoveryAttempted || decisionTurnBillingKey == null) {
             return DecisionRecovery.NOT_TAKEN;
         }
+        Player2ServerRuntimeConfig config = Player2ServerConfigHolder.get();
+        if (!config.isEnableCommandDecisions() || !config.isEnableCommandDecisionRecovery()) {
+            return DecisionRecovery.NOT_TAKEN;
+        }
         CommandExecutor executor = decisionCommandExecutor();
         if (!RagPromptStateTransition.commandNeedsPostDecisionRetry(activePromptToolIds, cmdId)
                 || executor == null || executor.get(cmdId) == null) {
@@ -2957,7 +2961,8 @@ public class AgentConversationData {
             Event lastEvent,
             long turnTicket) {
         Player2ServerRuntimeConfig config = Player2ServerConfigHolder.get();
-        if (!config.isEnableDeepCheckRephrase() || postDecisionRetryAttempted) {
+        // A Jev shortlist has its own recovery policy. Deep Check must not bypass a disabled or skipped retry.
+        if (decisionSubsetActive || !config.isEnableDeepCheckRephrase() || postDecisionRetryAttempted) {
             return false;
         }
         String cmdId = resolveCommandId(command);

@@ -86,6 +86,7 @@ public final class Player2ServerConfigAdminService {
         fields.put("forceDeepCheckOnEmpty", bool(cfg.isForceDeepCheckOnEmpty()));
 
         fields.put("enableCommandDecisions", bool(cfg.isEnableCommandDecisions()));
+        fields.put("enableCommandDecisionRecovery", bool(cfg.isEnableCommandDecisionRecovery()));
         fields.put("decisionCallsPerWindow", integer(cfg.getDecisionCallsPerWindowClamped()));
         fields.put("decisionDeadlineMs", integer(cfg.getDecisionDeadlineMsClamped()));
         fields.put("decisionMaxInputTokens", integer(cfg.getDecisionMaxInputTokensClamped()));
@@ -238,6 +239,7 @@ public final class Player2ServerConfigAdminService {
             case "forceDeepCheckOnEmpty" -> setBoolean(value, cfg::setForceDeepCheckOnEmpty);
 
             case "enableCommandDecisions" -> setBoolean(value, cfg::setEnableCommandDecisions);
+            case "enableCommandDecisionRecovery" -> setBoolean(value, cfg::setEnableCommandDecisionRecovery);
             case "decisionCallsPerWindow" -> setInteger(value, 0, 500, cfg::setDecisionCallsPerWindow);
             case "decisionDeadlineMs" -> setInteger(value, 1_000, 10_000, cfg::setDecisionDeadlineMs);
             case "decisionMaxInputTokens" -> setInteger(value, 500, 32_000, cfg::setDecisionMaxInputTokens);

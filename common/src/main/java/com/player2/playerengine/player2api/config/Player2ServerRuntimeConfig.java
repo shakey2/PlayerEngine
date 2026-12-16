@@ -94,17 +94,14 @@ public class Player2ServerRuntimeConfig implements BudgetThresholds {
 
     // --- Jev command decisions (W5 controls) ---
 
-    /** The staging artifact marker opts the staging build in; release builds remain off by default. */
-    private boolean enableCommandDecisions = isStagingBuild();
+    /** Gameplay defaults for both staging and release. Explicit server and player choices take precedence. */
+    private boolean enableCommandDecisions = true;
+    private boolean enableCommandDecisionRecovery = true;
     private int decisionCallsPerWindow = 30;
     private int decisionDeadlineMs = 3_000;
     private int decisionMaxInputTokens = 12_000;
     private String decisionModel = "jev-1.14.0";
     private boolean decisionOnStrongHits = false;
-
-    private static boolean isStagingBuild() {
-        return Player2ServerRuntimeConfig.class.getResource("/META-INF/playerengine-staging-build.json") != null;
-    }
 
     // --- Phase D: GraphRAG roleplay memory (W7 — master gate + memory-pipeline windowed cap) ---
 
@@ -638,6 +635,8 @@ public class Player2ServerRuntimeConfig implements BudgetThresholds {
 
     public boolean isEnableCommandDecisions() { return enableCommandDecisions; }
     public void setEnableCommandDecisions(boolean v) { this.enableCommandDecisions = v; }
+    public boolean isEnableCommandDecisionRecovery() { return enableCommandDecisionRecovery; }
+    public void setEnableCommandDecisionRecovery(boolean v) { this.enableCommandDecisionRecovery = v; }
     public int getDecisionCallsPerWindow() { return decisionCallsPerWindow; }
     public void setDecisionCallsPerWindow(int v) { this.decisionCallsPerWindow = v; }
     public int getDecisionCallsPerWindowClamped() { return Math.max(0, Math.min(500, decisionCallsPerWindow)); }
