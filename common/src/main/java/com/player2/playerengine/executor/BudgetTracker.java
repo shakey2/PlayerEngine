@@ -239,6 +239,23 @@ public final class BudgetTracker {
         }
     }
 
+    /** A repair is optional. Keep capacity for the final chat, including when another bot owns a slot. */
+    public static boolean canAffordRepairAndChat(String billingKey, BudgetThresholds config, ChatSlotReservation chat) {
+        if (billingKey == null) return false;
+        int soft = config.getSoftBudgetCallsPerWindow();
+        int hard = config.getHardBudgetCallsPerWindow();
+        if (soft <= 0 && hard <= 0) return true;
+        int limit = soft > 0 && hard > 0 ? Math.min(soft, hard) : Math.max(soft, hard);
+        WindowState ws = WINDOWS.get(billingKey);
+        if (ws == null) return limit >= 2;
+        synchronized (ws) {
+            if (now() > ws.windowStartMs + config.getBudgetWindowMinutes() * 60_000L) return limit >= 2;
+            boolean held = chat != null && chat.windowOwner == ws && chat.windowStartMs() == ws.windowStartMs
+                    && chat.state() == ReservationState.RESERVED;
+            return (long) ws.callCount.get() + ws.reserved + (held ? 1 : 2) <= limit;
+        }
+    }
+
     /** Chat slots currently reserved in the key's window (read-only; for status and tests). */
     public static int reservedSlots(String billingKey) {
         if (billingKey == null) return 0;

@@ -29,7 +29,8 @@ record RagPromptStateTransition(
         String cachedValidCommandsBlock,
         String pendingValidCommandsBlock,
         RagPromptBuilder.FullCommandCatalog fullCatalog,
-        String decisionHint
+        String decisionHint,
+        RagPromptBuilder.Guidance guidance
 ) {
 
     static final String FALLBACK_FULL_PROMPT_SOURCE = "fallback_full_prompt";
@@ -61,7 +62,7 @@ record RagPromptStateTransition(
             String pendingValidCommandsBlock,
             RagPromptBuilder.FullCommandCatalog fullCatalog) {
         this(mode, source, activeRetrievalHits, activePromptToolIds, cachedRetrievalHits, cachedPromptIdHash,
-                cachedValidCommandsBlock, pendingValidCommandsBlock, fullCatalog, null);
+                cachedValidCommandsBlock, pendingValidCommandsBlock, fullCatalog, null, RagPromptBuilder.Guidance.NONE);
     }
 
     /**
@@ -90,13 +91,25 @@ record RagPromptStateTransition(
                 fallback.cachedValidCommandsBlock(),
                 null,
                 null,
-                ranking.hint());
+                ranking.hint(),
+                fallback.guidance());
     }
 
     RagPromptStateTransition withSource(String newSource) {
         return new RagPromptStateTransition(mode, newSource, activeRetrievalHits, activePromptToolIds,
                 cachedRetrievalHits, cachedPromptIdHash, cachedValidCommandsBlock, pendingValidCommandsBlock,
-                fullCatalog, decisionHint);
+                fullCatalog, decisionHint, guidance);
+    }
+
+    RagPromptStateTransition withGoal(String goal) {
+        return withGuidance(guidance.withGoal(goal));
+    }
+
+    RagPromptStateTransition withGuidance(RagPromptBuilder.Guidance newGuidance) {
+        if (newGuidance.equals(guidance)) return this;
+        return new RagPromptStateTransition(mode, source, activeRetrievalHits, activePromptToolIds,
+                cachedRetrievalHits, cachedPromptIdHash, cachedValidCommandsBlock, pendingValidCommandsBlock,
+                fullCatalog, decisionHint, newGuidance);
     }
 
     static RagPromptStateTransition fromActiveResult(
@@ -109,8 +122,9 @@ record RagPromptStateTransition(
                 ? List.of()
                 : activeResult.hits();
         // The renderer derives authority from the live executor, never the supplied candidate IDs.
+        RagPromptBuilder.Guidance guidance = RagPromptBuilder.Guidance.fromHits(hits);
         if (hits.isEmpty() || activeResult.confidence() == null || activeResult.confidence().weak()) {
-            return fallbackToFullList ? fullList(source) : alwaysIncludeOnly(source);
+            return (fallbackToFullList ? fullList(source) : alwaysIncludeOnly(source)).withGuidance(guidance);
         }
         return new RagPromptStateTransition(
                 Mode.REDUCED_SUBSET,
@@ -121,7 +135,9 @@ record RagPromptStateTransition(
                 0,
                 null,
                 null,
-                null);
+                null,
+                null,
+                guidance);
     }
 
     static RagPromptStateTransition fromCache(
@@ -149,30 +165,31 @@ record RagPromptStateTransition(
     /** Render before publishing authority. Cache reuses candidates, never stale text or guessed IDs. */
     RagPromptStateTransition render(ToolMetadataRegistry registry, CommandExecutor executor) {
         if (mode == Mode.FULL_LIST) {
-            RagPromptBuilder.FullCommandCatalog catalog = RagPromptBuilder.renderFullCommandCatalog(executor);
+            RagPromptBuilder.FullCommandCatalog catalog = RagPromptBuilder.renderFullCommandCatalog(
+                    executor, guidance, !DecisionOutcome.DECISION_RECOVERY.code().equals(source));
             // Empty pending text deliberately fails final preflight and reports the existing bounded
             // player/model failure instead of claiming an incomplete catalogue was published.
             String block = catalog == null ? "" : catalog.block();
             Set<String> ids = catalog == null ? Set.of() : catalog.toolIds();
             return new RagPromptStateTransition(Mode.FULL_LIST, source, List.of(), ids,
-                    List.of(), ids.hashCode(), block, block, catalog);
+                    List.of(), ids.hashCode(), block, block, catalog, null, guidance);
         }
+        // A controls-only fallback may be followed by a ranked answer. Retain its flags without exposing tasks yet.
+        RagPromptBuilder.RenderedPrompt rendered = RagPromptBuilder.renderGuidedCommands(
+                registry, activeRetrievalHits, executor,
+                mode == Mode.ALWAYS_INCLUDE_ONLY ? RagPromptBuilder.Guidance.NONE : guidance, decisionHint);
         if (mode == Mode.DECISION_SUBSET) {
-            RagPromptBuilder.RenderedPrompt decided = RagPromptBuilder.renderDecisionCommands(
-                    registry, activeRetrievalHits, executor, RagPromptBuilder.ALWAYS_INCLUDE_IDS, decisionHint);
-            if (decided.hits().isEmpty()) {
+            if (rendered.hits().isEmpty()) {
                 // No ranked command is registered any more: today's weak-turn prompt.
-                return fullList("unusable_rendered_hits").render(registry, executor);
+                return fullList("unusable_rendered_hits").withGuidance(guidance).render(registry, executor);
             }
             // Name-index ids stay outside the detailed set; the cache keeps the fallback's fields.
-            return new RagPromptStateTransition(Mode.DECISION_SUBSET, source, decided.hits(), decided.toolIds(),
-                    cachedRetrievalHits, cachedPromptIdHash, cachedValidCommandsBlock, decided.block(), null,
-                    decisionHint);
+            return new RagPromptStateTransition(Mode.DECISION_SUBSET, source, rendered.hits(), rendered.toolIds(),
+                    cachedRetrievalHits, cachedPromptIdHash, cachedValidCommandsBlock, rendered.block(), null,
+                    decisionHint, guidance);
         }
-        RagPromptBuilder.RenderedPrompt rendered = RagPromptBuilder.renderValidCommands(
-                registry, activeRetrievalHits, executor, RagPromptBuilder.ALWAYS_INCLUDE_IDS);
         if (mode == Mode.REDUCED_SUBSET && rendered.hits().isEmpty()) {
-            return fullList("unusable_rendered_hits").render(registry, executor);
+            return fullList("unusable_rendered_hits").withGuidance(guidance).render(registry, executor);
         }
         return new RagPromptStateTransition(
                 rendered.hits().isEmpty() ? Mode.ALWAYS_INCLUDE_ONLY : Mode.REDUCED_SUBSET,
@@ -183,7 +200,9 @@ record RagPromptStateTransition(
                 rendered.toolIds().hashCode(),
                 rendered.block(),
                 rendered.block(),
-                null);
+                null,
+                null,
+                guidance);
     }
 
     static boolean commandNeedsPostDecisionRetry(Set<String> activeToolIds, String commandId) {

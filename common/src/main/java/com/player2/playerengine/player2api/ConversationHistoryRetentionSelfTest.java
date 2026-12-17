@@ -18,6 +18,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -63,6 +64,7 @@ public final class ConversationHistoryRetentionSelfTest {
 
         try {
             reloadRetryChecks();
+            previousPlayerMessageChecks();
             concurrentReceiptAndAuthorityChecks();
             authorityAndCorruptionChecks();
             receiptPersistenceChecks();
@@ -785,6 +787,83 @@ public final class ConversationHistoryRetentionSelfTest {
             require(failure.failure() == expected,
                     "typed response failure must distinguish " + expected + " from " + failure.failure());
         }
+    }
+
+    private static void previousPlayerMessageChecks() throws Exception {
+        String previous = new Event.UserMessage("plant the cane", "Ari").getConversationHistoryString();
+        String another = new Event.UserMessage("wait", "Ari2").getConversationHistoryString();
+        String current = new Event.UserMessage("What did I say last?", "Ari").getConversationHistoryString();
+        String label = "Previous message from the current player";
+        Path dir = Files.createTempDirectory("playerengine-previous-player-");
+        Path file = dir.resolve("conversation.jsonl");
+        try {
+            ConversationHistory history = new ConversationHistory("system", file);
+            history.addUserMessage(previous, null);
+            history.tryAddUserMessage("Info: planting failed", true, null);
+            history.addUserMessage(another, null);
+            for (int i = 0; i < 12; i++) history.addUserMessage("Info: state update " + i, null);
+            history.addAssistantMessage("back again", responding(
+                    "{\"items\":[{\"kind\":\"failure\",\"text\":\"concise memory\",\"sources\":[\"m1\"]},"
+                            + "{\"kind\":\"failure\",\"text\":\"planting failed\",\"sources\":[\"m1\"]}]}"));
+            awaitCompaction(history);
+            ConversationHistory retry = new ConversationHistory("system", file);
+            require(retry.getListJSON().size() == 17 && retry.getListJSON().equals(history.getListJSON())
+                            && ConversationHistory.isTaggedSummaryFailure(retry.getListJSON().get(2)),
+                    "one placeholder in a mixed summary must leave all raw history and failure metadata intact");
+
+            retry.addAssistantMessage("retry", responding(validFailureSummaryResponse()));
+            awaitCompaction(retry);
+            ConversationHistory restored = new ConversationHistory("system", file);
+            List<JsonObject> retained = restored.getListJSON();
+            require(retained.size() == ConversationHistory.COMPACTION_TAIL_COUNT + 4
+                            && ConversationHistory.isTaggedSummaryFailure(retained.get(1))
+                            && previous.equals(retained.get(2).get("content").getAsString())
+                            && another.equals(retained.get(3).get("content").getAsString()),
+                    "reconnect must restore the failure summary, prior player lines and complete passive tail");
+
+            restored.addSystemMessage(previous, null);
+            restored.addAssistantMessage(previous, null);
+            restored.addUserMessage("Info: " + previous, null);
+            require(!wrappedMessages(restored).toString().contains(label),
+                    "a passive note is not a player turn");
+            restored.addUserMessage(current, null);
+            List<JsonObject> raw = restored.getListJSON();
+            List<JsonObject> wrapped = wrappedMessages(restored);
+            String marked = wrapped.get(2).get("content").getAsString();
+            require(marked.startsWith(label) && marked.endsWith(previous)
+                            && wrapped.stream().filter(m -> m.get("content").getAsString().startsWith(label)).count() == 1
+                            && current.equals(JsonParser.parseString(wrapped.get(wrapped.size() - 1)
+                                    .get("content").getAsString()).getAsJsonObject().get("userMessage").getAsString()),
+                    "only the same player's prior utterance is marked, separate from the current question");
+            require(raw.equals(restored.getListJSON()) && !Files.readString(file).contains(label),
+                    "prompt labels must never change durable or in-memory history");
+        } finally {
+            Files.deleteIfExists(file);
+            Files.deleteIfExists(dir);
+        }
+
+        ConversationHistory pending = new ConversationHistory("system");
+        pending.addUserMessage(previous, null);
+        for (int i = 0; i < 40; i++) pending.addUserMessage("Info: passive " + i, null);
+        pending.addUserMessage(another, null);
+        require(pending.getListJSON().size() == ConversationHistory.MAX_PENDING_HISTORY
+                        && !wrappedMessages(pending).toString().contains(label),
+                "bounded pending history must not substitute another player's utterance");
+        pending.addUserMessage(new Event.UserMessage("continue", "Ari").getConversationHistoryString(), null);
+        require(wrappedMessages(pending).get(1).get("content").getAsString().startsWith(label),
+                "passive traffic must not crowd out the prior player turn");
+    }
+
+    private static List<JsonObject> wrappedMessages(ConversationHistory history) {
+        ConversationHistory copy = history.copyThenWrapLatestWithStatus("world", "agent", null,
+                Optional.empty(), Optional.empty());
+        List<JsonObject> messages = new ArrayList<>();
+        for (JsonElement entry : copy.getCappedMessages("history-self-test")) {
+            require(!entry.getAsJsonObject().has(ConversationHistory.SUMMARY_FAILURE_FIELD),
+                    "private failure provenance must not leak into the request");
+            messages.add(entry.getAsJsonObject());
+        }
+        return messages;
     }
 
     private static void reloadRetryChecks() throws Exception {

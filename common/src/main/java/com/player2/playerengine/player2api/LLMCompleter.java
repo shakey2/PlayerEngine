@@ -85,6 +85,7 @@ public class LLMCompleter {
     private final Map<Long, ChatSlotReservation> heldReservations = new HashMap<>();
     private long nextRequestId = NO_REQUEST_ID;
     private long activeRequestId = NO_REQUEST_ID;
+    private Object pendingRepair;
     private Future<?> activeFuture;
     private static final Logger LOGGER = LogManager.getLogger();
     private volatile boolean executorShutDown = false;
@@ -104,6 +105,7 @@ public class LLMCompleter {
                 return;
             }
             executorShutDown = true;
+            pendingRepair = null;
             future = activeFuture;
             activeFuture = null;
             activeRequestId = NO_REQUEST_ID;
@@ -483,8 +485,19 @@ public class LLMCompleter {
                 MAX_RESPONSE_SHAPE_RETRIES, null, null);
     }
 
+    /** Reserve this billing bucket across a pre-chat repair when there is no Jev lease. */
+    synchronized boolean holdForRepair(Object owner) {
+        if (!isAvailible()) return false;
+        pendingRepair = Objects.requireNonNull(owner);
+        return true;
+    }
+
+    synchronized void releaseRepair(Object owner) {
+        if (pendingRepair == owner) pendingRepair = null;
+    }
+
     public synchronized boolean isAvailible() {
-        return !executorShutDown && activeRequestId == NO_REQUEST_ID;
+        return !executorShutDown && activeRequestId == NO_REQUEST_ID && pendingRepair == null;
     }
 
     private static boolean isInterruptedLike(Throwable e) {
