@@ -1,14 +1,23 @@
 package com.player2.playerengine.tasks.farming;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.automaton.api.utils.RayTraceUtils;
+import com.player2.playerengine.util.helpers.LookHelper;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Fallable;
 import net.minecraft.world.level.block.LiquidBlockContainer;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
+
+import java.util.function.BiFunction;
+import java.util.function.Predicate;
 
 /** Keeps frozen farm-action arrival checks aligned with Baritone's logical feet coordinates. */
 final class FarmStanceNavigation {
@@ -58,6 +67,90 @@ final class FarmStanceNavigation {
                 state.getFluidState().isEmpty(),
                 state.hasBlockEntity(),
                 state.getDestroySpeed(level, stance));
+    }
+
+    /** Short-lived reach preview. The actual interaction still verifies the face from the live pose. */
+    record CaneReach(BlockPos current, Vec3 eyes, double eyeHeight, double reach,
+                     Predicate<BlockPos> loaded, BiFunction<Vec3, Vec3, HitResult> trace) {
+        static CaneReach live(PlayerEngineController controller) {
+            var context = controller.getBaritone().getEntityContext();
+            var entity = context.entity();
+            return new CaneReach(context.feetPos().immutable(), entity.getEyePosition(1.0F), entity.getEyeHeight(),
+                    context.playerController().getBlockReachDistance(), controller.getChunkTracker()::isChunkLoaded,
+                    (from, to) -> controller.getWorld().clip(new ClipContext(from, to,
+                            ClipContext.Block.OUTLINE, RayTraceUtils.fluidHandling, entity)));
+        }
+
+        // The normal controller reports 4.5 blocks. Bound even a modded reach to a local 11 x 11 search.
+        int radius() {
+            return Double.isFinite(reach) && reach > 0 ? Math.min(5, (int) Math.ceil(reach)) : 0;
+        }
+
+        boolean canAim(BlockPos at, BlockPos support) {
+            Vec3 from = current.equals(at) ? eyes : Vec3.atBottomCenterOf(at).add(0.0, eyeHeight, 0.0);
+            // A short diagonal can cross either corner chunk. Never load a new chunk to test an angle.
+            if (!loaded.test(at) || !loaded.test(support)
+                    || !loaded.test(new BlockPos(at.getX(), at.getY(), support.getZ()))
+                    || !loaded.test(new BlockPos(support.getX(), at.getY(), at.getZ()))) return false;
+            for (Vec3 point : LookHelper.faceTargetPoints(support, Direction.UP)) {
+                if (from.distanceToSqr(point) <= reach * reach
+                        && LookHelper.isBlockFaceHit(trace.apply(from, point), support, Direction.UP)) return true;
+            }
+            return false;
+        }
+    }
+
+    static boolean safeCaneBank(PlayerEngineController controller, BlockPos feet) {
+        return hasPlannerSafeLiveGeometry(controller, feet)
+                && walkableCaneSupport(controller.getWorld().getBlockState(feet.below()));
+    }
+
+    // The farm planner can build on sturdy blocks that the pathfinder refuses to walk on.
+    static boolean walkableCaneSupport(BlockState support) {
+        return !support.is(Blocks.MAGMA_BLOCK) && !support.is(Blocks.HONEY_BLOCK);
+    }
+
+    // Movement only. An outline can intercept the planting ray even when the collision shape is empty.
+    enum CaneBedStance { OPEN, SHORT_CANE, TALL_CANE, UNSAFE }
+
+    static CaneBedStance caneBedStance(PlayerEngineController controller, BlockPos feet) {
+        if (controller == null) return CaneBedStance.UNSAFE;
+        return caneBedStance(controller.getWorld(), feet, controller.getChunkTracker()::isChunkLoaded);
+    }
+
+    /** Only for the selected trench's planting cells. Never a permit to change the stance. */
+    static CaneBedStance caneBedStance(BlockGetter level, BlockPos feet,
+            Predicate<BlockPos> loaded) {
+        BlockPos soilPos = feet.below();
+        BlockPos head = feet.above();
+        if (!loaded.test(soilPos) || !loaded.test(feet) || !loaded.test(head)) return CaneBedStance.UNSAFE;
+        BlockState soil = level.getBlockState(soilPos);
+        if (!FarmCropScanner.isSugarCaneSoil(soil) || !soil.isFaceSturdy(level, soilPos, Direction.UP)
+                || !soil.getFluidState().isEmpty() || soil.hasBlockEntity()
+                || soil.getDestroySpeed(level, soilPos) < 0) return CaneBedStance.UNSAFE;
+        // Trench soil may be sand. Check the stable floor beneath it, never relax the general falling-block gate.
+        if (soil.is(Blocks.SAND)) {
+            BlockPos floorPos = soilPos.below();
+            if (!loaded.test(floorPos)) return CaneBedStance.UNSAFE;
+            BlockState floor = level.getBlockState(floorPos);
+            if (!floor.isFaceSturdy(level, floorPos, Direction.UP)
+                    || !supportGeometryAllowed(floor, true, floor.getCollisionShape(level, floorPos).isEmpty(),
+                            floor.getFluidState().isEmpty(), floor.getDestroySpeed(level, floorPos), true)) {
+                return CaneBedStance.UNSAFE;
+            }
+        }
+        BlockState base = level.getBlockState(feet);
+        BlockState upper = level.getBlockState(head);
+        if (!openCaneCell(level, feet, base) || !openCaneCell(level, head, upper)) return CaneBedStance.UNSAFE;
+        if (base.isAir()) return upper.isAir() ? CaneBedStance.OPEN : CaneBedStance.UNSAFE;
+        return upper.isAir() ? CaneBedStance.SHORT_CANE : CaneBedStance.TALL_CANE;
+    }
+
+    private static boolean openCaneCell(BlockGetter level, BlockPos position, BlockState state) {
+        return (state.isAir() || state.is(Blocks.SUGAR_CANE))
+                && state.getCollisionShape(level, position).isEmpty()
+                && state.getFluidState().isEmpty() && !state.hasBlockEntity()
+                && state.getDestroySpeed(level, position) >= 0;
     }
 
     /** Relaxed stable support gate for non-mutating mature-harvest perimeter navigation. */
