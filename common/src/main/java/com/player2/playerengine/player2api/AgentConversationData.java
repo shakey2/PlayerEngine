@@ -470,6 +470,12 @@ public class AgentConversationData {
      */
     record TurnStart(long ticket, DispatchSlice slice, Deque<Event> events, DispatchOrigin origin,
             @Nullable ParseRetryCarry consumedCarry) {
+        boolean decisionPlayerTurn() {
+            // The frozen billing origin is always tagged. Only the selected queue slice
+            // distinguishes a player message from attributed feedback or a system turn.
+            return consumedCarry == null && !slice.tagged() && !slice.commandFeedback()
+                    && slice.lastUserUsername() != null;
+        }
     }
 
     /**
@@ -931,7 +937,7 @@ public class AgentConversationData {
         RetrievalStep retrievalStep = maybeUpdateRagSystemPrompt(lastUserMsgForRag);
         TurnContinuation continuation = new TurnContinuation(turnTicket, lastEvent, relayInitiator,
                 lastUserMsgForRag, reminderString, onCharacterEvent, onErrMsg, completer,
-                turnStart.consumedCarry() == null && !turnOrigin.tagged());
+                turnStart.decisionPlayerTurn());
         if (retrievalStep != null && maybeStartCommandDecision(continuation, retrievalStep, billing)) {
             // The turn resumes on the server thread in resumeDecisionTurn; its lease owns every cleanup path.
             return;

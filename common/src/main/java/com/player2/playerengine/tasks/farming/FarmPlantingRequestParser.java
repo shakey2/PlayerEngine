@@ -75,7 +75,14 @@ public final class FarmPlantingRequestParser {
     public static Parsed parse(String rawRequests, BlockPos exactCenter, String rawPolicy) {
         try {
             List<FarmPlantingRequest> requests = parseRequests(rawRequests);
-            FarmPlantingPolicy policy = FarmPlantingPolicy.parse(rawPolicy);
+            if (FarmPlantingSelector.mixesCaneWithOtherCrops(requests)) {
+                return invalid("incompatible_farm_types");
+            }
+            // A cane trench is permanently cane-only. A redundant single-crop suffix on an
+            // exact cane request must never request a change to the recorded restriction.
+            boolean exactCane = exactCenter != null && FarmPlantingSelector.isCaneRequest(requests);
+            FarmPlantingPolicy policy = exactCane && rawPolicy != null && "single".equals(rawPolicy.strip())
+                    ? FarmPlantingPolicy.preserve() : FarmPlantingPolicy.parse(rawPolicy);
             if (policy.kind() != FarmPlantingPolicy.Kind.PRESERVE && exactCenter == null) {
                 return invalid("policy_requires_exact_farm");
             }
@@ -85,6 +92,9 @@ public final class FarmPlantingRequestParser {
                     if (!restricted.equals(request.plantingItemId())) {
                         return invalid("policy_request_mismatch");
                     }
+                }
+                if (exactCane) {
+                    policy = FarmPlantingPolicy.preserve();
                 }
             }
             return new Parsed(requests, exactCenter, policy, "");
