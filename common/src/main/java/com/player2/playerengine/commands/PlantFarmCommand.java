@@ -21,7 +21,7 @@ public final class PlantFarmCommand extends Command {
         super(
                 "plant_farm",
                 "Plants ordered item=count crop groups on one recorded farm; explicit minecraft:sugar_cane=N repairs at most N missing cane bases after water validation, with truthful partial shortage. Optional exact x y z"
-                        + " and preserve, mixed, or single:<item-id> farm policy.",
+                        + ". Omit farm_policy for sugar cane. Ordinary plots can use preserve, mixed, or single:<item-id>.",
                 new Arg<>(String.class, "requests"),
                 new Arg<>(Integer.class, "x", (Integer) null, 1, false),
                 new Arg<>(Integer.class, "y", (Integer) null, 1, false),
@@ -72,7 +72,8 @@ public final class PlantFarmCommand extends Command {
         mod.reportAgenticProgress(Component.translatable(
                 "message.playerengine.farming.plant.invalid_arguments"), true);
         this.finishWithError("invalid planting request: use plant_farm item_id=count[,item_id=count]"
-                + " optionally followed by x y z and preserve, mixed, or single:<item-id>",
+                + " optionally followed by x y z. For cane use plant_farm sugar_cane=count [x y z] without a policy."
+                + " Ordinary plots with coordinates accept preserve, mixed, or single:<item-id>.",
                 CommandFailureCode.INVALID_ARGUMENT);
     }
 

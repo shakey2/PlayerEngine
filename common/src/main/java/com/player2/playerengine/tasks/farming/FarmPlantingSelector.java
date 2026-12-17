@@ -41,6 +41,9 @@ public final class FarmPlantingSelector {
         Objects.requireNonNull(dimension, "dimension");
         Objects.requireNonNull(anchor, "anchor");
         Objects.requireNonNull(requests, "requests");
+        if (mixesCaneWithOtherCrops(requests)) {
+            return failed(PlantFarmReason.TYPE_CONFLICT);
+        }
 
         ArrayList<WaypointRecord> currentFarms = new ArrayList<>();
         for (WaypointRecord record : records) {
@@ -99,6 +102,9 @@ public final class FarmPlantingSelector {
             WaypointRecord record,
             List<FarmPlantingRequest> requests,
             FarmPlantingPolicy policy) {
+        if (mixesCaneWithOtherCrops(requests)) {
+            return PlantFarmReason.TYPE_CONFLICT;
+        }
         if (record == null) {
             return PlantFarmReason.EXACT_FARM_NOT_FOUND;
         }
@@ -131,9 +137,14 @@ public final class FarmPlantingSelector {
         return PlantFarmReason.NONE;
     }
 
-    private static boolean isCaneRequest(List<FarmPlantingRequest> requests) {
-        return requests.size() == 1
-                && FarmWaypointData.SUGAR_CANE_ITEM.equals(requests.get(0).plantingItemId());
+    static boolean mixesCaneWithOtherCrops(List<FarmPlantingRequest> requests) {
+        return requests.size() > 1 && !isCaneRequest(requests)
+                && requests.stream().anyMatch(r -> FarmWaypointData.SUGAR_CANE_ITEM.equals(r.plantingItemId()));
+    }
+
+    static boolean isCaneRequest(List<FarmPlantingRequest> requests) {
+        return !requests.isEmpty()
+                && requests.stream().allMatch(r -> FarmWaypointData.SUGAR_CANE_ITEM.equals(r.plantingItemId()));
     }
 
     private static Selection failed(PlantFarmReason reason) {
