@@ -169,6 +169,8 @@ public class AgentConversationData {
      * {@link #resetB5TurnState()}. TAIL ONLY — must never enter the static system block (prefix-cache).
      */
     private Optional<String> turnCurrentMood = Optional.empty();
+    private String localWaypointLead;
+    private Optional<WaypointPromptContext.Snapshot> turnWaypoints = Optional.empty();
     /** Suppress repeated warnings when the RAG index is not yet initialised for this bot. */
     private boolean ragFallbackWarnedOnce = false;
     /** True once live RAG may have replaced the full system prompt during this session. */
@@ -835,6 +837,8 @@ public class AgentConversationData {
         retrievalService = null;
         turnCommandLocaleModelStatus = "";
         turnCurrentMood = Optional.empty();
+        localWaypointLead = null;
+        turnWaypoints = Optional.empty();
         turnDecisionScope = null;
         decisionAnswered = false;
         decisionSubsetActive = false;
@@ -1031,10 +1035,14 @@ public class AgentConversationData {
         // every other message — there is no per-field capForModel call). Stored on turnCurrentMood so
         // mid-turn follow-up rebuilds reuse the same value.
         this.turnCurrentMood = resolveCurrentMoodBlock();
+        this.turnWaypoints = WaypointPromptContext.capture(mod, continuation.turnTicket(),
+                continuation.playerTurn(), lastUserMsgForRag,
+                localWaypointLead, "cached_shortlist".equals(lastRagPromptSource) ? List.of() : activeRetrievalHits);
         return mod.getAIPersistantData()
                 .getConversationHistoryWrappedWithStatus(worldStatus, agentStatus,
                         mod.getPlayer2APIService(), reminderString, Optional.ofNullable(pendingValidCommandsBlock),
-                        memoryBlock, this.turnCurrentMood, pendingFullCommandCatalog);
+                        memoryBlock, this.turnCurrentMood, pendingFullCommandCatalog,
+                        turnWaypoints.map(WaypointPromptContext.Snapshot::text));
     }
 
     /**
@@ -1558,6 +1566,7 @@ public class AgentConversationData {
         LLMCompleter.Submission submission = activeLlmSubmission;
         activeLlmCompleter = null;
         activeLlmSubmission = null;
+        turnWaypoints = Optional.empty();
         activeTurnTicket = NO_ACTIVE_TURN;
         isProcessing = false;
         activeTurnOrigin = DispatchOrigin.untagged();
@@ -1577,6 +1586,7 @@ public class AgentConversationData {
         if (activeTurnTicket == turnTicket) {
             activeLlmCompleter = null;
             activeLlmSubmission = null;
+            turnWaypoints = Optional.empty();
             activeTurnTicket = NO_ACTIVE_TURN;
             isProcessing = false;
             activeTurnOrigin = DispatchOrigin.untagged();
@@ -1841,6 +1851,8 @@ public class AgentConversationData {
                 goalText, topK, null, thresholds, snapshot);
         snapshot = synchronizeEffectiveRetrievalSnapshot(retriever);
 
+        localWaypointLead = firstPass == null || firstPass.hits() == null || firstPass.hits().isEmpty()
+                ? null : firstPass.hits().get(0).toolId();
         // Hold the local prompt before any paid work. A weak local match is the best reason to ask Jev first.
         RagPromptStateTransition transition = RagPromptStateTransition.fromActiveResult(
                 firstPass, config.isRagFallbackToFullList(), Set.of(), Set.of(), "first_pass")
@@ -2951,7 +2963,8 @@ public class AgentConversationData {
                 turnWorldStatus, turnAgentStatus,
                 mod.getPlayer2APIService(), turnReminderString,
                 Optional.ofNullable(pendingValidCommandsBlock),
-                Optional.empty(), turnCurrentMood, pendingFullCommandCatalog);
+                Optional.empty(), turnCurrentMood, pendingFullCommandCatalog,
+                turnWaypoints.map(snapshot -> snapshot.forFollowUp(activeTurnTicket)));
     }
 
     private void registerPendingLearnCandidate() {

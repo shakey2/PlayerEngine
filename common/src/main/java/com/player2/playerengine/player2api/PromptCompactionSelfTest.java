@@ -20,6 +20,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.List;
 import java.util.Set;
+import java.util.Optional;
 
 /** Deterministic contract checks for the compact prompt and its exact legacy escape hatch. */
 public final class PromptCompactionSelfTest {
@@ -40,6 +41,8 @@ public final class PromptCompactionSelfTest {
     private PromptCompactionSelfTest() {}
 
     public static void runAll() throws CommandException {
+        WaypointPromptContextSelfTest.runAll();
+        waypointRequestOnly();
         String priorProperty = System.getProperty(Prompts.AI_NPC_PROMPT_COMPACT_PROPERTY);
         Player2ServerRuntimeConfig config = Player2ServerConfigHolder.get();
         boolean priorMood = config.isEnableCompanionMood();
@@ -166,6 +169,44 @@ public final class PromptCompactionSelfTest {
                 System.setProperty(Prompts.AI_NPC_PROMPT_COMPACT_PROPERTY, priorProperty);
             }
         }
+    }
+
+    private static void waypointRequestOnly() {
+        ConversationHistory history = new ConversationHistory("system");
+        history.addUserMessage(new Event.UserMessage("ok ellie, plant those sugarcane", "Ari")
+                .getConversationHistoryString(), null);
+        String before = history.getListJSON().toString();
+        String report = "Saved farm data from EllieGPS\nfarm at 183 67 185 sugar_cane open=16";
+        String commands = "plant_farm sugar_cane=N [x y z]";
+        ConversationHistory request = history.copyThenWrapLatestWithStatus("world", "agent", null,
+                Optional.empty(), Optional.of(commands), Optional.empty(), Optional.empty(),
+                Optional.empty(), null, Optional.of(report));
+        var messages = request.getCappedMessages("gps-self-test");
+        var body = JsonParser.parseString(messages.get(messages.size() - 1).getAsJsonObject()
+                .get("content").getAsString()).getAsJsonObject();
+        require(report.equals(body.get("ellieGPS").getAsString())
+                && commands.equals(body.get("validCommands").getAsString())
+                && body.get("userMessage").getAsString().contains("plant those sugarcane"),
+                "one player request carries the complete saved record, commands and goal");
+        require(before.equals(history.getListJSON().toString()) && !messages.get(0).toString().contains("ellieGPS"),
+                "GPS belongs only on the copy, never the persistent history or system prompt");
+        ConversationHistory next = history.copyThenWrapLatestWithStatus("world", "agent", null,
+                Optional.empty(), Optional.of(commands));
+        require(!next.getListJSON().toString().contains("ellieGPS"), "ordinary turns inherit no GPS data");
+
+        String oversized = report + "\nstorage at 180 66 193 " + "x".repeat(4000);
+        String shortened = WaypointPromptContext.shorten(oversized, 180);
+        require(shortened != null && shortened.contains(report) && !shortened.contains("180 66")
+                && shortened.length() <= 180, "never split coordinates or drop the partial notice");
+        JsonObject envelope = new JsonObject();
+        envelope.addProperty("validCommands", commands);
+        envelope.addProperty("ellieGPS", oversized);
+        envelope.addProperty("agentStatus", "y".repeat(30000));
+        var bounded = JsonParser.parseString(LogEgressGuard.cappedStatusEnvelope(envelope.toString(),
+                "s".repeat(22100))).getAsJsonObject();
+        require(commands.equals(bounded.get("validCommands").getAsString())
+                && bounded.get("ellieGPS").getAsString().equals(shortened),
+                "limited requests retain the complete command and whole saved rows");
     }
 
     private static void requireBuildSyntaxOnFirstAttempt(Character fixture) throws CommandException {

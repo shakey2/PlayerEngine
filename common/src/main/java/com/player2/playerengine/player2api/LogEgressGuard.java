@@ -122,7 +122,10 @@ public final class LogEgressGuard {
       JsonObject bounded = new JsonObject();
       for (Map.Entry<String, JsonElement> field : source.entrySet()) {
          JsonElement value = field.getValue();
-         if ("validCommands".equals(field.getKey()) || value.isJsonNull()) {
+         if ("ellieGPS".equals(field.getKey()) && !value.isJsonNull()) {
+            String complete = WaypointPromptContext.shorten(value.getAsString(), ceiling);
+            if (complete != null) bounded.addProperty(field.getKey(), complete);
+         } else if ("validCommands".equals(field.getKey()) || value.isJsonNull()) {
             bounded.add(field.getKey(), value);
          } else {
             String text = value.getAsString();

@@ -971,6 +971,16 @@ public class ConversationHistory {
          Optional<String> validCommandsBlock, Optional<String> memoryBlock, Optional<String> moodBlock,
          Optional<String> additionalPromptBlock,
          com.player2.playerengine.retrieval.RagPromptBuilder.FullCommandCatalog fullCatalog) {
+      return copyThenWrapLatestWithStatus(worldStatus, agentStatus, player2apiService, reminderString,
+            validCommandsBlock, memoryBlock, moodBlock, additionalPromptBlock, fullCatalog, Optional.empty());
+   }
+
+   synchronized ConversationHistory copyThenWrapLatestWithStatus(String worldStatus, String agentStatus,
+         Player2APIService player2apiService, Optional<String> reminderString,
+         Optional<String> validCommandsBlock, Optional<String> memoryBlock, Optional<String> moodBlock,
+         Optional<String> additionalPromptBlock,
+         com.player2.playerengine.retrieval.RagPromptBuilder.FullCommandCatalog fullCatalog,
+         Optional<String> waypoints) {
       ConversationHistory copy = new ConversationHistory(this.conversationHistory.get(0).get("content").getAsString());
       copy.fullCommandCatalog = fullCatalog;
 
@@ -997,6 +1007,7 @@ public class ConversationHistory {
             });
             msgObj.add("worldStatus", worldStatus);
             msgObj.add("agentStatus", agentStatus);
+            waypoints.ifPresent(block -> msgObj.add("ellieGPS", block));
             validCommandsBlock
                   .filter(s -> !s.isBlank())
                   .ifPresent(block -> msgObj.add("validCommands", block));
@@ -1013,7 +1024,7 @@ public class ConversationHistory {
                   .filter(s -> !s.isBlank())
                   .ifPresent(block -> msgObj.add("additionalPrompt", block));
             String envelope = msgObj.toString();
-            if (validCommandsBlock.filter(block -> !block.isBlank()).isPresent()) {
+            if (waypoints.isPresent() || validCommandsBlock.filter(block -> !block.isBlank()).isPresent()) {
                envelope = LogEgressGuard.cappedStatusEnvelope(envelope,
                      copy.conversationHistory.get(0).get("content").getAsString(), fullCatalog);
                if (envelope == null) {

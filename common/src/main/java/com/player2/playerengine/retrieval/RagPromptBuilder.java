@@ -116,8 +116,9 @@ public final class RagPromptBuilder {
         private String note(Set<String> detailed) {
             String text = "";
             if (savedPlaces && detailed.contains("locate_waypoints")) {
-                text += "For a question about saved places, consult EllieGPS using locate_waypoints with "
-                        + "a search term (e.g. locate_waypoints farm). Report records as saved, not live. "
+                text += "For saved places, use this turn's ellieGPS records first. Only if details are missing, "
+                        + "use locate_waypoints with a search term (e.g. locate_waypoints farm). "
+                        + "Report saved observations separately from live conditions. "
                         + "If no lookup ran or it failed, say so. Only an empty result supports reporting "
                         + "no matches for that query in this dimension.\n";
             }
