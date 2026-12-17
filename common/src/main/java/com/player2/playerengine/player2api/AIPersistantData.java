@@ -285,9 +285,18 @@ public class AIPersistantData {
             Player2APIService player2apiService, Optional<String> reminderString, Optional<String> validCommandsBlock,
             Optional<String> memoryBlock, Optional<String> moodBlock,
             com.player2.playerengine.retrieval.RagPromptBuilder.FullCommandCatalog fullCatalog) {
+        return getConversationHistoryWrappedWithStatus(worldStatus, agentStatus, player2apiService, reminderString,
+                validCommandsBlock, memoryBlock, moodBlock, fullCatalog, Optional.empty());
+    }
+
+    ConversationHistory getConversationHistoryWrappedWithStatus(String worldStatus, String agentStatus,
+            Player2APIService player2apiService, Optional<String> reminderString, Optional<String> validCommandsBlock,
+            Optional<String> memoryBlock, Optional<String> moodBlock,
+            com.player2.playerengine.retrieval.RagPromptBuilder.FullCommandCatalog fullCatalog,
+            Optional<String> waypoints) {
         return this.conversationHistory
                 .copyThenWrapLatestWithStatus(worldStatus, agentStatus, player2apiService, reminderString,
-                        validCommandsBlock, memoryBlock, moodBlock, additionalPromptBlock(), fullCatalog);
+                        validCommandsBlock, memoryBlock, moodBlock, additionalPromptBlock(), fullCatalog, waypoints);
     }
     /** Stops a stale background summary from committing after conversation teardown or owner rebind. */
     public void invalidatePendingCompaction() {
