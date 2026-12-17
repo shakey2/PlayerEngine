@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 
 /**
  * Formats RAG retrieval hits into the {@code {{validCommands}}} block for NPC system prompts (B3).
@@ -76,6 +77,60 @@ public final class RagPromptBuilder {
 
     private RagPromptBuilder() {}
 
+    /** Only flags cross the asynchronous decision boundary. Never send query text as prompt instructions. */
+    public record Guidance(boolean savedPlaces, boolean farms) {
+        public static final Guidance NONE = new Guidance(false, false);
+        // Product names and command identifiers also occur in non-English questions. Don't match e.g. "egps2".
+        private static final Pattern GPS = Pattern.compile(
+                "(?i)(?<![a-z0-9])(?:(?:ellie[ _-]?)?gps|(?:locate[ _])?waypoints?)(?![a-z0-9])");
+        private static final Pattern SAVED_PLACE = Pattern.compile(
+                "(?i)\\b(?:saved|remembered|recorded|logged)\\s+(?:[\\p{L}_-]+\\s+){0,3}"
+                        + "(?:farms?|trenches|trench|chests?|storage|builds?|structures?|places?)\\b");
+
+        /** Use the existing locale-aware ranking, including the best hit of a weak/full-catalogue turn. */
+        public static Guidance fromHits(List<RetrievalHit> hits) {
+            if (hits == null || hits.isEmpty() || hits.get(0) == null) return NONE;
+            String first = hits.get(0).toolId();
+            return new Guidance("locate_waypoints".equals(first),
+                    "plant_farm".equals(first) || "setup_farm".equals(first));
+        }
+
+        public Guidance withGoal(String goal) {
+            if (goal == null || savedPlaces) return this;
+            return GPS.matcher(goal).find() || SAVED_PLACE.matcher(goal).find()
+                    ? new Guidance(true, farms) : this;
+        }
+
+        public Guidance merge(Guidance other) {
+            return new Guidance(savedPlaces || other.savedPlaces, farms || other.farms);
+        }
+
+        private void addDetails(Set<String> ids) {
+            if (savedPlaces) ids.add("locate_waypoints");
+            if (farms) {
+                ids.add("plant_farm");
+                ids.add("setup_farm");
+            }
+        }
+
+        private String note(Set<String> detailed) {
+            String text = "";
+            if (savedPlaces && detailed.contains("locate_waypoints")) {
+                text += "For a question about saved places, consult EllieGPS using locate_waypoints with "
+                        + "a search term (e.g. locate_waypoints farm). Report records as saved, not live. "
+                        + "If no lookup ran or it failed, say so. Only an empty result supports reporting "
+                        + "no matches for that query in this dimension.\n";
+            }
+            if (farms && detailed.contains("plant_farm") && detailed.contains("setup_farm")) {
+                text += "To plant an existing recorded cane trench, use plant_farm sugar_cane=N [x y z] "
+                        + "(positive count, optional recorded center, no policy, water checks still apply). "
+                        + "To build a cane trench, use setup_farm sugar_cane. Plain setup_farm [x y z] prepares "
+                        + "an ordinary 9x9 plot. A planting request alone does not authorize construction.\n";
+            }
+            return text;
+        }
+    }
+
     /**
      * Allowance for text produced solely from the live executor. Retrieved metadata, user text and
      * status JSON cannot construct one. This object is never serialized or persisted.
@@ -95,6 +150,11 @@ public final class RagPromptBuilder {
 
     /** No shortlist/count cap. Reject an oversized catalogue whole, never mid-syntax. */
     public static FullCommandCatalog renderFullCommandCatalog(CommandExecutor executor) {
+        return renderFullCommandCatalog(executor, Guidance.NONE, true);
+    }
+
+    public static FullCommandCatalog renderFullCommandCatalog(
+            CommandExecutor executor, Guidance guidance, boolean allowDeepSearch) {
         if (executor == null) return null;
         StringBuilder out = new StringBuilder();
         Set<String> ids = new LinkedHashSet<>();
@@ -105,7 +165,8 @@ public final class RagPromptBuilder {
             ids.add(command.getName());
         });
         if (ids.isEmpty()) return null;
-        if (Player2ServerConfigHolder.get().isEnableDeepCheckRephrase()) {
+        out.append(guidance.note(ids));
+        if (allowDeepSearch && Player2ServerConfigHolder.get().isEnableDeepCheckRephrase()) {
             RagDeepSearchCommands.appendPromptFooter(out);
         }
         out.append("This is the full registered command list. Use only these commands. If none fits, "
@@ -137,7 +198,7 @@ public final class RagPromptBuilder {
             List<RetrievalHit> hits,
             CommandExecutor executor,
             Set<String> alwaysIncludeIds) {
-        return render(registry, hits, executor, alwaysIncludeIds, null);
+        return render(registry, hits, executor, alwaysIncludeIds, null, Guidance.NONE);
     }
 
     /**
@@ -156,9 +217,18 @@ public final class RagPromptBuilder {
             CommandExecutor executor,
             Set<String> alwaysIncludeIds,
             String hint) {
-        String bounded = hint == null || hint.isBlank() || hint.length() > MAX_DECISION_HINT_CHARS
-                ? DECISION_HINT_FALLBACK : hint;
-        return render(registry, rankedHits, executor, alwaysIncludeIds, bounded);
+        return render(registry, rankedHits, executor, alwaysIncludeIds,
+                hint == null ? DECISION_HINT_FALLBACK : hint, Guidance.NONE);
+    }
+
+    /** Same shortlist and budget rules, with turn-local detail independent of ranking and confidence. */
+    public static RenderedPrompt renderGuidedCommands(
+            ToolMetadataRegistry registry,
+            List<RetrievalHit> hits,
+            CommandExecutor executor,
+            Guidance guidance,
+            String decisionHint) {
+        return render(registry, hits, executor, ALWAYS_INCLUDE_IDS, decisionHint, guidance);
     }
 
     private static RenderedPrompt render(
@@ -166,8 +236,10 @@ public final class RagPromptBuilder {
             List<RetrievalHit> hits,
             CommandExecutor executor,
             Set<String> alwaysIncludeIds,
-            String decisionHint) {
+            String decisionHint,
+            Guidance guidance) {
 
+        boolean decision = decisionHint != null;
         LinkedHashSet<String> orderedIds = new LinkedHashSet<>();
         if (alwaysIncludeIds != null) {
             for (String id : alwaysIncludeIds) {
@@ -176,6 +248,8 @@ public final class RagPromptBuilder {
                 }
             }
         }
+        // Reserve detail early on the long local list. Keep the decision's short ranked list in rank order.
+        if (!decision) guidance.addDetails(orderedIds);
         if (hits != null) {
             for (RetrievalHit hit : hits) {
                 if (hit != null && hit.toolId() != null && !hit.toolId().isBlank()) {
@@ -188,21 +262,23 @@ public final class RagPromptBuilder {
             }
         }
 
+        if (decision) guidance.addDetails(orderedIds);
         StringBuilder footer = new StringBuilder();
-        boolean includeDeepSearch = Player2ServerConfigHolder.get().isEnableDeepCheckRephrase();
+        boolean includeDeepSearch = !decision && Player2ServerConfigHolder.get().isEnableDeepCheckRephrase();
         if (includeDeepSearch) {
             RagDeepSearchCommands.appendPromptFooter(footer);
         }
         int worldCommandLimit = MAX_INJECTED_COMMANDS - (includeDeepSearch ? 1 : 0);
-        boolean decision = decisionHint != null;
         footer.append(decision ? DECISION_NOTICE : RECOVERY_NOTICE);
         int ceiling = decision ? decisionCeiling(executor) : MAX_VALID_COMMANDS_CHARS;
-        int remaining = ceiling - footer.length()
+        int remaining = ceiling - footer.length() - guidance.note(orderedIds).length()
                 - BUDGET_NOTICE.length() - CORE_ONLY_NOTICE.length();
         String hintLine = "";
         if (decision) {
             // Reserve the index for every live command (an upper bound: a ranked command dropped for budget joins it).
-            hintLine = DECISION_HINT_PREFIX + decisionHint + '\n';
+            String bounded = decisionHint.isBlank() || decisionHint.length() > MAX_DECISION_HINT_CHARS
+                    ? DECISION_HINT_FALLBACK : decisionHint;
+            hintLine = DECISION_HINT_PREFIX + bounded + '\n';
             remaining -= hintLine.length() + nameIndexLine(liveIds(executor, Set.of())).length();
         }
         Map<String, String> essentialBlocks = new LinkedHashMap<>();
@@ -249,6 +325,7 @@ public final class RagPromptBuilder {
             out.append(CORE_ONLY_NOTICE);
         }
         if (limited) out.append(BUDGET_NOTICE);
+        out.append(guidance.note(essentialBlocks.keySet()));
         out.append(footer);
         if (decision && limited) warnDecisionDetailOmittedOnce(ceiling, essentialBlocks.size());
         return new RenderedPrompt(out.toString(), renderedHits, essentialBlocks.keySet(), limited);

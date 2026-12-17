@@ -60,6 +60,8 @@ public class ConversationHistory {
    static final int MAX_HISTORY = 16;
    static final int MAX_PENDING_HISTORY = 32;
    static final int COMPACTION_TAIL_COUNT = 8;
+   private static final int MAX_RETAINED_SPEAKERS = 2;
+   private static final String PLAYER_MESSAGE_PREFIX = "User Message: [";
    static final String SUMMARY_FAILURE_FIELD = "_playerengine_summary_failure";
    private long summaryGeneration;
    private long historyRevision;
@@ -244,10 +246,19 @@ public class ConversationHistory {
             if (generation != summaryGeneration || !hasCompactionAuthority()) return;
          }
          // Both history and AgentConversationData are unlocked for the entire Player2 round trip.
-         JsonObject summary = compactCandidate(snapshot, service, generation);
+         int tailStart = compactionTailStart(snapshot.size());
+         // Keep recent speakers' actual words even when the entire tail is passive feedback.
+         // Partition before assigning source IDs. The retained lines aren't summarized again.
+         Set<Integer> keep = recentPlayerMessages(snapshot, tailStart);
+         List<JsonObject> retained = new ArrayList<>();
+         List<JsonObject> sources = new ArrayList<>();
+         for (int i = 1; i < tailStart; i++) {
+            if (keep.contains(i)) retained.add(snapshot.get(i));
+            else sources.add(snapshot.get(i));
+         }
+         JsonObject summary = compactCandidate(sources, service, generation);
          if (summary == null) return;
          synchronized (this) {
-            int tailStart = compactionTailStart(snapshot.size());
             if (generation != summaryGeneration || !hasCompactionAuthority()
                   || conversationHistory.size() < tailStart
                   || !conversationHistory.subList(1, tailStart).equals(snapshot.subList(1, tailStart))) {
@@ -258,6 +269,7 @@ public class ConversationHistory {
             List<JsonObject> candidate = new ArrayList<>();
             candidate.add(Utils.deepCopy(conversationHistory.get(0)));
             candidate.add(summary);
+            candidate.addAll(retained);
             candidate.addAll(conversationHistory.subList(tailStart, conversationHistory.size()));
             if (historyFile != null) {
                try {
@@ -321,12 +333,10 @@ public class ConversationHistory {
 
    /** Returns only a validated summary; the live history remains authoritative until guarded commit. */
    private JsonObject compactCandidate(
-         List<JsonObject> candidate,
+         List<JsonObject> sources,
          Player2APIService player2apiService,
          long generation
    ) {
-      int tailStart = compactionTailStart(candidate.size());
-      List<JsonObject> sources = new ArrayList<>(candidate.subList(1, tailStart));
       int sourceChars = 0;
       int systemRoles = 0;
       int userRoles = 0;
@@ -964,8 +974,16 @@ public class ConversationHistory {
       ConversationHistory copy = new ConversationHistory(this.conversationHistory.get(0).get("content").getAsString());
       copy.fullCommandCatalog = fullCatalog;
 
+      int previous = previousPlayerMessageIndex();
       for (int i = 1; i < this.conversationHistory.size() - 1; i++) {
-         copy.addHistory(Utils.deepCopy(this.conversationHistory.get(i)), false, player2apiService);
+         JsonObject earlier = Utils.deepCopy(this.conversationHistory.get(i));
+         if (i == previous) {
+            // Label in place, never replay a past command inside the current request or save the label.
+            earlier.addProperty("content", LogEgressGuard.capForModel(
+                  "Previous message from the current player (historical context only): "
+                        + earlier.get("content").getAsString(), "user"));
+         }
+         copy.addHistory(earlier, false, player2apiService);
       }
 
       if (this.conversationHistory.size() > 1) {
@@ -1192,10 +1210,49 @@ public class ConversationHistory {
       return true;
    }
 
+   // Only Event.UserMessage has this exact framing. Info and Other AI events also have role=user.
+   private static String playerName(JsonObject message) {
+      if (message == null || !message.has("role") || !message.get("role").isJsonPrimitive()
+            || !hasRole(message, "user") || !message.has("content") || !message.get("content").isJsonPrimitive()
+            || message.has(SUMMARY_FAILURE_FIELD)) return null;
+      String content = message.get("content").getAsString();
+      if (!content.startsWith(PLAYER_MESSAGE_PREFIX)) return null;
+      int start = PLAYER_MESSAGE_PREFIX.length();
+      int end = content.indexOf("]: ", start);
+      if (end <= start || end - start > Event.MAX_DISPATCH_ORIGIN_USERNAME_LENGTH
+            || end + 3 >= content.length()) return null;
+      String name = content.substring(start, end);
+      return name.isBlank() || name.contains("[") || name.contains("]") ? null : name;
+   }
+
+   private int previousPlayerMessageIndex() {
+      int latest = conversationHistory.size() - 1;
+      String speaker = playerName(conversationHistory.get(latest));
+      if (speaker != null) {
+         for (int i = latest - 1; i > 0; i--) {
+            if (speaker.equals(playerName(conversationHistory.get(i)))) return i;
+         }
+      }
+      return -1;
+   }
+
+   private static Set<Integer> recentPlayerMessages(List<JsonObject> history, int before) {
+      Set<Integer> retained = new HashSet<>();
+      Set<String> speakers = new HashSet<>();
+      for (int i = before - 1; i >= 0 && retained.size() < MAX_RETAINED_SPEAKERS; i--) {
+         String speaker = playerName(history.get(i));
+         if (speaker != null && speakers.add(speaker)) retained.add(i);
+      }
+      return retained;
+   }
+
    static int oldestUnprotectedRawIndex(List<JsonObject> history) {
       if (history == null) {
          return -1;
       }
+      // The incoming row must not replace its own previous turn before it can be wrapped.
+      Set<Integer> recent = recentPlayerMessages(history, history.size() - 1);
+      int oldest = -1;
       for (int i = 0; i < history.size(); i++) {
          JsonObject message = history.get(i);
          if (i == 0 && hasRole(message, "system")) {
@@ -1204,9 +1261,11 @@ public class ConversationHistory {
          if (isSummaryMessage(message) || isTaggedSummaryFailure(message)) {
             continue;
          }
-         return i;
+         if (oldest < 0) oldest = i;
+         if (i < history.size() - 1 && !recent.contains(i)) return i;
       }
-      return -1;
+      // Recall never displaces protected failures or blocks admission on its own.
+      return oldest;
    }
 
    static boolean isTaggedSummaryFailure(JsonObject message) {

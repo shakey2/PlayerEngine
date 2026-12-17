@@ -153,7 +153,7 @@ public final class CommandDecisionService {
 
     /** One admitted send; {@code session} is the session that admitted it and owns its accounting. */
     private record Job(Admission admission, DecisionTurnLease lease, DecisionRequestBuilder.Prepared prepared,
-                       DecisionAttemptContext ctx, AtomicBoolean resumed, long session) {
+                       DecisionAttemptContext ctx, AtomicBoolean resumed, AtomicBoolean waitingForFallback, long session) {
     }
 
     /**
@@ -189,7 +189,7 @@ public final class CommandDecisionService {
             UUID expected = admitted.route() == DecisionPayerMatrix.Route.RELAY ? admitted.billing().payerUuid() : null;
             start(new Job(admission, lease, prepared.get(),
                     new DecisionAttemptContext(admitted.attemptId(), admitted.billingKey(), expected),
-                    new AtomicBoolean(false), session.get()));
+                    new AtomicBoolean(false), new AtomicBoolean(false), session.get()));
             return new Running(lease);
         } finally {
             read.unlock();
@@ -508,11 +508,28 @@ public final class CommandDecisionService {
             job.admission().continuation().resume(lease, resolution);
         } catch (RuntimeException fault) {
             LOGGER.warn("command_decision_continuation_fault");
+            lease.close(TerminalCause.SUBMISSION_REFUSED);
         } finally {
-            if (!lease.isClosed()) {
-                // Defensive: the continuation always closes the lease; a fault must not strand bucket K.
+            // A deferred repair still belongs to this job. Stop, disconnect and shutdown must be able to cancel it.
+            if (lease.isClosed() || !job.waitingForFallback().get()) {
                 lease.close(TerminalCause.SUBMISSION_REFUSED);
+                openByBot.remove(lease.botUuid(), job);
             }
+        }
+    }
+
+    /** Keep the same gate and chat reservation while an admitted turn awaits its optional Deep Check. */
+    public boolean deferForFallback(DecisionTurnLease lease) {
+        Job job = openByBot.get(lease.botUuid());
+        return job != null && job.lease() == lease && !lease.isClosed()
+                && job.waitingForFallback().compareAndSet(false, true);
+    }
+
+    /** Called on every deferred completion, including scheduler refusal. Never remove a newer turn. */
+    public void finishFallback(DecisionTurnLease lease, TerminalCause cause) {
+        lease.close(cause);
+        Job job = openByBot.get(lease.botUuid());
+        if (job != null && job.lease() == lease) {
             openByBot.remove(lease.botUuid(), job);
         }
     }

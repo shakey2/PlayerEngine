@@ -13,7 +13,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.time.Instant;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
@@ -26,7 +28,9 @@ import org.apache.logging.log4j.Logger;
 
 import com.google.gson.JsonObject;
 
+import com.player2.playerengine.PlayerEngine;
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.player2api.config.BudgetThresholds;
 import com.player2.playerengine.commands.SchematicBuildCommand;
 import com.player2.playerengine.agentic.resume.RecoveryFeedbackReceiptLedger;
 import com.player2.playerengine.agentic.resume.RecoveryFaultInjector;
@@ -80,7 +84,7 @@ import com.player2.playerengine.retrieval.learning.AliasLearningService;
 import com.player2.playerengine.retrieval.learning.DeepCheckBudgetGate;
 import com.player2.playerengine.retrieval.learning.DeepCheckRephraseService;
 import com.player2.playerengine.retrieval.RagDeepSearchCommands;
-import com.player2.playerengine.retrieval.learning.RagDeepCheckCoordinator;
+import com.player2.playerengine.retrieval.learning.DeepCheckPrompt;
 import com.player2.playerengine.retrieval.learning.RagDeepCheckPipeline;
 import com.player2.playerengine.gate.CompanionWorkGate;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -143,6 +147,7 @@ public class AgentConversationData {
      */
     private String pendingValidCommandsBlock = null;
     private RagPromptBuilder.FullCommandCatalog pendingFullCommandCatalog;
+    private RagPromptBuilder.Guidance activeGuidance = RagPromptBuilder.Guidance.NONE;
     private String activeRagPromptMode = "unselected";
     private String retrievalQuery;
     /**
@@ -201,8 +206,11 @@ public class AgentConversationData {
     private DecisionFactsCollector.Scope turnDecisionScope;
     /** The open decision lease of the turn now processing (closed by the continuation or a cancellation). */
     private volatile DecisionTurnLease activeDecisionLease;
+    private TurnContinuation heldRepairTurn;
     /** This turn's prompt was narrowed to a command-decision subset (name-only commands outside the detailed set). */
     private boolean decisionSubsetActive = false;
+    /** A useful Jev result rules out both automatic and model-requested Deep Check for this turn. */
+    private boolean decisionAnswered;
     /** The one guarded full-list recovery of plan §2.3.1 was used this turn. */
     private boolean decisionRecoveryAttempted = false;
     /** Billing key the decision admission captured; recovery requires the same payer. */
@@ -815,6 +823,7 @@ public class AgentConversationData {
         pendingValidCommandsBlock = null;
         pendingFullCommandCatalog = null;
         activeRagPromptMode = "unselected";
+        activeGuidance = RagPromptBuilder.Guidance.NONE;
         retrievalQuery = null;
         lastRagGoalText = "";
         pendingLearnSuggestion = Optional.empty();
@@ -827,6 +836,7 @@ public class AgentConversationData {
         turnCommandLocaleModelStatus = "";
         turnCurrentMood = Optional.empty();
         turnDecisionScope = null;
+        decisionAnswered = false;
         decisionSubsetActive = false;
         decisionRecoveryAttempted = false;
         decisionTurnBillingKey = null;
@@ -938,9 +948,11 @@ public class AgentConversationData {
         TurnContinuation continuation = new TurnContinuation(turnTicket, lastEvent, relayInitiator,
                 lastUserMsgForRag, reminderString, onCharacterEvent, onErrMsg, completer,
                 turnStart.decisionPlayerTurn());
-        if (retrievalStep != null && maybeStartCommandDecision(continuation, retrievalStep, billing)) {
-            // The turn resumes on the server thread in resumeDecisionTurn; its lease owns every cleanup path.
-            return;
+        if (retrievalStep != null) {
+            if (maybeStartCommandDecision(continuation, retrievalStep, billing)) return;
+            // Jev disabled or unavailable. Keep the original weak-match repair without blocking the tick.
+            if (retrievalStep.p0().confidence().weak()
+                    && startDeepCheck(continuation, retrievalStep, billing, null)) return;
         }
         continueTurn(continuation, null);
     }
@@ -1532,6 +1544,7 @@ public class AgentConversationData {
         conversationTurnGate.invalidate();
         // A turn waiting on a command decision ends here too: fence aborted, lease closed, no chat call.
         cancelActiveDecision();
+        releaseRepairBucket(activeTurnTicket);
         if (mod != null && mod.getAIPersistantData() != null) {
             mod.getAIPersistantData().invalidatePendingCompaction();
         }
@@ -1828,42 +1841,16 @@ public class AgentConversationData {
                 goalText, topK, null, thresholds, snapshot);
         snapshot = synchronizeEffectiveRetrievalSnapshot(retriever);
 
-        Player2PayerResolution.ApiBillingContext billing = Player2PayerResolution.resolve(
-                mod, chainInitiatorUsername, mod.getPlayer2APIService().getClientId());
-        RagDeepCheckCoordinator.RetryMergeResult merged = RagDeepCheckCoordinator.maybeImproveRetrieval(
-                retriever,
-                snapshot,
-                goalText,
-                topK,
-                null,
-                thresholds,
-                firstPass,
-                mod.getPlayer2APIService(),
-                mod.getCommandExecutor(),
-                billing,
-                config.isEnableDeepCheckRephrase());
-        snapshot = synchronizeEffectiveRetrievalSnapshot(retriever);
-        if (merged.deepCheckAttempted()) {
-            deepCheckAttemptsThisTurn++;
-            lastDeepCheckTriggerReason = "heuristic_weak";
-        }
-        RetrievalResult activeResult = merged.activeResult();
+        // Hold the local prompt before any paid work. A weak local match is the best reason to ask Jev first.
         RagPromptStateTransition transition = RagPromptStateTransition.fromActiveResult(
-                activeResult,
-                config.isRagFallbackToFullList(),
-                Set.of(),
-                Set.of(),
-                merged.promptSource()).render(retriever.getRegistry(), mod.getCommandExecutor());
-        pendingLearnSuggestion = merged.learnSuggestion()
-                .filter(suggestion -> transition.activePromptToolIds().contains(suggestion.toolId()));
-        // Re-render even when IDs repeat: metadata/config changes and budget
-        // omissions must be reflected in both the model's text and retry/cache authority.
+                firstPass, config.isRagFallbackToFullList(), Set.of(), Set.of(), "first_pass")
+                .withGoal(goalText).render(retriever.getRegistry(), mod.getCommandExecutor());
+        pendingLearnSuggestion = Optional.empty();
         applyRagPromptState(transition);
-        traceRetrieval(merged.deepCheckAttempted() ? "deep_check_" + merged.promptSource() : "first_pass", activeResult);
+        traceRetrieval("first_pass", firstPass);
         retrievalPromptCache.put(snapshot, cachedRetrievalHits, cachedValidCommandsBlock);
         mod.getAIPersistantData().updateSystemPromptStatic();
-        return new RetrievalStep(activeResult, transition, retriever, snapshot, merged.promptSource(),
-                merged.deepCheckAttempted());
+        return new RetrievalStep(firstPass, transition, retriever, snapshot, "first_pass", false);
     }
 
     // --- Command decisions (plan W4): prelude admission, server-thread continuation, recovery, context ---
@@ -1936,7 +1923,13 @@ public class AgentConversationData {
         if (reason != DecisionOutcome.DISABLED_SERVER && reason != DecisionOutcome.DISABLED_PLAYER) {
             traceDecision("decision_skip_" + reason.code(), null);
         }
-        return false;
+        // An eligible strong match can still lose Jev to a temporary service failure. Deliberate
+        // strong/exact skips, opt-outs and payer/budget refusals do not enable extra strong-match calls.
+        return turn.p0Strong() && switch (reason) {
+            case UNSUPPORTED, BUSY_LOCAL, TOO_MANY_OPTIONS, TOO_LARGE, INVALID_LOCAL, INTERNAL_ERROR ->
+                    startDeepCheck(continuation, step, turn.billing(), null);
+            default -> false;
+        };
     }
 
     /** The live executor the decision offers and re-checks (seam for the offline self-tests). */
@@ -2152,11 +2145,17 @@ public class AgentConversationData {
             return;
         }
         CommandExecutor executor = decisionCommandExecutor();
-        DecisionContinuation plan = decisionContinuation(step, preludeCatalogueHash,
-                DecisionCatalogueStamp.liveCommandSetHash(executor), resolution,
+        String liveHash = DecisionCatalogueStamp.liveCommandSetHash(executor);
+        DecisionContinuation plan = decisionContinuation(step, preludeCatalogueHash, liveHash, resolution,
                 step.retriever() == null ? null : step.retriever().getRegistry(), executor);
         applyRagPromptState(plan.transition());
         decisionSubsetActive = plan.decisionUsed();
+        decisionAnswered = plan.decisionUsed() || (resolution.kind() == DecisionOutcome.Kind.ANSWERED
+                && resolution.ranking() != null && resolution.ranking().informative()
+                && switch (resolution.reason()) {
+                    case DECISION_CHAT, DECISION_CLARIFY, DECISION_CORE_FIRST -> true;
+                    default -> false;
+                });
         decisionTurnBillingKey = lease.billingKey();
         // The governing turn deadline: the decision wait's own bound plus one chat request's worker bound.
         decisionTurnDeadlineNanos = lease.bound().deadlineNanos() + LLMCompleter.chatWorkerTimeoutNanos();
@@ -2167,12 +2166,161 @@ public class AgentConversationData {
             // The cache keeps the fallback's fields, so it stores exactly what today's turn stores.
             retrievalPromptCache.put(step.snapshot(), cachedRetrievalHits, cachedValidCommandsBlock);
         }
+        // A changed live catalogue has already been re-rendered. Do not repair obsolete candidates.
+        if (!decisionAnswered && Objects.equals(preludeCatalogueHash, liveHash)
+                && startDeepCheck(continuation, step, lease.admitted().billing(), lease)) return;
         boolean submitted = continueTurn(continuation, lease.chatSlot());
         lease.close(submitted
                 ? plan.decisionUsed() ? DecisionOutcome.TerminalCause.SUBMITTED
                         : DecisionOutcome.TerminalCause.FALLBACK_SUBMITTED
                 : conversationTurnGate.accepts(ticket) ? DecisionOutcome.TerminalCause.SUBMISSION_REFUSED
                         : DecisionOutcome.TerminalCause.STALE_TICKET);
+    }
+
+    /** Only the HTTP request leaves the tick. Capture the payer before a stop can start a different turn. */
+    Supplier<DeepCheckRephraseService.Reply> deepCheckRequest(String prompt) {
+        Player2APIService captured = mod.getPlayer2APIService().captureBillingForBackgroundWork();
+        return () -> DeepCheckRephraseService.request(captured, prompt);
+    }
+
+    BudgetThresholds deepCheckLimits(Player2PayerResolution.ApiBillingContext billing) {
+        return mod.getPlayer2APIService().thresholdsFor(billing);
+    }
+
+    Executor deepCheckExecutor() {
+        return PlayerEngine.getExecutor();
+    }
+
+    CommandDecisionService.ServerScheduler deepCheckScheduler() {
+        MinecraftServer server = mod.getPlayer().getServer();
+        return task -> scheduleOnServer(server, task);
+    }
+
+    private synchronized boolean holdRepairBucket(TurnContinuation turn) {
+        if (activeTurnTicket != turn.turnTicket() || !conversationTurnGate.accepts(turn.turnTicket())
+                || !turn.completer().holdForRepair(turn)) return false;
+        heldRepairTurn = turn;
+        return true;
+    }
+
+    private synchronized void releaseRepairBucket(long ticket) {
+        if (heldRepairTurn != null && heldRepairTurn.turnTicket() == ticket) {
+            heldRepairTurn.completer().releaseRepair(heldRepairTurn);
+            heldRepairTurn = null;
+        }
+    }
+
+    boolean startDeepCheck(TurnContinuation turn, RetrievalStep step, Player2PayerResolution.ApiBillingContext billing,
+            @Nullable DecisionTurnLease lease) {
+        Player2ServerRuntimeConfig config = Player2ServerConfigHolder.get();
+        if (!config.isEnableDeepCheckRephrase() || decisionAnswered || step.deepCheckAttempted()
+                || deepCheckAttemptsThisTurn >= config.getDeepCheckMaxAttemptsPerTurnClamped()
+                || step.p0() == null || step.p0().confidence() == null || step.retriever() == null
+                || RetrievalFailureReason.isCode(step.p0().confidence().reason())
+                || turn.lastUserMsgForRag() == null || !conversationTurnGate.accepts(turn.turnTicket())
+                || !decisionBotAlive() || !CompanionWorkGate.allowsInFlightWork(this)) return false;
+
+        Player2PayerResolution.ApiBillingContext current = decisionRecoveryBilling();
+        if (current == null || billing == null || billing.billingKey() == null
+                || !billing.billingKey().equals(current.billingKey())) return false;
+        DeepCheckBudgetGate.SkipReason skip = DeepCheckBudgetGate.preflight(billing);
+        if (skip != DeepCheckBudgetGate.SkipReason.NONE) {
+            traceDecision("deep_check_skipped_" + skip.name().toLowerCase(Locale.ROOT), step.p0());
+            return false;
+        }
+        if (!BudgetTracker.canAffordRepairAndChat(billing.billingKey(), deepCheckLimits(billing),
+                lease == null ? null : lease.chatSlot())) {
+            traceDecision("deep_check_keep_chat_slot", step.p0());
+            return false;
+        }
+        String goal = turn.lastUserMsgForRag().message();
+        String prompt = DeepCheckPrompt.buildUserPrompt(goal, step.p0().hits(), step.retriever().getRegistry(),
+                step.p0().confidence());
+        Supplier<DeepCheckRephraseService.Reply> request = deepCheckRequest(prompt);
+        CommandDecisionService.ServerScheduler scheduler = deepCheckScheduler();
+        String catalogue = DecisionCatalogueStamp.liveCommandSetHash(decisionCommandExecutor());
+        if (lease == null && !holdRepairBucket(turn)) return false;
+        if (!DeepCheckBudgetGate.reserveDeepCheckSlot(billing)) {
+            if (lease == null) releaseRepairBucket(turn.turnTicket());
+            return false;
+        }
+        if (lease != null && !decisionService().deferForFallback(lease)) return false;
+        deepCheckAttemptsThisTurn++;
+        lastDeepCheckTriggerReason = lease == null && step.p0().confidence().weak() ? "heuristic_weak" : "decision_fallback";
+        long ticket = turn.turnTicket();
+        try {
+            traceDecision("deep_check_start_" + lastDeepCheckTriggerReason, step.p0());
+            CompletableFuture.supplyAsync(() -> {
+                if (!Player2ServerConfigHolder.get().isEnableDeepCheckRephrase()
+                        || !conversationTurnGate.accepts(ticket) || (lease != null && lease.isClosed())
+                        || !CompanionWorkGate.allowsInFlightWork(this)) return null;
+                return request.get();
+            }, deepCheckExecutor()).orTimeout(LLMCompleter.chatWorkerTimeoutNanos(), TimeUnit.NANOSECONDS)
+                    .whenComplete((reply, error) -> {
+                        try {
+                            if (scheduler.schedule(() -> resumeDeepCheck(turn, step, lease, catalogue, reply))) return;
+                        } catch (RuntimeException refused) {
+                            LOGGER.warn("deep_check_schedule_refused");
+                        }
+                        finishDeepCheck(ticket, lease, DecisionOutcome.TerminalCause.SCHEDULE_FAILED);
+                    });
+        } catch (RuntimeException refused) {
+            // The held local prompt is still usable when no worker is available.
+            resumeDeepCheck(turn, step, lease, catalogue, null);
+        }
+        return true;
+    }
+
+    private void resumeDeepCheck(TurnContinuation turn, RetrievalStep step, @Nullable DecisionTurnLease lease,
+            String catalogue, @Nullable DeepCheckRephraseService.Reply reply) {
+        DecisionOutcome.TerminalCause cause = DecisionOutcome.TerminalCause.STALE_TICKET;
+        try {
+            if ((lease != null && lease.isClosed()) || !conversationTurnGate.accepts(turn.turnTicket())
+                    || !decisionBotAlive() || !CompanionWorkGate.allowsInFlightWork(this)) return;
+            cause = DecisionOutcome.TerminalCause.SUBMISSION_REFUSED;
+            CommandExecutor executor = decisionCommandExecutor();
+            ToolRetrievalService retriever = step.retriever();
+            Player2ServerRuntimeConfig config = Player2ServerConfigHolder.get();
+            RagDeepCheckPipeline.ApplyResult result = RagDeepCheckPipeline.ApplyResult.noOp(step.p0());
+            boolean changed = !Objects.equals(catalogue, DecisionCatalogueStamp.liveCommandSetHash(executor));
+            if (!changed && reply != null && config.isEnableDeepCheckRephrase()) {
+                try {
+                    result = RagDeepCheckPipeline.mergeAttempt(retriever, step.snapshot(),
+                            turn.lastUserMsgForRag().message(), config.getRagTopKClamped(), null,
+                            RetrievalConfidenceThresholds.fromConfig(config), step.p0(), reply.validate(executor));
+                } catch (RuntimeException invalid) {
+                    LOGGER.warn("deep_check_merge_failed");
+                }
+            }
+            if (changed || result.success()) {
+                RagPromptStateTransition updated = RagPromptStateTransition.fromActiveResult(result.activeResult(),
+                        config.isRagFallbackToFullList(), Set.of(), Set.of(), result.promptSource());
+                updated = updated.withGuidance(updated.guidance().merge(step.fallback().guidance()))
+                        .render(retriever.getRegistry(), executor);
+                RetrievalTurnSnapshot snapshot = synchronizeEffectiveRetrievalSnapshot(retriever);
+                applyRagPromptState(updated);
+                pendingLearnSuggestion = result.learnSuggestion()
+                        .filter(suggestion -> activePromptToolIds.contains(suggestion.toolId()));
+                if (snapshot != null) retrievalPromptCache.put(snapshot, cachedRetrievalHits, cachedValidCommandsBlock);
+            }
+            traceDecision(changed ? "deep_check_stale_catalogue" : !result.deepCheckAttempted()
+                    ? "deep_check_unavailable" : "deep_check_" + result.promptSource(), result.activeResult());
+            if (continueTurn(turn, lease == null ? null : lease.chatSlot())) {
+                cause = DecisionOutcome.TerminalCause.FALLBACK_SUBMITTED;
+            }
+        } finally {
+            finishDeepCheck(turn.turnTicket(), lease, cause);
+        }
+    }
+
+    private void finishDeepCheck(long ticket, @Nullable DecisionTurnLease lease, DecisionOutcome.TerminalCause cause) {
+        if (lease != null) {
+            decisionService().finishFallback(lease, cause);
+            if (activeDecisionLease == lease) activeDecisionLease = null;
+        } else {
+            releaseRepairBucket(ticket);
+            if (cause != DecisionOutcome.TerminalCause.FALLBACK_SUBMITTED) releaseProcessing(ticket);
+        }
     }
 
     /** The prompt a resumed decision turn uses, and whether it is the decision subset. */
@@ -2190,7 +2338,7 @@ public class AgentConversationData {
         if (!Objects.equals(preludeCatalogueHash, liveCatalogueHash)) {
             RagPromptStateTransition rerendered = RagPromptStateTransition.fromActiveResult(step.p0(),
                     Player2ServerConfigHolder.get().isRagFallbackToFullList(), Set.of(), Set.of(),
-                    step.promptSource()).render(registry, executor);
+                    step.promptSource()).withGuidance(step.fallback().guidance()).render(registry, executor);
             return new DecisionContinuation(rerendered, false, "decision_" + DecisionOutcome.STALE_CATALOGUE.code());
         }
         if (resolution.kind() == DecisionOutcome.Kind.ANSWERED) {
@@ -2282,6 +2430,7 @@ public class AgentConversationData {
         cachedValidCommandsBlock = transition.cachedValidCommandsBlock();
         pendingValidCommandsBlock = transition.pendingValidCommandsBlock();
         pendingFullCommandCatalog = transition.fullCatalog();
+        activeGuidance = transition.guidance();
         activeRagPromptMode = transition.mode().name();
         lastRagPromptSource = transition.source();
     }
@@ -2694,7 +2843,7 @@ public class AgentConversationData {
             Event lastEvent,
             long turnTicket) {
         Player2ServerRuntimeConfig config = Player2ServerConfigHolder.get();
-        if (!config.isEnableDeepCheckRephrase() || !RagDeepSearchCommands.isMetaCommandId(cmdId)) {
+        if (decisionAnswered || !config.isEnableDeepCheckRephrase() || !RagDeepSearchCommands.isMetaCommandId(cmdId)) {
             return false;
         }
         if (deepCheckAttemptsThisTurn >= config.getDeepCheckMaxAttemptsPerTurnClamped()) {
@@ -2779,7 +2928,7 @@ public class AgentConversationData {
         applyRagPromptState(RagPromptStateTransition.fromActiveResult(
                 applied.success() ? applied.activeResult() : null, true, Set.of(), Set.of(),
                 applied.success() ? applied.promptSource() : "retry_failed_full")
-                .render(retriever.getRegistry(), mod.getCommandExecutor()));
+                .withGoal(lastRagGoalText).render(retriever.getRegistry(), mod.getCommandExecutor()));
         pendingLearnSuggestion = applied.learnSuggestion()
                 .filter(suggestion -> activePromptToolIds.contains(suggestion.toolId()));
         // Prefix-cache restructure: do NOT mutate message 0 mid-turn (it would re-bust the cache and
@@ -2927,7 +3076,7 @@ public class AgentConversationData {
         ToolRetrievalService retriever = retrievalService;
         applyRagPromptState(RagPromptStateTransition.fromActiveResult(
                 null, true, Set.of(), Set.of(), DecisionOutcome.DECISION_RECOVERY.code())
-                .render(retriever == null ? null : retriever.getRegistry(), executor));
+                .withGuidance(activeGuidance).render(retriever == null ? null : retriever.getRegistry(), executor));
         decisionSubsetActive = false;
         traceDecision(DecisionOutcome.DECISION_RECOVERY.code(), null);
         return DecisionRecovery.STARTED;
@@ -2968,7 +3117,7 @@ public class AgentConversationData {
             long turnTicket) {
         Player2ServerRuntimeConfig config = Player2ServerConfigHolder.get();
         // A Jev shortlist has its own recovery policy. Deep Check must not bypass a disabled or skipped retry.
-        if (decisionSubsetActive || !config.isEnableDeepCheckRephrase() || postDecisionRetryAttempted) {
+        if (decisionAnswered || decisionSubsetActive || !config.isEnableDeepCheckRephrase() || postDecisionRetryAttempted) {
             return false;
         }
         String cmdId = resolveCommandId(command);

@@ -31,9 +31,9 @@ public final class PromptCompactionSelfTest {
     private static final String LEGACY_RAG_BLOCK_SHA256 =
             "cfd4ad8540adbdb603e54701b9b06dcb50701d81fe41474a206e1eb6eb661ad4";
     private static final String LEGACY_DEEP_PROMPT_SHA256 =
-            "5d93060902b0b9ddb5912bcc3fdd5764e2b7ed6e27cba2b362bc687eeeef349f";
+            "617fdd3de63f07d460967863a1df8191ba92e8bd03590fcb7c249b573aaa02f0";
     private static final String LEGACY_DEEP_INSTRUCTION_SHA256 =
-            "617f7683e58699c2682be57086b4cebb919c84021ea16f1852224bca8b06b2d8";
+            "4d9e82f0a08e279a34e85c0d3f21bd47af95fe8ad45c14c7264b74b53b75520a";
     private static final String LEGACY_DEEP_FOOTER_SHA256 =
             "af17d652eede02ed6ba1f8c5cd851e22f4134eb611590fa7c21e4d2531bd40d0";
 
@@ -106,7 +106,8 @@ public final class PromptCompactionSelfTest {
             StringBuilder compactFooter = new StringBuilder();
             RagDeepSearchCommands.appendPromptFooter(compactFooter);
             requireValidResponseExample(Prompts.getAINPCSystemPromptNoCommandsBlock(fixture, "Owner"));
-            require(compactDeep.contains("rag_deepsearch") && compactDeep.contains("same requested action already RUNNING"),
+            require(compactDeep.contains("rag_deepsearch") && compactDeep.contains("same requested action already RUNNING")
+                            && compactDeep.contains("Only if explicitly listed for this turn"),
                     "compact deep-search selection semantics missing");
             require(compactFooter.toString().contains("budget/attempt limit")
                             && compactFooter.toString().contains("choose a listed world command"),
@@ -134,6 +135,7 @@ public final class PromptCompactionSelfTest {
             RagDeepSearchCommands.appendPromptFooter(legacyFooter);
             String legacyDeepPrompt = Prompts.getAINPCSystemPromptNoCommandsBlock(fixture, "Owner");
             require(legacyDeep.contains("do not guess a poor fit")
+                            && legacyDeep.contains("Only if explicitly listed for this turn")
                             && legacyFooter.toString().contains("Respond with JSON command \"rag_deepsearch\""),
                     "legacy deep-search wording was not retained");
             requireFingerprint(legacy, LEGACY_NO_COMMANDS_SHA256, "no-command prompt");

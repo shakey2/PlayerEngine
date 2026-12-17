@@ -53,6 +53,22 @@ public final class DeepCheckRephraseService {
             RetrievalConfidence confidence,
             Player2PayerResolution.ApiBillingContext billing) {
         String prompt = DeepCheckPrompt.buildUserPrompt(ownerUtterance, firstPassHits, registry, confidence);
+        return request(apiService, prompt).validate(commandExecutor);
+    }
+
+    /** The I/O worker never reads a live command registry. Validation belongs to the continuation. */
+    public record Reply(JsonObject json, String skipReason) {
+        public DeepCheckAttemptResult validate(CommandExecutor executor) {
+            if (json == null) return DeepCheckAttemptResult.skipped(skipReason);
+            try {
+                return DeepCheckResponseValidator.validate(json, executor);
+            } catch (RuntimeException invalid) {
+                return DeepCheckAttemptResult.skipped("malformed_json");
+            }
+        }
+    }
+
+    public static Reply request(Player2APIService apiService, String prompt) {
         ConversationHistory history = new ConversationHistory(
                 "You output strict JSON only for command retrieval repair.", null);
         history.addUserMessage(prompt, apiService);
@@ -63,16 +79,16 @@ public final class DeepCheckRephraseService {
             JsonObject json = DeepCheckJsonParser.parseOrExtract(content);
             if (json == null) {
                 LOGGER.warn("[B5] deep-check malformed_json");
-                return DeepCheckAttemptResult.skipped("malformed_json");
+                return new Reply(null, "malformed_json");
             }
-            return DeepCheckResponseValidator.validate(json, commandExecutor);
+            return new Reply(json, "");
         } catch (Exception e) {
             String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
             if (msg.contains("budget_hard")) {
-                return DeepCheckAttemptResult.skipped("budget_hard_skip");
+                return new Reply(null, "budget_hard_skip");
             }
-            LOGGER.warn("[B5] deep-check failed: {}", msg);
-            return DeepCheckAttemptResult.skipped("deep_check_request_failed");
+            LOGGER.warn("[B5] deep-check failed: {}", e.getClass().getSimpleName());
+            return new Reply(null, "deep_check_request_failed");
         }
     }
 }

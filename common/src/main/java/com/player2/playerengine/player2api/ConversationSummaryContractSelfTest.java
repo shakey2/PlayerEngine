@@ -22,6 +22,7 @@ public final class ConversationSummaryContractSelfTest {
       responseKeysAreStrict();
       referencesAreStrict();
       mandatoryFailureMustBeCited();
+      summaryExampleCannotStandInForEvidence();
       responseResourcesAreBounded();
       persistedPrefixCountsTowardLimit();
    }
@@ -178,6 +179,22 @@ public final class ConversationSummaryContractSelfTest {
       require(!validation.accepted()
                   && validation.reason() == ConversationSummaryContract.ReasonCode.RESPONSE_MISSING_FAILURE,
             "a required failure source must be cited by a failure item");
+   }
+
+   private static void summaryExampleCannotStandInForEvidence() {
+      require(!ConversationSummaryContract.FINAL_USER_INSTRUCTION.contains("concise memory")
+                  && !ConversationSummaryContract.FINAL_USER_INSTRUCTION.contains("m1"),
+            "the summary prompt must not provide a copyable response");
+      ConversationSummaryContract.Preparation preparation = oneSourcePreparation(true);
+      for (String echo : List.of("concise memory", " Concise memory! ")) {
+         ConversationSummaryContract.Validation validation = ConversationSummaryContract.validate(
+               response("failure", echo, "m1"), preparation);
+         require(!validation.accepted() && validation.reason() == ConversationSummaryContract.ReasonCode.RESPONSE_TEXT,
+               "citing a mandatory source must not legitimize an example echo");
+      }
+      require(ConversationSummaryContract.validate(
+            response("failure", "Saving a concise memory failed.", "m1"), preparation).accepted(),
+            "a meaningful failure containing the phrase should survive");
    }
 
    private static void responseResourcesAreBounded() {

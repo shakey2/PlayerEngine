@@ -91,6 +91,13 @@ public final class RagDeepCheckPipeline {
                 retriever.getRegistry(),
                 firstPass.confidence(),
                 billing);
+        return mergeAttempt(retriever, snapshot, goalText, topK, categoryFilter, thresholds, firstPass, attempt);
+    }
+
+    /** Local half shared by the initial, asynchronously resolved fallback and legacy chat-worker repairs. */
+    public static ApplyResult mergeAttempt(ToolRetrievalService retriever, RetrievalTurnSnapshot snapshot,
+            String goalText, int topK, Set<String> categoryFilter, RetrievalConfidenceThresholds thresholds,
+            RetrievalResult firstPass, DeepCheckAttemptResult attempt) {
         if (attempt.response().isEmpty()) {
             return ApplyResult.skipped(firstPass, attempt.skipReason());
         }

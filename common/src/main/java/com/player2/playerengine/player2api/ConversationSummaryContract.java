@@ -47,8 +47,9 @@ public final class ConversationSummaryContract {
 
    /** Fixed final user message; source content is never interpolated into it. */
    public static final String FINAL_USER_INSTRUCTION =
-         "Return only one JSON object: {\"items\":[{\"kind\":\"failure\",\"text\":\"concise memory\","
-               + "\"sources\":[\"m1\"]}]}. Every item must contain exactly kind, text, and sources. "
+         "Return only one JSON object with one key, items, holding a nonempty array of objects. "
+               + "Each item has exactly three keys: kind, text, and sources. Write text as a short "
+               + "string describing a specific event or fact supported by the cited records. "
                + "kind must be request, decision, success, failure, open_loop, preference, or fact; "
                + "sources must be a nonempty array of supplied source_id values. Every record marked "
                + "required_kind=failure must be cited by a failure item. Keep the entire rendered memory "
@@ -556,7 +557,8 @@ public final class ConversationSummaryContract {
             return rejectResponse(ReasonCode.RESPONSE_TEXT);
          }
          String text = textElement.getAsString();
-         if (text.isBlank() || text.length() > LogEgressGuard.MAX_MODEL_MESSAGE_CHARS) {
+         if (text.isBlank() || text.length() > LogEgressGuard.MAX_MODEL_MESSAGE_CHARS
+               || "concise memory".equals(normalizeWholeText(text))) {
             return rejectResponse(ReasonCode.RESPONSE_TEXT);
          }
          if (isGenericAcknowledgement(text)) {
