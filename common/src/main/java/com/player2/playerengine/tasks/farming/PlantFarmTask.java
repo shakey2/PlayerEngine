@@ -34,6 +34,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Blocks;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -660,7 +661,7 @@ public final class PlantFarmTask extends Task
             phase = PlantFarmPhase.SCAN;
             return null;
         }
-        BlockPos stance = chooseStance(target);
+        BlockPos stance = chooseStance(target, Set.of());
         if (stance == null) {
             requestFailure(PlantFarmReason.NO_SAFE_STANCE);
             return null;
@@ -698,6 +699,7 @@ public final class PlantFarmTask extends Task
             mutationChild = PlantFarmBlockTask.forSugarCane(
                     target, stance, descriptors.get(requestIndex), center, direction,
                     caneOperationId, sequence)
+                    .withCaneRepositioning(missed -> chooseStance(target, missed))
                     .withAttemptGate(() -> advanceCanePlantAttempt(target, before, after,
                             sequence));
         } else {
@@ -880,22 +882,48 @@ public final class PlantFarmTask extends Task
                 .above().immutable();
     }
 
-    private BlockPos chooseStance(BlockPos target) {
+    private BlockPos chooseStance(BlockPos target, Set<BlockPos> missed) {
         if (farm.farmData().isSugarCaneTrench()) {
             Direction direction = farm.farmData().direction().orElseThrow();
-            for (Direction candidateDirection : Direction.Plane.HORIZONTAL) {
-                BlockPos candidate = target.relative(candidateDirection).immutable();
-                if (!SugarCaneFarmGeometry.containsProtectedColumn(center, direction, candidate)
-                        && FarmStanceNavigation.hasPlannerSafeLiveGeometry(controller, candidate)) {
-                    return candidate;
-                }
-            }
-            return null;
+            return chooseCaneStance(center, direction, target, FarmStanceNavigation.CaneReach.live(controller),
+                    at -> !missed.contains(at) && FarmStanceNavigation.safeCaneBank(controller, at),
+                    at -> missed.contains(at) ? FarmStanceNavigation.CaneBedStance.UNSAFE
+                            : FarmStanceNavigation.caneBedStance(controller, at));
         }
         for (BlockPos candidate : FarmPlotGeometry.stanceCandidates(center, target)) {
             if (FarmStanceNavigation.hasPlannerSafeLiveGeometry(controller, candidate)) {
                 return candidate;
             }
+        }
+        return null;
+    }
+
+    /** Keep a clear current stance first. Otherwise minimize movement across the entire level reach area. */
+    static BlockPos chooseCaneStance(BlockPos source, Direction direction, BlockPos target,
+            FarmStanceNavigation.CaneReach aim,
+            java.util.function.Predicate<BlockPos> safeOutside,
+            java.util.function.Function<BlockPos, FarmStanceNavigation.CaneBedStance> bed) {
+        List<BlockPos> bases = SugarCaneFarmGeometry.baseCells(source, direction);
+        int radius = aim.radius();
+        if (!bases.contains(target) || radius == 0) return null;
+        List<BlockPos> channel = SugarCaneFarmGeometry.waterCells(source, direction);
+        List<BlockPos> candidates = new ArrayList<>();
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+                if (dx == 0 && dz == 0) continue;
+                BlockPos at = target.offset(dx, 0, dz);
+                if (!channel.contains(at.below())) candidates.add(at);
+            }
+        }
+        candidates.sort(Comparator.comparingDouble((BlockPos at) -> at.distSqr(aim.current()))
+                .thenComparingDouble(at -> at.distSqr(target)));
+        for (BlockPos at : candidates) {
+            if (bases.contains(at)) {
+                if (bed.apply(at) == FarmStanceNavigation.CaneBedStance.UNSAFE) continue;
+            } else if (!safeOutside.test(at)) {
+                continue;
+            }
+            if (aim.canAim(at, target.below())) return at.immutable();
         }
         return null;
     }

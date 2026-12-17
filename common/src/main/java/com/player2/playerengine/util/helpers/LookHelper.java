@@ -66,7 +66,7 @@ public interface LookHelper {
               && blockHit.getDirection() == side;
    }
 
-   private static List<Vec3> faceTargetPoints(BlockPos target, Direction side) {
+   static List<Vec3> faceTargetPoints(BlockPos target, Direction side) {
       final double inside = 0.001;
       double face = side.getAxisDirection() == Direction.AxisDirection.POSITIVE
               ? 1.0 - inside

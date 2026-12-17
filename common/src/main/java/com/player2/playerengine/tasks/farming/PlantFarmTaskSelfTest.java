@@ -12,12 +12,23 @@ import com.player2.playerengine.agentic.elliegps.WaypointTypes;
 import com.player2.playerengine.tasks.base.TaskSuspensionCause;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.FluidState;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Server-free checks for the ordered planting root's resume and terminal barriers. */
 public final class PlantFarmTaskSelfTest {
@@ -29,11 +40,181 @@ public final class PlantFarmTaskSelfTest {
     public static void runAll() {
         committedAutomaticCandidateCannotSwitch();
         completedRequestMayFillFinalSlot();
+        caneStanceWithLowerBank();
+        caneFootingAndClearance();
+        caneEdgeArrival();
         transientDetachPreservesDurableCursorAndReceipt();
         issuedMutationRequiresTerminalReconciliation();
         unsettledCaneIntentCannotCommitOrCancelAsComplete();
         caneCommitRequiresFreshValidScan();
         terminalOutcomeResolutionIsExactOnce();
+    }
+
+    private static final class Trench implements BlockGetter {
+        final Map<BlockPos, BlockState> cells = new HashMap<>();
+        final ArmorStand viewer = new ArmorStand(EntityType.ARMOR_STAND, null);
+        @Override public BlockState getBlockState(BlockPos pos) {
+            return cells.getOrDefault(pos, Blocks.AIR.defaultBlockState());
+        }
+        @Override public BlockEntity getBlockEntity(BlockPos pos) { return null; }
+        @Override public FluidState getFluidState(BlockPos pos) { return getBlockState(pos).getFluidState(); }
+        @Override public int getHeight() { return 384; }
+        @Override public int getMinBuildHeight() { return -64; }
+
+        FarmStanceNavigation.CaneBedStance stance(BlockPos feet) {
+            return FarmStanceNavigation.caneBedStance(this, feet, at -> true);
+        }
+    }
+
+    private static FarmStanceNavigation.CaneReach aim(Trench level, BlockPos current, double reach) {
+        return new FarmStanceNavigation.CaneReach(current, Vec3.atBottomCenterOf(current).add(0, 1.62, 0),
+                1.62, reach, p -> true, (from, to) -> level.clip(new ClipContext(from, to,
+                        ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE,
+                        level.viewer)));
+    }
+
+    /** The third base is beside a one-block drop. Both bases by the source are already planted. */
+    private static void caneStanceWithLowerBank() {
+        BlockPos source = new BlockPos(0, 64, 0);
+        var unsafe = FarmStanceNavigation.CaneBedStance.UNSAFE;
+        for (Direction dir : Direction.Plane.HORIZONTAL) {
+            Trench level = new Trench();
+            List<BlockPos> bases = SugarCaneFarmGeometry.baseCells(source, dir);
+            for (BlockPos base : bases) level.cells.put(base.below(), Blocks.GRASS_BLOCK.defaultBlockState());
+            for (BlockPos channel : SugarCaneFarmGeometry.waterCells(source, dir)) {
+                level.cells.put(channel, Blocks.WATER.defaultBlockState());
+            }
+            BlockPos prior = bases.get(0);
+            BlockPos target = bases.get(2);
+            BlockPos next = bases.get(4);
+            BlockPos bank = target.relative(dir.getClockWise());
+            BlockPos diagonal = bank.relative(dir);
+            BlockPos offset = bank.relative(dir, 2);
+            BlockPos across = target.relative(dir.getCounterClockWise(), 3);
+            level.cells.put(bank.below(2), Blocks.GRASS_BLOCK.defaultBlockState());
+            level.cells.put(prior, Blocks.SUGAR_CANE.defaultBlockState());
+            level.cells.put(bases.get(1), Blocks.SUGAR_CANE.defaultBlockState());
+            for (BlockPos p : List.of(diagonal, offset, across)) {
+                level.cells.put(p.below(), Blocks.GRASS_BLOCK.defaultBlockState());
+            }
+
+            var fromTarget = aim(level, target, 4.5);
+            for (BlockPos only : List.of(diagonal, offset, across)) {
+                require(only.equals(PlantFarmTask.chooseCaneStance(source, dir, target, fromTarget,
+                        only::equals, at -> unsafe)), "step off target onto sole clear spot " + only);
+            }
+            require(offset.equals(PlantFarmTask.chooseCaneStance(source, dir, target, aim(level, offset, 4.5),
+                    offset::equals, level::stance)), "stay if the current offset already has a clear click");
+            require(PlantFarmTask.chooseCaneStance(source, dir, target, aim(level, target, 3.0),
+                    across::equals, at -> unsafe) == null, "respect shorter controller reach");
+            require(PlantFarmTask.chooseCaneStance(source, dir, target, fromTarget,
+                    p -> p.equals(target) || p.equals(source.relative(dir).above()), at -> unsafe) == null,
+                    "exclude target and channel");
+            require(PlantFarmTask.chooseCaneStance(source, dir, source.above(), fromTarget,
+                    at -> true, level::stance) == null, "reject planting on the channel");
+
+            BlockPos screen = bases.get(3);
+            level.cells.put(screen, Blocks.SUGAR_CANE.defaultBlockState());
+            require(!fromTarget.canAim(across, target.below()), "a short stalk can intercept the cross-bank click");
+            require(diagonal.equals(PlantFarmTask.chooseCaneStance(source, dir, target, aim(level, across, 4.5),
+                    at -> at.equals(across) || at.equals(diagonal), at -> unsafe)),
+                    "walk to a visible diagonal instead of clicking through the stalk");
+            level.cells.remove(screen);
+            require(next.equals(PlantFarmTask.chooseCaneStance(source, dir, target, fromTarget,
+                    at -> false, at -> at.equals(next) ? level.stance(at) : unsafe)), "stand on an open bed");
+            require(prior.equals(PlantFarmTask.chooseCaneStance(source, dir, target, fromTarget,
+                    at -> false, at -> at.equals(prior) ? level.stance(at) : unsafe)), "stand in short cane");
+            level.cells.put(prior.above(), Blocks.SUGAR_CANE.defaultBlockState());
+            require(level.stance(prior) != unsafe && !fromTarget.canAim(prior, target.below()),
+                    "tall cane is walkable but can block the eye ray");
+            level.cells.put(prior.above(), Blocks.STONE.defaultBlockState());
+            require(PlantFarmTask.chooseCaneStance(source, dir, target, fromTarget,
+                    at -> false, at -> at.equals(prior) ? level.stance(at) : unsafe) == null, "blocked head");
+            level.cells.remove(prior.above());
+
+            for (int i = 2; i < bases.size(); i++) {
+                BlockPos slot = bases.get(i);
+                var preview = aim(level, slot, 4.5);
+                BlockPos stance = PlantFarmTask.chooseCaneStance(source, dir, slot, preview,
+                        p -> level.getBlockState(p.below()).is(Blocks.GRASS_BLOCK), level::stance);
+                require(stance != null && !stance.equals(slot) && preview.canAim(stance, slot.below())
+                        && !SugarCaneFarmGeometry.waterCells(source, dir).contains(stance.below()),
+                        "remaining planting slots have dry stances with a clear click");
+                level.cells.put(slot, Blocks.SUGAR_CANE.defaultBlockState());
+            }
+            require(SugarCaneFarmGeometry.containsProtectedColumn(source, dir, prior)
+                    && level.getBlockState(prior).is(Blocks.SUGAR_CANE), "walking retains protected cane");
+        }
+    }
+
+    private static void caneEdgeArrival() {
+        Trench level = new Trench();
+        BlockPos source = new BlockPos(0, 64, 0);
+        Direction dir = Direction.SOUTH;
+        BlockPos target = SugarCaneFarmGeometry.baseCells(source, dir).get(2);
+        BlockPos far = target.offset(-4, 0, 1);
+        BlockPos near = target.offset(-3, 0, 1);
+        for (BlockPos cell : List.of(target, far, near)) {
+            level.cells.put(cell.below(), Blocks.GRASS_BLOCK.defaultBlockState());
+        }
+        var center = aim(level, far, 4.5);
+        var edge = new FarmStanceNavigation.CaneReach(far, center.eyes().add(-0.45, 0, 0),
+                center.eyeHeight(), center.reach(), center.loaded(), center.trace());
+        require(center.canAim(far, target.below()) && !edge.canAim(far, target.below()),
+                "arrival at the edge can lose reach");
+        require(!FarmStanceNavigation.walkableCaneSupport(Blocks.MAGMA_BLOCK.defaultBlockState())
+                && !FarmStanceNavigation.walkableCaneSupport(Blocks.HONEY_BLOCK.defaultBlockState())
+                && FarmStanceNavigation.walkableCaneSupport(Blocks.GRASS_BLOCK.defaultBlockState()),
+                "reject sturdy banks that pathfinding forbids");
+        var child = PlantFarmBlockTask.forSugarCane(target, far,
+                FarmPlantingItemResolver.resolve(Items.SUGAR_CANE).descriptor(), source, dir, "edge", 1);
+        require(!(boolean) invoke(child, "retryCaneApproach", new Class<?>[0]), "fixed setup stays fixed");
+        child.withCaneRepositioning(missed -> PlantFarmTask.chooseCaneStance(source, dir, target, edge,
+                at -> !missed.contains(at) && (at.equals(far) || at.equals(near)),
+                at -> FarmStanceNavigation.CaneBedStance.UNSAFE));
+        require((boolean) invoke(child, "retryCaneApproach", new Class<?>[0])
+                && child.target().equals(target) && child.stance().equals(near) && !child.hasIssuedMutation(),
+                "move closer before input while retaining the original target");
+        require(!(boolean) invoke(child, "retryCaneApproach", new Class<?>[0]),
+                "do not bounce back to earlier misses");
+        set(child, "attempts", 1);
+        child.withCaneRepositioning(missed -> { throw new AssertionError("must settle the receipt"); });
+        require(!(boolean) invoke(child, "retryCaneApproach", new Class<?>[0]), "never move a pending receipt");
+    }
+
+    private static void caneFootingAndClearance() {
+        BlockPos feet = new BlockPos(0, 65, 0);
+        Trench level = new Trench();
+        level.cells.put(feet.below(), Blocks.SAND.defaultBlockState());
+        level.cells.put(feet, Blocks.SUGAR_CANE.defaultBlockState());
+        var unsafe = FarmStanceNavigation.CaneBedStance.UNSAFE;
+        require(level.stance(feet) == unsafe, "floating sand");
+        level.cells.put(feet.below(2), Blocks.SAND.defaultBlockState());
+        require(level.stance(feet) == unsafe, "falling floor under sand");
+        level.cells.put(feet.below(2), Blocks.STONE.defaultBlockState());
+        require(level.stance(feet) == FarmStanceNavigation.CaneBedStance.SHORT_CANE, "supported sand");
+        for (BlockPos missing : List.of(feet.above(), feet, feet.below(), feet.below(2))) {
+            require(FarmStanceNavigation.caneBedStance(level, feet, p -> !p.equals(missing)) == unsafe,
+                    "reject unloaded cells");
+        }
+        level.cells.put(feet.below(), Blocks.DIRT.defaultBlockState());
+        level.cells.put(feet.above(), Blocks.SUGAR_CANE.defaultBlockState());
+        require(level.stance(feet) == FarmStanceNavigation.CaneBedStance.TALL_CANE, "dry tall cane is passable");
+        level.cells.remove(feet);
+        require(level.stance(feet) == unsafe, "detached upper cane");
+        level.cells.remove(feet.above());
+        for (var hazard : List.of(Blocks.WATER, Blocks.LAVA, Blocks.STONE, Blocks.CACTUS, Blocks.FIRE, Blocks.CHEST)) {
+            level.cells.put(feet, hazard.defaultBlockState());
+            require(level.stance(feet) == unsafe, "unsafe feet " + hazard);
+            level.cells.put(feet, Blocks.SUGAR_CANE.defaultBlockState());
+            level.cells.put(feet.above(), hazard.defaultBlockState());
+            require(level.stance(feet) == unsafe, "unsafe head " + hazard);
+            level.cells.remove(feet.above());
+        }
+        level.cells.put(feet.below(), Blocks.WATER.defaultBlockState());
+        require(level.stance(feet) == unsafe, "water under cane");
+        level.cells.remove(feet.below());
+        require(level.stance(feet) == unsafe, "missing support");
     }
 
     private static void completedRequestMayFillFinalSlot() {

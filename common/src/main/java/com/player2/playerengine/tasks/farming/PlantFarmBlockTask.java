@@ -16,7 +16,10 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.HitResult;
 
+import java.util.HashSet;
 import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
 import java.util.function.BooleanSupplier;
 import java.util.Optional;
 
@@ -25,7 +28,10 @@ public final class PlantFarmBlockTask extends Task implements FarmMutationReceip
     private static final int RETRY_DELAY_TICKS = 10;
 
     private final BlockPos target;
-    private final BlockPos stance;
+    private final BlockPos initialStance;
+    private BlockPos stance;
+    private Function<Set<BlockPos>, BlockPos> reselect;
+    private final Set<BlockPos> missedStances = new HashSet<>();
     private final FarmPlantingItemResolver.Descriptor descriptor;
     private final BlockPos caneSource;
     private final Direction caneDirection;
@@ -59,7 +65,8 @@ public final class PlantFarmBlockTask extends Task implements FarmMutationReceip
             BlockPos caneSource, Direction caneDirection,
             String operationId, int receiptSequence) {
         this.target = Objects.requireNonNull(target, "target").immutable();
-        this.stance = Objects.requireNonNull(stance, "stance").immutable();
+        this.initialStance = Objects.requireNonNull(stance, "stance").immutable();
+        this.stance = initialStance;
         this.descriptor = Objects.requireNonNull(descriptor, "descriptor");
         this.caneSource = caneSource == null ? null : caneSource.immutable();
         this.caneDirection = caneDirection;
@@ -127,7 +134,7 @@ public final class PlantFarmBlockTask extends Task implements FarmMutationReceip
             fail(FarmTaskReason.MANIFEST_DRIFT);
             return;
         }
-        if (!FarmStanceNavigation.hasPlannerSafeLiveGeometry(controller, stance)) {
+        if (!safePlantingStance()) {
             fail(FarmTaskReason.INTERACTION_DENIED);
         }
     }
@@ -165,7 +172,7 @@ public final class PlantFarmBlockTask extends Task implements FarmMutationReceip
             return null;
         }
         if (!validPrecondition()
-                || !FarmStanceNavigation.hasPlannerSafeLiveGeometry(controller, stance)) {
+                || !safePlantingStance()) {
             fail(FarmTaskReason.MANIFEST_DRIFT);
             return null;
         }
@@ -187,7 +194,7 @@ public final class PlantFarmBlockTask extends Task implements FarmMutationReceip
         BlockPos support = target.below();
         Optional<Rotation> reach = LookHelper.getReach(controller, support, Direction.UP);
         if (reach.isEmpty()) {
-            fail(FarmTaskReason.INTERACTION_DENIED);
+            if (!retryCaneApproach()) fail(FarmTaskReason.INTERACTION_DENIED);
             return null;
         }
         if (!LookHelper.isLookingAt(controller, reach.get())) {
@@ -260,6 +267,35 @@ public final class PlantFarmBlockTask extends Task implements FarmMutationReceip
                 confirmedSurvivalConsumptions,
                 itemCountBefore,
                 countRequestedItem());
+    }
+
+    /** Only ordered planting opts in. Setup retains its fixed stance. */
+    PlantFarmBlockTask withCaneRepositioning(Function<Set<BlockPos>, BlockPos> selector) {
+        if (!isCane()) throw new IllegalStateException("repositioning is cane-only");
+        reselect = Objects.requireNonNull(selector);
+        return this;
+    }
+
+    // Arrival can be at the edge of the cell. Try another angle before any physical input.
+    // One visit per candidate, still under the original no-progress deadline and receipt.
+    private boolean retryCaneApproach() {
+        if (reselect == null || hasIssuedMutation() || !missedStances.add(stance)) return false;
+        BlockPos alternative = reselect.apply(Set.copyOf(missedStances));
+        if (alternative == null || alternative.equals(target) || missedStances.contains(alternative)) return false;
+        stance = alternative.immutable();
+        return true;
+    }
+
+    /** Recheck the same movement exception at start and on every approach tick, including after growth. */
+    private boolean safePlantingStance() {
+        if (reselect == null) return FarmStanceNavigation.hasPlannerSafeLiveGeometry(controller, stance);
+        if (SugarCaneFarmGeometry.containsProtectedColumn(caneSource, caneDirection, stance)) {
+            return !stance.equals(target)
+                    && SugarCaneFarmGeometry.baseCells(caneSource, caneDirection).contains(stance)
+                    && FarmStanceNavigation.caneBedStance(controller, stance)
+                            != FarmStanceNavigation.CaneBedStance.UNSAFE;
+        }
+        return FarmStanceNavigation.safeCaneBank(controller, stance);
     }
 
     private boolean validPrecondition() {
@@ -397,7 +433,7 @@ public final class PlantFarmBlockTask extends Task implements FarmMutationReceip
     protected boolean isEqual(Task other) {
         return other instanceof PlantFarmBlockTask task
                 && task.target.equals(target)
-                && task.stance.equals(stance)
+                && task.initialStance.equals(initialStance)
                 && task.descriptor.item() == descriptor.item();
     }
 
