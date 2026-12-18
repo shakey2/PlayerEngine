@@ -12,11 +12,17 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Fallable;
 import net.minecraft.world.level.block.LiquidBlockContainer;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Optional;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 /** Keeps frozen farm-action arrival checks aligned with Baritone's logical feet coordinates. */
@@ -86,18 +92,78 @@ final class FarmStanceNavigation {
             return Double.isFinite(reach) && reach > 0 ? Math.min(5, (int) Math.ceil(reach)) : 0;
         }
 
-        boolean canAim(BlockPos at, BlockPos support) {
-            Vec3 from = current.equals(at) ? eyes : Vec3.atBottomCenterOf(at).add(0.0, eyeHeight, 0.0);
+        private Vec3 eyesAt(BlockPos at) {
+            return current.equals(at) ? eyes : Vec3.atBottomCenterOf(at).add(0.0, eyeHeight, 0.0);
+        }
+
+        private boolean loadedRay(BlockPos at, BlockPos target) {
             // A short diagonal can cross either corner chunk. Never load a new chunk to test an angle.
-            if (!loaded.test(at) || !loaded.test(support)
-                    || !loaded.test(new BlockPos(at.getX(), at.getY(), support.getZ()))
-                    || !loaded.test(new BlockPos(support.getX(), at.getY(), at.getZ()))) return false;
+            return loaded.test(at) && loaded.test(target)
+                    && loaded.test(new BlockPos(at.getX(), at.getY(), target.getZ()))
+                    && loaded.test(new BlockPos(target.getX(), at.getY(), at.getZ()));
+        }
+
+        // Interior samples of the cane outline. Never accept a hit on the retained base or another stalk.
+        private static final double[] SAMPLES = {0.5, 0.2, 0.8};
+
+        Optional<Vec3> upperPoint(BlockPos at, BlockPos upper) {
+            if (radius() == 0 || !loadedRay(at, upper)) return Optional.empty();
+            Vec3 from = eyesAt(at);
+            for (double y : SAMPLES) {
+                for (double x : SAMPLES) {
+                    for (double z : SAMPLES) {
+                        Vec3 p = new Vec3(upper.getX() + x, upper.getY() + y, upper.getZ() + z);
+                        if (from.distanceToSqr(p) <= reach * reach
+                                && trace.apply(from, p) instanceof BlockHitResult hit
+                                && hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(upper)) {
+                            return Optional.of(p);
+                        }
+                    }
+                }
+            }
+            return Optional.empty();
+        }
+
+        boolean canAim(BlockPos at, BlockPos support) {
+            if (!loadedRay(at, support)) return false;
+            Vec3 from = eyesAt(at);
             for (Vec3 point : LookHelper.faceTargetPoints(support, Direction.UP)) {
                 if (from.distanceToSqr(point) <= reach * reach
                         && LookHelper.isBlockFaceHit(trace.apply(from, point), support, Direction.UP)) return true;
             }
             return false;
         }
+    }
+
+    /** Keep a clear current stance first. Otherwise minimize movement across the entire level reach area. */
+    static BlockPos chooseCaneStance(BlockPos source, Direction direction, BlockPos target,
+            CaneReach aim,
+            Predicate<BlockPos> safeOutside,
+            Function<BlockPos, CaneBedStance> bed,
+            Predicate<BlockPos> visible) {
+        List<BlockPos> bases = SugarCaneFarmGeometry.baseCells(source, direction);
+        int radius = aim.radius();
+        if (!bases.contains(target) || radius == 0) return null;
+        List<BlockPos> channel = SugarCaneFarmGeometry.waterCells(source, direction);
+        List<BlockPos> candidates = new ArrayList<>();
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+                if (dx == 0 && dz == 0) continue;
+                BlockPos at = target.offset(dx, 0, dz);
+                if (!channel.contains(at.below())) candidates.add(at);
+            }
+        }
+        candidates.sort(Comparator.comparingDouble((BlockPos at) -> at.distSqr(aim.current()))
+                .thenComparingDouble(at -> at.distSqr(target)));
+        for (BlockPos at : candidates) {
+            if (bases.contains(at)) {
+                if (bed.apply(at) == CaneBedStance.UNSAFE) continue;
+            } else if (!safeOutside.test(at)) {
+                continue;
+            }
+            if (visible.test(at)) return at.immutable();
+        }
+        return null;
     }
 
     static boolean safeCaneBank(PlayerEngineController controller, BlockPos feet) {

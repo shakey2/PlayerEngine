@@ -29,6 +29,29 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
 
 public class AdditionalBaritoneSettings {
+   // Bot-local task scope. A path may never build or dig under this restriction. Only a
+   // verified task action can authorize a left click, against the actual block under the cursor.
+   private volatile Predicate<BlockPos> navigationBreakGate;
+
+   public synchronized boolean beginWalkOnly(Predicate<BlockPos> gate) {
+      if (gate == null || navigationBreakGate != null) return false;
+      navigationBreakGate = gate;
+      return true;
+   }
+
+   public synchronized void endWalkOnly(Predicate<BlockPos> gate) {
+      if (navigationBreakGate == gate) navigationBreakGate = null;
+   }
+
+   public boolean walkOnly() {
+      return navigationBreakGate != null;
+   }
+
+   public boolean permitsBreakInput(BlockPos hit) {
+      Predicate<BlockPos> gate = navigationBreakGate;
+      return gate == null || gate.test(hit);
+   }
+
    private final Object breakMutex = new Object();
    private final Object placeMutex = new Object();
    private final Object propertiesMutex = new Object();

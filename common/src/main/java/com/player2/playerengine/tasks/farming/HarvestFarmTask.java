@@ -17,6 +17,8 @@ import com.player2.playerengine.agentic.elliegps.WaypointSearchResult;
 import com.player2.playerengine.agentic.elliegps.WaypointSearchService;
 import com.player2.playerengine.agentic.elliegps.WaypointSearchStatus;
 import com.player2.playerengine.agentic.elliegps.WaypointTypes;
+import com.player2.playerengine.automaton.AdditionalBaritoneSettings;
+import com.player2.playerengine.automaton.api.utils.input.Input;
 import com.player2.playerengine.structureprotection.PlayerPlacedBlockStore;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TrackedTaskOutcomeProvider;
@@ -39,6 +41,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /**
  * One finite mature-only pass over a typed EllieGPS farm.
@@ -91,6 +94,9 @@ public final class HarvestFarmTask extends Task implements TrackedTaskOutcomePro
     private BlockPos center;
     private List<BlockPos> matureCandidates = List.of();
     private int targetIndex;
+    private BlockPos previousCut;
+    private AdditionalBaritoneSettings walkOnlyOwner;
+    private final Predicate<BlockPos> harvestInput = this::permitsHarvestInput;
     private VerifiedBreakBlockTask breakChild;
     private Task pickupMoveChild;
     private UUID pickupMoveTarget;
@@ -168,6 +174,7 @@ public final class HarvestFarmTask extends Task implements TrackedTaskOutcomePro
         farm = null;
         center = exactCenter;
         matureCandidates = List.of();
+        previousCut = null;
         targetIndex = 0;
         breakChild = null;
         pickupMoveChild = null;
@@ -315,6 +322,11 @@ public final class HarvestFarmTask extends Task implements TrackedTaskOutcomePro
                 fail(FarmTaskReason.STALE_CENTER);
                 return null;
             }
+            if (!claimWalkOnly(controller.getExtraBaritoneSettings())) {
+                fail(FarmTaskReason.INTERACTION_DENIED);
+                return null;
+            }
+            stopMovement();
         } else if (!FarmInteractionPostconditions.isStandaloneWaterSource(
                 controller.getWorld().getBlockState(center))) {
             fail(FarmTaskReason.STALE_CENTER);
@@ -337,7 +349,7 @@ public final class HarvestFarmTask extends Task implements TrackedTaskOutcomePro
             fail(scanFailure);
             return null;
         }
-        matureCandidates = scan.matureCandidates();
+        matureCandidates = new ArrayList<>(scan.matureCandidates());
         matureFound = matureCandidates.size();
         targetIndex = 0;
         if (matureFound > 0) {
@@ -360,6 +372,7 @@ public final class HarvestFarmTask extends Task implements TrackedTaskOutcomePro
             }
             if (breakChild.isSuccessful()) {
                 harvested++;
+                previousCut = breakChild.target();
             } else if (breakChild.wasPreAttemptTargetDrift()) {
                 raceSkipped++;
             } else if (breakChild.reason() == FarmTaskReason.CHUNK_UNLOADED
@@ -378,6 +391,10 @@ public final class HarvestFarmTask extends Task implements TrackedTaskOutcomePro
         }
 
         while (targetIndex < matureCandidates.size()) {
+            if (farm.farmData().isSugarCaneTrench()) {
+                CaneHarvestRoute.promoteNext(controller, matureCandidates, targetIndex, previousCut, center,
+                        farm.farmData().direction().orElseThrow());
+            }
             BlockPos target = matureCandidates.get(targetIndex);
             if (!controller.getChunkTracker().isChunkLoaded(target)) {
                 fail(FarmTaskReason.CHUNK_UNLOADED);
@@ -469,7 +486,11 @@ public final class HarvestFarmTask extends Task implements TrackedTaskOutcomePro
         }
 
         pickupEmptyTicks = 0;
-        ItemEntity target = active.get(0);
+        // Keep the original bounded eligibility and identity accounting. Route between eligible cane
+        // drops from the companion's position rather than repeatedly returning to the water source.
+        ItemEntity target = farm.farmData().isSugarCaneTrench()
+                ? active.stream().min(dropComparatorFrom(controller.getPlayer().position())).orElseThrow()
+                : active.get(0);
         if (!target.getUUID().equals(pickupMoveTarget)) {
             pickupMoveTarget = target.getUUID();
             pickupMoveChild = new GetToEntityTask(target, 1.0);
@@ -572,15 +593,7 @@ public final class HarvestFarmTask extends Task implements TrackedTaskOutcomePro
         if (!SugarCaneSitePlanner.waterReady(controller.getWorld(), center, direction)) {
             return false;
         }
-        for (BlockPos base : SugarCaneFarmGeometry.baseCells(center, direction)) {
-            if ((target.equals(base.above()) || target.equals(base.above(2)))
-                    && controller.getWorld().getBlockState(base).is(Blocks.SUGAR_CANE)
-                    && FarmCropScanner.isSugarCaneSoil(
-                    controller.getWorld().getBlockState(base.below()))) {
-                return true;
-            }
-        }
-        return false;
+        return CaneHarvestRoute.intactTop(controller.getWorld(), center, direction, target);
     }
 
     static boolean isActionable(BlockState state) {
@@ -699,7 +712,10 @@ public final class HarvestFarmTask extends Task implements TrackedTaskOutcomePro
     }
 
     static Comparator<ItemEntity> dropComparator(BlockPos center) {
-        Vec3 origin = Vec3.atCenterOf(Objects.requireNonNull(center, "center"));
+        return dropComparatorFrom(Vec3.atCenterOf(Objects.requireNonNull(center, "center")));
+    }
+
+    private static Comparator<ItemEntity> dropComparatorFrom(Vec3 origin) {
         return Comparator
                 .comparingDouble((ItemEntity entity) -> entity.distanceToSqr(origin))
                 .thenComparing(ItemEntity::getUUID);
@@ -725,17 +741,8 @@ public final class HarvestFarmTask extends Task implements TrackedTaskOutcomePro
 
     private BlockPos chooseHarvestStance(BlockPos target) {
         if (farm.farmData().isSugarCaneTrench()) {
-            Direction direction = farm.farmData().direction().orElseThrow();
-            for (Direction side : Direction.Plane.HORIZONTAL) {
-                BlockPos stance = new BlockPos(
-                        target.getX() + side.getStepX(), center.getY() + 1,
-                        target.getZ() + side.getStepZ());
-                if (!SugarCaneFarmGeometry.containsProtectedColumn(center, direction, stance)
-                        && openStance(stance)) {
-                    return stance.immutable();
-                }
-            }
-            return null;
+            return CaneHarvestRoute.select(controller, center, farm.farmData().direction().orElseThrow(),
+                    target, Set.of());
         }
         int edge = FarmPlotPolicy.HYDRATION_RADIUS + 1;
         ArrayList<BlockPos> candidates = new ArrayList<>(4);
@@ -863,25 +870,56 @@ public final class HarvestFarmTask extends Task implements TrackedTaskOutcomePro
         }
     }
 
+    boolean claimWalkOnly(AdditionalBaritoneSettings settings) {
+        if (walkOnlyOwner != null || !settings.beginWalkOnly(harvestInput)) return false;
+        walkOnlyOwner = settings;
+        return true;
+    }
+
+    private boolean permitsHarvestInput(BlockPos hit) {
+        return !terminal && phase == FarmTaskPhase.HARVEST_BREAK && breakChild != null
+                && breakChild.permitsCaneHarvestInput(hit);
+    }
+
+    private void stopMovement() {
+        controller.getInputControls().release(Input.CLICK_LEFT);
+        if (walkOnlyOwner != null) controller.getInputControls().release(Input.CLICK_RIGHT);
+        controller.getBaritone().getPathingBehavior().forceCancel();
+        if (controller.getBaritone().getCustomGoalProcess().isActive()) {
+            controller.getBaritone().getCustomGoalProcess().onLostControl();
+        }
+    }
+
+    private void releaseHarvestMovement() {
+        if (walkOnlyOwner == null) return;
+        try {
+            if (controller != null) stopMovement();
+        } finally {
+            walkOnlyOwner.endWalkOnly(harvestInput);
+            walkOnlyOwner = null;
+        }
+    }
+
+    @Override
+    public void reset() {
+        releaseHarvestMovement();
+        super.reset();
+    }
+
     @Override
     protected void onStop(Task interruptTask) {
-        PlayerPlacedBlockStore protection = PlayerPlacedBlockStore.get();
-        if (protection != null) protection.revokeFarmMutationPermit(caneOperationId);
-        if (!terminal && phase == FarmTaskPhase.HARVEST_PICKUP
-                && controller != null && center != null) {
-            pickupItemUnitsLeft = remainingItemUnits(observeEligibleDrops());
-            markPickupDegradation();
-        }
-        if (!terminal) {
-            fail(FarmTaskReason.CANCELLED_OPERATOR);
-        }
-        if (controller != null) {
-            controller.getInputControls().release(
-                    com.player2.playerengine.automaton.api.utils.input.Input.CLICK_LEFT);
-            controller.getBaritone().getPathingBehavior().forceCancel();
-            if (controller.getBaritone().getCustomGoalProcess().isActive()) {
-                controller.getBaritone().getCustomGoalProcess().onLostControl();
+        try {
+            PlayerPlacedBlockStore protection = PlayerPlacedBlockStore.get();
+            if (protection != null) protection.revokeFarmMutationPermit(caneOperationId);
+            if (!terminal && phase == FarmTaskPhase.HARVEST_PICKUP
+                    && controller != null && center != null) {
+                pickupItemUnitsLeft = remainingItemUnits(observeEligibleDrops());
+                markPickupDegradation();
             }
+            if (!terminal) fail(FarmTaskReason.CANCELLED_OPERATOR);
+        } finally {
+            if (walkOnlyOwner != null) releaseHarvestMovement();
+            else if (controller != null) stopMovement();
         }
     }
 

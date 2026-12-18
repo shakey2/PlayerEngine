@@ -17,6 +17,7 @@
 
 package com.player2.playerengine.automaton.utils;
 
+import com.player2.playerengine.automaton.AdditionalBaritoneSettings;
 import com.player2.playerengine.automaton.api.entity.LivingEntityHungerManager;
 import com.player2.playerengine.automaton.api.utils.IEntityContext;
 import java.util.Objects;
@@ -29,10 +30,12 @@ import org.jetbrains.annotations.Nullable;
 
 public final class BlockBreakHelper {
    private final IEntityContext ctx;
+   private final AdditionalBaritoneSettings settings;
    @Nullable
    private BlockPos lastPos;
 
-   BlockBreakHelper(IEntityContext ctx) {
+   BlockBreakHelper(IEntityContext ctx, AdditionalBaritoneSettings settings) {
+      this.settings = settings;
       this.ctx = ctx;
    }
 
@@ -52,6 +55,10 @@ public final class BlockBreakHelper {
       boolean isBlockTrace = trace != null && trace.getType() == Type.BLOCK;
       if (isLeftClick && isBlockTrace) {
          BlockPos pos = ((BlockHitResult)trace).getBlockPos();
+         if (!this.settings.permitsBreakInput(pos)) {
+            this.stopBreakingBlock();
+            return;
+         }
          if (!Objects.equals(this.lastPos, pos)) {
             this.ctx.playerController().clickBlock(pos, ((BlockHitResult)trace).getDirection());
             this.ctx.entity().swing(InteractionHand.MAIN_HAND);

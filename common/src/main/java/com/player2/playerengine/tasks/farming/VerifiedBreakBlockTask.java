@@ -5,6 +5,7 @@ import com.player2.playerengine.agentic.elliegps.EllieGPSRouter;
 import com.player2.playerengine.agentic.elliegps.EllieGPSRouteFailureReporter;
 import com.player2.playerengine.automaton.api.entity.LivingEntityInventory;
 import com.player2.playerengine.automaton.api.utils.Rotation;
+import com.player2.playerengine.automaton.api.utils.RotationUtils;
 import com.player2.playerengine.automaton.api.utils.input.Input;
 import com.player2.playerengine.structureprotection.PlayerPlacedBlockStore;
 import com.player2.playerengine.tasks.base.Task;
@@ -22,7 +23,9 @@ import net.minecraft.world.item.ShearsItem;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.state.BlockState;
 
+import java.util.HashSet;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.Optional;
 import java.util.function.Predicate;
@@ -40,7 +43,10 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
     }
 
     private final BlockPos target;
-    private final BlockPos stance;
+    private final BlockPos initialStance;
+    private BlockPos stance;
+    private Set<BlockPos> missedStances;
+    private CaneHarvestRoute.Approach approach;
     private final Predicate<BlockState> allowedAfter;
     private final Predicate<BlockState> requiredBefore;
     private final boolean allowProtectedTarget;
@@ -116,7 +122,8 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
             FarmBreakToolRequirement repairToolRequirement,
             SourceGuard sourceGuard) {
         this.target = Objects.requireNonNull(target, "target").immutable();
-        this.stance = Objects.requireNonNull(stance, "stance").immutable();
+        this.initialStance = Objects.requireNonNull(stance, "stance").immutable();
+        this.stance = initialStance;
         this.allowedAfter = Objects.requireNonNull(allowedAfter, "allowedAfter");
         this.requiredBefore = Objects.requireNonNull(requiredBefore, "requiredBefore");
         this.allowProtectedTarget = allowProtectedTarget;
@@ -296,16 +303,7 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
         if (!SugarCaneSitePlanner.waterReady(controller.getWorld(), caneSource, caneDirection)) {
             return false;
         }
-        for (BlockPos base : SugarCaneFarmGeometry.baseCells(caneSource, caneDirection)) {
-            if ((target.equals(base.above()) || target.equals(base.above(2)))
-                    && controller.getWorld().getBlockState(base)
-                    .is(net.minecraft.world.level.block.Blocks.SUGAR_CANE)
-                    && FarmCropScanner.isSugarCaneSoil(
-                    controller.getWorld().getBlockState(base.below()))) {
-                return true;
-            }
-        }
-        return false;
+        return CaneHarvestRoute.intactTop(controller.getWorld(), caneSource, caneDirection, target);
     }
 
     @Override
@@ -407,19 +405,31 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
             fail(FarmTaskReason.INTERACTION_DENIED);
             return null;
         }
+        boolean harvest = "HARVEST_UPPER".equals(caneMutationKind);
         if (!FarmStanceNavigation.isAtFrozenStance(this.controller, stance)) {
             stopClick();
-            this.setDebugState("Moving to fixed break stance");
+            if (harvest && attempts == 0) {
+                if (approach == null) approach = new CaneHarvestRoute.Approach();
+                var bot = controller.getBaritone();
+                if (approach.blocked(bot.getEntityContext().feetPos(), stance,
+                        bot.getPathingBehavior().calcFailedLastTick())) {
+                    if (!retryHarvestStance()) fail(FarmTaskReason.INTERACTION_DENIED);
+                    return null;
+                }
+            }
+            this.setDebugState("Moving to break stance");
             return new GetToBlockTask(stance);
         }
+        approach = null;
 
-        Optional<Rotation> reach = LookHelper.getReach(this.controller, target);
+        Optional<Rotation> reach = harvest ? upperRotation() : LookHelper.getReach(this.controller, target);
         if (reach.isEmpty()) {
             stopClick();
-            fail(FarmTaskReason.INTERACTION_DENIED);
+            if (!harvest || !retryHarvestStance()) fail(FarmTaskReason.INTERACTION_DENIED);
             return null;
         }
-        if (!LookHelper.isLookingAt(this.controller, reach.get())) {
+        if (harvest ? !LookHelper.isLookingAt(this.controller, target)
+                : !LookHelper.isLookingAt(this.controller, reach.get())) {
             stopClick();
             LookHelper.lookAt(this.controller, reach.get());
             return null;
@@ -640,7 +650,38 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
         return this.controller.getChunkTracker().isChunkLoaded(pos);
     }
 
+    private Optional<Rotation> upperRotation() {
+        var aim = FarmStanceNavigation.CaneReach.live(controller);
+        return aim.upperPoint(stance, target).flatMap(point -> RotationUtils.reachableOffset(
+                controller.getBaritone().getEntityContext().entity(), target, point, aim.reach(), false));
+    }
+
+    // A clear view from a cell center does not guarantee a walking route or the same angle on arrival.
+    // No retry after input, no new target, no reset of the deadline or mutation permit.
+    private boolean retryHarvestStance() {
+        if (attempts != 0) return false;
+        if (missedStances == null) missedStances = new HashSet<>();
+        if (!missedStances.add(stance)) return false;
+        BlockPos other = CaneHarvestRoute.select(controller, caneSource, caneDirection, target, missedStances);
+        if (other == null) return false;
+        stance = other;
+        approach = null;
+        return true;
+    }
+
+    /** Last check on the actual cursor hit. Pathfinding and stuck recovery can also force inputs. */
+    boolean permitsCaneHarvestInput(BlockPos hit) {
+        return !terminal && clickHeld && "HARVEST_UPPER".equals(caneMutationKind) && target.equals(hit)
+                && dimension.equals(currentDimension()) && loaded(target)
+                && FarmStanceNavigation.isAtFrozenStance(controller, stance)
+                && canePermitAllows();
+    }
+
     private boolean liveStanceUnsafe() {
+        if ("HARVEST_UPPER".equals(caneMutationKind)) {
+            return CaneHarvestRoute.sameColumn(target, stance)
+                    || !CaneHarvestRoute.safe(controller, caneSource, caneDirection, stance);
+        }
         boolean geometrySafe = requirePlannerSafeStanceSupport
                 ? FarmStanceNavigation.hasPlannerSafeLiveGeometry(controller, stance)
                 : FarmStanceNavigation.hasSafeLiveGeometry(controller, stance);
@@ -853,7 +894,7 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
     protected boolean isEqual(Task other) {
         return other instanceof VerifiedBreakBlockTask task
                 && task.target.equals(target)
-                && task.stance.equals(stance)
+                && task.initialStance.equals(initialStance)
                 && task.operationIdentity.equals(operationIdentity);
     }
 

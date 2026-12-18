@@ -34,7 +34,6 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Blocks;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -903,29 +902,8 @@ public final class PlantFarmTask extends Task
             FarmStanceNavigation.CaneReach aim,
             java.util.function.Predicate<BlockPos> safeOutside,
             java.util.function.Function<BlockPos, FarmStanceNavigation.CaneBedStance> bed) {
-        List<BlockPos> bases = SugarCaneFarmGeometry.baseCells(source, direction);
-        int radius = aim.radius();
-        if (!bases.contains(target) || radius == 0) return null;
-        List<BlockPos> channel = SugarCaneFarmGeometry.waterCells(source, direction);
-        List<BlockPos> candidates = new ArrayList<>();
-        for (int dx = -radius; dx <= radius; dx++) {
-            for (int dz = -radius; dz <= radius; dz++) {
-                if (dx == 0 && dz == 0) continue;
-                BlockPos at = target.offset(dx, 0, dz);
-                if (!channel.contains(at.below())) candidates.add(at);
-            }
-        }
-        candidates.sort(Comparator.comparingDouble((BlockPos at) -> at.distSqr(aim.current()))
-                .thenComparingDouble(at -> at.distSqr(target)));
-        for (BlockPos at : candidates) {
-            if (bases.contains(at)) {
-                if (bed.apply(at) == FarmStanceNavigation.CaneBedStance.UNSAFE) continue;
-            } else if (!safeOutside.test(at)) {
-                continue;
-            }
-            if (aim.canAim(at, target.below())) return at.immutable();
-        }
-        return null;
+        return FarmStanceNavigation.chooseCaneStance(source, direction, target, aim, safeOutside, bed,
+                at -> aim.canAim(at, target.below()));
     }
 
     private boolean prepareCaneAction(BlockPos target, Item item, String before, String after,
