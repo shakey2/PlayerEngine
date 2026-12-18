@@ -10,6 +10,7 @@ import com.player2.playerengine.automaton.api.process.IBuilderProcess;
 import com.player2.playerengine.automaton.api.entity.IInteractionManagerProvider;
 import com.player2.playerengine.automaton.api.entity.LivingEntityInteractionManager;
 import com.player2.playerengine.tasks.construction.DestroyBlockTask;
+import com.player2.playerengine.tasks.farming.FarmPlantingItemAcquisitionTask;
 import com.player2.playerengine.tasks.movement.PickupDroppedItemTask;
 import com.player2.playerengine.tasks.movement.TimeoutWanderTask;
 import com.player2.playerengine.tasks.base.Task;
@@ -45,6 +46,7 @@ public class MineAndCollectTask extends ResourceTask implements TrackedTaskOutco
    private final MiningRequirement requirement;
    private final TimerGame cursorStackTimer = new TimerGame(3.0);
    private final MineAndCollectTask.MineOrCollectTask subtask;
+   private FarmPlantingItemAcquisitionTask wildCane;
    // WS3 tool-acquisition latch: the single live SatisfyMiningRequirementTask so we can read its bounded
    // acquisition-failure terminal. Once it reports terminal failure we LATCH (the latch, not the
    // miningRequirementMet predicate, is the authority) so a reachable-but-not-held pickaxe on a later tick
@@ -188,6 +190,22 @@ public class MineAndCollectTask extends ResourceTask implements TrackedTaskOutco
          // Requirement met: reset the WS2 once-guard so a later unmet episode (e.g. the pickaxe broke)
          // re-arms the same-tick cancel.
          this.subtask.resetBreakCancelGuard();
+         // A generic block search can miss the bank entirely or select the bottom of a stalk.
+         // Preserve the normal inventory, loose-drop and tool gates before gathering upper growth.
+         if (this.itemTargets.length == 1 && this.itemTargets[0].getMatches().length == 1
+               && this.itemTargets[0].matches(Items.SUGAR_CANE)) {
+            if (this.wildCane == null) {
+               this.wildCane = FarmPlantingItemAcquisitionTask.gatherCane(this.itemTargets[0].getTargetCount(),
+                     mod.getEntity().blockPosition(), mod.getWorld().dimension().location().toString());
+            }
+            if (this.wildCane.isFinished() && this.wildCane.outcome() != FarmPlantingItemAcquisitionTask.Outcome.CANCELLED) {
+               this.recordFailureReason(NO_PROGRESS_REASON);
+               mod.reportAgenticProgress(Component.translatable("task.playerengine.mining.no_progress"), true);
+               this.stop();
+               return null;
+            }
+            return this.wildCane;
+         }
          if (this.subtask.isMining()) {
             // Possession of a sufficient tool is already proven by the miningRequirementMet gate above;
             // the builder equips the owned tool just-in-time during the break

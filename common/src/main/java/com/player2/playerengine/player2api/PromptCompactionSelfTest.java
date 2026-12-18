@@ -64,6 +64,11 @@ public final class PromptCompactionSelfTest {
                     "persistent-state isolation rule missing");
             require(compactMoodOff.contains("Use `stop` to halt the task runner"), "stop rule missing");
             require(compactMoodOff.contains("same requested action already RUNNING"), "same-action rule missing");
+            require(compactMoodOff.contains("issue its command in this reply")
+                    && compactMoodOff.contains("current task status confirms it"), "action claims need evidence");
+            String resume = Prompts.commandPromptDetails(new com.player2.playerengine.commands.SetupFarmCommand());
+            require(resume.contains("setup_farm sugar_cane") && resume.contains("filling its own bucket"),
+                    "the companion needs the resume command and its water capability");
             require(compactMoodOff.contains("desiredDefaultState is saved policy"), "observed-state rule missing");
             require(compactMoodOff.contains("[bl:greeting]") && compactMoodOff.contains("[bl:victory]"),
                     "body-language vocabulary missing");

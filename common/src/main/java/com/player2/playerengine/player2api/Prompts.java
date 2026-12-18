@@ -39,7 +39,13 @@ public class Prompts {
 
   public static final String reminderOnOwnerMsg = "Last message was from your owner.";
   public static final String reminderOnOtherUSerMsg = "Last message was from a user that was not your owner.";
-  public static final String generalConversationReminder = "Remember to output valid JSON reponse with reason, command and message.";
+  private static final String ACTION_REPORTING =
+      "When accepting a new action, issue its command in this reply. With an empty command, "
+          + "only describe work as underway if current task status confirms it. If blocked, explain "
+          + "what is missing or ask a question. Claim success only after verification.";
+  // Legacy turns keep their exact system prefix and carry this rule in their existing reminder.
+  public static final String generalConversationReminder =
+      "Remember to output valid JSON reponse with reason, command and message. " + ACTION_REPORTING;
   /**
    * Stable base template (byte-identical across turns). Contains NO per-turn-variable command list.
    * The live RAG path uses this base verbatim; the per-turn retrieved command subset is delivered in
@@ -212,7 +218,8 @@ public class Prompts {
   }
 
   private static String promptTemplateBase() {
-    return isCompactAiNpcPromptEnabled() ? aiNPCPromptTemplateCompactBase : aiNPCPromptTemplateLegacyBase;
+    return isCompactAiNpcPromptEnabled()
+        ? aiNPCPromptTemplateCompactBase + "\n" + ACTION_REPORTING + "\n" : aiNPCPromptTemplateLegacyBase;
   }
 
   private static String validCommandsSection() {
@@ -251,6 +258,15 @@ public class Prompts {
 
   /** Prompt-only scenario detail; kept out of executable command sources and retrieval source digests. */
   public static String commandPromptDetails(Command command) {
+    if (command != null && "setup_farm".equals(command.getName())) {
+      return "To finish an unfinished sugar cane trench, issue setup_farm sugar_cane. "
+          + "It resumes the saved site and handles acquiring and filling its own bucket. "
+          + "A previous bucket discussion does not require a separate water command.";
+    }
+    if (command != null && "plant_farm".equals(command.getName())) {
+      return "For a ready cane trench, plant_farm sugar_cane=N can collect nearby wild upper growth "
+          + "and plant a partial supply. Leave the bases to regrow.";
+    }
     if (command != null && "build".equals(command.getName())) {
       return "Required syntax on the FIRST attempt: build <x> <y> <z> <facing> \"<what>\". "
           + "Example: build 120 64 -30 north \"maximum level enchanting station\". "

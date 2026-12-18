@@ -405,7 +405,7 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
             fail(FarmTaskReason.INTERACTION_DENIED);
             return null;
         }
-        boolean harvest = "HARVEST_UPPER".equals(caneMutationKind);
+        boolean harvest = "HARVEST_UPPER".equals(caneMutationKind) || wildCane();
         if (!FarmStanceNavigation.isAtFrozenStance(this.controller, stance)) {
             stopClick();
             if (harvest && attempts == 0) {
@@ -662,11 +662,23 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
         if (attempts != 0) return false;
         if (missedStances == null) missedStances = new HashSet<>();
         if (!missedStances.add(stance)) return false;
-        BlockPos other = CaneHarvestRoute.select(controller, caneSource, caneDirection, target, missedStances);
+        BlockPos other = wildCane() ? WildSugarCane.stance(controller, target, missedStances)
+                : CaneHarvestRoute.select(controller, caneSource, caneDirection, target, missedStances);
         if (other == null) return false;
         stance = other;
         approach = null;
         return true;
+    }
+
+    private boolean wildCane() {
+        return sourceGuard != null && sourceGuard.sourceKind() == PlantableSourcePlanner.SourceKind.WILD_CANE;
+    }
+
+    boolean permitsWildCaneInput(BlockPos hit) {
+        return !terminal && clickHeld && wildCane() && target.equals(hit)
+                && dimension.equals(currentDimension()) && loaded(target)
+                && FarmStanceNavigation.isAtFrozenStance(controller, stance)
+                && sourceGuardPermits();
     }
 
     /** Last check on the actual cursor hit. Pathfinding and stuck recovery can also force inputs. */
@@ -678,6 +690,10 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
     }
 
     private boolean liveStanceUnsafe() {
+        if (wildCane()) {
+            return CaneHarvestRoute.sameColumn(target, stance) || !WildSugarCane.safeBank(controller, stance)
+                    || isProtected(stance.below()) || isProtected(stance) || isProtected(stance.above());
+        }
         if ("HARVEST_UPPER".equals(caneMutationKind)) {
             return CaneHarvestRoute.sameColumn(target, stance)
                     || !CaneHarvestRoute.safe(controller, caneSource, caneDirection, stance);
@@ -915,6 +931,7 @@ public final class VerifiedBreakBlockTask extends Task implements FarmMutationRe
             }
             sourceKind = Objects.requireNonNull(sourceKind, "sourceKind");
             if (sourceKind != PlantableSourcePlanner.SourceKind.NATURAL_GRASS
+                    && sourceKind != PlantableSourcePlanner.SourceKind.WILD_CANE
                     && sourceKind != PlantableSourcePlanner.SourceKind.VILLAGE_CROP) {
                 throw new IllegalArgumentException("source guard requires a break source");
             }
