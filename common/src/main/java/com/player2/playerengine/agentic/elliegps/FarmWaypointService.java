@@ -371,12 +371,20 @@ public final class FarmWaypointService {
      */
     public static WaypointMutationResult continueCaneAttemptLedger(
             EllieGPSAccess access, WaypointRecord expected, long expectedGeneration,
-            String operationId, String botId) {
+            String operationId, String botId, EllieGPSStorageScope liveIdentity,
+            java.util.function.Predicate<java.util.UUID> bodyRegistered) {
         CaneLedgerReadResult prior = readCaneAttemptLedger(expected);
         if (expected == null || !expected.stale || prior.status() != CaneLedgerStatus.VALID
-                || !prior.ledger().botId().equals(botId)
                 || prior.ledger().operationId().equals(operationId)
                 || readCaneIntent(expected).status() != CaneIntentStatus.ABSENT)
+            return caneIntentConflict(expected);
+        // The ledger's botId is a body UUID used for live mutation permits. A new body may
+        // inherit idle work only in its own owner/character store, after the old body left.
+        // A global store has no durable character identity, so it still requires the same body.
+        if (access.scope().isScoped() && !access.scope().equals(liveIdentity))
+            return caneIntentConflict(expected);
+        if (!prior.ledger().botId().equals(botId)
+                && (access.isGlobal() || bodyRegistered.test(java.util.UUID.fromString(prior.ledger().botId()))))
             return caneIntentConflict(expected);
         CaneAttemptLedger continued = new CaneAttemptLedger(operationId, botId,
                 prior.ledger().attempts(), prior.ledger().repairPasses());
