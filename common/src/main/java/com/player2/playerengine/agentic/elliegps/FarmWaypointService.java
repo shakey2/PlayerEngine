@@ -364,6 +364,28 @@ public final class FarmWaypointService {
                 withCaneExtras(expected, extras));
     }
 
+    /**
+     * A fresh setup command has its own permit and sequence namespace. Transfer only an idle
+     * prepared trench in this bot's GPS scope. Unlike beginCaneAttemptLedger, this cannot
+     * replenish any budget. The original record and generation must still match on disk.
+     */
+    public static WaypointMutationResult continueCaneAttemptLedger(
+            EllieGPSAccess access, WaypointRecord expected, long expectedGeneration,
+            String operationId, String botId) {
+        CaneLedgerReadResult prior = readCaneAttemptLedger(expected);
+        if (expected == null || !expected.stale || prior.status() != CaneLedgerStatus.VALID
+                || !prior.ledger().botId().equals(botId)
+                || prior.ledger().operationId().equals(operationId)
+                || readCaneIntent(expected).status() != CaneIntentStatus.ABSENT)
+            return caneIntentConflict(expected);
+        CaneAttemptLedger continued = new CaneAttemptLedger(operationId, botId,
+                prior.ledger().attempts(), prior.ledger().repairPasses());
+        JsonObject extras = expected.farmData().extras();
+        extras.add(CANE_ATTEMPT_LEDGER_FIELD, encodeCaneAttemptLedger(continued));
+        return access.updateCaneExpected(expectedGeneration, expected,
+                withCaneExtras(expected, extras));
+    }
+
     /** CAS-persist one physical click before the caller regrants its current-generation permit. */
     public static WaypointMutationResult advanceCaneAttemptLedger(
             EllieGPSAccess access, WaypointRecord expected, long expectedGeneration,

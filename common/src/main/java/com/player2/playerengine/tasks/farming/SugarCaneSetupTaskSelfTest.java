@@ -764,6 +764,9 @@ public final class SugarCaneSetupTaskSelfTest {
 
     private static void productionRootTransitions() {
         try {
+            bucketContinuation();
+            resumePreparedTrench();
+            supplyReturnAndStaleRoots();
             for (int carried : new int[] {0, 1, 7, 18, 25}) {
                 try (RootScript io = new RootScript(carried)) {
                     io.start(RecoveryFaultInjector.NONE); io.finish();
@@ -883,6 +886,130 @@ public final class SugarCaneSetupTaskSelfTest {
             rootSelectionUsesExistingRegistry();
         } catch (Exception failure) {
             throw new AssertionError("production cane root fixture failed", failure);
+        }
+    }
+
+    private static void bucketContinuation() throws Exception {
+        try (RootScript io = new RootScript(2)) {
+            io.bucket = 0;
+            io.start(RecoveryFaultInjector.NONE);
+            SugarCaneSetupTask root = io.task;
+            io.until(() -> io.emptyBuckets == 1);
+            var before = io.capture();
+            io.resumeSameRoot();
+            require(io.task == root && before.hardDeadlineEpochMs() == io.capture().hardDeadlineEpochMs(),
+                    "bucket acquisition retains the selected root and deadline");
+            io.finish();
+            require(root.isSuccessful() && io.bucketRequests == 1 && io.waterRequests == 1
+                            && io.clearInputs == 1 && io.bucketInputs == 1 && io.plantInputs == 2,
+                    "resume after bucket acquisition uses inventory without duplicating any action");
+            assertRootCompletionOnce(root);
+        }
+        try (RootScript io = new RootScript(0)) {
+            io.bucket = 0;
+            io.start(RecoveryFaultInjector.NONE);
+            io.finish();
+            require(io.task.isSuccessful() && io.bucketRequests == 1 && io.waterRequests == 1
+                            && io.bucketInputs == 1 && io.task.outcome().openSlots() == 18,
+                    "no equipment or starters still produces one irrigated trench");
+        }
+        try (RootScript io = new RootScript(1)) {
+            io.bucket = 0;
+            io.missingSupply = true;
+            io.start(RecoveryFaultInjector.NONE);
+            io.finish();
+            require(io.task.outcome().reason() == FarmTaskReason.BUCKET_UNAVAILABLE
+                            && io.bucketRequests == 1 && io.waterRequests == 0 && io.record(io.at).stale,
+                    "a child claiming completion without a bucket cannot start filling or loop");
+        }
+    }
+
+    private static void supplyReturnAndStaleRoots() throws Exception {
+        try (RootScript io = new RootScript(1)) {
+            io.bucket = 0;
+            io.remoteSupplies = true;
+            io.start(RecoveryFaultInjector.NONE);
+            io.until(() -> io.away);
+            io.resumeSameRoot();
+            io.finish();
+            require(io.task.isSuccessful() && io.returns == 2 && io.bucketRequests == 1
+                            && io.waterRequests == 1 && io.bucketInputs == 1 && io.plantInputs == 1,
+                    "return before surveying after both distant supplies, including a transient pause");
+        }
+        try (RootScript io = new RootScript(0)) {
+            io.bucket = 0;
+            io.remoteSupplies = io.blockReturn = true;
+            io.start(RecoveryFaultInjector.NONE); io.finish();
+            require(io.task.outcome().reason() == FarmTaskReason.RESOURCE_RETURN_FAILED
+                            && !io.task.outcome().countsAvailable()
+                            && io.returns == FarmPlotPolicy.RESOURCE_RETURN_TICKS && io.bucketInputs == 0,
+                    "a blocked return fails within its bound without a remote pour");
+        }
+        try (RootScript io = new RootScript(0)) {
+            io.bucket = 0;
+            io.start(RecoveryFaultInjector.NONE);
+            io.until(() -> io.emptyBuckets == 1);
+            var previous = io.record(io.at);
+            var transferred = FarmWaypointService.continueCaneAttemptLedger(io.access, previous,
+                    io.access.mutationGeneration(), UUID.randomUUID().toString(), io.bot.toString());
+            require(io.accepted(transferred), "new root assumes the idle ledger");
+            io.existingWater();
+            var completed = io.register(FarmWaypointObservation.sugarCane(
+                    io.dimension(), io.at, io.facing, 18, 18, List.of(), io.ticks), false);
+            require(io.accepted(completed) && !completed.current().stale, "replacement finished the site");
+            long generation = io.access.mutationGeneration();
+            io.finish();
+            require(io.task.outcome().reason() == FarmTaskReason.CANE_RECOVERY_CONFLICT
+                            && io.access.mutationGeneration() == generation
+                            && completed.current().semanticallyEquals(io.record(io.at)) && io.waterRequests == 0,
+                    "old gathering root cannot reset the completed replacement or its budget");
+        }
+    }
+
+    private static void resumePreparedTrench() throws Exception {
+        try (RootScript io = new RootScript(0)) {
+            io.bucket = 0;
+            io.emptyBuckets = 1;
+            String attempts = io.loadDryTrench(io.bot);
+            WaypointRecord old = io.record(io.at);
+            io.startAuto();
+            io.until(() -> io.waterRequests == 1);
+            var saved = FarmWaypointService.readCaneAttemptLedger(io.record(io.at)).ledger();
+            require(saved.operationId().equals(OPERATION.toString()) && saved.attempts().equals(attempts)
+                            && saved.repairPasses() == 1 && io.capture().mutationUnits() == 10,
+                    "fresh command inherits the reloaded trench budget, including repeated clicks");
+            require(!io.accepted(FarmWaypointService.continueCaneAttemptLedger(io.access, old,
+                            io.access.mutationGeneration(), UUID.randomUUID().toString(), io.bot.toString())),
+                    "a stale snapshot cannot reclaim the transferred trench");
+            io.finish();
+            require(io.task.isSuccessful() && io.task.outcome().source().equals(io.at)
+                            && io.clearInputs == 0 && io.bucketRequests == 0 && io.waterRequests == 1
+                            && io.bucketInputs == 1 && io.access.recordCount() == 1 && !io.record(io.at).stale
+                            && io.record(io.at).farmData().direction().orElseThrow() == Direction.WEST,
+                    "resume fills the original dry trench exactly once without moving or redigging");
+        }
+        try (RootScript io = new RootScript(0)) {
+            io.loadDryTrench(UUID.randomUUID());
+            long generation = io.access.mutationGeneration();
+            io.startAuto(); io.finish();
+            require(io.task.outcome().reason() == FarmTaskReason.CANE_RECOVERY_CONFLICT
+                            && io.access.mutationGeneration() == generation && io.bucketInputs == 0
+                            && FarmFeedback.sugarCaneSetupModel(io.task.outcome()).contains("saved trench"),
+                    "a different bot cannot take over a prepared trench or be told terrain changed");
+        }
+        try (RootScript io = new RootScript(0)) {
+            io.start(RecoveryFaultInjector.NONE);
+            io.until(() -> io.clearInputs == 1);
+            long generation = io.access.mutationGeneration();
+            var other = new SugarCaneSetupTask(io.at, io.dimension(), null, UUID.randomUUID(),
+                    RecoveryIds.newAttemptId(), RecoveryFaultInjector.NONE, null, io);
+            io.task = other;
+            other.onStart(); io.finish();
+            require(other.outcome().reason() == FarmTaskReason.CANE_RECOVERY_CONFLICT
+                            && io.access.mutationGeneration() == generation && io.clearInputs == 1
+                            && FarmWaypointService.readCaneIntent(io.record(io.at)).status()
+                            == FarmWaypointService.CaneIntentStatus.VALID,
+                    "an unsettled input must stay with its original operation");
         }
     }
 
@@ -1049,6 +1176,11 @@ public final class SugarCaneSetupTaskSelfTest {
         SugarCaneSetupTask task;
         final Map<BlockPos, BlockState> blocks = new HashMap<>();
         int cane, reserved, bucket = 1, clearInputs, bucketInputs, plantInputs, split;
+        int emptyBuckets, bucketRequests, waterRequests;
+        boolean missingSupply;
+        boolean remoteSupplies, away, blockReturn;
+        int returns;
+        Direction facing = Direction.NORTH;
         int flowDelay, waterAge = -1;
         long now = 1_000, ticks, grantedGeneration = -1;
         boolean noEffect, failBudgetWrite, scanUnavailable, scanThrows;
@@ -1113,10 +1245,51 @@ public final class SugarCaneSetupTaskSelfTest {
                     RecoveryIds.newAttemptId(), faults, null, this);
             task.onStart();
         }
+        void startAuto() {
+            task = new SugarCaneSetupTask(at.offset(3, 0, 3), dimension(), null, OPERATION,
+                    RecoveryIds.newAttemptId(), RecoveryFaultInjector.NONE, null, this);
+            task.onStart();
+        }
+        /** Old schema, eight excavated channel blocks, two of them retried. Reload from real GPS JSON. */
+        String loadDryTrench(UUID builder) throws Exception {
+            facing = Direction.WEST;
+            blocks.clear();
+            char[] attempts = SugarCaneSetupRecoveryAdapter.EMPTY_ATTEMPTS.toCharArray();
+            var envelope = SugarCaneFarmGeometry.scanEnvelope(at, facing);
+            int index = 0;
+            for (BlockPos pos : SugarCaneFarmGeometry.waterCells(at, facing)) {
+                blocks.put(pos.below(), Blocks.DIRT.defaultBlockState());
+                attempts[envelope.indexOf(pos)] = index == 5 || index == 6 ? '2' : '1';
+                index++;
+            }
+            for (BlockPos pos : SugarCaneFarmGeometry.supportCells(at, facing)) {
+                blocks.put(pos, Blocks.GRASS_BLOCK.defaultBlockState());
+                blocks.put(pos.below(), Blocks.DIRT.defaultBlockState());
+            }
+            var prepared = register(FarmWaypointObservation.sugarCane(
+                    dimension(), at, facing, 18, 18, List.of(), ticks), true).current();
+            var initial = FarmWaypointService.beginCaneAttemptLedger(access, prepared,
+                    access.mutationGeneration(), UUID.randomUUID().toString(), builder.toString()).current();
+            var extras = initial.farmData().extras();
+            var ledger = extras.getAsJsonObject("caneAttemptLedger");
+            ledger.addProperty("attempts", new String(attempts));
+            ledger.addProperty("repairPasses", 1);
+            var partial = initial.copy();
+            partial.data = FarmWaypointData.sugarCane(facing, 18, 18, List.of(), extras);
+            require(accepted(access.updateCaneExpected(access.mutationGeneration(), initial, partial)),
+                    "seed existing dry trench");
+            runtime.close(); runtime = new EllieGPSRuntimeState(directory); access = runtime.registry().global();
+            return new String(attempts);
+        }
         void step() {
             ticks++;
             if (waterAge >= 0 && ++waterAge >= flowDelay) installFlow();
             Task child = task.onTick();
+            if (child instanceof ScriptSupply supply) supply.input();
+            if (child instanceof com.player2.playerengine.tasks.movement.GetToBlockTask) {
+                returns++;
+                if (!blockReturn) away = false;
+            }
             if (child instanceof ScriptChild scripted) scripted.input();
             if (child instanceof ScriptLight light) light.input();
         }
@@ -1148,7 +1321,7 @@ public final class SugarCaneSetupTaskSelfTest {
             task.onStart();
         }
         void installFlow() {
-            var water = SugarCaneFarmGeometry.waterCells(at, Direction.NORTH);
+            var water = SugarCaneFarmGeometry.waterCells(at, facing);
             for (int i = 1; i < water.size(); i++) blocks.put(water.get(i),
                     Blocks.WATER.defaultBlockState().setValue(net.minecraft.world.level.block.LiquidBlock.LEVEL, i));
         }
@@ -1158,7 +1331,7 @@ public final class SugarCaneSetupTaskSelfTest {
         @Override public String dimension() { return SOURCE.dimensionId(); }
         @Override public FarmSiteWorldView view(WaypointRecord owned) { return this; }
         @Override public BlockState state(BlockPos pos) { return blocks.getOrDefault(pos, Blocks.AIR.defaultBlockState()); }
-        @Override public boolean loaded(BlockPos pos) { return true; }
+        @Override public boolean loaded(BlockPos pos) { return !away; }
         @Override public WaypointRecord record(BlockPos pos) { return access.byPosition(dimension(), pos); }
         @Override public WaypointRecord selectExisting(BlockPos anchor) {
             return SugarCaneSetupTask.selectExistingAutoCane(access, dimension(), anchor);
@@ -1169,17 +1342,21 @@ public final class SugarCaneSetupTaskSelfTest {
         }
         @Override public FarmObservationResult scan(WaypointRecord record) {
             if (scanThrows) throw new IllegalStateException("scripted scan unavailable");
-            if (scanUnavailable || !SugarCaneSitePlanner.waterReady(this, at, Direction.NORTH).valid())
+            if (scanUnavailable || !SugarCaneSitePlanner.waterReady(this, at, facing).valid())
                 return new FarmObservationResult(FarmObservationStatus.UNLOADED, null, "fixture_unavailable");
             int living = 0;
-            for (BlockPos base : SugarCaneFarmGeometry.baseCells(at, Direction.NORTH))
+            for (BlockPos base : SugarCaneFarmGeometry.baseCells(at, facing))
                 if (state(base).is(Blocks.SUGAR_CANE)) living++;
             return new FarmObservationResult(FarmObservationStatus.OBSERVED,
-                    FarmWaypointObservation.sugarCane(dimension(), at, Direction.NORTH, 18, 18 - living,
+                    FarmWaypointObservation.sugarCane(dimension(), at, facing, 18, 18 - living,
                             living == 0 ? List.of() : List.of(new FarmCropCount("minecraft:sugar_cane", "minecraft:sugar_cane", living)), ticks), "");
         }
         @Override public WaypointMutationResult beginLedger(WaypointRecord record) {
             return FarmWaypointService.beginCaneAttemptLedger(access, record, access.mutationGeneration(), OPERATION.toString(), bot.toString());
+        }
+        @Override public WaypointMutationResult continueLedger(WaypointRecord record) {
+            return FarmWaypointService.continueCaneAttemptLedger(access, record, access.mutationGeneration(),
+                    task.permitOperationId().toString(), bot.toString());
         }
         @Override public WaypointMutationResult advanceLedger(WaypointRecord record, BlockPos target, int repairs) {
             return failBudgetWrite ? new WaypointMutationResult(WaypointMutationStatus.FAILED_JSON_COMMIT, record, null)
@@ -1189,6 +1366,7 @@ public final class SugarCaneSetupTaskSelfTest {
         @Override public boolean projectionReady() { return true; }
         @Override public UUID botId() { return bot; }
         @Override public int count(Item item) {
+            if (item == Items.BUCKET) return emptyBuckets;
             return item == Items.SUGAR_CANE ? cane : item == lightCarried ? lightLeft : bucket;
         }
         @Override public int freeCane() { return Math.max(0, cane - reserved); }
@@ -1206,10 +1384,32 @@ public final class SugarCaneSetupTaskSelfTest {
                 BlockPos stance, String before, int sequence, java.util.function.BooleanSupplier gate) {
             return new ScriptChild(kind, target, gate);
         }
-        @Override public Task acquireWater(BlockPos stance) { throw new AssertionError("unexpected bucket acquisition"); }
+        @Override public Task acquireBucket() { bucketRequests++; return new ScriptSupply(false); }
+        @Override public Task acquireWater(BlockPos stance) { waterRequests++; return new ScriptSupply(true); }
+        final class ScriptSupply extends Task {
+            final boolean fill;
+            boolean done;
+            ScriptSupply(boolean fill) { this.fill = fill; }
+            void input() {
+                if (done) return;
+                done = true;
+                if (missingSupply) return;
+                away = remoteSupplies;
+                if (fill) {
+                    require(emptyBuckets == 1, "water search starts with an empty bucket");
+                    emptyBuckets--; bucket++;
+                } else emptyBuckets++;
+            }
+            @Override protected void onStart() {}
+            @Override protected Task onTick() { input(); return null; }
+            @Override protected void onStop(Task other) {}
+            @Override public boolean isFinished() { return done; }
+            @Override protected boolean isEqual(Task other) { return other == this; }
+            @Override protected String toDebugString() { return "scripted bucket supply"; }
+        }
         @Override public String footprint() {
             StringBuilder facts = new StringBuilder();
-            for (BlockPos cell : SugarCaneFarmGeometry.protectedColumns(at, Direction.NORTH))
+            for (BlockPos cell : SugarCaneFarmGeometry.protectedColumns(at, facing))
                 facts.append(cell.asLong()).append('=').append(SugarCaneSetupTask.caneStateFingerprint(state(cell))).append(';');
             return SugarCaneSetupRecoveryAdapter.digest(facts.toString());
         }
@@ -1273,7 +1473,7 @@ public final class SugarCaneSetupTaskSelfTest {
                                 "cold source is never poured before it is lit");
                     }
                     case PLANT_BASE -> {
-                        require(SugarCaneSitePlanner.waterReady(RootScript.this, at, Direction.NORTH).valid(),
+                        require(SugarCaneSitePlanner.waterReady(RootScript.this, at, facing).valid(),
                                 "production root never constructs planting input before water");
                         require(!cold || SugarCaneSitePlanner.sourceLightSufficient(RootScript.this, at),
                                 "cold site is never planted before its source is lit");
@@ -1344,11 +1544,13 @@ public final class SugarCaneSetupTaskSelfTest {
         @Override public void assertServerThread() {}
         @Override public WorldObservation observeWorld(BlockPos source) { return new WorldObservation(false, true, true, false); }
         @Override public CellObservation observe(BlockPos pos) {
+            require(!away, "never survey remote unloaded terrain");
             BlockState state = state(pos);
             boolean water = state.is(Blocks.WATER), caneBlock = state.is(Blocks.SUGAR_CANE);
-            boolean solid = state.is(Blocks.STONE) || state.is(Blocks.DIRT);
+            boolean solid = state.is(Blocks.STONE) || state.is(Blocks.DIRT) || state.is(Blocks.GRASS_BLOCK);
             boolean snow = state.is(Blocks.SNOW);
             BlockKind kind = state.isAir() ? BlockKind.AIR : state.is(Blocks.DIRT) ? BlockKind.DIRT
+                    : state.is(Blocks.GRASS_BLOCK) ? BlockKind.GRASS_BLOCK
                     : state.is(Blocks.STONE) ? BlockKind.STONE : water ? BlockKind.STANDALONE_WATER
                     : snow ? BlockKind.REPLACEABLE_VEGETATION : BlockKind.OTHER;
             FluidKind fluid = !water ? FluidKind.NONE : state.getFluidState().isSource()
