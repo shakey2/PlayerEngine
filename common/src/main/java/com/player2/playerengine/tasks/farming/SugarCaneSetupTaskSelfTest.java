@@ -766,6 +766,7 @@ public final class SugarCaneSetupTaskSelfTest {
         try {
             bucketContinuation();
             resumePreparedTrench();
+            resumeAfterRespawn();
             supplyReturnAndStaleRoots();
             for (int carried : new int[] {0, 1, 7, 18, 25}) {
                 try (RootScript io = new RootScript(carried)) {
@@ -951,7 +952,8 @@ public final class SugarCaneSetupTaskSelfTest {
             io.until(() -> io.emptyBuckets == 1);
             var previous = io.record(io.at);
             var transferred = FarmWaypointService.continueCaneAttemptLedger(io.access, previous,
-                    io.access.mutationGeneration(), UUID.randomUUID().toString(), io.bot.toString());
+                    io.access.mutationGeneration(), UUID.randomUUID().toString(), io.bot.toString(),
+                    null, ignored -> false);
             require(io.accepted(transferred), "new root assumes the idle ledger");
             io.existingWater();
             var completed = io.register(FarmWaypointObservation.sugarCane(
@@ -979,7 +981,8 @@ public final class SugarCaneSetupTaskSelfTest {
                             && saved.repairPasses() == 1 && io.capture().mutationUnits() == 10,
                     "fresh command inherits the reloaded trench budget, including repeated clicks");
             require(!io.accepted(FarmWaypointService.continueCaneAttemptLedger(io.access, old,
-                            io.access.mutationGeneration(), UUID.randomUUID().toString(), io.bot.toString())),
+                            io.access.mutationGeneration(), UUID.randomUUID().toString(), io.bot.toString(),
+                            null, ignored -> false)),
                     "a stale snapshot cannot reclaim the transferred trench");
             io.finish();
             require(io.task.isSuccessful() && io.task.outcome().source().equals(io.at)
@@ -1011,6 +1014,49 @@ public final class SugarCaneSetupTaskSelfTest {
                             == FarmWaypointService.CaneIntentStatus.VALID,
                     "an unsettled input must stay with its original operation");
         }
+    }
+
+    private static void resumeAfterRespawn() throws Exception {
+        var scope = EllieGPSStorageScope.scoped(UUID.randomUUID(), "alpha");
+        UUID previousBody = UUID.randomUUID();
+        try (RootScript io = new RootScript(0)) {
+            io.access = io.runtime.registry().getOrLoad(scope);
+            io.liveIdentity = scope;
+            io.bucket = 0; io.emptyBuckets = 1;
+            String attempts = io.loadDryTrench(previousBody);
+            io.startAuto();
+            io.until(() -> io.waterRequests == 1);
+            var transferred = FarmWaypointService.readCaneAttemptLedger(io.record(io.at)).ledger();
+            require(transferred.botId().equals(io.bot.toString())
+                            && transferred.attempts().equals(attempts) && transferred.repairPasses() == 1,
+                    "respawn changes permit body without erasing the prior excavation budget");
+            io.finish();
+            require(io.task.isSuccessful() && io.clearInputs == 0 && io.bucketRequests == 0
+                            && io.bucketInputs == 1 && io.waterRequests == 1
+                            && io.access.recordCount() == 1 && !io.record(io.at).stale,
+                    "same owner and character complete one reloaded trench in a new body");
+        }
+        for (var identity : new EllieGPSStorageScope[] {
+                EllieGPSStorageScope.scoped(UUID.randomUUID(), "alpha"),
+                EllieGPSStorageScope.scoped(scope.ownerUuid(), "beta"), null, scope}) {
+            try (RootScript io = new RootScript(0)) {
+                io.access = io.runtime.registry().getOrLoad(scope);
+                io.liveIdentity = identity;
+                if (scope.equals(identity)) io.registeredBody = previousBody;
+                io.loadDryTrench(previousBody);
+                long generation = io.access.mutationGeneration();
+                io.startAuto(); io.finish();
+                require(io.task.outcome().reason() == FarmTaskReason.CANE_RECOVERY_CONFLICT
+                                && generation == io.access.mutationGeneration()
+                                && io.clearInputs == 0 && io.bucketInputs == 0,
+                        "wrong owner, wrong character, missing identity or live prior body denies transfer");
+            }
+        }
+        require(com.player2.playerengine.TaskCatalogue.getItemTask("water_bucket", 1)
+                        instanceof com.player2.playerengine.tasks.resources.CollectBucketLiquidTask.CollectWaterBucketTask,
+                "ordinary water_bucket acquisition uses the independent liquid collector");
+        require(new com.player2.playerengine.commands.GetCommand().getDescription().contains("get water_bucket 1"),
+                "explain the standalone water bucket route to the companion");
     }
 
     private static void terminalRootCountsAreObservedWithoutSettling() throws Exception {
@@ -1170,6 +1216,8 @@ public final class SugarCaneSetupTaskSelfTest {
     private static final class RootScript implements SugarCaneSetupTask.RootIO, FarmSiteWorldView, AutoCloseable {
         final BlockPos at = new BlockPos(SOURCE.x(), SOURCE.y(), SOURCE.z());
         final UUID bot = UUID.randomUUID();
+        EllieGPSStorageScope liveIdentity;
+        UUID registeredBody;
         final Path directory;
         EllieGPSRuntimeState runtime;
         EllieGPSAccess access;
@@ -1278,7 +1326,9 @@ public final class SugarCaneSetupTaskSelfTest {
             partial.data = FarmWaypointData.sugarCane(facing, 18, 18, List.of(), extras);
             require(accepted(access.updateCaneExpected(access.mutationGeneration(), initial, partial)),
                     "seed existing dry trench");
-            runtime.close(); runtime = new EllieGPSRuntimeState(directory); access = runtime.registry().global();
+            var savedScope = access.scope();
+            runtime.close(); runtime = new EllieGPSRuntimeState(directory);
+            access = runtime.registry().getOrLoad(savedScope);
             return new String(attempts);
         }
         void step() {
@@ -1356,7 +1406,8 @@ public final class SugarCaneSetupTaskSelfTest {
         }
         @Override public WaypointMutationResult continueLedger(WaypointRecord record) {
             return FarmWaypointService.continueCaneAttemptLedger(access, record, access.mutationGeneration(),
-                    task.permitOperationId().toString(), bot.toString());
+                    task.permitOperationId().toString(), bot.toString(), liveIdentity,
+                    previous -> previous.equals(registeredBody));
         }
         @Override public WaypointMutationResult advanceLedger(WaypointRecord record, BlockPos target, int repairs) {
             return failBudgetWrite ? new WaypointMutationResult(WaypointMutationStatus.FAILED_JSON_COMMIT, record, null)

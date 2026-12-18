@@ -1148,8 +1148,11 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
                     operationId.toString(), botId().toString());
         }
         @Override public WaypointMutationResult continueLedger(WaypointRecord record) {
+            var identity = EllieGPSRouter.forServer(controller.getWorld().getServer())
+                    .scopeFor(controller).orElse(null);
             return FarmWaypointService.continueCaneAttemptLedger(access, record, access.mutationGeneration(),
-                    operationId.toString(), botId().toString());
+                    operationId.toString(), botId().toString(), identity,
+                    com.player2.playerengine.PlayerEngineController.staticControllers::containsKey);
         }
         @Override public WaypointMutationResult advanceLedger(WaypointRecord record, BlockPos target, int repairs) {
             return FarmWaypointService.advanceCaneAttemptLedger(access, record, access.mutationGeneration(),
