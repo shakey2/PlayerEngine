@@ -59,7 +59,6 @@ import com.player2.playerengine.player2api.utils.Utils;
 import com.player2.playerengine.commands.base.CommandExecutor;
 import com.player2.playerengine.executor.BudgetTracker;
 import com.player2.playerengine.executor.ChatSlotReservation;
-import com.player2.playerengine.retrieval.RetrievalConfidence;
 import com.player2.playerengine.retrieval.ToolMetadataRegistry;
 import com.player2.playerengine.retrieval.RagIndex;
 import com.player2.playerengine.retrieval.RagPromptBuilder;
@@ -170,6 +169,7 @@ public class AgentConversationData {
      */
     private Optional<String> turnCurrentMood = Optional.empty();
     private String localWaypointLead;
+    private String waypointReference = "";
     private Optional<WaypointPromptContext.Snapshot> turnWaypoints = Optional.empty();
     /** Suppress repeated warnings when the RAG index is not yet initialised for this bot. */
     private boolean ragFallbackWarnedOnce = false;
@@ -211,6 +211,7 @@ public class AgentConversationData {
     private TurnContinuation heldRepairTurn;
     /** This turn's prompt was narrowed to a command-decision subset (name-only commands outside the detailed set). */
     private boolean decisionSubsetActive = false;
+    private boolean decisionNeedsRepair;
     /** A useful Jev result rules out both automatic and model-requested Deep Check for this turn. */
     private boolean decisionAnswered;
     /** The one guarded full-list recovery of plan §2.3.1 was used this turn. */
@@ -838,6 +839,8 @@ public class AgentConversationData {
         turnCommandLocaleModelStatus = "";
         turnCurrentMood = Optional.empty();
         localWaypointLead = null;
+        waypointReference = "";
+        decisionNeedsRepair = false;
         turnWaypoints = Optional.empty();
         turnDecisionScope = null;
         decisionAnswered = false;
@@ -857,11 +860,7 @@ public class AgentConversationData {
                             LLMCompleter completer, boolean playerTurn) {
     }
 
-    /**
-     * The P0 step of {@link #maybeUpdateRagSystemPrompt}: today's transition, already rendered and applied (the
-     * same-turn fallback), with the retrieval result it came from. Null on every other path (greeting, cached, RAG
-     * off, no retriever), which never reaches a command decision.
-     */
+    /** A null p0 denotes a decision-first turn. Its baseline contains no local ranking or cached hits. */
     record RetrievalStep(RetrievalResult p0, RagPromptStateTransition fallback, ToolRetrievalService retriever,
                          RetrievalTurnSnapshot snapshot, String promptSource, boolean deepCheckAttempted) {
     }
@@ -947,17 +946,15 @@ public class AgentConversationData {
         // Command decisions: the context scope exists only while the switch is on and nobody opted out.
         turnDecisionScope = beginDecisionContextTurn(billing, lastUserMsgForRag);
 
-        // --- Phase B3: update system prompt with RAG-retrieved commands ---
-        RetrievalStep retrievalStep = maybeUpdateRagSystemPrompt(lastUserMsgForRag);
         TurnContinuation continuation = new TurnContinuation(turnTicket, lastEvent, relayInitiator,
                 lastUserMsgForRag, reminderString, onCharacterEvent, onErrMsg, completer,
                 turnStart.decisionPlayerTurn());
-        if (retrievalStep != null) {
-            if (maybeStartCommandDecision(continuation, retrievalStep, billing)) return;
-            // Jev disabled or unavailable. Keep the original weak-match repair without blocking the tick.
-            if (retrievalStep.p0().confidence().weak()
-                    && startDeepCheck(continuation, retrievalStep, billing, null)) return;
-        }
+        if (maybeStartCommandDecision(continuation, billing)) return;
+        // Disabled, opted out, or admission refused. Only now run the local ranker.
+        RetrievalStep local = maybeUpdateRagSystemPrompt(lastUserMsgForRag);
+        if (local != null && local.p0() != null && local.p0().confidence() != null
+                && (decisionNeedsRepair || local.p0().confidence().weak())
+                && startDeepCheck(continuation, local, billing, null)) return;
         continueTurn(continuation, null);
     }
 
@@ -1035,14 +1032,18 @@ public class AgentConversationData {
         // every other message — there is no per-field capForModel call). Stored on turnCurrentMood so
         // mid-turn follow-up rebuilds reuse the same value.
         this.turnCurrentMood = resolveCurrentMoodBlock();
-        this.turnWaypoints = WaypointPromptContext.capture(mod, continuation.turnTicket(),
-                continuation.playerTurn(), lastUserMsgForRag,
-                localWaypointLead, "cached_shortlist".equals(lastRagPromptSource) ? List.of() : activeRetrievalHits);
+        // A decision may have waited on the network. Resolve the current owner, GPS setting,
+        // route and dimension afresh before giving the companion any detailed locations.
+        boolean sameWorld = turnDecisionScope != null && turnDecisionScope.dimension().equals(decisionDimension());
+        turnWaypoints = WaypointPromptContext.capture(mod, continuation.turnTicket(),
+                continuation.playerTurn(), lastUserMsgForRag, localWaypointLead,
+                "cached_shortlist".equals(lastRagPromptSource) ? List.of() : activeRetrievalHits,
+                sameWorld ? waypointReference : "");
         return mod.getAIPersistantData()
                 .getConversationHistoryWrappedWithStatus(worldStatus, agentStatus,
                         mod.getPlayer2APIService(), reminderString, Optional.ofNullable(pendingValidCommandsBlock),
                         memoryBlock, this.turnCurrentMood, pendingFullCommandCatalog,
-                        turnWaypoints.map(WaypointPromptContext.Snapshot::text));
+                        turnWaypoints.map(snapshot -> snapshot.forFollowUp(continuation.turnTicket())));
     }
 
     /**
@@ -1757,7 +1758,7 @@ public class AgentConversationData {
      * Reuses cached hits when the batch contains only InfoMessage events.
      * Uses the full registered catalogue when retrieval is empty, weak or unavailable.
      */
-    private @Nullable RetrievalStep maybeUpdateRagSystemPrompt(Event.UserMessage lastUserMsgForRag) {
+    @Nullable RetrievalStep maybeUpdateRagSystemPrompt(Event.UserMessage lastUserMsgForRag) {
         Player2ServerRuntimeConfig config = Player2ServerConfigHolder.get();
         retrievalQuery = lastUserMsgForRag == null ? null : lastUserMsgForRag.message();
         if (!config.isRagLiveEnabled()) {
@@ -1872,46 +1873,43 @@ public class AgentConversationData {
         return CommandDecisionService.global();
     }
 
-    /**
-     * Prelude (server thread), after P0: admits the turn to a command decision (plan §1.4 checks 1-11). Today's
-     * transition is already applied as the same-turn fallback. On admission the turn's lease keeps bucket K busy and
-     * the turn resumes in {@link #resumeDecisionTurn}; otherwise the caller continues synchronously, unchanged.
-     *
-     * @return true when the turn now waits on a decision
-     */
-    private boolean maybeStartCommandDecision(TurnContinuation continuation, RetrievalStep step,
+    /** Local confidence, shortlists and aliases have no vote on an eligible Jev turn. */
+    private boolean maybeStartCommandDecision(TurnContinuation continuation,
             Player2PayerResolution.ApiBillingContext billing) {
         Player2ServerRuntimeConfig config = Player2ServerConfigHolder.get();
-        // Check 1 first: with the switch off nothing else is read, collected, counted or sent.
-        if (!config.isEnableCommandDecisions()) {
+        Event.UserMessage userMsg = continuation.lastUserMsgForRag();
+        if (!config.isEnableCommandDecisions() || !continuation.playerTurn() || isGreetingResponse
+                || userMsg == null || !RagPromptBuilder.hasSubstantiveGoalText(userMsg.message(), 1) || billing == null) {
             return false;
         }
         LivingEntity body = mod.getPlayer();
         MinecraftServer server = body == null ? null : body.getServer();
-        Event.UserMessage userMsg = continuation.lastUserMsgForRag();
-        if (server == null || userMsg == null || billing == null) {
-            return false;
-        }
-        RetrievalResult p0 = step.p0();
-        RetrievalConfidence confidence = p0 == null ? null : p0.confidence();
-        boolean retrievalRan = confidence != null && !RetrievalFailureReason.isCode(confidence.reason());
-        boolean strong = retrievalRan && p0.hits() != null && !p0.hits().isEmpty()
-                && !confidence.weak() && !confidence.empty();
-        boolean exact = strong && (RetrievalConfidence.REASON_CANONICAL_EXACT.equals(confidence.reason())
-                || RetrievalConfidence.REASON_CURATED_EXACT.equals(confidence.reason()));
+        if (server == null) return false;
+
+        // Resolve language and syntax metadata only. No owner index lookup or local scoring on this path.
+        UUID owner = mod.getOwner() == null ? null : mod.getOwner().getUUID();
+        retrievalQuery = lastRagGoalText = userMsg.message();
+        retrievalTurn = RagIndex.beginTurn(server, owner, retrievalPromptCache);
+        retrievalService = RagIndex.getGlobal();
+        RetrievalStep step = decisionPrelude(lastRagGoalText, retrievalService,
+                retrievalTurn == null ? null : retrievalTurn.snapshot(), decisionCommandExecutor());
         DecisionEligibility.Turn turn = new DecisionEligibility.Turn(getUUID(), continuation.turnTicket(), billing,
-                userMsg.authenticatedUserUuid(), continuation.playerTurn(), true, retrievalRan,
-                step.deepCheckAttempted(), strong, exact, DecisionPayerMatrix.inputFor(billing),
-                decisionBaseUrl(config));
+                userMsg.authenticatedUserUuid(), continuation.playerTurn(), true, false,
+                DecisionPayerMatrix.inputFor(billing), decisionBaseUrl(config));
         Set<String> liveIds = DecisionCatalogueStamp.liveCommandIds(decisionCommandExecutor());
-        // Weak or empty P0: every live command. Optional strong-hit mode: the rendered P0 subset (core included).
-        List<String> optionIds = strong
-                ? step.fallback().activePromptToolIds().stream().filter(liveIds::contains).sorted().toList()
-                : List.copyOf(liveIds);
         return startCommandDecision(continuation, step, turn, Player2NpcOwnerSettingsReader.decisionSettings(server),
-                mod.getPlayer2APIService(), () -> collectDecisionFacts(server, userMsg, step, liveIds), optionIds,
+                mod.getPlayer2APIService(), () -> collectDecisionFacts(server, userMsg, step, liveIds),
                 config.getDecisionModel(), config.getDecisionDeadlineMsClamped(), server::isSameThread,
                 task -> scheduleOnServer(server, task));
+    }
+
+    static RetrievalStep decisionPrelude(String goal, ToolRetrievalService metadata, RetrievalTurnSnapshot snapshot,
+            CommandExecutor executor) {
+        // A neutral full catalogue supports chat/clarify responses and later autonomous turns without
+        // leaking the previous user turn's cached candidates. The ranker receives the live IDs directly.
+        RagPromptStateTransition neutral = RagPromptStateTransition.decisionBaseline(goal)
+                .render(metadata == null ? null : metadata.getRegistry(), executor);
+        return new RetrievalStep(null, neutral, metadata, snapshot, "decision_first", false);
     }
 
     /**
@@ -1920,9 +1918,11 @@ public class AgentConversationData {
      */
     boolean startCommandDecision(TurnContinuation continuation, RetrievalStep step, DecisionEligibility.Turn turn,
             DecisionEligibility.Settings settings, Player2APIService service,
-            Supplier<DecisionFactsCollector.Collected> facts, List<String> optionIds, String model, int deadlineMs,
+            Supplier<DecisionFactsCollector.Collected> facts, String model, int deadlineMs,
             BooleanSupplier onServerThread, CommandDecisionService.ServerScheduler scheduler) {
-        String catalogueHash = DecisionCatalogueStamp.liveCommandSetHash(decisionCommandExecutor());
+        CommandExecutor executor = decisionCommandExecutor();
+        List<String> optionIds = DecisionCatalogueStamp.liveCommandIds(executor).stream().sorted().toList();
+        String catalogueHash = DecisionCatalogueStamp.liveCommandSetHash(optionIds);
         CommandDecisionService.Admission admission = new CommandDecisionService.Admission(turn, settings, service,
                 facts, optionIds, model, deadlineMs, onServerThread, scheduler, this::releaseProcessing,
                 (lease, resolution) -> resumeDecisionTurn(continuation, step, catalogueHash, lease, resolution));
@@ -1935,13 +1935,18 @@ public class AgentConversationData {
         if (reason != DecisionOutcome.DISABLED_SERVER && reason != DecisionOutcome.DISABLED_PLAYER) {
             traceDecision("decision_skip_" + reason.code(), null);
         }
-        // An eligible strong match can still lose Jev to a temporary service failure. Deliberate
-        // strong/exact skips, opt-outs and payer/budget refusals do not enable extra strong-match calls.
-        return turn.p0Strong() && switch (reason) {
-            case UNSUPPORTED, BUSY_LOCAL, TOO_MANY_OPTIONS, TOO_LARGE, INVALID_LOCAL, INTERNAL_ERROR ->
-                    startDeepCheck(continuation, step, turn.billing(), null);
+        // Preserve the extra repair opportunity for technical refusals. A player opt-out or a
+        // payer/budget guard never turns a strong local result into an extra paid request.
+        decisionNeedsRepair = switch (reason) {
+            case UNSUPPORTED, BUSY_LOCAL, TOO_MANY_OPTIONS, TOO_LARGE, INVALID_LOCAL, INTERNAL_ERROR -> true;
             default -> false;
         };
+        return false;
+    }
+
+    void publishDecisionPrompt() {
+        liveRagManagedSystemPrompt = true;
+        mod.getAIPersistantData().updateSystemPromptStatic();
     }
 
     /** The live executor the decision offers and re-checks (seam for the offline self-tests). */
@@ -2107,8 +2112,13 @@ public class AgentConversationData {
         } else {
             source = decisionContext.snapshot(scope, decisionCompanionFacts());
         }
-        return new DecisionFactsCollector(server::isSameThread)
+        DecisionFactsCollector.Collected facts = new DecisionFactsCollector(server::isSameThread)
                 .collect(userMsg.message(), language, scope, source, liveIds);
+        // The admission supplier runs on the server thread after opt-outs and payer checks.
+        // Discard the detailed view before dispatch. Never hold coordinates across the decision wait.
+        waypointReference = WaypointPromptContext.resourceReference(userMsg.message(), facts.facts().exchanges());
+        return WaypointPromptContext.capture(mod, activeTurnTicket, true, userMsg, null, List.of(), waypointReference)
+                .map(snapshot -> facts.withWaypoints(snapshot.decisionWaypoints())).orElse(facts);
     }
 
     /** Busy flag and held item only; the current task's item, count and target stay unknown (never inferred). */
@@ -2160,7 +2170,6 @@ public class AgentConversationData {
         String liveHash = DecisionCatalogueStamp.liveCommandSetHash(executor);
         DecisionContinuation plan = decisionContinuation(step, preludeCatalogueHash, liveHash, resolution,
                 step.retriever() == null ? null : step.retriever().getRegistry(), executor);
-        applyRagPromptState(plan.transition());
         decisionSubsetActive = plan.decisionUsed();
         decisionAnswered = plan.decisionUsed() || (resolution.kind() == DecisionOutcome.Kind.ANSWERED
                 && resolution.ranking() != null && resolution.ranking().informative()
@@ -2168,18 +2177,26 @@ public class AgentConversationData {
                     case DECISION_CHAT, DECISION_CLARIFY, DECISION_CORE_FIRST -> true;
                     default -> false;
                 });
+        boolean sameCatalogue = Objects.equals(preludeCatalogueHash, liveHash);
+        if (!decisionAnswered && sameCatalogue) {
+            // Neither the Jev shortlist nor a precomputed local guess is reused on failure.
+            // A null local step has already installed the cache, unavailable or disabled prompt.
+            step = maybeUpdateRagSystemPrompt(continuation.lastUserMsgForRag());
+        } else {
+            applyRagPromptState(plan.transition());
+            publishDecisionPrompt();
+        }
         decisionTurnBillingKey = lease.billingKey();
         // The governing turn deadline: the decision wait's own bound plus one chat request's worker bound.
         decisionTurnDeadlineNanos = lease.bound().deadlineNanos() + LLMCompleter.chatWorkerTimeoutNanos();
         // A decision never creates a learn suggestion or an alias (plan §2.2).
         pendingLearnSuggestion = Optional.empty();
-        traceDecision(plan.trace(), step.p0());
-        if (step.snapshot() != null) {
-            // The cache keeps the fallback's fields, so it stores exactly what today's turn stores.
+        traceDecision(plan.trace(), step == null ? null : step.p0());
+        if (step != null && step.snapshot() != null) {
             retrievalPromptCache.put(step.snapshot(), cachedRetrievalHits, cachedValidCommandsBlock);
         }
         // A changed live catalogue has already been re-rendered. Do not repair obsolete candidates.
-        if (!decisionAnswered && Objects.equals(preludeCatalogueHash, liveHash)
+        if (!decisionAnswered && sameCatalogue && step != null
                 && startDeepCheck(continuation, step, lease.admitted().billing(), lease)) return;
         boolean submitted = continueTurn(continuation, lease.chatSlot());
         lease.close(submitted

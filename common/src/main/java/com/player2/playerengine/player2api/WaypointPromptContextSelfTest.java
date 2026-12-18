@@ -142,9 +142,9 @@ final class WaypointPromptContextSelfTest {
 
         for (WaypointSearchStatus status : WaypointSearchStatus.values()) {
             if (status == WaypointSearchStatus.AUTHORITATIVE_SPATIAL) continue;
-            assertUnavailable(WaypointPromptContext.render(PLANT, FARMS, OVERWORLD,
+            assertUnavailable(render(PLANT, FARMS, OVERWORLD,
                     new WaypointSearchResult(List.of(), status)), status.name());
-            assertUnavailable(WaypointPromptContext.render(PLANT, FARMS, OVERWORLD,
+            assertUnavailable(render(PLANT, FARMS, OVERWORLD,
                     new WaypointSearchResult(List.of(cane(183)), status)), "partial results from " + status);
         }
 
@@ -194,14 +194,19 @@ final class WaypointPromptContextSelfTest {
                 "unfinished structure identity");
     }
 
+    private static String render(String goal, Set<String> types, String dimension, WaypointSearchResult result) {
+        return WaypointPromptContext.snapshot(17L, goal, new WaypointPromptContext.Lookup(types, false),
+                dimension, result, () -> true, id -> true).orElseThrow().text();
+    }
+
     private static String spatial(String goal, Set<String> types, List<WaypointRecord> rows) {
-        String text = WaypointPromptContext.render(goal, types, OVERWORLD,
+        String text = render(goal, types, OVERWORLD,
                 new WaypointSearchResult(rows, WaypointSearchStatus.AUTHORITATIVE_SPATIAL));
         require(!text.contains(CANARY), "freeform waypoint metadata reached the prompt");
         return text;
     }
 
-    private static WaypointRecord cane(int x) {
+    static WaypointRecord cane(int x) {
         JsonObject extras = new JsonObject();
         extras.addProperty("note", CANARY);
         String id = FarmWaypointData.SUGAR_CANE_ITEM;
@@ -209,12 +214,12 @@ final class WaypointPromptContextSelfTest {
                 List.of(new FarmCropCount(id, id, 2)), extras));
     }
 
-    private static WaypointRecord chest(int x, String id, int count) {
+    static WaypointRecord chest(int x, String id, int count) {
         return record(x, INVENTORY, new InventoryWaypointData(null, "chest",
                 new InventoryWaypointData.Snapshot(27, 26, List.of(new ItemCount(id, count)), 1L)));
     }
 
-    private static WaypointRecord structure(int x, String name, boolean complete) {
+    static WaypointRecord structure(int x, String name, boolean complete) {
         String hash = "a".repeat(64);
         return record(x, complete ? MY_STRUCTURE : IN_PROGRESS_BUILD, new StructureWaypointData(
                 "tower/stone", 1, hash, hash, name, "schematic.tower.name", CANARY, "schematic.tower.description",
@@ -224,7 +229,7 @@ final class WaypointPromptContextSelfTest {
                 new int[] {x + 2, 68, 185}, new int[] {5, 2, 3}, "NORTH", 15, complete ? 15 : 0, 1L, hash, "NONE"));
     }
 
-    private static WaypointRecord record(int x, String type, Object data) {
+    static WaypointRecord record(int x, String type, Object data) {
         WaypointRecord row = new WaypointRecord();
         row.type = type;
         row.dimension = OVERWORLD;

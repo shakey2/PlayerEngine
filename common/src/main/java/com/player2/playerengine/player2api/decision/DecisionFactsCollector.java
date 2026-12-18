@@ -43,10 +43,24 @@ public final class DecisionFactsCollector {
     }
 
     /** Optionality is explicit: absent provenance/required-reference knowledge never licenses truncation. */
-    public record Collected(DecisionFacts facts, Set<Integer> optionalExchanges, boolean optionalTarget) {
+    public record Collected(DecisionFacts facts, Set<Integer> optionalExchanges, boolean optionalTarget,
+                            List<DecisionWaypoint> waypoints) {
+        public Collected(DecisionFacts facts, Set<Integer> optionalExchanges, boolean optionalTarget) {
+            this(facts, optionalExchanges, optionalTarget, List.of());
+        }
+
+        /** Supply only scoped matches, strongest first. The builder may omit lower-priority hints to fit. */
+        public Collected withWaypoints(List<DecisionWaypoint> waypoints) {
+            return new Collected(facts, optionalExchanges, optionalTarget, waypoints);
+        }
+
         public Collected {
             Objects.requireNonNull(facts);
             optionalExchanges = Set.copyOf(optionalExchanges);
+            waypoints = List.copyOf(waypoints);
+            if (waypoints.size() > DecisionWaypoint.MAX_ROWS) {
+                throw new DecisionRequestBuilder.Refused(DecisionOutcome.INVALID_LOCAL);
+            }
             if (optionalExchanges.stream().anyMatch(i -> i < 0 || i >= facts.exchanges().size())) {
                 throw new IllegalArgumentException("invalid_local");
             }

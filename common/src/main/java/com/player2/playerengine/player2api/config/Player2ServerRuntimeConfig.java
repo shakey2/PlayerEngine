@@ -101,7 +101,6 @@ public class Player2ServerRuntimeConfig implements BudgetThresholds {
     private int decisionDeadlineMs = 3_000;
     private int decisionMaxInputTokens = 12_000;
     private String decisionModel = "jev-1.14.0";
-    private boolean decisionOnStrongHits = false;
 
     // --- Phase D: GraphRAG roleplay memory (W7 — master gate + memory-pipeline windowed cap) ---
 
@@ -651,8 +650,6 @@ public class Player2ServerRuntimeConfig implements BudgetThresholds {
                 ? decisionModel : "jev-1.14.0";
     }
     public void setDecisionModel(String v) { this.decisionModel = v; }
-    public boolean isDecisionOnStrongHits() { return decisionOnStrongHits; }
-    public void setDecisionOnStrongHits(boolean v) { this.decisionOnStrongHits = v; }
 
     // --- Phase D getters/setters (W7) ---
 

@@ -74,7 +74,8 @@ public final class DecisionEgressGuard {
         List<String> commands = offered.subList(0, offered.size() - 3);
         require(commands.equals(commands.stream().sorted().toList()) && commands.stream().allMatch(DecisionEgressGuard::identifier));
         JsonObject state = root.getAsJsonObject("state");
-        keys(state, Set.of("schema", "player_message", "language", "companion", "exchanges", "recent_actions", "target"),
+        keys(state, Set.of("schema", "player_message", "language", "companion", "exchanges", "recent_actions",
+                        "target", "saved_waypoints"),
                 Set.of("schema", "player_message", "language", "companion", "exchanges", "recent_actions"));
         require(DecisionFacts.SCHEMA_VERSION.equals(string(state.get("schema"))));
         require(safeText(string(state.get("player_message")), 500));
@@ -109,6 +110,7 @@ public final class DecisionEgressGuard {
             count(action, "count");
             DecisionFacts.ActionResult.valueOf(string(action.get("result")));
         }
+        if (state.has("saved_waypoints")) checkWaypoints(state.get("saved_waypoints"));
         if (state.has("target")) {
             JsonObject target = state.getAsJsonObject("target");
             keys(target, Set.of("type", "items", "blocks", "container_kind", "waypoint_kind", "relative_position"), Set.of());
@@ -134,7 +136,7 @@ public final class DecisionEgressGuard {
         JsonObject question = questions.getAsJsonObject("command");
         keys(question, Set.of("type", "instructions", "criteria"), Set.of("type", "instructions", "criteria"));
         require("choice".equals(string(question.get("type")))
-                && DecisionRequestBuilder.INSTRUCTIONS.equals(string(question.get("instructions"))));
+                && DecisionRequestBuilder.instructions(state.has("saved_waypoints")).equals(string(question.get("instructions"))));
         JsonObject criteria = question.getAsJsonObject("criteria");
         require(List.copyOf(criteria.keySet()).equals(offered));
         for (String name : offered) {
@@ -153,6 +155,33 @@ public final class DecisionEgressGuard {
                 }
             }
         }
+    }
+
+    private static void checkWaypoints(JsonElement value) {
+        require(value.isJsonArray());
+        JsonArray rows = value.getAsJsonArray();
+        require(!rows.isEmpty() && rows.size() <= DecisionWaypoint.MAX_ROWS);
+        for (JsonElement element : rows) {
+            require(element.isJsonObject());
+            JsonObject row = element.getAsJsonObject();
+            keys(row, Set.of("kind", "items", "keyword_only"), Set.of("kind", "items"));
+            String kind = string(row.get("kind"));
+            require(java.util.Arrays.stream(DecisionWaypoint.Kind.values()).anyMatch(k -> k.name().equals(kind)));
+            require(row.get("items").isJsonArray());
+            JsonArray items = row.getAsJsonArray("items");
+            require(items.size() <= DecisionWaypoint.MAX_ITEMS);
+            for (JsonElement item : items) require(waypointItem(string(item)));
+            if (row.has("keyword_only")) {
+                JsonElement flag = row.get("keyword_only");
+                require(flag.isJsonPrimitive() && flag.getAsJsonPrimitive().isBoolean() && flag.getAsBoolean()
+                        && DecisionWaypoint.Kind.STORAGE.name().equals(kind) && items.isEmpty());
+            }
+        }
+    }
+
+    static boolean waypointItem(String value) {
+        return value.length() <= DecisionWaypoint.MAX_ITEM_LENGTH && REGISTRY.matcher(value).matches()
+                && safeText(value, DecisionWaypoint.MAX_ITEM_LENGTH);
     }
 
     private static boolean registryId(String value) { return value.length() <= 64 && REGISTRY.matcher(value).matches(); }

@@ -96,11 +96,6 @@ public final class Player2NpcOwnerSettingsReader {
             }
 
             @Override
-            public boolean onStrongHits() {
-                return Player2ServerConfigHolder.get().isDecisionOnStrongHits();
-            }
-
-            @Override
             public int callsPerWindow() {
                 return Player2ServerConfigHolder.get().getDecisionCallsPerWindowClamped();
             }
