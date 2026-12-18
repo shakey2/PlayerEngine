@@ -1,5 +1,6 @@
 package com.player2.playerengine.tasks.farming;
 
+import com.player2.playerengine.TaskCatalogue;
 import com.player2.playerengine.agentic.AgenticRunRegistry.AgenticRunState;
 import com.player2.playerengine.agentic.MaterialReservationService;
 import com.player2.playerengine.agentic.elliegps.*;
@@ -7,6 +8,7 @@ import com.player2.playerengine.agentic.resume.*;
 import com.player2.playerengine.agentic.resume.minecraft.*;
 import com.player2.playerengine.structureprotection.PlayerPlacedBlockStore;
 import com.player2.playerengine.tasks.base.*;
+import com.player2.playerengine.tasks.movement.GetToBlockTask;
 import java.util.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -37,6 +39,10 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
     private MaterialReservationService reservations;
     private FarmSiteWorldView view;
     private SugarCaneSitePlanner planner;
+    private WaypointRecord initialRecord;
+    private BlockPos supplyReturnStance;
+    private int supplyReturnTicks;
+    private Task returnChild;
     private SugarCaneSitePlanner.Plan plan;
     private BlockPos source;
     private Direction direction;
@@ -60,7 +66,7 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
     private Task lightChild;
     private static final int LIGHT_SETTLE_TICKS = 40;
     private FarmTaskReason reason = FarmTaskReason.NONE;
-    private Task mutationChild, resourceChild;
+    private Task mutationChild, bucketChild, resourceChild;
     private WaypointMutationResult waypointResult;
     private long hardDeadline, activeTicks = FarmPlotPolicy.WHOLE_SETUP_TICKS;
     private RecoverableTaskInterruptSource.Signal recoverySignal;
@@ -81,6 +87,7 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
         WaypointMutationResult register(FarmWaypointObservation observation, boolean prepared);
         FarmObservationResult scan(WaypointRecord record);
         WaypointMutationResult beginLedger(WaypointRecord record);
+        WaypointMutationResult continueLedger(WaypointRecord record);
         WaypointMutationResult advanceLedger(WaypointRecord record, BlockPos target, int repairs);
         boolean projectionReady();
         UUID botId();
@@ -96,6 +103,7 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
                 int attemptBudget);
         Task child(SugarCaneSetupRecoveryAdapter.MutationKind kind, BlockPos target,
                 BlockPos stance, String before, int sequence, java.util.function.BooleanSupplier attemptGate);
+        Task acquireBucket();
         Task acquireWater(BlockPos stance);
         MutationCycle.IO mutationIO();
         String footprint();
@@ -165,7 +173,8 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
             fail(FarmTaskReason.STORE_UNAVAILABLE); return;
         }
         view = io.view(null);
-        planner = null; plan = null; mutationChild = null; resourceChild = null;
+        planner = null; plan = null; mutationChild = null; bucketChild = null; resourceChild = null;
+        returnChild = null;
         // Light target/item/inputs are kept across a same-root resume; whether the light stands and
         // whether the source is lit are observed again before anything trusts them.
         lightChild = null; lightWaitTicks = 0; lightDone = false;
@@ -208,9 +217,33 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
             WaypointRecord existing = recorded();
             if (terminal) return null;
             if (existing != null) {
+                // Only an initial site selection may adopt a previous command's ledger.
+                // An interrupted or reconstructed root must never take the site back.
+                if (source == null) initialRecord = existing.copy();
+                else if (!ownsLedger(existing)) {
+                    fail(FarmTaskReason.CANE_RECOVERY_CONFLICT); return null;
+                }
                 source = existing.canonicalBlockPos();
                 direction = existing.farmData().direction().orElseThrow();
                 waypointId = existing.id;
+                if (supplyReturnStance != null) {
+                    // Mining and collecting water can take us beyond the loaded chunks. Navigate
+                    // toward the previously validated perimeter before making any new survey.
+                    if (!trenchLoaded()) {
+                        if (++supplyReturnTicks > FarmPlotPolicy.RESOURCE_RETURN_TICKS
+                                || returnChild != null && returnChild.stopped()) {
+                            fail(FarmTaskReason.RESOURCE_RETURN_FAILED); return null;
+                        }
+                        if (returnChild == null) returnChild = new GetToBlockTask(supplyReturnStance);
+                        return returnChild;
+                    }
+                    supplyReturnStance = null;
+                    supplyReturnTicks = 0;
+                    if (returnChild != null) {
+                        returnChild = null;
+                        return null; // detach movement before surveying
+                    }
+                }
                 view = io.view(existing);
             }
             boolean light = lightTarget != null || io.lightItem() != null;
@@ -236,17 +269,37 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
         if (!SugarCaneSitePlanner.revalidate(view, plan).valid()) {
             fail(FarmTaskReason.MANIFEST_DRIFT); return null;
         }
-        if (completeAlreadyCommitted()) return null;
         WaypointRecord prior = io.record(source);
-        if (prior != null && !prior.stale) {
+        if (!selectionStillCurrent(prior)) {
+            fail(FarmTaskReason.CANE_RECOVERY_CONFLICT); return null;
+        }
+        if (completeAlreadyCommitted()) return null;
+        if (prior != null && prior.stale) {
+            var ledger = FarmWaypointService.readCaneAttemptLedger(prior);
+            if (ledger.status() == FarmWaypointService.CaneLedgerStatus.MALFORMED) {
+                fail(FarmTaskReason.CANE_RECOVERY_CONFLICT); return null;
+            }
+            if (ledger.status() == FarmWaypointService.CaneLedgerStatus.VALID
+                    && !operationId.toString().equals(ledger.ledger().operationId())) {
+                if (initialRecord == null || !io.projectionReady()
+                        || !accepted(io.continueLedger(initialRecord))) {
+                    fail(FarmTaskReason.CANE_RECOVERY_CONFLICT); return null;
+                }
+                // The legacy waypoint has click counts, not a checkpoint's mutation count.
+                // Charge every prior click conservatively, including retries.
+                mutationUnits = ledger.ledger().attempts().chars().map(c -> c - '0').sum();
+                sequenceHighWater = mutationUnits;
+            }
+        } else if (prior != null) {
             var ledger = FarmWaypointService.readCaneAttemptLedger(prior);
             if (ledger.status() != FarmWaypointService.CaneLedgerStatus.VALID
                     || !operationId.toString().equals(ledger.ledger().operationId())) {
-                if (!accepted(io.beginLedger(prior))) {
-                    fail(FarmTaskReason.MANIFEST_DRIFT); return null;
+                if (initialRecord == null || !accepted(io.beginLedger(prior))) {
+                    fail(FarmTaskReason.CANE_RECOVERY_CONFLICT); return null;
                 }
             }
         }
+        initialRecord = null;
         waypointResult = io.register(observation(), true);
         if (!accepted(waypointResult) || waypointResult.current() == null
                 || !waypointResult.current().stale) {
@@ -260,6 +313,28 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
         phase = SugarCaneSetupRecoveryAdapter.Phase.PREPARED;
         return prepared();
     }
+    private boolean selectionStillCurrent(WaypointRecord prior) {
+        if (initialRecord != null) return initialRecord.semanticallyEquals(prior);
+        if (waypointId == null) return prior == null;
+        return ownsLedger(prior);
+    }
+
+    private boolean ownsLedger(WaypointRecord record) {
+        var read = FarmWaypointService.readCaneAttemptLedger(record);
+        return read.status() == FarmWaypointService.CaneLedgerStatus.VALID
+                && operationId.toString().equals(read.ledger().operationId())
+                && io.botId().toString().equals(read.ledger().botId());
+    }
+
+    private boolean trenchLoaded() {
+        // The four corners cover every chunk touched by this axis-aligned 10 by 3 footprint.
+        Direction side = direction.getClockWise();
+        BlockPos first = source.relative(direction.getOpposite());
+        BlockPos last = source.relative(direction, SugarCaneFarmGeometry.TRENCH_LENGTH);
+        return io.loaded(first.relative(side)) && io.loaded(first.relative(side.getOpposite()))
+                && io.loaded(last.relative(side)) && io.loaded(last.relative(side.getOpposite()));
+    }
+
     private Task prepared() {
         if (!io.projectionReady()) {
             fail(FarmTaskReason.STORE_UNAVAILABLE); return null;
@@ -382,6 +457,32 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
 
     private Task source() {
         if (mutationChild != null) return settleChild(SugarCaneSetupRecoveryAdapter.Phase.SOURCE);
+        // Keep the original task, deadline and trench while the catalogue gathers materials.
+        // Do not query the remote site for a stance on every mining or water-search tick.
+        if (bucketChild != null) {
+            if (io.count(Items.BUCKET) < 1 && io.count(Items.WATER_BUCKET) < 1) {
+                if (bucketChild.stopped() || bucketChild.isFinished()) {
+                    fail(FarmTaskReason.BUCKET_UNAVAILABLE); return null;
+                }
+                return bucketChild;
+            }
+            bucketChild = null;
+            return recheckAfterSupply();
+        }
+        if (resourceChild != null) {
+            if (!resourceChild.isFinished()) {
+                if (resourceChild.stopped()) { fail(FarmTaskReason.BUCKET_UNAVAILABLE); return null; }
+                return resourceChild;
+            }
+            if (resourceChild instanceof AcquireWaterBucketTask water && !water.isSuccessful()) {
+                fail(water.reason()); return null;
+            }
+            if (io.count(Items.WATER_BUCKET) < 1) {
+                fail(FarmTaskReason.BUCKET_UNAVAILABLE); return null;
+            }
+            resourceChild = null;
+            return recheckAfterSupply();
+        }
         // Site safety, independent of the bucket: water already standing in the source freezes too.
         if (lightRequired() && !lightDone) {
             Task light = lightStep();
@@ -394,12 +495,18 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
         BlockPos stance = stance(source);
         if (stance == null) { fail(FarmTaskReason.EXACT_SITE_NO_SAFE_STANCE); return null; }
         if (io.count(Items.WATER_BUCKET) < 1) {
-            if (resourceChild == null) resourceChild = io.acquireWater(stance);
-            if (!resourceChild.isFinished()) return resourceChild;
-            if (!((AcquireWaterBucketTask) resourceChild).isSuccessful()) {
-                fail(((AcquireWaterBucketTask) resourceChild).reason()); return null;
+            supplyReturnStance = stance.immutable();
+            if (io.count(Items.BUCKET) < 1) {
+                try {
+                    bucketChild = io.acquireBucket();
+                } catch (RuntimeException unavailable) {
+                    fail(FarmTaskReason.BUCKET_UNAVAILABLE); return null;
+                }
+                if (bucketChild == null) fail(FarmTaskReason.BUCKET_UNAVAILABLE);
+                return bucketChild;
             }
-            resourceChild = null; return null;
+            resourceChild = io.acquireWater(stance);
+            return resourceChild;
         }
         if (!begin(SugarCaneSetupRecoveryAdapter.MutationKind.PLACE_SOURCE,
                 source, Blocks.WATER.defaultBlockState(),
@@ -459,6 +566,14 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
         }
         lightChild = io.placeLight(item, cell, stance, FarmPlotPolicy.MUTATION_MAX_ATTEMPTS - lightInputs);
         return lightChild;
+    }
+
+    /** Re-survey the same waypoint after an excursion, without renewing the task's budgets. */
+    private Task recheckAfterSupply() {
+        planner = null;
+        lightDone = false;
+        phase = SugarCaneSetupRecoveryAdapter.Phase.PRECHECK;
+        return null;
     }
 
     /** A planned light, or one this root already started, keeps the freeze rule in force. */
@@ -581,12 +696,12 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
                 || !operationId.toString().equals(read.ledger().operationId())
                 || !io.botId().toString().equals(read.ledger().botId())
                 || read.ledger().repairPasses() < repairPasses) {
-            fail(FarmTaskReason.MANIFEST_DRIFT); return false;
+            fail(FarmTaskReason.CANE_RECOVERY_CONFLICT); return false;
         }
         String durable = read.ledger().attempts();
         for (int i = 0; i < targetAttempts.length(); i++) {
             if (durable.charAt(i) < targetAttempts.charAt(i)) {
-                fail(FarmTaskReason.MANIFEST_DRIFT); return false;
+                fail(FarmTaskReason.CANE_RECOVERY_CONFLICT); return false;
             }
         }
         targetAttempts = durable;
@@ -707,7 +822,7 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
         }
         var read = FarmWaypointService.readCaneIntent(record);
         if (read.status() == FarmWaypointService.CaneIntentStatus.MALFORMED) {
-            fail(FarmTaskReason.MANIFEST_DRIFT); return false;
+            fail(FarmTaskReason.CANE_RECOVERY_CONFLICT); return false;
         }
         if (read.status() == FarmWaypointService.CaneIntentStatus.ABSENT) return true;
         var durable = read.intent();
@@ -724,7 +839,7 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
                         ? SugarCaneSetupRecoveryAdapter.IntentPhase.INPUT_ISSUED
                         : SugarCaneSetupRecoveryAdapter.IntentPhase.PREPARED);
         if (!owner.equals(operationId) || pending != null && !pending.equals(inherited)) {
-            fail(FarmTaskReason.MANIFEST_DRIFT); return false;
+            fail(FarmTaskReason.CANE_RECOVERY_CONFLICT); return false;
         }
         pending = inherited;
         sequenceHighWater = Math.max(sequenceHighWater, inherited.sequence());
@@ -827,7 +942,7 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
         livingBases = -1; openSlots = -1;
         if (source == null || direction == null || waypointId == null) return;
         try {
-            if (!dimension.equals(io.dimension())) return;
+            if (!dimension.equals(io.dimension()) || !trenchLoaded()) return;
             WaypointRecord record = io.record(source);
             if (record == null || !waypointId.equals(record.id)
                     || !source.equals(record.canonicalBlockPos()) || !dimension.equals(record.dimension)
@@ -872,7 +987,8 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
     }
     @Override public void onTransientResumeAbandoned() { fail(FarmTaskReason.CANCELLED_OPERATOR); }
     @Override public void afterChildrenStopped() {
-        mutationChild = null; resourceChild = null; lightChild = null; quiesce(); revoke();
+        mutationChild = null; bucketChild = null; resourceChild = null; lightChild = null; quiesce(); revoke();
+        returnChild = null;
     }
     @Override protected void onStop(Task other) {
         if (!terminal) fail(FarmTaskReason.CANCELLED_OPERATOR);
@@ -1031,6 +1147,10 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
             return FarmWaypointService.beginCaneAttemptLedger(access, record, access.mutationGeneration(),
                     operationId.toString(), botId().toString());
         }
+        @Override public WaypointMutationResult continueLedger(WaypointRecord record) {
+            return FarmWaypointService.continueCaneAttemptLedger(access, record, access.mutationGeneration(),
+                    operationId.toString(), botId().toString());
+        }
         @Override public WaypointMutationResult advanceLedger(WaypointRecord record, BlockPos target, int repairs) {
             return FarmWaypointService.advanceCaneAttemptLedger(access, record, access.mutationGeneration(),
                     operationId.toString(), botId().toString(), target, repairs);
@@ -1065,6 +1185,7 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
                         operationId.toString(), sequence).withAttemptGate(gate);
             };
         }
+        @Override public Task acquireBucket() { return TaskCatalogue.getItemTask(Items.BUCKET, 1); }
         @Override public Task acquireWater(BlockPos stance) { return new AcquireWaterBucketTask(source, stance); }
         @Override public MutationCycle.IO mutationIO() { return liveCycleIO(); }
         @Override public String footprint() {

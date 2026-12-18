@@ -104,6 +104,8 @@ public final class FarmFeedback {
             return humanize("unknown");
         }
         return switch (reason) {
+            case CANE_RECOVERY_CONFLICT -> "the saved trench belongs to another operation or has an"
+                    + " unresolved action. Do not clear the site or start a replacement farm";
             case NO_SITE_FREEZE_RISK -> "the water source would freeze (cold biome, not bright enough);"
                     + " place a torch or other light by the spot, or pick a warmer place";
             case NO_SITE_UNSAFE_GROUND -> "no spot had safe solid dirt, grass or sand ground for the"

@@ -531,6 +531,7 @@
   "message.playerengine.farming.reason.hoe_reacquire_failed": "a replacement hoe could not be obtained",
   "message.playerengine.farming.reason.water_source_not_found": "no safe standalone water source was found",
   "message.playerengine.farming.reason.manifest_drift": "the selected site changed before work could continue",
+  "message.playerengine.farming.reason.cane_recovery_conflict": "the previous work on this trench couldn't be verified",
   "message.playerengine.farming.reason.interaction_denied": "a required world interaction was denied or made no change",
   "message.playerengine.farming.reason.water_pickup_no_change": "no water-bucket inventory change was verified",
   "message.playerengine.farming.reason.water_placement_no_change": "no water source or bucket change was verified",
