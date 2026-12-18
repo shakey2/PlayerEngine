@@ -3,6 +3,7 @@ package com.player2.playerengine.tasks.farming;
 import com.player2.playerengine.agentic.elliegps.WaypointMutationResult;
 import com.player2.playerengine.agentic.elliegps.WaypointMutationStatus;
 import com.player2.playerengine.agentic.elliegps.WaypointSearchStatus;
+import com.player2.playerengine.automaton.AdditionalBaritoneSettings;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -28,6 +29,38 @@ public final class HarvestFarmTaskSelfTest {
         pickupIdentityAndCountBounds();
         actionGateRace();
         protectedMatureCropPolicy();
+        CaneHarvestRouteSelfTest.runAll();
+        walkOnlyScope();
+    }
+
+    private static void walkOnlyScope() {
+        var ellie = new AdditionalBaritoneSettings();
+        var other = new AdditionalBaritoneSettings();
+        BlockPos base = new BlockPos(182, 68, 186);
+        BlockPos upper = base.above();
+        var cutting = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.function.Predicate<BlockPos> cut = p -> cutting.get() && upper.equals(p);
+        check(!ellie.walkOnly() && ellie.permitsBreakInput(base), "ordinary movement is unchanged");
+        check(ellie.beginWalkOnly(cut) && ellie.walkOnly(), "walk-only claim");
+        check(!ellie.permitsBreakInput(upper) && !ellie.permitsBreakInput(base), "no digging while approaching");
+        check(!other.walkOnly() && other.permitsBreakInput(base), "another bot is unaffected");
+        check(!ellie.beginWalkOnly(p -> true), "a second task cannot replace the current gate");
+        ellie.endWalkOnly(p -> true);
+        cutting.set(true);
+        check(ellie.walkOnly() && ellie.permitsBreakInput(upper)
+                && !ellie.permitsBreakInput(base) && !ellie.permitsBreakInput(upper.south()),
+                "only the verified upper can be hit");
+        cutting.set(false);
+        check(!ellie.permitsBreakInput(upper), "pickup restores the no-dig gate");
+        ellie.endWalkOnly(cut);
+        check(!ellie.walkOnly() && ellie.permitsBreakInput(base), "subsequent tasks regain normal movement");
+
+        var root = new HarvestFarmTask(BlockPos.ZERO, "minecraft:overworld");
+        check(root.claimWalkOnly(ellie) && !ellie.permitsBreakInput(upper), "no child cannot authorize a cut");
+        root.reset();
+        check(!ellie.walkOnly() && root.claimWalkOnly(ellie), "reset releases scope for a new task");
+        root.onStop(null);
+        check(!ellie.walkOnly(), "cancellation releases scope");
     }
 
     private static void outcomeContract() {

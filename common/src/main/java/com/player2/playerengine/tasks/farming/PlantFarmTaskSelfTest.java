@@ -50,7 +50,7 @@ public final class PlantFarmTaskSelfTest {
         terminalOutcomeResolutionIsExactOnce();
     }
 
-    private static final class Trench implements BlockGetter {
+    static final class Trench implements BlockGetter {
         final Map<BlockPos, BlockState> cells = new HashMap<>();
         final ArmorStand viewer = new ArmorStand(EntityType.ARMOR_STAND, null);
         @Override public BlockState getBlockState(BlockPos pos) {
@@ -66,7 +66,7 @@ public final class PlantFarmTaskSelfTest {
         }
     }
 
-    private static FarmStanceNavigation.CaneReach aim(Trench level, BlockPos current, double reach) {
+    static FarmStanceNavigation.CaneReach aim(Trench level, BlockPos current, double reach) {
         return new FarmStanceNavigation.CaneReach(current, Vec3.atBottomCenterOf(current).add(0, 1.62, 0),
                 1.62, reach, p -> true, (from, to) -> level.clip(new ClipContext(from, to,
                         ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE,

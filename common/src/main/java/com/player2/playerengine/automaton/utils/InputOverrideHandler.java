@@ -36,7 +36,7 @@ public final class InputOverrideHandler extends Behavior implements IInputOverri
 
    public InputOverrideHandler(Baritone baritone) {
       super(baritone);
-      this.blockBreakHelper = new BlockBreakHelper(baritone.getEntityContext());
+      this.blockBreakHelper = new BlockBreakHelper(baritone.getEntityContext(), baritone.getExtraBaritoneSettings());
       this.blockPlaceHelper = new BlockPlaceHelper(baritone.getEntityContext());
    }
 
@@ -120,7 +120,9 @@ public final class InputOverrideHandler extends Behavior implements IInputOverri
          this.wasJumping = jumpNow;
 
          this.blockBreakHelper.tick(this.isInputForcedDown(Input.CLICK_LEFT));
-         this.blockPlaceHelper.tick(this.isInputForcedDown(Input.CLICK_RIGHT));
+         // Recheck at execution, including forced clicks from old paths or stuck recovery.
+         this.blockPlaceHelper.tick(this.isInputForcedDown(Input.CLICK_RIGHT)
+               && !this.baritone.getExtraBaritoneSettings().walkOnly());
          this.needsUpdate = false;
       }
    }

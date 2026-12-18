@@ -118,18 +118,19 @@ public class CalculationContext {
       this.worldData = (WorldData)baritone.getWorldProvider().getCurrentWorld();
       this.bsi = new BlockStateInterface(this.world);
       this.toolSet = this.player == null ? null : new ToolSet(entity);
-      this.hasThrowaway = baritone.settings().allowPlace.get()
+      boolean walkOnly = baritone instanceof Baritone bot && bot.getExtraBaritoneSettings().walkOnly();
+      this.hasThrowaway = !walkOnly && baritone.settings().allowPlace.get()
          && (throwawayAvailable != null ? throwawayAvailable
              : ((Baritone)baritone).getInventoryBehavior().hasGenericThrowaway());
-      this.hasWaterBucket = this.player != null
+      this.hasWaterBucket = !walkOnly && this.player != null
          && baritone.settings().allowWaterBucketFall.get()
          && LivingEntityInventory.isValidHotbarIndex(InventoryBehavior.getSlotWithStack(this.player.getLivingInventory(), PlayerEngine.WATER_BUCKETS))
          && !this.world.dimensionType().ultraWarm();
       this.canSprint = this.player != null && baritone.settings().allowSprint.get();
       this.placeBlockCost = baritone.settings().blockPlacementPenalty.get();
-      this.allowBreak = baritone.settings().allowBreak.get();
+      this.allowBreak = !walkOnly && baritone.settings().allowBreak.get();
       this.allowParkour = baritone.settings().allowParkour.get();
-      this.allowParkourPlace = baritone.settings().allowParkourPlace.get();
+      this.allowParkourPlace = !walkOnly && baritone.settings().allowParkourPlace.get();
       this.allowJumpAt256 = baritone.settings().allowJumpAt256.get();
       this.allowParkourAscend = baritone.settings().allowParkourAscend.get();
       this.assumeWalkOnWater = baritone.settings().assumeWalkOnWater.get();
