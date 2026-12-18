@@ -518,7 +518,12 @@ public final class PlantFarmTask extends Task
                 : FarmPlantingOrder.retreatOrder(center, current.openCells(), exitEdge);
         targetIndex = 0;
         int held = inventoryCount(descriptors.get(requestIndex).item());
-        if (farm.farmData().isSugarCaneTrench() && held > 0) {
+        if (farm.farmData().isSugarCaneTrench() && resumeCaneAcquisition(
+                acquisitionCheckpoints[requestIndex], acquisitionCompleted[requestIndex], caneSourceExhausted)) {
+            // Settle the original break/pickup receipts before planting even one starter. Otherwise
+            // consuming part of the request changes the count bound to the interrupted checkpoint.
+            phase = PlantFarmPhase.ACQUIRE;
+        } else if (farm.farmData().isSugarCaneTrench() && held > 0) {
             phase = PlantFarmPhase.PLANT;
         } else if (farm.farmData().isSugarCaneTrench() && caneSourceExhausted) {
             requestFailure(PlantFarmReason.PLANTABLE_UNAVAILABLE);
@@ -539,6 +544,11 @@ public final class PlantFarmTask extends Task
         return null;
     }
 
+    static boolean resumeCaneAcquisition(FarmPlantingItemAcquisitionTask.Checkpoint checkpoint,
+            boolean completed, boolean exhausted) {
+        return checkpoint.isBound() && !completed && !exhausted;
+    }
+
     private Task tickAcquire() {
         if (requestIndex >= requests.size()) {
             requestFailure(PlantFarmReason.INTERNAL_CONTRACT_FAILURE);
@@ -549,7 +559,9 @@ public final class PlantFarmTask extends Task
             remaining = Math.min(remaining, openTargets.size());
         }
         Item item = descriptors.get(requestIndex).item();
-        if (inventoryCount(item) >= remaining) {
+        if (inventoryCount(item) >= remaining && !(farm.farmData().isSugarCaneTrench()
+                && resumeCaneAcquisition(acquisitionCheckpoints[requestIndex],
+                acquisitionCompleted[requestIndex], caneSourceExhausted))) {
             acquisitionCompleted[requestIndex] = true;
             acquisitionChild = null;
             // Acquisition may have taken the NPC far from the frozen farm or allowed intervening
@@ -558,6 +570,12 @@ public final class PlantFarmTask extends Task
             return null;
         }
         if (acquisitionChild == null) {
+            if (acquisitionCheckpoints[requestIndex].isBound()
+                    && acquisitionCheckpoints[requestIndex].absoluteTargetCount() != remaining) {
+                // An external edit changed capacity while away. Never rebind a mutation receipt.
+                requestFailure(PlantFarmReason.RECEIPT_MISMATCH);
+                return null;
+            }
             acquisitionChild = new FarmPlantingItemAcquisitionTask(
                     item,
                     remaining,

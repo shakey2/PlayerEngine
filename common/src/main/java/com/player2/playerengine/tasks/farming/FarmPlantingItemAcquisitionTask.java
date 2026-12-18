@@ -4,6 +4,7 @@ import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
 import com.player2.playerengine.agentic.elliegps.EllieGPSRouter;
 import com.player2.playerengine.agentic.elliegps.EllieGPSRouteFailureReporter;
 import com.player2.playerengine.automaton.api.utils.input.Input;
+import com.player2.playerengine.automaton.AdditionalBaritoneSettings;
 import com.player2.playerengine.containeraccess.ScanReportFormatter;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.container.BoundedContainerTransferTask;
@@ -27,6 +28,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.AABB;
@@ -57,6 +59,7 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
         FREEZE_SOURCES,
         MARKED_CHESTS,
         DISCOVER_WORLD_ROUND,
+        WILD_CANE,
         NATURAL_GRASS,
         VILLAGE_CROPS,
         VILLAGE_CHESTS,
@@ -102,6 +105,12 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
         private int cropScanCursor;
         private int villageChestScanCursor;
         private final LinkedHashSet<BlockPos> attemptedNaturalGrass = new LinkedHashSet<>();
+        private WildSugarCane caneScan;
+        private List<PlantableSourcePlanner.BreakCandidate> wildCane = List.of();
+        private int caneCursor;
+        private final Set<UUID> missedLooseCane = new LinkedHashSet<>();
+        private UUID looseCaneId;
+        private int looseCaneTicks;
         private final LinkedHashSet<BlockPos> attemptedVillageCrops = new LinkedHashSet<>();
         private final LinkedHashSet<BlockPos> attemptedVillageChests = new LinkedHashSet<>();
         private TransferReceipt pendingTransfer;
@@ -109,6 +118,17 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
         private PickupReceipt pickupReceipt;
 
         public Checkpoint() {
+        }
+
+        boolean tryLooseCane(UUID id) {
+            if (missedLooseCane.size() >= MAX_PREEXISTING_DROP_IDS || missedLooseCane.contains(id)) return false;
+            if (!id.equals(looseCaneId)) {
+                looseCaneId = id;
+                looseCaneTicks = 0;
+            }
+            if (++looseCaneTicks <= PICKUP_TIMEOUT_TICKS) return true;
+            missedLooseCane.add(id);
+            return false;
         }
 
         public boolean isBound() {
@@ -241,6 +261,9 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
 
         private void clearWorldRoundForWander() {
             worldRoundManifest = null;
+            caneScan = null;
+            wildCane = List.of();
+            caneCursor = 0;
             naturalCursor = 0;
             cropCursor = 0;
             villageChestCursor = 0;
@@ -276,13 +299,14 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
         }
     }
 
-    private record PickupReceipt(
+    record PickupReceipt(
             Phase returnPhase,
             BlockPos sourcePosition,
             Set<UUID> ownedDropIds,
             int ticks) {
-        private PickupReceipt {
-            if (returnPhase != Phase.NATURAL_GRASS && returnPhase != Phase.VILLAGE_CROPS) {
+        PickupReceipt {
+            if (returnPhase != Phase.NATURAL_GRASS && returnPhase != Phase.VILLAGE_CROPS
+                    && returnPhase != Phase.WILD_CANE) {
                 throw new IllegalArgumentException("pickup return phase must be a break phase");
             }
             sourcePosition = Objects.requireNonNull(
@@ -305,6 +329,9 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
     private final BlockPos frozenOrigin;
     private final String dimensionId;
     private final Checkpoint checkpoint;
+    private final boolean standalone;
+    private AdditionalBaritoneSettings walkOnly;
+    private final java.util.function.Predicate<BlockPos> wildInput = this::permitsWildInput;
 
     private EllieGPSAccess ellieGpsAccess;
     private BoundedContainerTransferTask transferChild;
@@ -331,9 +358,20 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
             BlockPos frozenOrigin,
             String dimensionId,
             Checkpoint checkpoint) {
+        this(plantingItem, absoluteTargetCount, frozenOrigin, dimensionId, checkpoint, false);
+    }
+
+    /** Direct get uses the same guarded search and receipts, without farm or village storage access. */
+    public static FarmPlantingItemAcquisitionTask gatherCane(int count, BlockPos origin, String dimension) {
+        return new FarmPlantingItemAcquisitionTask(Items.SUGAR_CANE, count, origin, dimension, new Checkpoint(), true);
+    }
+
+    private FarmPlantingItemAcquisitionTask(Item plantingItem, int absoluteTargetCount, BlockPos frozenOrigin,
+            String dimensionId, Checkpoint checkpoint, boolean standalone) {
+        this.standalone = standalone;
         this.plantingItem = Objects.requireNonNull(plantingItem, "plantingItem");
         if (absoluteTargetCount < 1
-                || absoluteTargetCount > FarmPlotPolicy.SOIL_CELL_COUNT) {
+                || (!standalone && absoluteTargetCount > FarmPlotPolicy.SOIL_CELL_COUNT)) {
             throw new IllegalArgumentException(
                     "absoluteTargetCount must be within the farm soil-cell bound");
         }
@@ -421,6 +459,10 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
             return null;
         }
         checkpoint.wholeTicks++;
+        if (plantingItem == Items.SUGAR_CANE && !ensureWalkOnly()) {
+            fail(Outcome.WORLD_GUARDS_UNAVAILABLE);
+            return null;
+        }
         settleCompletedMutationChildren();
         if (!dimensionId.equals(currentDimension())) {
             if (checkpoint.terminalRequest == null) {
@@ -463,12 +505,18 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
             return null;
         }
 
+        if (standalone && breakChild == null && checkpoint.pendingBreak == null
+                && checkpoint.pickupReceipt == null) {
+            Task pickup = looseCane();
+            if (pickup != null) return pickup;
+        }
         setDebugState(checkpoint.phase.name());
         return switch (checkpoint.phase) {
             case CHECK_INVENTORY -> advanceFromInventory();
             case FREEZE_SOURCES -> freezeSources();
             case MARKED_CHESTS -> processMarkedChests();
             case DISCOVER_WORLD_ROUND -> discoverWorldRound();
+            case WILD_CANE -> processWildCane();
             case NATURAL_GRASS -> processNaturalGrass();
             case VILLAGE_CROPS -> processVillageCrops();
             case VILLAGE_CHESTS -> processVillageChests();
@@ -478,8 +526,21 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
         };
     }
 
+    // Stay inside the walk-only guard for pre-existing drops too. Never send a blocked drop to
+    // generic pickup (which can acquire a pickaxe). Cut receipts get the first opportunity above.
+    private Task looseCane() {
+        if (checkpoint.missedLooseCane.size() >= MAX_PREEXISTING_DROP_IDS) return null;
+        Vec3 feet = controller.getEntity().position();
+        ItemEntity next = controller.getEntityTracker().getItemDropsWithin(feet,
+                        Math.max(WildSugarCane.RADIUS, controller.getModSettings().getAggregateCountDropRadius()),
+                        e -> e.isAlive() && e.getItem().is(Items.SUGAR_CANE)
+                                && !checkpoint.missedLooseCane.contains(e.getUUID()))
+                .stream().min(Comparator.comparingDouble(e -> e.position().distanceToSqr(feet))).orElse(null);
+        return next != null && checkpoint.tryLooseCane(next.getUUID()) ? new GetToEntityTask(next) : null;
+    }
+
     private Task advanceFromInventory() {
-        checkpoint.phase = Phase.FREEZE_SOURCES;
+        checkpoint.phase = standalone ? Phase.DISCOVER_WORLD_ROUND : Phase.FREEZE_SOURCES;
         return null;
     }
 
@@ -527,8 +588,29 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
         }
         try {
             BlockPos scanOrigin = controller.getEntity().blockPosition().immutable();
+            if (plantingItem == Items.SUGAR_CANE) {
+                if (checkpoint.caneScan == null) {
+                    checkpoint.caneScan = new WildSugarCane(scanOrigin, standalone ? scanOrigin : frozenOrigin);
+                }
+                ServerLevel level = controller.getWorld();
+                if (!checkpoint.caneScan.advance(level)) return null;
+                var farms = RegisteredFarmExclusionSnapshot.capture(ellieGpsAccess, dimensionId);
+                var store = PlayerPlacedBlockStore.get();
+                if (!farms.available() || store == null) {
+                    fail(Outcome.WORLD_GUARDS_UNAVAILABLE);
+                    return null;
+                }
+                checkpoint.wildCane = checkpoint.caneScan.upperGrowth(
+                                at -> level.hasChunkAt(at) && level.getBlockState(at).is(Blocks.SUGAR_CANE),
+                                at -> store.contains(dimensionId, at) || farms.contains(at))
+                        .stream().map(at -> new PlantableSourcePlanner.BreakCandidate(
+                                PlantableSourcePlanner.SourceKind.WILD_CANE, at, level.getBlockState(at))).toList();
+                checkpoint.caneScan = null;
+            }
             PlantableSourcePlanner.WorldRoundManifest round =
-                    PlantableSourcePlanner.freezeWorldRound(
+                    standalone ? new PlantableSourcePlanner.WorldRoundManifest(
+                            scanOrigin, List.of(), List.of(), List.of(), true, false, 0, 0, 0)
+                    : PlantableSourcePlanner.freezeWorldRound(
                             ellieGpsAccess,
                             controller,
                             plantingItem,
@@ -545,13 +627,45 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
                 return null;
             }
             checkpoint.freezeWorldRound(round);
-            checkpoint.phase = plantingItem == Items.WHEAT_SEEDS
+            checkpoint.phase = plantingItem == Items.SUGAR_CANE ? Phase.WILD_CANE
+                    : plantingItem == Items.WHEAT_SEEDS
                     ? Phase.NATURAL_GRASS
                     : Phase.VILLAGE_CROPS;
         } catch (RuntimeException discoveryFailure) {
             fail(Outcome.SOURCE_DISCOVERY_FAILED);
         }
         return null;
+    }
+
+    private boolean permitsWildInput(BlockPos hit) {
+        return checkpoint.phase == Phase.WILD_CANE && breakChild != null && breakChild.permitsWildCaneInput(hit);
+    }
+
+    private boolean ensureWalkOnly() {
+        if (walkOnly != null) return true;
+        AdditionalBaritoneSettings settings = controller.getExtraBaritoneSettings();
+        if (!settings.beginWalkOnly(wildInput)) return false;
+        walkOnly = settings;
+        return true;
+    }
+
+    private Task processWildCane() {
+        if (checkpoint.caneCursor >= checkpoint.wildCane.size()) {
+            if (plantPartialCane(standalone, inventoryCount())) {
+                // The parent rescans the farm and plants the actual inventory before reporting a shortage.
+                beginTerminalSettlement(Outcome.SOURCE_EXHAUSTED);
+            } else if (standalone) {
+                finishWorldRound();
+            } else {
+                checkpoint.phase = Phase.VILLAGE_CROPS;
+            }
+            return null;
+        }
+        return processBreakStage(checkpoint.wildCane, Phase.WILD_CANE, Phase.VILLAGE_CROPS);
+    }
+
+    static boolean plantPartialCane(boolean standalone, int held) {
+        return !standalone && held > 0;
     }
 
     private Task processNaturalGrass() {
@@ -696,11 +810,12 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
             breakChild = null;
             return reconcilePendingReceipts();
         }
-        if (getSub() != null) {
+        // Do not revive a timed-out loose drop when the next cut is ready.
+        if (phase != Phase.WILD_CANE && getSub() != null) {
             return !getSub().isFinished() && !getSub().stopped() ? getSub() : null;
         }
 
-        int cursor = phase == Phase.NATURAL_GRASS
+        int cursor = phase == Phase.WILD_CANE ? checkpoint.caneCursor : phase == Phase.NATURAL_GRASS
                 ? checkpoint.naturalCursor
                 : checkpoint.cropCursor;
         if (cursor >= candidates.size()) {
@@ -709,6 +824,10 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
         }
         PlantableSourcePlanner.BreakCandidate candidate = candidates.get(cursor);
         if (!controller.getWorld().hasChunkAt(candidate.position())) {
+            if (phase == Phase.WILD_CANE) {
+                advanceBreakCursor(candidate);
+                return null;
+            }
             setDebugState(phase.name() + ":returning-to-frozen-source");
             return new GetToBlockTask(candidate.position());
         }
@@ -717,7 +836,8 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
             advanceBreakCursor(candidate);
             return null;
         }
-        BlockPos stance = selectStance(candidate.position());
+        BlockPos stance = phase == Phase.WILD_CANE
+                ? WildSugarCane.stance(controller, candidate.position(), Set.of()) : selectStance(candidate.position());
         if (stance == null) {
             advanceBreakCursor(candidate);
             return null;
@@ -759,6 +879,10 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
         }
         checkpoint.pickupReceipt = receipt.nextTick();
         ItemEntity drop = nearestOwnedDrop(receipt);
+        if (drop == null && receipt.returnPhase() == Phase.WILD_CANE) {
+            checkpoint.pickupReceipt = null;
+            checkpoint.phase = Phase.WILD_CANE;
+        }
         return drop == null ? null : new GetToEntityTask(drop);
     }
 
@@ -1048,7 +1172,9 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
 
     private void advanceBreakCursor(
             PlantableSourcePlanner.BreakCandidate candidate) {
-        if (candidate.kind() == PlantableSourcePlanner.SourceKind.NATURAL_GRASS) {
+        if (candidate.kind() == PlantableSourcePlanner.SourceKind.WILD_CANE) {
+            checkpoint.caneCursor++;
+        } else if (candidate.kind() == PlantableSourcePlanner.SourceKind.NATURAL_GRASS) {
             checkpoint.attemptedNaturalGrass.add(candidate.position());
             checkpoint.naturalCursor++;
         } else if (candidate.kind() == PlantableSourcePlanner.SourceKind.VILLAGE_CROP) {
@@ -1082,6 +1208,7 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
     }
 
     private static Phase phaseFor(PlantableSourcePlanner.SourceKind kind) {
+        if (kind == PlantableSourcePlanner.SourceKind.WILD_CANE) return Phase.WILD_CANE;
         return kind == PlantableSourcePlanner.SourceKind.NATURAL_GRASS
                 ? Phase.NATURAL_GRASS
                 : Phase.VILLAGE_CROPS;
@@ -1140,7 +1267,14 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
     protected void onStop(Task interruptTask) {
         captureTransferChild();
         refreshPendingBreakFromChild(interruptTask != null);
-        quiesce();
+        try {
+            quiesce();
+        } finally {
+            if (walkOnly != null) {
+                walkOnly.endWalkOnly(wildInput);
+                walkOnly = null;
+            }
+        }
         transferChild = null;
         breakChild = null;
         wanderChild = null;

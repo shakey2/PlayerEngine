@@ -19,6 +19,7 @@ public final class FarmPlantingItemAcquisitionTaskSelfTest {
 
     public static void runAll() {
         checkpointIdentityIsDurable();
+        nearbyWildCane();
         sourceOrderIsNormative();
         multiRoundBoundsAreFiniteAndReachable();
         structureLookupIsLoadedAndBounded();
@@ -26,6 +27,74 @@ public final class FarmPlantingItemAcquisitionTaskSelfTest {
         wheatNaturalSourcesNeverMineGrassBlocks();
         wheatSourceHandCannotUseShears();
         registeredFarmColumnsFailClosed();
+    }
+
+    private static void nearbyWildCane() {
+        BlockPos farm = new BlockPos(-31, 69, -18);
+        BlockPos near = farm.offset(8, -6, 6);
+        BlockPos far = near.east();
+        BlockPos edge = farm.west(32);
+        BlockPos outside = edge.west();
+        var stalks = new java.util.HashSet<>(List.of(near, near.above(), near.above(2),
+                far, far.above(), edge, edge.above(), outside, outside.above()));
+        for (BlockPos bot : List.of(farm, farm.west(40))) {
+            WildSugarCane scan = new WildSugarCane(bot, farm);
+            int ticks = 0;
+            boolean done;
+            do {
+                int[] reads = {0};
+                done = scan.advance(section -> {
+                    // Only the near clump's lower section is loaded. The tops straddle a section boundary.
+                    if (!section.equals(new BlockPos(near.getX() >> 4, 3, near.getZ() >> 4))) return null;
+                    return cell -> {
+                        reads[0]++;
+                        return stalks.contains(new BlockPos((section.getX() << 4) + (cell & 15),
+                                48 + (cell >> 8), (section.getZ() << 4) + ((cell >> 4) & 15)));
+                    };
+                }, stalks::contains);
+                require(reads[0] <= 512 && ++ticks < 30, "bounded, incremental cane scan");
+            } while (!done);
+            require(scan.upperGrowth(stalks::contains, p -> false).equals(
+                    List.of(near.above(2), near.above(), far.above())), "closest stalk, top down, leave both bases");
+            require(scan.upperGrowth(stalks::contains, near::equals).equals(List.of(far.above())),
+                    "a player-placed base protects the whole stalk");
+            require(scan.upperGrowth(stalks::contains, p -> p.getZ() == near.getZ()).isEmpty(),
+                    "registered farm columns cannot be wild sources");
+        }
+        WildSugarCane bounds = new WildSugarCane(farm, farm);
+        bounds.remember(edge);
+        bounds.remember(outside);
+        require(bounds.upperGrowth(stalks::contains, p -> false).equals(List.of(edge.above())), "32 block radius");
+        require(WildSugarCane.liveBase(near, stalks::contains, p -> false) == null
+                && WildSugarCane.liveBase(near.above(), stalks::contains, p -> false) == null
+                && WildSugarCane.liveBase(near.above(2), stalks::contains, near::equals) == null,
+                "never cut a base, a buried middle, or a newly protected column");
+        stalks.remove(near.above(2));
+        require(near.equals(WildSugarCane.liveBase(near.above(), stalks::contains, p -> false)),
+                "next upper is ready after the first verified cut");
+        require(FarmPlantingItemAcquisitionTask.plantPartialCane(false, 3)
+                && !FarmPlantingItemAcquisitionTask.plantPartialCane(false, 0)
+                && !FarmPlantingItemAcquisitionTask.plantPartialCane(true, 3),
+                "only a planting order can proceed with partial inventory");
+        require(FarmPlantingItemAcquisitionTask.gatherCane(100, farm, "minecraft:overworld")
+                .checkpoint().absoluteTargetCount() == 100, "standalone get retains its full requested count");
+        var receipt = new FarmPlantingItemAcquisitionTask.PickupReceipt(
+                FarmPlantingItemAcquisitionTask.Phase.WILD_CANE, near.above(), java.util.Set.of(), 0);
+        require(receipt.returnPhase() == FarmPlantingItemAcquisitionTask.Phase.WILD_CANE,
+                "a wild cut must return to the next upper after pickup");
+        var checkpoint = new FarmPlantingItemAcquisitionTask.Checkpoint();
+        var blocked = new java.util.UUID(0, 1);
+        for (int i = 0; i < FarmPlantingItemAcquisitionTask.PICKUP_TIMEOUT_TICKS; i++) {
+            require(checkpoint.tryLooseCane(blocked), "bounded approach to a loose drop");
+        }
+        require(!checkpoint.tryLooseCane(blocked) && checkpoint.tryLooseCane(new java.util.UUID(0, 2))
+                && !checkpoint.tryLooseCane(blocked), "a blocked pickup cannot monopolize the next cut");
+        new FarmPlantingItemAcquisitionTask(Items.SUGAR_CANE, 3, farm, "minecraft:overworld", checkpoint);
+        require(PlantFarmTask.resumeCaneAcquisition(checkpoint, false, false)
+                && !PlantFarmTask.resumeCaneAcquisition(checkpoint, false, true)
+                && !PlantFarmTask.resumeCaneAcquisition(checkpoint, true, false),
+                "after a partial pickup and interruption resume before spending any of the three starters");
+        new FarmPlantingItemAcquisitionTask(Items.SUGAR_CANE, 3, farm, "minecraft:overworld", checkpoint);
     }
 
     private static void structureLookupIsLoadedAndBounded() {

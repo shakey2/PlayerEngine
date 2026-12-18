@@ -57,6 +57,7 @@ public final class PlantableSourcePlanner {
     public enum SourceKind {
         MARKED_CHEST,
         NATURAL_GRASS,
+        WILD_CANE,
         VILLAGE_CROP,
         VILLAGE_CHEST
     }
@@ -66,7 +67,7 @@ public final class PlantableSourcePlanner {
             BlockPos position,
             BlockState expectedState) {
         public BreakCandidate {
-            if (kind != SourceKind.NATURAL_GRASS && kind != SourceKind.VILLAGE_CROP) {
+            if (kind != SourceKind.NATURAL_GRASS && kind != SourceKind.VILLAGE_CROP && kind != SourceKind.WILD_CANE) {
                 throw new IllegalArgumentException("break candidate requires a break source kind");
             }
             position = Objects.requireNonNull(position, "position").immutable();
@@ -396,6 +397,12 @@ public final class PlantableSourcePlanner {
                 candidate.position(),
                 candidate.position().below())) {
             return false;
+        }
+        if (candidate.kind() == SourceKind.WILD_CANE) {
+            return plantingItem == Items.SUGAR_CANE
+                    && WildSugarCane.liveBase(candidate.position(),
+                    at -> level.getBlockState(at).is(Blocks.SUGAR_CANE),
+                    at -> playerPlaced.contains(dimensionId, at) || farms.contains(at)) != null;
         }
         if (candidate.kind() == SourceKind.NATURAL_GRASS) {
             BlockState state = candidate.expectedState();
