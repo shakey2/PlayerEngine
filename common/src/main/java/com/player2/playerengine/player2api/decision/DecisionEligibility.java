@@ -37,7 +37,7 @@ public final class DecisionEligibility {
 
     /**
      * Server and per-player controls the gate reads. Storage belongs to the config layer: {@code
-     * enableCommandDecisions}, {@code commandDecisions} (per player, follow_server/off), {@code decisionOnStrongHits},
+     * enableCommandDecisions}, {@code commandDecisions} (per player, follow_server/off),
      * {@code decisionCallsPerWindow}, {@code decisionMaxInputTokens}.
      */
     public interface Settings {
@@ -45,8 +45,6 @@ public final class DecisionEligibility {
 
         /** {@code commandDecisions = off} in {@code owners/<uuid>/user-settings.json}. */
         boolean optedOut(UUID playerUuid);
-
-        boolean onStrongHits();
 
         int callsPerWindow();
 
@@ -63,8 +61,8 @@ public final class DecisionEligibility {
      * @param baseUrl     where the decision would be sent (unsupported marks and criteria format are per URL)
      */
     public record Turn(UUID botUuid, long turnTicket, ApiBillingContext billing, @Nullable UUID starterUuid,
-                       boolean playerTurn, boolean substantiveGoal, boolean retrievalRan, boolean deepCheckAttempted,
-                       boolean p0Strong, boolean p0ExactAuthority, DecisionPayerMatrix.Input payer, String baseUrl) {
+                       boolean playerTurn, boolean substantiveGoal, boolean deepCheckAttempted,
+                       DecisionPayerMatrix.Input payer, String baseUrl) {
         public Turn {
             Objects.requireNonNull(botUuid, "botUuid");
             Objects.requireNonNull(billing, "billing");
@@ -170,15 +168,8 @@ public final class DecisionEligibility {
         if (!turn.substantiveGoal()) {
             return new Skip<>(DecisionOutcome.SHORT_GOAL);
         }
-        if (!turn.retrievalRan()) {
-            return new Skip<>(DecisionOutcome.NO_RETRIEVAL);
-        }
         if (turn.deepCheckAttempted()) {
             return new Skip<>(DecisionOutcome.DEEP_CHECK_RAN);
-        }
-        if (turn.p0Strong()) {
-            if (!settings.onStrongHits()) return new Skip<>(DecisionOutcome.P0_STRONG);
-            if (turn.p0ExactAuthority()) return new Skip<>(DecisionOutcome.P0_EXACT);
         }
         DecisionPayerMatrix.Verdict verdict = DecisionPayerMatrix.evaluate(turn.payer());
         if (!verdict.eligible()) {

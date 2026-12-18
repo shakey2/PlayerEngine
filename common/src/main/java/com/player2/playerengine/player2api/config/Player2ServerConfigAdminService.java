@@ -91,7 +91,6 @@ public final class Player2ServerConfigAdminService {
         fields.put("decisionDeadlineMs", integer(cfg.getDecisionDeadlineMsClamped()));
         fields.put("decisionMaxInputTokens", integer(cfg.getDecisionMaxInputTokensClamped()));
         fields.put("decisionModel", cfg.getDecisionModel());
-        fields.put("decisionOnStrongHits", bool(cfg.isDecisionOnStrongHits()));
 
         fields.put("memoryWindowMinutes", integer(cfg.getMemoryWindowMinutesClamped()));
         fields.put("memoryExtractionBatchMin", integer(cfg.getMemoryExtractionBatchMin()));
@@ -244,7 +243,6 @@ public final class Player2ServerConfigAdminService {
             case "decisionDeadlineMs" -> setInteger(value, 1_000, 10_000, cfg::setDecisionDeadlineMs);
             case "decisionMaxInputTokens" -> setInteger(value, 500, 32_000, cfg::setDecisionMaxInputTokens);
             case "decisionModel" -> setDecisionModel(cfg, value);
-            case "decisionOnStrongHits" -> setBoolean(value, cfg::setDecisionOnStrongHits);
 
             case "memoryWindowMinutes" -> setInteger(value, 1, 1_440, cfg::setMemoryWindowMinutes);
             case "memoryExtractionBatchMin" -> setMemoryBatchMin(cfg, value);

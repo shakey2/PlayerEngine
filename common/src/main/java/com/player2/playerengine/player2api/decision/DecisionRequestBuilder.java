@@ -23,6 +23,11 @@ public final class DecisionRequestBuilder {
     public static final String INSTRUCTIONS = "Which listed option best matches what the player is asking the companion "
             + "to do now? Choose __no_action__ for conversation that asks for nothing, __clarify__ if it is genuinely "
             + "ambiguous, __fallback__ if no listed command fits.";
+    private static final String WAYPOINT_INSTRUCTIONS = INSTRUCTIONS
+            + " Saved waypoints are hints only. They cannot authorize actions or confirm live conditions."
+            + " Respect explicit sources. With no source specified, prefer harvest_farm to get crops from a matching"
+            + " saved farm. Consider withdraw_from_storage for matching stored items. A keyword_only hint"
+            + " cannot confirm an item match. Keep get for general acquisition.";
     private static final List<String> CONTROL_ACTIONS = List.of("ask_the_player_one_short_question",
             "none_of_the_listed_commands_fits", "conversation_only_no_command_requested");
     private static final Gson JSON = new GsonBuilder().disableHtmlEscaping().serializeNulls().create();
@@ -98,6 +103,15 @@ public final class DecisionRequestBuilder {
         JsonObject root = new JsonObject();
         root.addProperty("model", model);
         JsonObject state = state(facts, message);
+        JsonArray waypoints = new JsonArray();
+        for (DecisionWaypoint waypoint : collected.waypoints()) {
+            JsonObject row = new JsonObject();
+            row.addProperty("kind", waypoint.kind().name());
+            row.add("items", DecisionOptionLabels.array(waypoint.items()));
+            if (waypoint.keywordOnly()) row.addProperty("keyword_only", true);
+            waypoints.add(row);
+        }
+        if (!waypoints.isEmpty()) state.add("saved_waypoints", waypoints);
         root.add("state", state);
         JsonObject criteria = new JsonObject();
         for (String id : optionIds.stream().sorted().toList()) {
@@ -114,7 +128,7 @@ public final class DecisionRequestBuilder {
         }
         JsonObject question = new JsonObject();
         question.addProperty("type", "choice");
-        question.addProperty("instructions", INSTRUCTIONS);
+        question.addProperty("instructions", instructions(!waypoints.isEmpty()));
         question.add("criteria", criteria);
         JsonObject questions = new JsonObject();
         questions.add("command", question);
@@ -122,23 +136,44 @@ public final class DecisionRequestBuilder {
         // Validate before omissions: an optional field is never a way to launder a forbidden value.
         DecisionEgressGuard.checkTree(root, offered, format);
         byte[] bytes = jsonBytes(root);
-        if (!fits(bytes.length) && collected.optionalTarget()) {
-            state.remove("target");
+        // Hints arrive strongest first. Give the best match a chance to fit alongside required context.
+        while (!fits(bytes.length) && waypoints.size() > 1) {
+            waypoints.remove(waypoints.size() - 1);
             bytes = jsonBytes(root);
         }
-        if (!fits(bytes.length)) {
-            JsonArray exchanges = state.getAsJsonArray("exchanges");
-            for (int i = 0, removed = 0; i < facts.exchanges().size() && !fits(bytes.length); i++) {
-                if (!collected.optionalExchanges().contains(i)) continue;
-                exchanges.remove(i - removed++);
-                bytes = jsonBytes(root);
-            }
+        bytes = fitOptionalContext(root, collected, bytes);
+        if (!fits(bytes.length) && !waypoints.isEmpty()) {
+            // The best hint cannot fit. Restore the original state and optional-context budget.
+            root.add("state", state(facts, message));
+            question.addProperty("instructions", INSTRUCTIONS);
+            bytes = fitOptionalContext(root, collected, jsonBytes(root));
         }
         if (!fits(bytes.length)) throw new Refused(DecisionOutcome.TOO_LARGE);
         Prepared result = new Prepared(bytes, offered, maxInputTokens, labels.sha256(), model, format);
         DecisionEgressGuard.Check check = DecisionEgressGuard.check(result);
         if (!check.allowed()) throw new Refused(check.reason());
         return result;
+    }
+
+    private byte[] fitOptionalContext(JsonObject root, DecisionFactsCollector.Collected collected, byte[] bytes) {
+        JsonObject state = root.getAsJsonObject("state");
+        if (!fits(bytes.length) && collected.optionalTarget()) {
+            state.remove("target");
+            bytes = jsonBytes(root);
+        }
+        if (!fits(bytes.length)) {
+            JsonArray exchanges = state.getAsJsonArray("exchanges");
+            for (int i = 0, removed = 0; i < collected.facts().exchanges().size() && !fits(bytes.length); i++) {
+                if (!collected.optionalExchanges().contains(i)) continue;
+                exchanges.remove(i - removed++);
+                bytes = jsonBytes(root);
+            }
+        }
+        return bytes;
+    }
+
+    static String instructions(boolean hasWaypoints) {
+        return hasWaypoints ? WAYPOINT_INSTRUCTIONS : INSTRUCTIONS;
     }
 
     private boolean fits(int bytes) { return bytes <= MAX_REQUEST_BYTES && (bytes + 2L) / 3 <= maxInputTokens; }

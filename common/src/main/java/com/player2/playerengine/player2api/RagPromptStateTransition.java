@@ -65,12 +65,13 @@ record RagPromptStateTransition(
                 cachedValidCommandsBlock, pendingValidCommandsBlock, fullCatalog, null, RagPromptBuilder.Guidance.NONE);
     }
 
-    /**
-     * Unrendered command-decision transition. {@code fallback} is the turn's already-rendered
-     * {@link #fromActiveResult} result (today's prompt); its three cache fields are kept, so the retrieval cache
-     * stores exactly what it stores today and follow-up turns get today's list. A non-informative ranking (or one
-     * with no ranked command) is today's transition, labelled {@code decision_fallback}.
-     */
+    /** Derive additional help from the request before ranking. A suggestion alone must not expand the set. */
+    static RagPromptStateTransition decisionBaseline(String goal) {
+        var guidance = new RagPromptBuilder.Guidance(false, WaypointPromptContext.plantingOrSetup(goal));
+        return fullList("decision_first").withGuidance(guidance.withGoal(goal));
+    }
+
+    /** Keep the input turn's guidance and cache separate from the decision ranking. */
     static RagPromptStateTransition fromDecision(
             DecisionRanking ranking,
             RagPromptStateTransition fallback,
