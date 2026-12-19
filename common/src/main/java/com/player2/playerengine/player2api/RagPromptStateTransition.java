@@ -1,5 +1,7 @@
 package com.player2.playerengine.player2api;
 
+import com.player2.playerengine.player2api.decision.DecisionOutcome;
+import com.player2.playerengine.player2api.decision.DecisionRanking;
 import com.player2.playerengine.retrieval.RagPromptBuilder;
 import com.player2.playerengine.retrieval.RetrievalHit;
 import com.player2.playerengine.retrieval.RetrievalResult;
@@ -26,7 +28,8 @@ record RagPromptStateTransition(
         int cachedPromptIdHash,
         String cachedValidCommandsBlock,
         String pendingValidCommandsBlock,
-        RagPromptBuilder.FullCommandCatalog fullCatalog
+        RagPromptBuilder.FullCommandCatalog fullCatalog,
+        String decisionHint
 ) {
 
     static final String FALLBACK_FULL_PROMPT_SOURCE = "fallback_full_prompt";
@@ -35,7 +38,9 @@ record RagPromptStateTransition(
     enum Mode {
         FULL_LIST,
         REDUCED_SUBSET,
-        ALWAYS_INCLUDE_ONLY
+        ALWAYS_INCLUDE_ONLY,
+        /** Command decisions: core controls + ranked commands in full + name index + one hint (advisory). */
+        DECISION_SUBSET
     }
 
     RagPromptStateTransition {
@@ -43,6 +48,55 @@ record RagPromptStateTransition(
         activeRetrievalHits = activeRetrievalHits == null ? List.of() : List.copyOf(activeRetrievalHits);
         activePromptToolIds = activePromptToolIds == null ? Set.of() : Set.copyOf(activePromptToolIds);
         cachedRetrievalHits = cachedRetrievalHits == null ? List.of() : List.copyOf(cachedRetrievalHits);
+    }
+
+    RagPromptStateTransition(
+            Mode mode,
+            String source,
+            List<RetrievalHit> activeRetrievalHits,
+            Set<String> activePromptToolIds,
+            List<RetrievalHit> cachedRetrievalHits,
+            int cachedPromptIdHash,
+            String cachedValidCommandsBlock,
+            String pendingValidCommandsBlock,
+            RagPromptBuilder.FullCommandCatalog fullCatalog) {
+        this(mode, source, activeRetrievalHits, activePromptToolIds, cachedRetrievalHits, cachedPromptIdHash,
+                cachedValidCommandsBlock, pendingValidCommandsBlock, fullCatalog, null);
+    }
+
+    /**
+     * Unrendered command-decision transition. {@code fallback} is the turn's already-rendered
+     * {@link #fromActiveResult} result (today's prompt); its three cache fields are kept, so the retrieval cache
+     * stores exactly what it stores today and follow-up turns get today's list. A non-informative ranking (or one
+     * with no ranked command) is today's transition, labelled {@code decision_fallback}.
+     */
+    static RagPromptStateTransition fromDecision(
+            DecisionRanking ranking,
+            RagPromptStateTransition fallback,
+            String source) {
+        if (ranking == null || !ranking.informative() || ranking.top3().isEmpty()) {
+            return fallback.withSource(DecisionOutcome.DECISION_FALLBACK.code());
+        }
+        List<RetrievalHit> ranked = ranking.top3().stream()
+                .map(id -> new RetrievalHit(id, 0.0, new int[0]))
+                .toList();
+        return new RagPromptStateTransition(
+                Mode.DECISION_SUBSET,
+                source,
+                ranked,
+                Set.of(),
+                fallback.cachedRetrievalHits(),
+                fallback.cachedPromptIdHash(),
+                fallback.cachedValidCommandsBlock(),
+                null,
+                null,
+                ranking.hint());
+    }
+
+    RagPromptStateTransition withSource(String newSource) {
+        return new RagPromptStateTransition(mode, newSource, activeRetrievalHits, activePromptToolIds,
+                cachedRetrievalHits, cachedPromptIdHash, cachedValidCommandsBlock, pendingValidCommandsBlock,
+                fullCatalog, decisionHint);
     }
 
     static RagPromptStateTransition fromActiveResult(
@@ -102,6 +156,18 @@ record RagPromptStateTransition(
             Set<String> ids = catalog == null ? Set.of() : catalog.toolIds();
             return new RagPromptStateTransition(Mode.FULL_LIST, source, List.of(), ids,
                     List.of(), ids.hashCode(), block, block, catalog);
+        }
+        if (mode == Mode.DECISION_SUBSET) {
+            RagPromptBuilder.RenderedPrompt decided = RagPromptBuilder.renderDecisionCommands(
+                    registry, activeRetrievalHits, executor, RagPromptBuilder.ALWAYS_INCLUDE_IDS, decisionHint);
+            if (decided.hits().isEmpty()) {
+                // No ranked command is registered any more: today's weak-turn prompt.
+                return fullList("unusable_rendered_hits").render(registry, executor);
+            }
+            // Name-index ids stay outside the detailed set; the cache keeps the fallback's fields.
+            return new RagPromptStateTransition(Mode.DECISION_SUBSET, source, decided.hits(), decided.toolIds(),
+                    cachedRetrievalHits, cachedPromptIdHash, cachedValidCommandsBlock, decided.block(), null,
+                    decisionHint);
         }
         RagPromptBuilder.RenderedPrompt rendered = RagPromptBuilder.renderValidCommands(
                 registry, activeRetrievalHits, executor, RagPromptBuilder.ALWAYS_INCLUDE_IDS);

@@ -92,6 +92,20 @@ public class Player2ServerRuntimeConfig implements BudgetThresholds {
     private double deepCheckWeakTokenCoverage = 0.35;
     private boolean forceDeepCheckOnEmpty = true;
 
+    // --- Jev command decisions (W5 controls) ---
+
+    /** The staging artifact marker opts the staging build in; release builds remain off by default. */
+    private boolean enableCommandDecisions = isStagingBuild();
+    private int decisionCallsPerWindow = 30;
+    private int decisionDeadlineMs = 3_000;
+    private int decisionMaxInputTokens = 12_000;
+    private String decisionModel = "jev-1.14.0";
+    private boolean decisionOnStrongHits = false;
+
+    private static boolean isStagingBuild() {
+        return Player2ServerRuntimeConfig.class.getResource("/META-INF/playerengine-staging-build.json") != null;
+    }
+
     // --- Phase D: GraphRAG roleplay memory (W7 — master gate + memory-pipeline windowed cap) ---
 
     /**
@@ -621,6 +635,25 @@ public class Player2ServerRuntimeConfig implements BudgetThresholds {
 
     public boolean isForceDeepCheckOnEmpty() { return forceDeepCheckOnEmpty; }
     public void setForceDeepCheckOnEmpty(boolean v) { this.forceDeepCheckOnEmpty = v; }
+
+    public boolean isEnableCommandDecisions() { return enableCommandDecisions; }
+    public void setEnableCommandDecisions(boolean v) { this.enableCommandDecisions = v; }
+    public int getDecisionCallsPerWindow() { return decisionCallsPerWindow; }
+    public void setDecisionCallsPerWindow(int v) { this.decisionCallsPerWindow = v; }
+    public int getDecisionCallsPerWindowClamped() { return Math.max(0, Math.min(500, decisionCallsPerWindow)); }
+    public int getDecisionDeadlineMs() { return decisionDeadlineMs; }
+    public void setDecisionDeadlineMs(int v) { this.decisionDeadlineMs = v; }
+    public int getDecisionDeadlineMsClamped() { return Math.max(1_000, Math.min(10_000, decisionDeadlineMs)); }
+    public int getDecisionMaxInputTokens() { return decisionMaxInputTokens; }
+    public void setDecisionMaxInputTokens(int v) { this.decisionMaxInputTokens = v; }
+    public int getDecisionMaxInputTokensClamped() { return Math.max(500, Math.min(32_000, decisionMaxInputTokens)); }
+    public String getDecisionModel() {
+        return "jev-1.14.0".equals(decisionModel) || "jev-1.13.0".equals(decisionModel)
+                ? decisionModel : "jev-1.14.0";
+    }
+    public void setDecisionModel(String v) { this.decisionModel = v; }
+    public boolean isDecisionOnStrongHits() { return decisionOnStrongHits; }
+    public void setDecisionOnStrongHits(boolean v) { this.decisionOnStrongHits = v; }
 
     // --- Phase D getters/setters (W7) ---
 

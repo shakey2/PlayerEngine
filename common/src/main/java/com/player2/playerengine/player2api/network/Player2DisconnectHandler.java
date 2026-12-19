@@ -8,6 +8,7 @@ import com.player2.playerengine.player2api.network.TtsClientPreferenceStore;
 import com.player2.playerengine.player2api.auth.TokenStorage;
 import com.player2.playerengine.player2api.config.Player2PayerMode;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
+import com.player2.playerengine.player2api.decision.CommandDecisionService;
 import com.player2.playerengine.player2api.manager.ConversationManager;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
@@ -55,6 +56,8 @@ public final class Player2DisconnectHandler {
                 LOGGER.info("Player2: stopping controller due to disconnect policy (entity={})",
                         c.getEntity().getUUID());
                 data.resetSchematicLookupEpisode();
+                // A turn waiting on a command decision ends without a chat call (this path does not invalidate it).
+                CommandDecisionService.global().cancelFor(data.getUUID());
                 c.stop(StopReason.CANCELLED_DISCONNECT);
                 // Per-billing bucket replaced the old global lock: shut down the bucket keyed by
                 // the disconnecting player so an in-flight proxy call doesn't pin the executor

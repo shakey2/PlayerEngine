@@ -4,6 +4,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.player2.playerengine.player2api.routing.SuggestionContext;
+import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
+import com.player2.playerengine.player2api.decision.DecisionEligibility;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -27,6 +29,8 @@ public final class Player2NpcOwnerSettingsReader {
     public static final String KEY_AUTO_EQUIP_ARMOR = "autoEquipArmor";
     public static final String KEY_COMMAND_LANGUAGE = "commandLanguage";
     public static final String DEFAULT_COMMAND_LANGUAGE = "follow_minecraft";
+    public static final String KEY_COMMAND_DECISIONS = "commandDecisions";
+    public static final String DEFAULT_COMMAND_DECISIONS = "follow_server";
     private static final String INVALID_COMMAND_LANGUAGE = "__invalid_persisted_locale__";
 
     /** Plain key: the player's suggestion preset id, or {@code server_default}. */
@@ -71,6 +75,41 @@ public final class Player2NpcOwnerSettingsReader {
     /** Returns the persisted policy token verbatim so the locale resolver can reject stale values. */
     public static String commandLanguage(MinecraftServer server, UUID settingsOwnerUuid) {
         return load(server, settingsOwnerUuid).commandLanguage;
+    }
+
+    /** Returns {@code off} only for an explicit opt-out; absent or invalid values follow the server switch. */
+    public static String commandDecisions(MinecraftServer server, UUID settingsOwnerUuid) {
+        return load(server, settingsOwnerUuid).commandDecisions;
+    }
+
+    /** Adapts the S3 gate's temporary settings interface to the persisted server and per-player controls. */
+    public static DecisionEligibility.Settings decisionSettings(MinecraftServer server) {
+        return new DecisionEligibility.Settings() {
+            @Override
+            public boolean enabled() {
+                return server != null && Player2ServerConfigHolder.get().isEnableCommandDecisions();
+            }
+
+            @Override
+            public boolean optedOut(UUID playerUuid) {
+                return server == null || playerUuid != null && "off".equals(commandDecisions(server, playerUuid));
+            }
+
+            @Override
+            public boolean onStrongHits() {
+                return Player2ServerConfigHolder.get().isDecisionOnStrongHits();
+            }
+
+            @Override
+            public int callsPerWindow() {
+                return Player2ServerConfigHolder.get().getDecisionCallsPerWindowClamped();
+            }
+
+            @Override
+            public int maxInputTokens() {
+                return Player2ServerConfigHolder.get().getDecisionMaxInputTokensClamped();
+            }
+        };
     }
 
     /**
@@ -134,23 +173,32 @@ public final class Player2NpcOwnerSettingsReader {
         final ListMode bot;
         final boolean autoEquipArmor;
         final String commandLanguage;
+        final String commandDecisions;
 
-        Settings(ListMode user, ListMode bot, boolean autoEquipArmor, String commandLanguage) {
+        Settings(ListMode user, ListMode bot, boolean autoEquipArmor, String commandLanguage,
+                String commandDecisions) {
             this.user = user;
             this.bot = bot;
             this.autoEquipArmor = autoEquipArmor;
             this.commandLanguage = commandLanguage;
+            this.commandDecisions = commandDecisions;
         }
     }
 
     private static Settings load(MinecraftServer server, UUID ownerUuid) {
         Path path = Player2NpcPersistencePaths.userSettingsFile(server, ownerUuid);
-        if (!Files.isRegularFile(path)) {
-            return new Settings(ListMode.BLACKLIST, ListMode.BLACKLIST, true, DEFAULT_COMMAND_LANGUAGE);
+        if (!Files.exists(path)) {
+            return new Settings(ListMode.BLACKLIST, ListMode.BLACKLIST, true, DEFAULT_COMMAND_LANGUAGE,
+                    DEFAULT_COMMAND_DECISIONS);
+        }
+        if (!Files.isRegularFile(path) || !Files.isReadable(path)) {
+            LOGGER.warn("owner_settings_command_decisions_unreadable");
+            return new Settings(ListMode.BLACKLIST, ListMode.BLACKLIST, true, INVALID_COMMAND_LANGUAGE, "off");
         }
         try {
             String raw = Files.readString(path, StandardCharsets.UTF_8);
             JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
+            String commandDecisions = readCommandDecisions(root);
             ListMode u = root.has(KEY_USER_LIST_MODE)
                     ? ListMode.fromJson(root.get(KEY_USER_LIST_MODE).getAsString())
                     : ListMode.BLACKLIST;
@@ -161,10 +209,39 @@ public final class Player2NpcOwnerSettingsReader {
             String commandLanguage = root.has(KEY_COMMAND_LANGUAGE)
                     ? root.get(KEY_COMMAND_LANGUAGE).getAsString()
                     : DEFAULT_COMMAND_LANGUAGE;
-            return new Settings(u, b, autoEquip, commandLanguage);
+            return new Settings(u, b, autoEquip, commandLanguage, commandDecisions);
         } catch (Exception e) {
-            LOGGER.warn("Failed reading user settings at {}", path, e);
-            return new Settings(ListMode.BLACKLIST, ListMode.BLACKLIST, true, INVALID_COMMAND_LANGUAGE);
+            LOGGER.warn("owner_settings_other_fields_malformed");
+            return new Settings(ListMode.BLACKLIST, ListMode.BLACKLIST, true, INVALID_COMMAND_LANGUAGE,
+                    readCommandDecisions(path));
         }
+    }
+
+    private static String readCommandDecisions(JsonObject root) {
+        if (!root.has(KEY_COMMAND_DECISIONS)) return DEFAULT_COMMAND_DECISIONS;
+        if (!root.get(KEY_COMMAND_DECISIONS).isJsonPrimitive()
+                || !root.getAsJsonPrimitive(KEY_COMMAND_DECISIONS).isString()) {
+            LOGGER.warn("owner_settings_command_decisions_invalid");
+            return "off";
+        }
+        String value = root.get(KEY_COMMAND_DECISIONS).getAsString();
+        if ("off".equals(value) || DEFAULT_COMMAND_DECISIONS.equals(value)) return value;
+        LOGGER.warn("owner_settings_command_decisions_invalid");
+        return "off";
+    }
+
+    private static String readCommandDecisions(Path path) {
+        try {
+            JsonObject root = JsonParser.parseString(Files.readString(path, StandardCharsets.UTF_8)).getAsJsonObject();
+            return readCommandDecisions(root);
+        } catch (Exception ignored) {
+            LOGGER.warn("owner_settings_command_decisions_unreadable");
+            return "off";
+        }
+    }
+
+    /** Reads the persisted decision preference independently from unrelated owner settings. */
+    public static String commandDecisions(Path path) {
+        return readCommandDecisions(path);
     }
 }

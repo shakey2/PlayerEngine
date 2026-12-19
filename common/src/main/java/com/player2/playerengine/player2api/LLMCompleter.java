@@ -1,8 +1,10 @@
 package com.player2.playerengine.player2api;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -19,7 +21,9 @@ import org.apache.logging.log4j.Logger;
 import com.google.gson.JsonObject;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.executor.ChatSlotReservation;
 import com.player2.playerengine.executor.StopReason;
+import org.jetbrains.annotations.Nullable;
 
 import com.player2.playerengine.util.ExecutorShutdown;
 import com.player2.playerengine.player2api.routing.Player2Feature;
@@ -57,6 +61,14 @@ public class LLMCompleter {
     private static final long LLM_CHAT_WORKER_TIMEOUT_SECONDS =
             Player2ClientApiBridge.defaultTimeoutForEndpoint("/v1/chat/completions") + 15L;
 
+    /** Error signal of a request that hit its worker bound (or a governing deadline before it started). */
+    static final String WORKER_TIMEOUT_SIGNAL = StopReason.FATAL.name() + ":llm_worker_timeout";
+
+    /** One chat request's worker bound; a command-decision turn's deadline allows one of these after the decision. */
+    static long chatWorkerTimeoutNanos() {
+        return TimeUnit.SECONDS.toNanos(LLM_CHAT_WORKER_TIMEOUT_SECONDS);
+    }
+
     private static final ScheduledExecutorService LLM_WATCHDOG_SCHEDULER = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "playerengine-llm-watchdog");
         t.setDaemon(true);
@@ -72,6 +84,11 @@ public class LLMCompleter {
     private final List<ExecutorService> retiredExecutors = new ArrayList<>();
     private final Set<Long> runningRequestIds = new HashSet<>();
     private final Set<Long> cancelledBeforeStartRequestIds = new HashSet<>();
+    /**
+     * Command-decision chat slots handed to an accepted request ({@code RESERVED -> TRANSFERRED}) until its budget
+     * check consumes them. Released on cancel-before-start, by the runnable's outer {@code finally} and on shutdown.
+     */
+    private final Map<Long, ChatSlotReservation> heldReservations = new HashMap<>();
     private long nextRequestId = NO_REQUEST_ID;
     private long activeRequestId = NO_REQUEST_ID;
     private Future<?> activeFuture;
@@ -87,6 +104,7 @@ public class LLMCompleter {
     void shutdown(Runnable afterShutdownFlagSet) {
         List<ExecutorService> executors;
         Future<?> future;
+        List<ChatSlotReservation> held;
         synchronized (this) {
             if (executorShutDown) {
                 return;
@@ -98,7 +116,11 @@ public class LLMCompleter {
             executors = new ArrayList<>(retiredExecutors);
             executors.add(llmThread);
             retiredExecutors.clear();
+            // Queued runnables dropped by shutdownNowAwait never reach their finally.
+            held = new ArrayList<>(heldReservations.values());
+            heldReservations.clear();
         }
+        held.forEach(ChatSlotReservation::release);
         try {
             if (afterShutdownFlagSet != null) {
                 afterShutdownFlagSet.run();
@@ -122,9 +144,16 @@ public class LLMCompleter {
             boolean isConversation,
             Submission predecessor) {
         return process(player2apiService, history, extOnLLMResponse, extOnErrMsg,
-                completeConversation, isConversation, predecessor, 0);
+                completeConversation, isConversation, predecessor, 0, null, null);
     }
 
+    /**
+     * @param reservation   a command decision's chat slot for this request, or null. It is handed over
+     *                      ({@code transferTo}) only when the request is accepted; a refusal leaves it with the caller.
+     * @param deadlineNanos an absolute {@link System#nanoTime()} deadline governing this request, or null. The request
+     *                      is never started after it (nothing is sent), its watchdog fires no later than it, and a reply
+     *                      that returns after it is never forwarded (the error path gets the worker-timeout signal).
+     */
     private synchronized <T> Submission process(
             Player2APIService player2apiService,
             ConversationHistory history,
@@ -133,7 +162,9 @@ public class LLMCompleter {
             ThrowingFunction<ConversationHistory, T> completeConversation,
             boolean isConversation,
             Submission predecessor,
-            int responseShapeRetries) {
+            int responseShapeRetries,
+            @Nullable ChatSlotReservation reservation,
+            @Nullable Long deadlineNanos) {
         if (executorShutDown) {
             LOGGER.warn("Called llmcompleter.process after shutdown; ignoring.");
             return Submission.rejected();
@@ -185,7 +216,7 @@ public class LLMCompleter {
         };
 
         try {
-            activeFuture = llmThread.submit(() -> {
+            Runnable request = () -> {
                 if (!beginRequest(requestId)) {
                     return;
                 }
@@ -198,14 +229,35 @@ public class LLMCompleter {
                     }
                     return;
                 }
+                long watchdogNanos = chatWorkerTimeoutNanos();
+                if (deadlineNanos != null) {
+                    long remaining = deadlineNanos - System.nanoTime();
+                    if (remaining <= 0L) {
+                        // The governing deadline passed before this request started: nothing is sent.
+                        try {
+                            onErrMsg.accept(WORKER_TIMEOUT_SIGNAL);
+                        } finally {
+                            markRequestFinished(requestId);
+                        }
+                        return;
+                    }
+                    watchdogNanos = Math.min(watchdogNanos, remaining);
+                }
                 Thread workerThread = Thread.currentThread();
                 ScheduledFuture<?> watchdog = LLM_WATCHDOG_SCHEDULER.schedule(() -> workerThread.interrupt(),
-                        LLM_CHAT_WORKER_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                        watchdogNanos, TimeUnit.NANOSECONDS);
                 int retriesRemaining = Math.max(0, responseShapeRetries);
                 try {
                     while (true) {
                         try {
                             T response = completeConversation.apply(history);
+                            if (deadlineNanos != null && System.nanoTime() - deadlineNanos >= 0L) {
+                                // The governing deadline passed while the request ran (a late watchdog, or a transport
+                                // that returned despite the interrupt): the reply is never forwarded.
+                                LOGGER.info("LLM request returned after its governing deadline requestId={}", requestId);
+                                onErrMsg.accept(WORKER_TIMEOUT_SIGNAL);
+                                break;
+                            }
                             LOGGER.info("LLM request completed requestId={} responseType={}",
                                     requestId, response == null ? "null" : response.getClass().getSimpleName());
                             onLLMResponse.accept(response);
@@ -219,7 +271,7 @@ public class LLMCompleter {
                             }
                             if (isInterruptedLike(e)) {
                                 Thread.currentThread().interrupt();
-                                onErrMsg.accept(StopReason.FATAL.name() + ":llm_worker_timeout");
+                                onErrMsg.accept(WORKER_TIMEOUT_SIGNAL);
                             } else {
                                 // Exception messages may contain an HTTP body, proxy payload, log text, or a
                                 // stack-derived diagnostic. Convert only typed Player2/response facts into the
@@ -234,7 +286,20 @@ public class LLMCompleter {
                     Thread.interrupted(); // clear interrupt bit for worker reuse
                     markRequestFinished(requestId);
                 }
+            };
+            activeFuture = llmThread.submit(() -> {
+                try {
+                    request.run();
+                } finally {
+                    // Every exit settles a chat slot the budget check did not consume; a consumed one is a no-op.
+                    releaseHeldReservation(requestId);
+                }
             });
+            // beginRequest is synchronized on this completer, so the worker cannot reach the budget check
+            // before the handle is transferred here.
+            if (reservation != null && reservation.transferTo(requestId)) {
+                heldReservations.put(requestId, reservation);
+            }
             return new Submission(requestId, true);
         } catch (RuntimeException submitFailure) {
             activeFuture = authorizedHandoff ? previousFuture : null;
@@ -255,6 +320,7 @@ public class LLMCompleter {
         }
         Future<?> future;
         ExecutorService retired = null;
+        ChatSlotReservation releasedBeforeStart = null;
         CancellationOutcome outcome;
         synchronized (this) {
             if (activeRequestId != submission.requestId()) {
@@ -269,6 +335,7 @@ public class LLMCompleter {
                 cancelledBeforeStartRequestIds.add(submission.requestId());
                 activeFuture = null;
                 activeRequestId = NO_REQUEST_ID;
+                releasedBeforeStart = heldReservations.remove(submission.requestId());
                 outcome = CancellationOutcome.CANCELLED_QUEUED;
             } else if (retiredExecutors.size() >= MAX_RETIRED_WORKERS) {
                 // Keep this request as the busy gate until its bounded transport timeout drains. This
@@ -282,6 +349,10 @@ public class LLMCompleter {
                 retiredExecutors.add(retired);
                 outcome = CancellationOutcome.CANCELLED_AND_RETIRED;
             }
+        }
+        if (releasedBeforeStart != null) {
+            // The cancelled request never reaches its budget check; the drained runnable's finally is then a no-op.
+            releasedBeforeStart.release();
         }
         if (future != null && outcome != CancellationOutcome.CANCELLED_QUEUED) {
             future.cancel(true);
@@ -306,6 +377,16 @@ public class LLMCompleter {
         }
         runningRequestIds.add(requestId);
         return true;
+    }
+
+    private void releaseHeldReservation(long requestId) {
+        ChatSlotReservation held;
+        synchronized (this) {
+            held = heldReservations.remove(requestId);
+        }
+        if (held != null) {
+            held.release();
+        }
     }
 
     private synchronized void markRequestFinished(long requestId) {
@@ -344,6 +425,31 @@ public class LLMCompleter {
     }
 
     /**
+     * As {@link #processToJson(Player2APIService, ConversationHistory, Consumer, Consumer, boolean, AiTaskClass,
+     * Player2Feature)}, carrying a command decision's chat-slot reservation into the request's budget check. On
+     * acceptance the reservation is transferred to the request, which consumes it or releases it on every exit; on a
+     * refusal it is not transferred and stays with the caller. A null reservation is the plain overload.
+     */
+    public Submission processToJson(
+            Player2APIService player2apiService,
+            ConversationHistory history,
+            Consumer<JsonObject> extOnLLMResponse,
+            Consumer<String> extOnErrMsg,
+            boolean isConversation,
+            AiTaskClass taskClass,
+            Player2Feature feature,
+            @Nullable ChatSlotReservation reservation) {
+        if (reservation == null) {
+            return processToJson(player2apiService, history, extOnLLMResponse, extOnErrMsg, isConversation,
+                    taskClass, feature);
+        }
+        Objects.requireNonNull(feature, "feature");
+        return process(player2apiService, history, extOnLLMResponse, extOnErrMsg,
+                h -> player2apiService.completeConversation(h, taskClass, feature, reservation), isConversation,
+                null, 0, reservation, null);
+    }
+
+    /**
      * Atomically queues a callback-driven continuation behind its still-active predecessor. The old
      * callback's eventual release is request-id guarded and cannot clear the new submission.
      */
@@ -366,6 +472,28 @@ public class LLMCompleter {
      *
      * @param taskClass determines which Player2 profile is used (B3 routing)
      */
+    /**
+     * As {@link #processToJsonAfter(Submission, Player2APIService, ConversationHistory, Consumer, Consumer, boolean,
+     * AiTaskClass, Player2Feature)}, under a governing absolute {@link System#nanoTime()} deadline (a command
+     * decision's guarded recovery): the continuation is never started after it, its watchdog fires no later, and a reply
+     * returning after it is never forwarded.
+     */
+    public Submission processToJsonAfter(
+            Submission predecessor,
+            Player2APIService player2apiService,
+            ConversationHistory history,
+            Consumer<JsonObject> extOnLLMResponse,
+            Consumer<String> extOnErrMsg,
+            boolean isConversation,
+            AiTaskClass taskClass,
+            Player2Feature feature,
+            long deadlineNanos) {
+        Objects.requireNonNull(feature, "feature");
+        return process(player2apiService, history, extOnLLMResponse, extOnErrMsg,
+                h -> player2apiService.completeConversation(h, taskClass, feature), isConversation, predecessor,
+                0, null, deadlineNanos);
+    }
+
     public Submission processToString(
             Player2APIService player2apiService,
             ConversationHistory history,
@@ -378,7 +506,7 @@ public class LLMCompleter {
         // Every shape retry is a new request through this same lambda, so it keeps the same feature.
         return process(player2apiService, history, extOnLLMResponse, extOnErrMsg,
                 h -> player2apiService.completeConversationToString(h, taskClass, feature), isConversation, null,
-                MAX_RESPONSE_SHAPE_RETRIES);
+                MAX_RESPONSE_SHAPE_RETRIES, null, null);
     }
 
     public synchronized boolean isAvailible() {

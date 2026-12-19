@@ -1,10 +1,12 @@
 package com.player2.playerengine.chains;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.agentic.resume.ChainTicketState;
 import com.player2.playerengine.agentic.resume.OperationGatedTask;
 import com.player2.playerengine.executor.StopReason;
 import com.player2.playerengine.player2api.AgentSideEffects;
 import com.player2.playerengine.gate.CompanionWorkGate;
+import com.player2.playerengine.telemetry.record.TaskOutcomeTelemetry;
 import com.player2.playerengine.telemetry.record.TelemetryRecorder;
 import com.player2.playerengine.telemetry.record.records.SummaryContributionRecord;
 import com.player2.playerengine.util.Debug;
@@ -20,6 +22,11 @@ import com.player2.playerengine.tasks.movement.FollowPlayerTask;
 import com.player2.playerengine.util.time.Stopwatch;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.UUID;
 
 public class UserTaskChain extends SingleTaskChain {
    private static final Logger LOGGER = LogManager.getLogger();
@@ -82,6 +89,42 @@ public class UserTaskChain extends SingleTaskChain {
    private OperationGatedTask durableGate;
    private Task durablePhysicalRoot;
 
+   /** How many of the newest task boundaries keep their origin; an older one is no longer known. */
+   static final int TASK_BOUNDARY_LOG_SIZE = 16;
+   private final Object taskBoundaryLock = new Object();
+   /**
+    * Monotonic task generation: advances at every start or replacement of the user task, at every cancellation or
+    * durable terminal stop of an unfinished one, and at a durable failure or cancellation after its root was handed off
+    * ({@link #observeDurableTerminal}), whoever causes it. A transient gesture overlay, its resume, higher-priority
+    * preemption and a nonterminal durable handoff are not task boundaries and leave it unchanged. Observation only:
+    * nothing in this chain reads it.
+    */
+   private long taskGeneration;
+   /**
+    * Per generation (ring index {@code generation % TASK_BOUNDARY_LOG_SIZE}): the captured model command whose
+    * dispatch scope ({@link TaskOutcomeTelemetry#currentDispatch()}) caused the boundary, or null when none did (a
+    * typed or other external command, a tick callback, a stop).
+    */
+   private final Object[] taskBoundaryOrigins = new Object[TASK_BOUNDARY_LOG_SIZE];
+   /**
+    * The durable operation whose root this chain bound last, that root and the task generation right after its install
+    * (observation only; kept after a handoff detaches the root, so a later durable terminal can still be placed).
+    */
+   private UUID durableObservedOperation;
+   private Task durableObservedRoot;
+   private long durableObservedGeneration;
+   /** The durable operation whose terminal outcome was last applied as a task boundary: a replay is a no-op. */
+   private UUID durableTerminalApplied;
+
+   /**
+    * The current task generation and the origins of its newest boundaries.
+    *
+    * @param origins the origins of generations {@code generation - origins.size() + 1 .. generation}, oldest first; an
+    *                element is null when no captured model command caused that boundary
+    */
+   public record TaskBoundaries(long generation, List<Object> origins) {
+   }
+
    public UserTaskChain(TaskRunner runner) {
       this(runner, RuntimeMode.LIVE);
    }
@@ -116,6 +159,98 @@ public class UserTaskChain extends SingleTaskChain {
             || task instanceof FollowPlayerTask
             || task instanceof MineBlockTask
             || task instanceof GatherLooseItemsTask;
+   }
+
+   /** A task boundary: the generation advances, tagged with the captured model command dispatching on this thread. */
+   private void advanceTaskGeneration() {
+      Object origin = TaskOutcomeTelemetry.currentDispatch();
+      synchronized (this.taskBoundaryLock) {
+         advanceTaskGenerationLocked(origin);
+      }
+   }
+
+   private void advanceTaskGenerationLocked(Object origin) {
+      this.taskGeneration++;
+      this.taskBoundaryOrigins[(int) Math.floorMod(this.taskGeneration, (long) TASK_BOUNDARY_LOG_SIZE)] = origin;
+   }
+
+   /**
+    * The durable terminal boundary of {@code operationId}: once per operation (a replay or the attached teardown after
+    * it is a no-op), and never owned by a model command (the durable coordinator causes it, not a dispatch).
+    */
+   private boolean advanceForDurableTerminalLocked(UUID operationId) {
+      if (operationId != null) {
+         if (operationId.equals(this.durableTerminalApplied)) {
+            return false;
+         }
+         this.durableTerminalApplied = operationId;
+      }
+      advanceTaskGenerationLocked(null);
+      return true;
+   }
+
+   /** The durable operation bound to {@code root} on this chain, or null when the chain never bound it. */
+   private UUID durableOperationOf(Task root) {
+      if (root == null) {
+         return null;
+      }
+      if (this.durableGate != null && this.durablePhysicalRoot == root) {
+         return this.durableGate.operationId();
+      }
+      synchronized (this.taskBoundaryLock) {
+         return this.durableObservedRoot == root ? this.durableObservedOperation : null;
+      }
+   }
+
+   /**
+    * Observation only: the durable coordinator committed a terminal outcome for {@code operationId}, whether its root is
+    * attached, suspended or detached by a handoff. A failure or cancellation ends that task for good and is a task
+    * boundary unless a later boundary already ended it here (its root was replaced or cancelled, or another task started
+    * after the handoff). A success is none (the conversation's own command reports it). Applied at most once per
+    * operation; task execution, resume and deadlines are untouched.
+    *
+    * @return true when the task generation advanced
+    */
+   public boolean observeDurableTerminal(UUID operationId, ChainTicketState terminalState) {
+      if (operationId == null || terminalState == null || terminalState == ChainTicketState.SUCCEEDED) {
+         return false;
+      }
+      synchronized (this.taskBoundaryLock) {
+         if (operationId.equals(this.durableTerminalApplied)) {
+            return false;
+         }
+         if (operationId.equals(this.durableObservedOperation)) {
+            Task root = this.durableObservedRoot;
+            boolean attached = root != null && (this.mainTask == root || this.suspendedTask == root);
+            if (!attached && this.taskGeneration != this.durableObservedGeneration) {
+               // Superseded: the boundary that replaced or cancelled this root, or started a task after its handoff,
+               // already retired whatever belonged to it.
+               this.durableTerminalApplied = operationId;
+               return false;
+            }
+         }
+         // Attached, detached with no task boundary since its install, or never bound here (unprovable: retire).
+         return advanceForDurableTerminalLocked(operationId);
+      }
+   }
+
+   /** The current task generation (cheap read; see {@link #taskBoundaries()} for the origins). */
+   public long taskGeneration() {
+      synchronized (this.taskBoundaryLock) {
+         return this.taskGeneration;
+      }
+   }
+
+   /** The current task generation and the origins of up to {@link #TASK_BOUNDARY_LOG_SIZE} newest boundaries. */
+   public TaskBoundaries taskBoundaries() {
+      synchronized (this.taskBoundaryLock) {
+         int kept = (int) Math.min(this.taskGeneration, TASK_BOUNDARY_LOG_SIZE);
+         List<Object> origins = new ArrayList<>(kept);
+         for (long generation = this.taskGeneration - kept + 1; generation <= this.taskGeneration; generation++) {
+            origins.add(this.taskBoundaryOrigins[(int) Math.floorMod(generation, (long) TASK_BOUNDARY_LOG_SIZE)]);
+         }
+         return new TaskBoundaries(this.taskGeneration, Collections.unmodifiableList(origins));
+      }
    }
 
    /** Terminalizes and resolves a detached submission without letting callback re-entry orphan work. */
@@ -280,6 +415,11 @@ public class UserTaskChain extends SingleTaskChain {
       }
       this.durableGate = gate;
       this.durablePhysicalRoot = expectedRoot;
+      synchronized (this.taskBoundaryLock) {
+         this.durableObservedOperation = gate.operationId();
+         this.durableObservedRoot = expectedRoot;
+         this.durableObservedGeneration = this.taskGeneration;
+      }
       return true;
    }
 
@@ -328,7 +468,14 @@ public class UserTaskChain extends SingleTaskChain {
       if (expectedRoot == null) {
          return false;
       }
+      UUID operationId = durableOperationOf(expectedRoot);
       if (this.suspendedTask == expectedRoot) {
+         if (!expectedRoot.isFinished()) {
+            // A durable terminal stop of the unfinished suspended root is a task boundary (once per operation).
+            synchronized (this.taskBoundaryLock) {
+               advanceForDurableTerminalLocked(operationId);
+            }
+         }
          if (!expectedRoot.stopped()) {
             if (expectedRoot.isTransientlySuspended()) {
                expectedRoot.abandonTransientResume();
@@ -350,6 +497,12 @@ public class UserTaskChain extends SingleTaskChain {
       } else if (this.mainTask != expectedRoot) {
          return false;
       } else {
+         if (!expectedRoot.isFinished()) {
+            // A durable terminal stop of the unfinished active root is a task boundary (once per operation).
+            synchronized (this.taskBoundaryLock) {
+               advanceForDurableTerminalLocked(operationId);
+            }
+         }
          if (!expectedRoot.stopped()) {
             if (expectedRoot.isTransientlySuspended()) {
                expectedRoot.abandonTransientResume();
@@ -411,6 +564,10 @@ public class UserTaskChain extends SingleTaskChain {
       this.suspendedOnFinish = null;
       this.suspendedTaskResumePrepared = false;
       this.getTasks().clear();
+      if (cancelledTask != null || abandonedTask != null) {
+         // A cancellation is a task boundary, recorded before any callback can observe or replace the task.
+         advanceTaskGeneration();
+      }
       CompletionContext previous = this.currentCompletionContext;
       this.currentCompletionContext = new CompletionContext(cancellationReason);
       try {
@@ -534,6 +691,11 @@ public class UserTaskChain extends SingleTaskChain {
                existingTask.toString(), task.toString());
          finishSkippedGesture(mod, onFinish);
          return;
+      }
+      if (!this.resumingSuspended && !incomingIsGesture) {
+         // A genuine start or replacement is a task boundary, recorded before any replaced or dropped task's callback
+         // fires; a gesture overlay and the resume of its suspended task are transient and are not.
+         advanceTaskGeneration();
       }
 
       // Transient-overlay rule: only a statically safe legacy task, or a typed task assigned before
@@ -787,12 +949,16 @@ public class UserTaskChain extends SingleTaskChain {
             // is a harmless no-op, so this is equivalent to the pre-fix drop.
             LOGGER.info("[FollowDiag] TASK-DROP-FINISH: gesture finished, non-resume-safe task '{}' dropped; firing its onFinish to resolve the step (no resume)",
                   resumeTask.toString());
+            // The suspended task ends for good: a task boundary.
+            advanceTaskGeneration();
             this.abandonAndFinishSuspended(resumeTask, resumeOnFinish);
             // Fall through to done bookkeeping unless the callback installed fresh work.
          }
       } else if (resumeTask != null) {
          LOGGER.info("[FollowDiag] TASK-SUSPEND-CLEAR: task installed during gesture completion; suspended task '{}' discarded",
                resumeTask.toString());
+         // The suspended task ends for good: a task boundary (also when a gesture was installed instead).
+         advanceTaskGeneration();
          this.abandonAndFinishSuspended(resumeTask, resumeOnFinish);
       }
    }

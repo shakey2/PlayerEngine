@@ -8,6 +8,7 @@ import com.player2.playerengine.client.PlayerEngineClientConfigCache;
 import com.player2.playerengine.player2api.network.Player2ServerNetworking;
 import com.player2.playerengine.player2api.network.CommandLocaleHintClientLifecycle;
 import com.player2.playerengine.player2api.network.CommandLocaleHintPacket;
+import com.player2.playerengine.player2api.network.RelayCapabilitiesPacket;
 import com.player2.playerengine.player2api.utils.AudioUtils;
 import com.player2.playerengine.automaton.KeepName;
 import com.player2.playerengine.automaton.client.CustomFishingBobberRenderer;
@@ -60,6 +61,12 @@ public final class PlayerEngineClient {
    public static final Logger LOGGER = LogManager.getLogger(PlayerEngine.MOD_NAME);
    private static final ClientTtsPlaybackQueue TTS_PLAYBACK_QUEUE = new ClientTtsPlaybackQueue();
    private static UUID localeHintPlayerId;
+   /** Relay capability announcement: its own once-per-connection state, separate from the locale hint. */
+   private static final int MAX_RELAY_CAPABILITY_ATTEMPTS = 20;
+   private static Object relayCapabilitiesConnection;
+   private static UUID relayCapabilitiesPlayerId;
+   private static boolean relayCapabilitiesAnnounced;
+   private static int relayCapabilitiesAttempts;
    private static ClientLevel lastEnchantingLevel;
 
    public static boolean isTtsEnabled() {
@@ -102,6 +109,7 @@ public final class PlayerEngineClient {
             CommandLocaleHintClientLifecycle.onDisconnect(localeHintPlayerId);
             localeHintPlayerId = null;
          }
+          resetRelayCapabilities();
           TTS_PLAYBACK_QUEUE.shutdown();
           STTUtils.shutdown();
           EnchantingActivityClientState.onDisconnect();
@@ -115,6 +123,7 @@ public final class PlayerEngineClient {
       });
       ClientPlayerEvent.CLIENT_PLAYER_JOIN.register(player -> onTelemetryJoin());
       ClientPlayerEvent.CLIENT_PLAYER_QUIT.register(player -> {
+         resetRelayCapabilities();
          try {
             // save-and-quit never waits on telemetry: this only flips a flag and enqueues; it is kept even while the
             // runtime is still starting in the background (ZAR-656 R7)
@@ -169,6 +178,8 @@ public final class PlayerEngineClient {
              (buf, context) -> {
                // Decode synchronously (the buffer is released when the receiver returns) and never let a
                // malformed packet throw out of the receiver: Fabric API rethrows, which disconnects the player.
+               // The receipt time starts a decision request's carried send window on this client's clock.
+               long receivedNanos = System.nanoTime();
                Player2ProxyRequestCodec.ProxyRequest request;
                try {
                   request = Player2ProxyRequestCodec.decodeRequest(buf);
@@ -184,7 +195,7 @@ public final class PlayerEngineClient {
                         e.getClass().getSimpleName());
                   return;
                }
-               CompletableFuture.runAsync(() -> handlePlayer2ProxyRequest(request));
+               CompletableFuture.runAsync(() -> handlePlayer2ProxyRequest(request, receivedNanos));
              });
 
       NetworkManager.registerReceiver(NetworkManager.Side.S2C,
@@ -252,6 +263,7 @@ public final class PlayerEngineClient {
                   });
          }
          syncCommandLocaleHint(client);
+         syncRelayCapabilities(client);
          try {
             telemetryTick(client);
          } catch (RuntimeException | LinkageError ignored) {
@@ -535,7 +547,46 @@ public final class PlayerEngineClient {
       }
    }
 
-   private static void handlePlayer2ProxyRequest(Player2ProxyRequestCodec.ProxyRequest request) {
+   /**
+    * Announces this client's relay capabilities once per connection, after the send returned without throwing.
+    * A deferred send is retried on the next tick, at most {@link #MAX_RELAY_CAPABILITY_ATTEMPTS} times; after that
+    * the client stays unannounced and the server treats it as legacy (fail closed).
+    */
+   private static void syncRelayCapabilities(Minecraft client) {
+      if (client.player == null || client.getConnection() == null) {
+         resetRelayCapabilities();
+         return;
+      }
+      UUID playerId = client.player.getUUID();
+      Object connection = client.getConnection();
+      if (connection != relayCapabilitiesConnection || !playerId.equals(relayCapabilitiesPlayerId)) {
+         resetRelayCapabilities();
+         relayCapabilitiesConnection = connection;
+         relayCapabilitiesPlayerId = playerId;
+      }
+      if (relayCapabilitiesAnnounced || relayCapabilitiesAttempts >= MAX_RELAY_CAPABILITY_ATTEMPTS) {
+         return;
+      }
+      relayCapabilitiesAttempts++;
+      try {
+         FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+         RelayCapabilitiesPacket.current().write(buffer);
+         client.getConnection().send(NetworkManager.toPacket(
+               NetworkManager.Side.C2S, PlayerEngine.RELAY_CAPABILITIES_PACKET_ID, buffer));
+         relayCapabilitiesAnnounced = true;
+      } catch (RuntimeException ignored) {
+         LOGGER.debug("Client relay capabilities send deferred code=SEND_UNAVAILABLE");
+      }
+   }
+
+   private static void resetRelayCapabilities() {
+      relayCapabilitiesConnection = null;
+      relayCapabilitiesPlayerId = null;
+      relayCapabilitiesAnnounced = false;
+      relayCapabilitiesAttempts = 0;
+   }
+
+   private static void handlePlayer2ProxyRequest(Player2ProxyRequestCodec.ProxyRequest request, long receivedNanos) {
       Minecraft client = Minecraft.getInstance();
       if (client.player == null || client.getConnection() == null) {
          sendProxyResponse(request.requestId(), false, "Client player connection is not ready");
@@ -544,7 +595,7 @@ public final class PlayerEngineClient {
 
       Player2ProxyClientHandler.Outcome outcome;
       try {
-         outcome = Player2ProxyClientHandler.execute(request, TokenSubject.of(client.player));
+         outcome = Player2ProxyClientHandler.execute(request, TokenSubject.of(client.player), receivedNanos);
       } catch (RuntimeException e) {
          // execute() never throws; this only guards TokenSubject.of against a player that went away.
          outcome = new Player2ProxyClientHandler.Outcome(false, "Client player connection is not ready");

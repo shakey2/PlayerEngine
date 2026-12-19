@@ -15,6 +15,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 
 /**
  * Wire codec for the S2C Player2 proxy request ({@code playerengine:client_player2_proxy_request}).
@@ -28,8 +29,13 @@ import java.util.Optional;
  *   UTF    featureKey                  // "" = none
  *   UTF    suggestedModel              // "" = none
  *   UTF    nonPatronSuggestion         // "" = same as suggestedModel; used only for the 402 account-switch resend
+ *   varLong sendWindowMs               // version 2 only: the decision send window in milliseconds
  *   ...future append-only fields
  * </pre>
+ *
+ * <p>Version 2 is written only when a send window is given (only the bounded decision relay gives one); its
+ * routing fields are empty strings when there is no routing (an empty feature key means "no routing"). Chat
+ * requests keep the version-1 trailer byte for byte.
  *
  * <p>Works on {@link FriendlyByteBuf} only, so the file is identical on 1.20.1 and 1.21.1. The response packet
  * is not changed and has no codec here. Any problem inside the trailer means "no routing headers"; the request
@@ -42,6 +48,8 @@ public final class Player2ProxyRequestCodec {
     public static final int MAX_PAYLOAD_BYTES = 1_048_576;
     public static final int MAX_TRAILER_BYTES = 512;
     public static final int TRAILER_VERSION = 1;
+    /** Version-1 fields followed by {@code varLong sendWindowMs}. */
+    public static final int SEND_WINDOW_TRAILER_VERSION = 2;
     /** Byte caps for the trailer strings: feature key 64 ASCII bytes, model ids 128 UTF-8 bytes. */
     static final int MAX_FEATURE_KEY_BYTES = 64;
     static final int MAX_MODEL_ID_BYTES = Player2RoutingHeaders.MAX_MODEL_ID_UTF8_BYTES;
@@ -49,9 +57,12 @@ public final class Player2ProxyRequestCodec {
     private Player2ProxyRequestCodec() {
     }
 
-    /** One decoded (or to-be-encoded) proxy request. {@code routing} is empty when no usable trailer exists. */
+    /**
+     * One decoded (or to-be-encoded) proxy request. {@code routing} is empty when no usable trailer exists;
+     * {@code sendWindowMs} is present only with a version-2 trailer (decision relay).
+     */
     public record ProxyRequest(String requestId, String clientId, String method, String endpoint, byte[] body,
-            Optional<ChatRequestRouting> routing) {
+            Optional<ChatRequestRouting> routing, OptionalLong sendWindowMs) {
         public ProxyRequest {
             Objects.requireNonNull(requestId, "requestId");
             Objects.requireNonNull(clientId, "clientId");
@@ -59,6 +70,15 @@ public final class Player2ProxyRequestCodec {
             endpoint = endpoint == null ? "" : endpoint;
             body = body == null ? new byte[0] : body;
             routing = routing == null ? Optional.empty() : routing;
+            sendWindowMs = sendWindowMs == null ? OptionalLong.empty() : sendWindowMs;
+            if (sendWindowMs.isPresent() && sendWindowMs.getAsLong() < 0) {
+                throw new IllegalArgumentException("negative send window");
+            }
+        }
+
+        public ProxyRequest(String requestId, String clientId, String method, String endpoint, byte[] body,
+                Optional<ChatRequestRouting> routing) {
+            this(requestId, clientId, method, endpoint, body, routing, OptionalLong.empty());
         }
     }
 
@@ -95,8 +115,16 @@ public final class Player2ProxyRequestCodec {
         buf.writeByteArray(request.body());
 
         byte[] trailer = null;
-        if (request.routing().isPresent() && Player2HTTPUtils.isRoutableChatRequest(request.method(), request.endpoint())) {
-            trailer = encodeTrailer(request.routing().get());
+        boolean routingWritten = false;
+        ChatRequestRouting routing = request.routing().isPresent()
+                && Player2HTTPUtils.isRoutableChatRequest(request.method(), request.endpoint())
+                ? request.routing().get() : null;
+        if (request.sendWindowMs().isPresent()) {
+            trailer = encodeSendWindowTrailer(routing, request.sendWindowMs().getAsLong());
+            routingWritten = routing != null;
+        } else if (routing != null) {
+            trailer = encodeTrailer(routing);
+            routingWritten = trailer != null;
         }
         if (trailer == null) {
             buf.writeVarInt(0);
@@ -109,7 +137,28 @@ public final class Player2ProxyRequestCodec {
         if (total > MAX_PAYLOAD_BYTES) {
             throw new IllegalArgumentException("Player2 proxy request too large: " + total + " bytes");
         }
-        return trailer != null;
+        return routingWritten;
+    }
+
+    /** Version-2 trailer: the version-1 fields (empty strings without routing), then the send window. */
+    private static byte[] encodeSendWindowTrailer(@Nullable ChatRequestRouting routing, long sendWindowMs) {
+        FriendlyByteBuf trailer = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            trailer.writeVarInt(SEND_WINDOW_TRAILER_VERSION);
+            trailer.writeUtf(routing == null ? "" : routing.featureKey());
+            trailer.writeUtf(routing == null || routing.suggestedModel() == null ? "" : routing.suggestedModel());
+            trailer.writeUtf(routing == null || routing.nonPatronSuggestion() == null
+                    ? "" : routing.nonPatronSuggestion());
+            trailer.writeVarLong(sendWindowMs);
+            if (trailer.readableBytes() > MAX_TRAILER_BYTES) {
+                throw new IllegalArgumentException("Player2 proxy send-window trailer exceeds the cap");
+            }
+            byte[] bytes = new byte[trailer.readableBytes()];
+            trailer.readBytes(bytes);
+            return bytes;
+        } finally {
+            trailer.release();
+        }
     }
 
     /** Trailer bytes (version, key, suggestion, non-patron suggestion), or null if they would exceed the cap. */
@@ -155,42 +204,57 @@ public final class Player2ProxyRequestCodec {
             throw new MalformedProxyRequestException(requestId, e);
         }
 
-        Optional<ChatRequestRouting> routing = decodeTrailer(buf);
+        DecodedTrailer trailer = decodeTrailer(buf);
+        Optional<ChatRequestRouting> routing = trailer.routing();
         if (routing.isPresent() && !Player2HTTPUtils.isRoutableChatRequest(method, endpoint)) {
             LOGGER.debug("Client: Player2 proxy {} routing trailer ignored on a non-chat request", requestId);
             routing = Optional.empty();
         }
-        return new ProxyRequest(requestId, clientId, method, endpoint, body, routing);
+        return new ProxyRequest(requestId, clientId, method, endpoint, body, routing, trailer.sendWindowMs());
     }
 
-    private static Optional<ChatRequestRouting> decodeTrailer(FriendlyByteBuf buf) {
+    private record DecodedTrailer(Optional<ChatRequestRouting> routing, OptionalLong sendWindowMs) {
+        static final DecodedTrailer NONE = new DecodedTrailer(Optional.empty(), OptionalLong.empty());
+    }
+
+    private static DecodedTrailer decodeTrailer(FriendlyByteBuf buf) {
         if (buf.readableBytes() == 0) {
-            return Optional.empty();
+            return DecodedTrailer.NONE;
         }
         try {
             int length = buf.readVarInt();
             if (length == 0) {
-                return Optional.empty();
+                return DecodedTrailer.NONE;
             }
             if (length < 0 || length > MAX_TRAILER_BYTES || length > buf.readableBytes()) {
                 LOGGER.debug("Client: Player2 proxy routing trailer length {} unusable; no routing", length);
-                return Optional.empty();
+                return DecodedTrailer.NONE;
             }
             FriendlyByteBuf trailer = new FriendlyByteBuf(buf.readSlice(length));
             int version = trailer.readVarInt();
             if (version < 1) {
                 LOGGER.debug("Client: Player2 proxy routing trailer version {} unusable; no routing", version);
-                return Optional.empty();
+                return DecodedTrailer.NONE;
             }
             // Version > 1 is read the same way: fields are append-only, the rest is skipped.
             String featureKey = readStrictUtf(trailer, MAX_FEATURE_KEY_BYTES);
             String suggestion = readStrictUtf(trailer, MAX_MODEL_ID_BYTES);
             String nonPatron = trailer.readableBytes() > 0 ? readStrictUtf(trailer, MAX_MODEL_ID_BYTES) : "";
-            return ChatRequestRouting.fromWire(featureKey, suggestion, nonPatron);
+            OptionalLong sendWindowMs = OptionalLong.empty();
+            if (version >= SEND_WINDOW_TRAILER_VERSION && trailer.readableBytes() > 0) {
+                long window = trailer.readVarLong();
+                if (window >= 0) {
+                    sendWindowMs = OptionalLong.of(window);
+                }
+            }
+            // An empty feature key means "no routing" (version 2 without routing).
+            Optional<ChatRequestRouting> routing = featureKey.isEmpty()
+                    ? Optional.empty() : ChatRequestRouting.fromWire(featureKey, suggestion, nonPatron);
+            return new DecodedTrailer(routing, sendWindowMs);
         } catch (RuntimeException | CharacterCodingException e) {
             LOGGER.debug("Client: Player2 proxy routing trailer unreadable ({}); no routing",
                     e.getClass().getSimpleName());
-            return Optional.empty();
+            return DecodedTrailer.NONE;
         }
     }
 

@@ -166,6 +166,7 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
         port = new MinecraftChainResumeRuntimePort(taskFactories, bridges);
         runtime = new ChainResumeWorldRuntime(store, port, pilots);
         runtime.coordinator().setPreparedTaskHook(this::bindEllieGpsScopeBeforeTaskInstall);
+        runtime.coordinator().setTerminalOutcomeObserver(this::observeDurableTaskBoundary);
         port.bindWorldRuntime(runtime);
         port.bindLifecycleDispatcher(new MinecraftChainResumeRuntimePort.LifecycleDispatcher() {
             @Override public void attemptCompleted(UUID operationId) {
@@ -1594,6 +1595,17 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
                 new ChainTicket.RecoveryGroup(null, RecoveryRetryBudget.initial(snapshot), 0L, "none"),
                 new ChainTicket.OwnershipGroup(ChainTicketState.PLAN_ACCEPTING, 0L, null,
                         UUID.randomUUID(), 0L, UUID.randomUUID()), ChainTicket.CompletionGroup.empty());
+    }
+
+    /**
+     * Observation only: the operation's committed terminal outcome reaches the companion's user task chain once, also
+     * after a durable handoff detached its root, so a failure or cancellation ends that task there too. Runs before the
+     * terminal callback; it changes no ticket, task, resume or deadline.
+     */
+    private void observeDurableTaskBoundary(UUID operationId, ChainTicket.TerminalOutcome outcome) {
+        Session session = sessions.get(operationId);
+        if (session == null || outcome == null) return;
+        session.controller.getUserTaskChain().observeDurableTerminal(operationId, outcome.terminalState());
     }
 
     private void terminalCommitted(UUID operationId, ChainTicket.TerminalOutcome outcome) {

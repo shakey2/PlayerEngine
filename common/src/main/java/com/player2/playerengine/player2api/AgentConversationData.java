@@ -17,7 +17,9 @@ import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -35,11 +37,26 @@ import com.player2.playerengine.schematics.SchematicLookupEpisode;
 import com.player2.playerengine.player2api.Event.InfoMessage;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
 import com.player2.playerengine.player2api.config.Player2ServerRuntimeConfig;
+import com.player2.playerengine.player2api.decision.CommandDecisionService;
+import com.player2.playerengine.player2api.decision.DecisionCatalogueStamp;
+import com.player2.playerengine.player2api.decision.DecisionEligibility;
+import com.player2.playerengine.player2api.decision.DecisionFacts;
+import com.player2.playerengine.player2api.decision.DecisionFactsCollector;
+import com.player2.playerengine.player2api.decision.DecisionOutcome;
+import com.player2.playerengine.player2api.decision.DecisionPayerMatrix;
+import com.player2.playerengine.player2api.decision.DecisionTurnLease;
+import com.player2.playerengine.player2api.manager.ConversationManager;
 import com.player2.playerengine.player2api.routing.Player2Feature;
 import com.player2.playerengine.player2api.status.AgentStatus;
 import com.player2.playerengine.player2api.status.StatusUtils;
 import com.player2.playerengine.player2api.status.WorldStatus;
+import com.player2.playerengine.player2api.utils.Player2HTTPUtils;
 import com.player2.playerengine.player2api.utils.Utils;
+import com.player2.playerengine.commands.base.CommandExecutor;
+import com.player2.playerengine.executor.BudgetTracker;
+import com.player2.playerengine.executor.ChatSlotReservation;
+import com.player2.playerengine.retrieval.RetrievalConfidence;
+import com.player2.playerengine.retrieval.ToolMetadataRegistry;
 import com.player2.playerengine.retrieval.RagIndex;
 import com.player2.playerengine.retrieval.RagPromptBuilder;
 import com.player2.playerengine.retrieval.RetrievalConfidenceThresholds;
@@ -53,6 +70,7 @@ import com.player2.playerengine.telemetry.record.TelemetryRecordSupport;
 import com.player2.playerengine.telemetry.record.records.CommandNotUnderstoodRecord;
 import com.player2.playerengine.telemetry.record.records.SummaryContributionRecord;
 import com.player2.playerengine.telemetry.record.TaskOutcomeTelemetry;
+import com.player2.playerengine.chains.UserTaskChain;
 import com.player2.playerengine.retrieval.RetrievalTurnCoordinator;
 import com.player2.playerengine.retrieval.RetrievalTurnHandoff;
 import com.player2.playerengine.retrieval.RetrievalTurnSnapshot;
@@ -65,10 +83,13 @@ import com.player2.playerengine.retrieval.RagDeepSearchCommands;
 import com.player2.playerengine.retrieval.learning.RagDeepCheckCoordinator;
 import com.player2.playerengine.retrieval.learning.RagDeepCheckPipeline;
 import com.player2.playerengine.gate.CompanionWorkGate;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.TickTask;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 public class AgentConversationData {
@@ -165,6 +186,33 @@ public class AgentConversationData {
     private String turnCommandLocaleModelStatus = "";
     /** Session-level player notification dedupe; deliberately not reset on every turn. */
     private String lastPlayerCommandLocaleFallback = "";
+
+    // --- Command decisions (plan W4): advisory ranking of the commands the chat model reads ---
+    /**
+     * Exchanges and finished actions for the decision request (plan §1.5); recorded only while it may be used. Its
+     * context epoch advances at every player/payer/world/task boundary this conversation observes.
+     */
+    private final CommandDecisionService.ConversationContext decisionContext =
+            new CommandDecisionService.ConversationContext();
+    /**
+     * This turn's context scope; null when the switch is off, a player opted out or no player started the turn. A
+     * model command captures it at dispatch, so its finished action is recorded under this turn's scope only.
+     */
+    private DecisionFactsCollector.Scope turnDecisionScope;
+    /** The open decision lease of the turn now processing (closed by the continuation or a cancellation). */
+    private volatile DecisionTurnLease activeDecisionLease;
+    /** This turn's prompt was narrowed to a command-decision subset (name-only commands outside the detailed set). */
+    private boolean decisionSubsetActive = false;
+    /** The one guarded full-list recovery of plan §2.3.1 was used this turn. */
+    private boolean decisionRecoveryAttempted = false;
+    /** Billing key the decision admission captured; recovery requires the same payer. */
+    private String decisionTurnBillingKey;
+    /**
+     * Absolute deadline ({@link System#nanoTime()}) governing a decision turn: the decision bound's deadline plus one
+     * chat request's worker bound. A recovery needs one ordinary chat request's time before it; valid only while
+     * {@link #decisionSubsetActive} or {@link #decisionRecoveryAttempted} was set by this turn's continuation.
+     */
+    private long decisionTurnDeadlineNanos;
 
     /**
      * Command name (normalized, no {@code @}) for which a "finished running" InfoMessage is already
@@ -536,6 +584,9 @@ public class AgentConversationData {
     synchronized ModelCommandDispatch captureModelCommandDispatch() {
         DispatchOrigin frozen = activeTurnOrigin;
         long cancellationWatermark = conversationTurnGate.captureCancellationWatermark();
+        // Decision provenance is frozen here too: the finished action is recorded under the dispatching turn's scope
+        // only (null when that turn had none), never under whoever spoke last.
+        DecisionFactsCollector.Scope dispatchScope = turnDecisionScope;
         // F2 (ZAR-656 R11, ZAR-669 S5): each captured command is its own identity: it owns its start time, its one
         // terminal row and the codes of the runs its own dispatch starts; overlapping commands never share them
         long telemetryStartedNanos = System.nanoTime();
@@ -546,11 +597,16 @@ public class AgentConversationData {
             // telemetry never affects command dispatch
         }
         TaskOutcomeTelemetry.Command command = telemetryCommand;
+        if (command != null && Player2ServerConfigHolder.get().isEnableCommandDecisions()) {
+            // The task boundaries this command's dispatch scope causes belong to this conversation's interaction chain
+            // while the context epoch stays the current one; any other boundary is a task change (plan §1.5).
+            decisionContext.ownDispatch(command);
+        }
         Consumer<CommandExecutionStopReason> callback = oneShotCommandExecutionCallback(frozen, (reason, origin) -> {
             // the command's one F2 row is owned by this one-shot terminal: recorded once, also when the conversation
             // drops the completion below as stale (the command did end; only its feedback is discarded)
             recordCommandOutcomeTelemetry(reason, telemetryStartedNanos, command);
-            onCommandFinishIfCurrent(reason, origin, cancellationWatermark);
+            onCommandFinishIfCurrent(reason, origin, cancellationWatermark, dispatchScope);
         });
         // the dispatch (AgentSideEffects) recognises the command by its callback and runs it in its scope
         return new ModelCommandDispatch(command == null ? callback : TaskOutcomeTelemetry.owned(command, callback),
@@ -561,12 +617,13 @@ public class AgentConversationData {
     private synchronized void onCommandFinishIfCurrent(
             CommandExecutionStopReason stopReason,
             DispatchOrigin origin,
-            long cancellationWatermark) {
+            long cancellationWatermark,
+            @Nullable DecisionFactsCollector.Scope dispatchScope) {
         if (!conversationTurnGate.acceptsCancellationWatermark(cancellationWatermark)) {
             LOGGER.info("Discarding stale command completion after conversation cancellation");
             return;
         }
-        onCommandFinish(stopReason, origin);
+        onCommandFinish(stopReason, origin, dispatchScope);
     }
 
     static Consumer<CommandExecutionStopReason> oneShotCommandExecutionCallback(
@@ -742,6 +799,8 @@ public class AgentConversationData {
         modelCommandReceiptLedger.clear();
         consecutiveParseFailures = 0;
         consecutivePeerReplies = 0;
+        // Clear and despawn are a task boundary: earlier facts never reach a later decision.
+        decisionContext.retire();
     }
 
     private void resetB5TurnState() {
@@ -761,6 +820,30 @@ public class AgentConversationData {
         retrievalService = null;
         turnCommandLocaleModelStatus = "";
         turnCurrentMood = Optional.empty();
+        turnDecisionScope = null;
+        decisionSubsetActive = false;
+        decisionRecoveryAttempted = false;
+        decisionTurnBillingKey = null;
+        decisionTurnDeadlineNanos = 0L;
+    }
+
+    /**
+     * Everything the second half of a turn needs ({@link #continueTurn}); captured once in the prelude, so a turn
+     * that waited on a command decision resumes with exactly the inputs it would have had synchronously.
+     */
+    record TurnContinuation(long turnTicket, Event lastEvent, String relayInitiator,
+                            @Nullable Event.UserMessage lastUserMsgForRag, Optional<String> reminderString,
+                            Consumer<Event.CharacterMessage> onCharacterEvent, Consumer<String> onErrMsg,
+                            LLMCompleter completer, boolean playerTurn) {
+    }
+
+    /**
+     * The P0 step of {@link #maybeUpdateRagSystemPrompt}: today's transition, already rendered and applied (the
+     * same-turn fallback), with the retrieval result it came from. Null on every other path (greeting, cached, RAG
+     * off, no retriever), which never reaches a command decision.
+     */
+    record RetrievalStep(RetrievalResult p0, RagPromptStateTransition fallback, ToolRetrievalService retriever,
+                         RetrievalTurnSnapshot snapshot, String promptSource, boolean deepCheckAttempted) {
     }
 
     // get LLM response and add to conversation history
@@ -841,8 +924,64 @@ public class AgentConversationData {
         }
         Optional<String> reminderString = getReminderStringFromLastEvent(lastEvent);
 
+        // Command decisions: the context scope exists only while the switch is on and nobody opted out.
+        turnDecisionScope = beginDecisionContextTurn(billing, lastUserMsgForRag);
+
         // --- Phase B3: update system prompt with RAG-retrieved commands ---
-        maybeUpdateRagSystemPrompt(lastUserMsgForRag);
+        RetrievalStep retrievalStep = maybeUpdateRagSystemPrompt(lastUserMsgForRag);
+        TurnContinuation continuation = new TurnContinuation(turnTicket, lastEvent, relayInitiator,
+                lastUserMsgForRag, reminderString, onCharacterEvent, onErrMsg, completer,
+                turnStart.consumedCarry() == null && !turnOrigin.tagged());
+        if (retrievalStep != null && maybeStartCommandDecision(continuation, retrievalStep, billing)) {
+            // The turn resumes on the server thread in resumeDecisionTurn; its lease owns every cleanup path.
+            return;
+        }
+        continueTurn(continuation, null);
+    }
+
+    /**
+     * The second half of a turn (status, history wrap, stale check, chat submission), unchanged from the former
+     * synchronous body of {@link #process}. A command-decision turn passes its chat-slot reservation, which the
+     * accepted chat request takes over; every other turn passes null.
+     *
+     * @return true when the chat request was accepted
+     */
+    boolean continueTurn(TurnContinuation continuation, @Nullable ChatSlotReservation reservation) {
+        final long turnTicket = continuation.turnTicket();
+        final Event lastEvent = continuation.lastEvent();
+        final String relayInitiator = continuation.relayInitiator();
+        final Event.UserMessage lastUserMsgForRag = continuation.lastUserMsgForRag();
+        final Consumer<Event.CharacterMessage> onCharacterEvent = continuation.onCharacterEvent();
+        final Consumer<String> onErrMsg = continuation.onErrMsg();
+        final LLMCompleter completer = continuation.completer();
+        ConversationHistory historyWithWrappedStatus = wrappedHistoryForTurn(continuation);
+
+        // A stop can arrive while status/RAG assembly is in progress. Avoid dispatching an already-stale
+        // request; the callback ticket remains the final race backstop if invalidation happens after here.
+        if (!conversationTurnGate.accepts(turnTicket)) {
+            LOGGER.info("Skipping stale model request after authenticated owner stop for bot={}", getName());
+            releaseProcessing(turnTicket);
+            return false;
+        }
+
+        LOGGER.info("[AICommandBridge/processChatWithAPI]: Calling LLM: messages={}",
+                historyWithWrappedStatus.getListJSON().size());
+
+        final Event.UserMessage ragUserMsg = lastUserMsgForRag;
+        Consumer<JsonObject> onLLMResponse = jsonResp -> handleLlmResponse(
+                jsonResp, lastEvent, relayInitiator, onCharacterEvent, onErrMsg, completer,
+                historyWithWrappedStatus, ragUserMsg, false, false, turnTicket);
+        return submitDecisionIfCurrent(turnTicket, completer, historyWithWrappedStatus,
+                onLLMResponse, onErrMsg, "initial", false, reservation, null);
+    }
+
+    /**
+     * The status and history half of {@link #continueTurn}: reminders, the live world and agent status, memory and
+     * mood, wrapped onto the conversation history (it reads the live companion; the offline self-tests replace it).
+     */
+    ConversationHistory wrappedHistoryForTurn(TurnContinuation continuation) {
+        final Event.UserMessage lastUserMsgForRag = continuation.lastUserMsgForRag();
+        Optional<String> reminderString = continuation.reminderString();
         if (!turnCommandLocaleModelStatus.isBlank()) {
             reminderString = Optional.of(reminderString
                     .map(value -> value + " | " + turnCommandLocaleModelStatus)
@@ -874,28 +1013,10 @@ public class AgentConversationData {
         // every other message — there is no per-field capForModel call). Stored on turnCurrentMood so
         // mid-turn follow-up rebuilds reuse the same value.
         this.turnCurrentMood = resolveCurrentMoodBlock();
-        ConversationHistory historyWithWrappedStatus = mod.getAIPersistantData()
+        return mod.getAIPersistantData()
                 .getConversationHistoryWrappedWithStatus(worldStatus, agentStatus,
                         mod.getPlayer2APIService(), reminderString, Optional.ofNullable(pendingValidCommandsBlock),
                         memoryBlock, this.turnCurrentMood, pendingFullCommandCatalog);
-
-        // A stop can arrive while status/RAG assembly is in progress. Avoid dispatching an already-stale
-        // request; the callback ticket remains the final race backstop if invalidation happens after here.
-        if (!conversationTurnGate.accepts(turnTicket)) {
-            LOGGER.info("Skipping stale model request after authenticated owner stop for bot={}", getName());
-            releaseProcessing(turnTicket);
-            return;
-        }
-
-        LOGGER.info("[AICommandBridge/processChatWithAPI]: Calling LLM: messages={}",
-                historyWithWrappedStatus.getListJSON().size());
-
-        final Event.UserMessage ragUserMsg = lastUserMsgForRag;
-        Consumer<JsonObject> onLLMResponse = jsonResp -> handleLlmResponse(
-                jsonResp, lastEvent, relayInitiator, onCharacterEvent, onErrMsg, completer,
-                historyWithWrappedStatus, ragUserMsg, false, false, turnTicket);
-        submitDecisionIfCurrent(turnTicket, completer, historyWithWrappedStatus,
-                onLLMResponse, onErrMsg, "initial", false);
     }
 
     /**
@@ -1373,6 +1494,8 @@ public class AgentConversationData {
             pendingChunks = List.of();
             pendingInvalidMarkers = List.of();
             gestureSuppressionReportGate.reset();
+            // An owner stop ends the companion's task: a task boundary for the decision context (plan §1.5).
+            decisionContext.retire();
         }
         boolean requestStillDraining = cancellation == LLMCompleter.CancellationOutcome.RETIREMENT_LIMIT_REACHED;
         String modelNote = requestStillDraining
@@ -1401,6 +1524,8 @@ public class AgentConversationData {
     private LLMCompleter.CancellationOutcome invalidateProcessingTurn(
             boolean clearQueuedEvents, boolean invalidateCommandCallbacks) {
         conversationTurnGate.invalidate();
+        // A turn waiting on a command decision ends here too: fence aborted, lease closed, no chat call.
+        cancelActiveDecision();
         if (mod != null && mod.getAIPersistantData() != null) {
             mod.getAIPersistantData().invalidatePendingCompaction();
         }
@@ -1448,6 +1573,26 @@ public class AgentConversationData {
             Consumer<String> onError,
             String phase,
             boolean handoffFromActiveRequest) {
+        return submitDecisionIfCurrent(turnTicket, completer, history, onResponse, onError, phase,
+                handoffFromActiveRequest, null, null);
+    }
+
+    /**
+     * As above, carrying a command decision's chat-slot reservation (initial submission only) or a governing turn
+     * deadline (the decision recovery's handoff only). The completer transfers the reservation to the accepted
+     * request; a refusal leaves it with the caller's lease, which releases it. With a deadline the completer never
+     * starts the request after it and stops waiting at it.
+     */
+    private synchronized boolean submitDecisionIfCurrent(
+            long turnTicket,
+            LLMCompleter completer,
+            ConversationHistory history,
+            Consumer<JsonObject> onResponse,
+            Consumer<String> onError,
+            String phase,
+            boolean handoffFromActiveRequest,
+            @Nullable ChatSlotReservation reservation,
+            @Nullable Long deadlineNanos) {
         if (activeTurnTicket != turnTicket || !conversationTurnGate.accepts(turnTicket)) {
             LOGGER.info("Skipping stale {} model request after authenticated owner stop for bot={}",
                     phase, getName());
@@ -1483,10 +1628,18 @@ public class AgentConversationData {
         traceRetrieval("dispatch_" + phase, null);
         // Initial dispatch, deep-search handoff (C2) and post-decision retry (C3) all keep the turn's feature.
         Player2Feature feature = featureForDispatch(activeTurnOrigin);
-        LLMCompleter.Submission submission = handoffFromActiveRequest
+        LLMCompleter.Submission submission = handoffFromActiveRequest && deadlineNanos != null
+                ? completer.processToJsonAfter(activeLlmSubmission,
+                        mod.getPlayer2APIService(), history, onResponse, onError, true, AiTaskClass.DECISION,
+                        feature, deadlineNanos)
+                : handoffFromActiveRequest
                 ? completer.processToJsonAfter(activeLlmSubmission,
                         mod.getPlayer2APIService(), history, onResponse, onError, true, AiTaskClass.DECISION,
                         feature)
+                : reservation != null
+                ? completer.processToJson(
+                        mod.getPlayer2APIService(), history, onResponse, onError, true, AiTaskClass.DECISION,
+                        feature, reservation)
                 : completer.processToJson(
                         mod.getPlayer2APIService(), history, onResponse, onError, true, AiTaskClass.DECISION,
                         feature);
@@ -1575,7 +1728,7 @@ public class AgentConversationData {
      * Reuses cached hits when the batch contains only InfoMessage events.
      * Uses the full registered catalogue when retrieval is empty, weak or unavailable.
      */
-    private void maybeUpdateRagSystemPrompt(Event.UserMessage lastUserMsgForRag) {
+    private @Nullable RetrievalStep maybeUpdateRagSystemPrompt(Event.UserMessage lastUserMsgForRag) {
         Player2ServerRuntimeConfig config = Player2ServerConfigHolder.get();
         retrievalQuery = lastUserMsgForRag == null ? null : lastUserMsgForRag.message();
         if (!config.isRagLiveEnabled()) {
@@ -1600,7 +1753,7 @@ public class AgentConversationData {
                 liveRagManagedSystemPrompt = false;
             }
             traceRetrieval("rag_disabled", null);
-            return;
+            return null;
         }
         liveRagManagedSystemPrompt = true;
 
@@ -1628,13 +1781,13 @@ public class AgentConversationData {
         if (isGreetingResponse) {
             updateSystemPromptAlwaysIncludeOnly();
             traceRetrieval("greeting", null);
-            return;
+            return null;
         }
 
         // InfoMessage-only batch or autonomous step: reuse cached hits from the previous user turn.
         if (lastUserMsgForRag == null) {
             applyRagPromptFromCache(config, "info_or_autonomous");
-            return;
+            return null;
         }
 
         // Short goal text: not enough signal for BM25 — reuse cached hits.
@@ -1642,7 +1795,7 @@ public class AgentConversationData {
         lastRagGoalText = goalText;
         if (!RagPromptBuilder.hasSubstantiveGoalText(goalText, config.getRagMinGoalCharsClamped())) {
             applyRagPromptFromCache(config, "short_goal");
-            return;
+            return null;
         }
 
         // Resolve the owner-scoped composed service once under this turn's immutable snapshot.
@@ -1660,7 +1813,7 @@ public class AgentConversationData {
             pendingLearnSuggestion = Optional.empty();
             traceRetrieval("retriever_unavailable", null);
             mod.getAIPersistantData().updateSystemPromptStatic();
-            return;
+            return null;
         }
 
         int topK = config.getRagTopKClamped();
@@ -1703,6 +1856,416 @@ public class AgentConversationData {
         traceRetrieval(merged.deepCheckAttempted() ? "deep_check_" + merged.promptSource() : "first_pass", activeResult);
         retrievalPromptCache.put(snapshot, cachedRetrievalHits, cachedValidCommandsBlock);
         mod.getAIPersistantData().updateSystemPromptStatic();
+        return new RetrievalStep(activeResult, transition, retriever, snapshot, merged.promptSource(),
+                merged.deepCheckAttempted());
+    }
+
+    // --- Command decisions (plan W4): prelude admission, server-thread continuation, recovery, context ---
+
+    /** The service this conversation's decisions run through; offline self-tests substitute their own. */
+    CommandDecisionService decisionService() {
+        return CommandDecisionService.global();
+    }
+
+    /**
+     * Prelude (server thread), after P0: admits the turn to a command decision (plan §1.4 checks 1-11). Today's
+     * transition is already applied as the same-turn fallback. On admission the turn's lease keeps bucket K busy and
+     * the turn resumes in {@link #resumeDecisionTurn}; otherwise the caller continues synchronously, unchanged.
+     *
+     * @return true when the turn now waits on a decision
+     */
+    private boolean maybeStartCommandDecision(TurnContinuation continuation, RetrievalStep step,
+            Player2PayerResolution.ApiBillingContext billing) {
+        Player2ServerRuntimeConfig config = Player2ServerConfigHolder.get();
+        // Check 1 first: with the switch off nothing else is read, collected, counted or sent.
+        if (!config.isEnableCommandDecisions()) {
+            return false;
+        }
+        LivingEntity body = mod.getPlayer();
+        MinecraftServer server = body == null ? null : body.getServer();
+        Event.UserMessage userMsg = continuation.lastUserMsgForRag();
+        if (server == null || userMsg == null || billing == null) {
+            return false;
+        }
+        RetrievalResult p0 = step.p0();
+        RetrievalConfidence confidence = p0 == null ? null : p0.confidence();
+        boolean retrievalRan = confidence != null && !RetrievalFailureReason.isCode(confidence.reason());
+        boolean strong = retrievalRan && p0.hits() != null && !p0.hits().isEmpty()
+                && !confidence.weak() && !confidence.empty();
+        boolean exact = strong && (RetrievalConfidence.REASON_CANONICAL_EXACT.equals(confidence.reason())
+                || RetrievalConfidence.REASON_CURATED_EXACT.equals(confidence.reason()));
+        DecisionEligibility.Turn turn = new DecisionEligibility.Turn(getUUID(), continuation.turnTicket(), billing,
+                userMsg.authenticatedUserUuid(), continuation.playerTurn(), true, retrievalRan,
+                step.deepCheckAttempted(), strong, exact, DecisionPayerMatrix.inputFor(billing),
+                decisionBaseUrl(config));
+        Set<String> liveIds = DecisionCatalogueStamp.liveCommandIds(decisionCommandExecutor());
+        // Weak or empty P0: every live command. Optional strong-hit mode: the rendered P0 subset (core included).
+        List<String> optionIds = strong
+                ? step.fallback().activePromptToolIds().stream().filter(liveIds::contains).sorted().toList()
+                : List.copyOf(liveIds);
+        return startCommandDecision(continuation, step, turn, Player2NpcOwnerSettingsReader.decisionSettings(server),
+                mod.getPlayer2APIService(), () -> collectDecisionFacts(server, userMsg, step, liveIds), optionIds,
+                config.getDecisionModel(), config.getDecisionDeadlineMsClamped(), server::isSameThread,
+                task -> scheduleOnServer(server, task));
+    }
+
+    /**
+     * Admission and start of one decision with the turn's live inputs (package-private so the offline self-tests
+     * can supply fakes for the world-bound inputs). The catalogue stamp is taken here, on the server thread.
+     */
+    boolean startCommandDecision(TurnContinuation continuation, RetrievalStep step, DecisionEligibility.Turn turn,
+            DecisionEligibility.Settings settings, Player2APIService service,
+            Supplier<DecisionFactsCollector.Collected> facts, List<String> optionIds, String model, int deadlineMs,
+            BooleanSupplier onServerThread, CommandDecisionService.ServerScheduler scheduler) {
+        String catalogueHash = DecisionCatalogueStamp.liveCommandSetHash(decisionCommandExecutor());
+        CommandDecisionService.Admission admission = new CommandDecisionService.Admission(turn, settings, service,
+                facts, optionIds, model, deadlineMs, onServerThread, scheduler, this::releaseProcessing,
+                (lease, resolution) -> resumeDecisionTurn(continuation, step, catalogueHash, lease, resolution));
+        CommandDecisionService.Started started = decisionService().admitAndStart(admission);
+        if (started instanceof CommandDecisionService.Running running) {
+            activeDecisionLease = running.lease();
+            return true;
+        }
+        DecisionOutcome reason = ((CommandDecisionService.Skipped) started).reason();
+        if (reason != DecisionOutcome.DISABLED_SERVER && reason != DecisionOutcome.DISABLED_PLAYER) {
+            traceDecision("decision_skip_" + reason.code(), null);
+        }
+        return false;
+    }
+
+    /** The live executor the decision offers and re-checks (seam for the offline self-tests). */
+    CommandExecutor decisionCommandExecutor() {
+        return mod.getCommandExecutor();
+    }
+
+    /** Retrieval-trace line for a decision step (disk log only; reason codes, never text). */
+    void traceDecision(String code, @Nullable RetrievalResult result) {
+        traceRetrieval(code, result);
+    }
+
+    /** Where a decision for this server would be sent; unsupported marks and criteria format are kept per target. */
+    private static String decisionBaseUrl(Player2ServerRuntimeConfig config) {
+        if (config.isDedicatedClientProxy()) {
+            return "relay";
+        }
+        try {
+            String baseUrl = Player2HTTPUtils.transport().baseUrl();
+            return baseUrl == null ? "unknown" : baseUrl;
+        } catch (RuntimeException unavailable) {
+            return "unknown";
+        }
+    }
+
+    /** Server tick queue only; a stopping server refuses (the lease then closes with SCHEDULE_FAILED). */
+    private static boolean scheduleOnServer(MinecraftServer server, Runnable task) {
+        if (server == null || server.isStopped() || !server.isRunning()) {
+            return false;
+        }
+        server.tell(new TickTask(server.getTickCount() + 1, task));
+        return true;
+    }
+
+    /**
+     * The context scope of a player turn (plan §1.5), or null: switch off, not a player turn, no authenticated player
+     * or payer, no world, no task chain, or the payer or the player opted out. A task change since the last observation
+     * advances the context epoch first; so does a player turn whose identity (player, payer, world) differs from the
+     * previous player turn's, or has none, so facts of another task, speaker, payer or world (including ones from
+     * before a change away and back) never match. A turn no player started keeps the epoch and has no scope. Facts
+     * outside the current scope never reach a request.
+     */
+    @Nullable DecisionFactsCollector.Scope beginDecisionContextTurn(
+            @Nullable Player2PayerResolution.ApiBillingContext billing, @Nullable Event.UserMessage userMsg) {
+        if (userMsg == null || !Player2ServerConfigHolder.get().isEnableCommandDecisions()) {
+            return null;
+        }
+        boolean taskChain = observeDecisionTask();
+        CommandDecisionService.ConversationContext.Identity identity = taskChain
+                ? decisionIdentity(billing, userMsg) : null;
+        long epoch = decisionContext.beginPlayerTurn(identity);
+        if (identity == null) {
+            return null;
+        }
+        return new DecisionFactsCollector.Scope(identity.player(), getUUID(), identity.payer(), identity.dimension(),
+                decisionService().sessionId(), epoch, 0L);
+    }
+
+    /** Player, payer and world of a player turn, or null when unprovable or when either of them opted out. */
+    private @Nullable CommandDecisionService.ConversationContext.Identity decisionIdentity(
+            @Nullable Player2PayerResolution.ApiBillingContext billing, Event.UserMessage userMsg) {
+        UUID player = userMsg.authenticatedUserUuid();
+        UUID payer = billing == null ? null : billing.payerUuid();
+        DecisionEligibility.Settings settings = decisionSettings();
+        String dimension = decisionDimension();
+        if (player == null || payer == null || settings == null || dimension == null) {
+            return null;
+        }
+        if (settings.optedOut(payer) || settings.optedOut(player)) {
+            return null;
+        }
+        return new CommandDecisionService.ConversationContext.Identity(player, payer, dimension);
+    }
+
+    /** The owner settings of this companion's server, or null without one (seam for the offline self-tests). */
+    @Nullable DecisionEligibility.Settings decisionSettings() {
+        LivingEntity body = mod == null ? null : mod.getPlayer();
+        MinecraftServer server = body == null ? null : body.getServer();
+        return server == null ? null : Player2NpcOwnerSettingsReader.decisionSettings(server);
+    }
+
+    /** The companion's current dimension id, or null without a world (seam for the offline self-tests). */
+    @Nullable String decisionDimension() {
+        LivingEntity body = mod == null ? null : mod.getPlayer();
+        return body == null || body.level() == null ? null : body.level().dimension().location().toString();
+    }
+
+    /**
+     * Server tick (plan §1.5): a dimension change or a task change since the last tick, or the server switch going
+     * off, advances the context epoch and drops this conversation's facts. With the switch off nothing about the world
+     * or the task is read.
+     */
+    public void observeDecisionContextBoundaries() {
+        if (!Player2ServerConfigHolder.get().isEnableCommandDecisions()) {
+            decisionContext.observe(null);
+            decisionContext.forgetTask();
+            return;
+        }
+        decisionContext.observe(decisionDimension());
+        observeDecisionTask();
+    }
+
+    /** The companion's user task chain, or null without one (seam for the offline self-tests). */
+    @Nullable UserTaskChain decisionTaskChain() {
+        return mod == null ? null : mod.getUserTaskChain();
+    }
+
+    /**
+     * Accounts for the companion's task boundaries since the last observation (plan §1.5 task change): one not caused
+     * by this conversation's own current-epoch model command, or a missing task chain, advances the context epoch and
+     * drops the facts. Call only with the switch on.
+     *
+     * @return false when the companion has no task chain (task provenance cannot be proven)
+     */
+    private boolean observeDecisionTask() {
+        UserTaskChain chain = decisionTaskChain();
+        if (chain == null) {
+            decisionContext.observeTask(null, List.of());
+            return false;
+        }
+        if (!decisionContext.knowsTaskGeneration(chain.taskGeneration())) {
+            UserTaskChain.TaskBoundaries boundaries = chain.taskBoundaries();
+            decisionContext.observeTask(boundaries.generation(), boundaries.origins());
+        }
+        return true;
+    }
+
+    /**
+     * A recorded fact's scope may still be used: the switch is on, neither its player nor its payer opted out since,
+     * and it belongs to this session. An opt-out or the switch going off also drops the facts already held. A task
+     * change since the last observation is accounted for first, so a fact from before it carries a retired epoch and
+     * the context records nothing for it.
+     */
+    private boolean decisionScopeStillPermitted(DecisionFactsCollector.Scope scope) {
+        DecisionEligibility.Settings settings = Player2ServerConfigHolder.get().isEnableCommandDecisions()
+                ? decisionSettings() : null;
+        if (settings == null || !settings.enabled() || settings.optedOut(scope.player())
+                || settings.optedOut(scope.payer())) {
+            decisionContext.retire();
+            return false;
+        }
+        if (!observeDecisionTask()) {
+            return false;
+        }
+        // Another session, or a world other than the one the scope was taken in, is never recorded (the tick or the
+        // next player turn retires that epoch).
+        return scope.session() == decisionService().sessionId()
+                && Objects.equals(decisionDimension(), scope.dimension());
+    }
+
+    /** One bounded facts snapshot on the server thread, after eligibility and before dispatch (plan §1.5). */
+    private DecisionFactsCollector.Collected collectDecisionFacts(MinecraftServer server, Event.UserMessage userMsg,
+            RetrievalStep step, Set<String> liveIds) {
+        String language = step.snapshot() == null ? "en_us" : step.snapshot().activeRetrievalLocale();
+        DecisionFactsCollector.Scope scope = turnDecisionScope;
+        DecisionFactsCollector.Snapshot source = null;
+        if (scope != null && !observeDecisionTask()) {
+            scope = null;
+        }
+        if (scope == null) {
+            // No provable provenance: only the safe current-turn facts.
+            scope = new DecisionFactsCollector.Scope(new UUID(0L, 0L), getUUID(), new UUID(0L, 0L), "", 0L, 0L, 0L);
+        } else {
+            source = decisionContext.snapshot(scope, decisionCompanionFacts());
+        }
+        return new DecisionFactsCollector(server::isSameThread)
+                .collect(userMsg.message(), language, scope, source, liveIds);
+    }
+
+    /** Busy flag and held item only; the current task's item, count and target stay unknown (never inferred). */
+    private DecisionFacts.Companion decisionCompanionFacts() {
+        boolean busy = false;
+        String held = null;
+        try {
+            busy = mod.getUserTaskChain() != null && mod.getUserTaskChain().isActive();
+            LivingEntity body = mod.getPlayer();
+            ItemStack stack = body == null ? ItemStack.EMPTY : body.getMainHandItem();
+            if (!stack.isEmpty()) {
+                String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+                held = id.length() <= 64 ? id : null;
+            }
+        } catch (RuntimeException unavailable) {
+            // Unknown companion state is left unknown.
+        }
+        return new DecisionFacts.Companion(busy, null, held, null, null, null);
+    }
+
+    /**
+     * Server-thread continuation of a decision turn; called at most once, only while the lease is open. Picks the
+     * prompt (decision subset, today's held fallback, or today's prompt re-rendered after a catalogue change), then
+     * runs the unchanged second half of the turn with the reservation and closes the lease exactly once.
+     */
+    void resumeDecisionTurn(TurnContinuation continuation, RetrievalStep step, String preludeCatalogueHash,
+            DecisionTurnLease lease, CommandDecisionService.Resolution resolution) {
+        try {
+            continueDecisionTurn(continuation, step, preludeCatalogueHash, lease, resolution);
+        } finally {
+            if (activeDecisionLease == lease && lease.isClosed()) {
+                activeDecisionLease = null;
+            }
+        }
+    }
+
+    private void continueDecisionTurn(TurnContinuation continuation, RetrievalStep step, String preludeCatalogueHash,
+            DecisionTurnLease lease, CommandDecisionService.Resolution resolution) {
+        long ticket = continuation.turnTicket();
+        if (lease.isClosed()) {
+            return;
+        }
+        if (!conversationTurnGate.accepts(ticket) || !decisionBotAlive()) {
+            // Whoever invalidated the turn already ended it: no chat call.
+            lease.close(DecisionOutcome.TerminalCause.STALE_TICKET);
+            return;
+        }
+        CommandExecutor executor = decisionCommandExecutor();
+        DecisionContinuation plan = decisionContinuation(step, preludeCatalogueHash,
+                DecisionCatalogueStamp.liveCommandSetHash(executor), resolution,
+                step.retriever() == null ? null : step.retriever().getRegistry(), executor);
+        applyRagPromptState(plan.transition());
+        decisionSubsetActive = plan.decisionUsed();
+        decisionTurnBillingKey = lease.billingKey();
+        // The governing turn deadline: the decision wait's own bound plus one chat request's worker bound.
+        decisionTurnDeadlineNanos = lease.bound().deadlineNanos() + LLMCompleter.chatWorkerTimeoutNanos();
+        // A decision never creates a learn suggestion or an alias (plan §2.2).
+        pendingLearnSuggestion = Optional.empty();
+        traceDecision(plan.trace(), step.p0());
+        if (step.snapshot() != null) {
+            // The cache keeps the fallback's fields, so it stores exactly what today's turn stores.
+            retrievalPromptCache.put(step.snapshot(), cachedRetrievalHits, cachedValidCommandsBlock);
+        }
+        boolean submitted = continueTurn(continuation, lease.chatSlot());
+        lease.close(submitted
+                ? plan.decisionUsed() ? DecisionOutcome.TerminalCause.SUBMITTED
+                        : DecisionOutcome.TerminalCause.FALLBACK_SUBMITTED
+                : conversationTurnGate.accepts(ticket) ? DecisionOutcome.TerminalCause.SUBMISSION_REFUSED
+                        : DecisionOutcome.TerminalCause.STALE_TICKET);
+    }
+
+    /** The prompt a resumed decision turn uses, and whether it is the decision subset. */
+    record DecisionContinuation(RagPromptStateTransition transition, boolean decisionUsed, String trace) {
+    }
+
+    /**
+     * Pure continuation choice (plan §2.2, §2.4). A changed live catalogue falls back to today's prompt rendered
+     * against the current executor; a valid informative ranking gives the decision subset; anything else is the
+     * turn's held fallback (today's prompt, already rendered in the prelude).
+     */
+    static DecisionContinuation decisionContinuation(RetrievalStep step, String preludeCatalogueHash,
+            String liveCatalogueHash, CommandDecisionService.Resolution resolution,
+            @Nullable ToolMetadataRegistry registry, CommandExecutor executor) {
+        if (!Objects.equals(preludeCatalogueHash, liveCatalogueHash)) {
+            RagPromptStateTransition rerendered = RagPromptStateTransition.fromActiveResult(step.p0(),
+                    Player2ServerConfigHolder.get().isRagFallbackToFullList(), Set.of(), Set.of(),
+                    step.promptSource()).render(registry, executor);
+            return new DecisionContinuation(rerendered, false, "decision_" + DecisionOutcome.STALE_CATALOGUE.code());
+        }
+        if (resolution.kind() == DecisionOutcome.Kind.ANSWERED) {
+            RagPromptStateTransition decided = RagPromptStateTransition.fromDecision(resolution.ranking(),
+                    step.fallback(), resolution.reason().code());
+            if (decided.mode() == RagPromptStateTransition.Mode.DECISION_SUBSET) {
+                decided = decided.render(registry, executor);
+            }
+            boolean used = decided.mode() == RagPromptStateTransition.Mode.DECISION_SUBSET;
+            return new DecisionContinuation(decided, used, used ? resolution.reason().code()
+                    : DecisionOutcome.DECISION_FALLBACK.code());
+        }
+        return new DecisionContinuation(step.fallback(), false,
+                "decision_fallback_" + resolution.reason().code());
+    }
+
+    /** The companion still exists and this conversation still owns it (a despawn or removal ends the turn). */
+    boolean decisionBotAlive() {
+        LivingEntity body = mod == null ? null : mod.getPlayer();
+        return body != null && body.isAlive() && !body.isRemoved()
+                && ConversationManager.queueData.get(body.getUUID()) == this;
+    }
+
+    /** Aborts the send fence and closes a waiting decision lease with CANCELLED; no chat call follows. */
+    private void cancelActiveDecision() {
+        DecisionTurnLease lease = activeDecisionLease;
+        if (lease == null) {
+            return;
+        }
+        activeDecisionLease = null;
+        decisionService().cancelFor(lease.botUuid());
+        lease.bound().abort();
+        lease.close(DecisionOutcome.TerminalCause.CANCELLED);
+    }
+
+    /**
+     * A complete player/companion pair of this turn, kept only under this turn's own scope while it is still
+     * permitted (switch on, nobody opted out, same session, world and epoch).
+     */
+    private void recordDecisionExchange(@Nullable DecisionFactsCollector.Scope scope,
+            @Nullable Event.UserMessage userMsg, @Nullable String companionMessage) {
+        if (scope != null && userMsg != null && decisionScopeStillPermitted(scope)) {
+            decisionContext.recordExchange(scope, userMsg.message(), companionMessage);
+        }
+    }
+
+    /**
+     * A finished registered command and its closed result, never the feedback text, recorded under the scope its
+     * dispatching turn captured. Unknown provenance (null scope) records nothing; so do an opt-out or a switch-off
+     * since dispatch, another session or world, and an epoch that has moved on.
+     */
+    private void recordDecisionAction(CommandExecutionStopReason stopReason,
+            @Nullable DecisionFactsCollector.Scope dispatchScope) {
+        if (dispatchScope == null || stopReason == null || !decisionScopeStillPermitted(dispatchScope)) {
+            return;
+        }
+        CommandExecutor executor = decisionCommandExecutor();
+        if (executor == null) {
+            return;
+        }
+        String commandId;
+        try {
+            commandId = resolveCommandId(stopReason.commandName(), executor);
+        } catch (RuntimeException unparsable) {
+            return;
+        }
+        if (commandId == null || executor.get(commandId) == null) {
+            return;
+        }
+        DecisionFacts.ActionResult result;
+        if (stopReason instanceof CommandExecutionStopReason.Finished finished) {
+            result = finished.note() == null || finished.note().isBlank()
+                    ? DecisionFacts.ActionResult.SUCCESS : DecisionFacts.ActionResult.PARTIAL;
+        } else if (stopReason instanceof CommandExecutionStopReason.Error) {
+            result = DecisionFacts.ActionResult.FAILED;
+        } else if (stopReason instanceof CommandExecutionStopReason.DurablyReported durable) {
+            result = durable.successful() ? DecisionFacts.ActionResult.SUCCESS : DecisionFacts.ActionResult.FAILED;
+        } else {
+            result = DecisionFacts.ActionResult.CANCELLED;
+        }
+        decisionContext.recordAction(dispatchScope, commandId, result);
     }
 
     private void applyRagPromptState(RagPromptStateTransition transition) {
@@ -1779,9 +2342,35 @@ public class AgentConversationData {
             boolean isFollowUpDecision,
             boolean isModelDeepSearchFollowUp,
             long turnTicket) {
+        handleLlmResponse(jsonResp, lastEvent, relayInitiator, onCharacterEvent, onErrMsg, completer,
+                historyWithWrappedStatus, lastUserMsgForRag, isFollowUpDecision, isModelDeepSearchFollowUp, turnTicket,
+                null);
+    }
+
+    /**
+     * @param acceptDeadlineNanos the absolute turn deadline a command-decision recovery reply must arrive before, or
+     *                            null. Checked here at acceptance on the turn's clock, independent of any watchdog: an
+     *                            expired reply ends the turn once through the error path, with no history, command,
+     *                            further recovery or replay of the superseded reply.
+     */
+    private void handleLlmResponse(
+            JsonObject jsonResp,
+            Event lastEvent,
+            String relayInitiator,
+            Consumer<Event.CharacterMessage> onCharacterEvent,
+            Consumer<String> onErrMsg,
+            LLMCompleter completer,
+            ConversationHistory historyWithWrappedStatus,
+            Event.UserMessage lastUserMsgForRag,
+            boolean isFollowUpDecision,
+            boolean isModelDeepSearchFollowUp,
+            long turnTicket,
+            @Nullable Long acceptDeadlineNanos) {
         final boolean greetingResponse;
         final DispatchOrigin responseOrigin;
+        final DecisionFactsCollector.Scope responseDecisionScope;
         synchronized (this) {
+            responseDecisionScope = this.turnDecisionScope;
             if (!CompanionWorkGate.allowsInFlightWork(this)) {
                 // Work gate (staging-only feature) proved this companion quiescent: a late or duplicate success must not touch mood,
                 // history, memory, learning or side effects. (A continuation during ARMING is still allowed.)
@@ -1792,6 +2381,13 @@ public class AgentConversationData {
             if (!conversationTurnGate.accepts(turnTicket)) {
                 LOGGER.info("Discarding stale model response after authenticated owner stop for bot={}", getName());
                 releaseProcessing(turnTicket);
+                return;
+            }
+            if (acceptDeadlineNanos != null && decisionDeadlinePassed(acceptDeadlineNanos)) {
+                // A recovery reply after the turn deadline is never accepted, whatever the watchdog did: the turn ends
+                // as a chat worker timeout does (the error path releases it).
+                traceDecision("decision_recovery_expired", null);
+                onErrMsg.accept(LLMCompleter.WORKER_TIMEOUT_SIGNAL);
                 return;
             }
             // A response reached us = the LLM reply parsed successfully; clear the parse-retry guard.
@@ -1828,6 +2424,14 @@ public class AgentConversationData {
             return;
         }
 
+        // Command decisions (plan §2.3.1): a name-only pick after a narrowed prompt gets one full-syntax re-ask,
+        // before any post-decision retry and before any side effect of this reply.
+        if (!isFollowUpDecision && maybeDecisionCatalogueRecovery(
+                cmdId, lastUserMsgForRag, relayInitiator, onCharacterEvent, onErrMsg, completer, lastEvent,
+                turnTicket)) {
+            return;
+        }
+
         if (!isFollowUpDecision && maybePostDecisionRetry(
                 command, lastUserMsgForRag, relayInitiator, onCharacterEvent, onErrMsg, completer,
                 historyWithWrappedStatus, lastEvent, turnTicket)) {
@@ -1842,6 +2446,8 @@ public class AgentConversationData {
             // substantiveReply predicate below and would inflate the streak on a no-action turn.
             cmdId = null;
         }
+        // Final reply of this turn: keep the complete pair for later decisions (only under a live scope).
+        recordDecisionExchange(responseDecisionScope, lastUserMsgForRag, llmMessage);
 
         SchematicLookupEpisode.Attempt automaticNoCommandAttempt = null;
         boolean automaticNoCommandWasAlreadyTerminal = false;
@@ -1996,13 +2602,17 @@ public class AgentConversationData {
     }
 
     private String resolveCommandId(String command) {
+        return resolveCommandId(command, mod.getCommandExecutor());
+    }
+
+    private static String resolveCommandId(String command, CommandExecutor executor) {
         if (command == null || command.isBlank()) {
             return null;
         }
-        String withPrefix = mod.getCommandExecutor().isClientCommand(command)
+        String withPrefix = executor.isClientCommand(command)
                 ? command
-                : mod.getCommandExecutor().getCommandPrefix() + command;
-        return AgentSideEffects.firstCommandId(withPrefix, mod.getCommandExecutor());
+                : executor.getCommandPrefix() + command;
+        return AgentSideEffects.firstCommandId(withPrefix, executor);
     }
 
     /** Stable retry discriminator; callers never need to inspect a response body or exception text. */
@@ -2205,6 +2815,135 @@ public class AgentConversationData {
                 triggerReason,
                 retrievalTurn == null ? null : retrievalTurn.snapshot()));
         pendingLearnSuggestion = Optional.empty();
+    }
+
+    /**
+     * Plan §2.3.1: the first reply of a decision-narrowed turn named a live command that the prompt offered by name
+     * only. With a current ticket, the same payer and chat budget, the companion is asked once more with today's full
+     * catalogue (complete syntax) through the ordinary chat path; the superseded reply never runs or enters history.
+     * Works with deep-check rephrasing off, never asks the decision again and blocks any later post-decision retry.
+     *
+     * @return false when a guard fails, so the original reply takes the ordinary validation path
+     */
+    private boolean maybeDecisionCatalogueRecovery(
+            String cmdId,
+            Event.UserMessage lastUserMsgForRag,
+            String relayInitiator,
+            Consumer<Event.CharacterMessage> onCharacterEvent,
+            Consumer<String> onErrMsg,
+            LLMCompleter completer,
+            Event lastEvent,
+            long turnTicket) {
+        synchronized (this) {
+            // The turn's one absolute deadline, captured once: admission, dispatch, the completer and acceptance of the
+            // recovery reply all use this same value, never a recomputed or fresh bound.
+            final long recoveryDeadlineNanos = decisionTurnDeadlineNanos;
+            DecisionRecovery start = beginDecisionRecovery(cmdId, turnTicket);
+            if (start == DecisionRecovery.NOT_TAKEN) {
+                return false;
+            }
+            if (start == DecisionRecovery.STALE) {
+                releaseProcessing(turnTicket);
+                return true;
+            }
+            ConversationHistory recoveryHistory = rebuildWrappedStatusForFollowUp();
+            if (decisionDeadlinePassed(recoveryDeadlineNanos)) {
+                // The turn deadline passed before dispatch: no further chat starts and the superseded reply is never
+                // replayed; the turn ends as a chat worker timeout does (the error path releases the turn).
+                traceDecision("decision_recovery_expired", null);
+                onErrMsg.accept(LLMCompleter.WORKER_TIMEOUT_SIGNAL);
+                return true;
+            }
+            Consumer<JsonObject> recoveryHandler = jsonResp -> handleLlmResponse(
+                    jsonResp, lastEvent, relayInitiator, onCharacterEvent, onErrMsg, completer,
+                    recoveryHistory, lastUserMsgForRag, true, false, turnTicket, recoveryDeadlineNanos);
+            submitDecisionIfCurrent(turnTicket, completer, recoveryHistory,
+                    recoveryHandler, onErrMsg, "decision-recovery", true, null, recoveryDeadlineNanos);
+            return true;
+        }
+    }
+
+    /** The turn deadline has passed on the turn's clock (overflow-safe {@link System#nanoTime()} comparison). */
+    private boolean decisionDeadlinePassed(long deadlineNanos) {
+        return decisionNanoTime() - deadlineNanos >= 0L;
+    }
+
+    enum DecisionRecovery { NOT_TAKEN, STALE, STARTED }
+
+    /** Time a recovery needs left before the turn deadline: one ordinary chat request's transport timeout. */
+    static final long DECISION_RECOVERY_MIN_REMAINING_NANOS = TimeUnit.SECONDS.toNanos(
+            Player2ClientApiBridge.defaultTimeoutForEndpoint("/v1/chat/completions"));
+
+    /** Time left until this decision turn's governing deadline (negative once it passed). */
+    long decisionTurnRemainingNanos() {
+        return decisionTurnDeadlineNanos - decisionNanoTime();
+    }
+
+    /** The clock the turn deadline is checked against ({@link System#nanoTime()}; seam for the offline self-tests). */
+    long decisionNanoTime() {
+        return System.nanoTime();
+    }
+
+    /**
+     * The guards and state change of the plan §2.3.1 recovery, before its chat dispatch: a decision-narrowed turn, a
+     * live command outside the detailed set, the recovery unused, the same payer and chat budget, one ordinary chat
+     * request's time left before the turn deadline, and a current ticket. On {@code STARTED} the turn is marked (one
+     * recovery, no later post-decision retry) and today's full live catalogue is applied; the caller then asks the
+     * companion once more.
+     */
+    synchronized DecisionRecovery beginDecisionRecovery(String cmdId, long turnTicket) {
+        if (!decisionSubsetActive || decisionRecoveryAttempted || decisionTurnBillingKey == null) {
+            return DecisionRecovery.NOT_TAKEN;
+        }
+        CommandExecutor executor = decisionCommandExecutor();
+        if (!RagPromptStateTransition.commandNeedsPostDecisionRetry(activePromptToolIds, cmdId)
+                || executor == null || executor.get(cmdId) == null) {
+            return DecisionRecovery.NOT_TAKEN;
+        }
+        if (!conversationTurnGate.accepts(turnTicket)) {
+            return DecisionRecovery.STALE;
+        }
+        if (decisionTurnRemainingNanos() < DECISION_RECOVERY_MIN_REMAINING_NANOS) {
+            // Not enough turn time for one more ordinary chat request: ordinary validation of the original reply.
+            traceDecision("decision_recovery_deadline_skip", null);
+            return DecisionRecovery.NOT_TAKEN;
+        }
+        if (!decisionRecoveryAffordable(decisionTurnBillingKey)) {
+            // Ordinary validation of the original reply; its command asks for anything it is missing.
+            return DecisionRecovery.NOT_TAKEN;
+        }
+        decisionRecoveryAttempted = true;
+        postDecisionRetryAttempted = true;
+        ToolRetrievalService retriever = retrievalService;
+        applyRagPromptState(RagPromptStateTransition.fromActiveResult(
+                null, true, Set.of(), Set.of(), DecisionOutcome.DECISION_RECOVERY.code())
+                .render(retriever == null ? null : retriever.getRegistry(), executor));
+        decisionSubsetActive = false;
+        traceDecision(DecisionOutcome.DECISION_RECOVERY.code(), null);
+        return DecisionRecovery.STARTED;
+    }
+
+    /**
+     * One more ordinary chat request is allowed: the payer resolved now is the one the decision admission captured,
+     * and a read-only budget preflight passes (the chat call itself still runs its atomic budget check).
+     */
+    boolean decisionRecoveryAffordable(String billingKey) {
+        Player2PayerResolution.ApiBillingContext billing = decisionRecoveryBilling();
+        if (billing == null || !billingKey.equals(billing.billingKey())) {
+            traceDecision("decision_recovery_payer_changed", null);
+            return false;
+        }
+        if (BudgetTracker.peek(billingKey, mod.getPlayer2APIService().thresholdsFor(billing))
+                != BudgetTracker.BudgetCheckResult.OK) {
+            traceDecision("decision_recovery_budget_skip", null);
+            return false;
+        }
+        return true;
+    }
+
+    /** The payer one more chat request of this turn would bill now (seam for the offline self-tests). */
+    @Nullable Player2PayerResolution.ApiBillingContext decisionRecoveryBilling() {
+        return Player2PayerResolution.resolve(mod, chainInitiatorUsername, mod.getPlayer2APIService().getClientId());
     }
 
     private boolean maybePostDecisionRetry(
@@ -2627,12 +3366,15 @@ public class AgentConversationData {
         // an untagged completion (a gesture, a direct caller) was not captured as a command start: it records its row
         // without a duration and never takes the codes of the agentic run a captured command owns (ZAR-656 R11)
         recordCommandOutcomeTelemetry(stopReason, 0L, null);
-        onCommandFinish(stopReason, DispatchOrigin.untagged());
+        // No captured dispatch: no decision provenance, so nothing is recorded for decisions.
+        onCommandFinish(stopReason, DispatchOrigin.untagged(), null);
     }
 
     private synchronized void onCommandFinish(
-            AgentSideEffects.CommandExecutionStopReason stopReason, DispatchOrigin origin) {
+            AgentSideEffects.CommandExecutionStopReason stopReason, DispatchOrigin origin,
+            @Nullable DecisionFactsCollector.Scope dispatchScope) {
         LOGGER.info("on command finish for cmd={}", stopReason.commandName());
+        recordDecisionAction(stopReason, dispatchScope);
         if (stopReason instanceof CommandExecutionStopReason.DurablyReported durable) {
             repeatedCommandFailureGuard.reset();
             commandAwaitingFinishAck = null;

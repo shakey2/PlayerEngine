@@ -85,6 +85,13 @@ public final class Player2ServerConfigAdminService {
         fields.put("deepCheckWeakTokenCoverage", percent(cfg.getDeepCheckWeakTokenCoverageClamped(), 0.35));
         fields.put("forceDeepCheckOnEmpty", bool(cfg.isForceDeepCheckOnEmpty()));
 
+        fields.put("enableCommandDecisions", bool(cfg.isEnableCommandDecisions()));
+        fields.put("decisionCallsPerWindow", integer(cfg.getDecisionCallsPerWindowClamped()));
+        fields.put("decisionDeadlineMs", integer(cfg.getDecisionDeadlineMsClamped()));
+        fields.put("decisionMaxInputTokens", integer(cfg.getDecisionMaxInputTokensClamped()));
+        fields.put("decisionModel", cfg.getDecisionModel());
+        fields.put("decisionOnStrongHits", bool(cfg.isDecisionOnStrongHits()));
+
         fields.put("memoryWindowMinutes", integer(cfg.getMemoryWindowMinutesClamped()));
         fields.put("memoryExtractionBatchMin", integer(cfg.getMemoryExtractionBatchMin()));
         fields.put("memoryExtractionBatchMax", integer(cfg.getMemoryExtractionBatchMax()));
@@ -230,6 +237,13 @@ public final class Player2ServerConfigAdminService {
             case "deepCheckWeakTokenCoverage" -> setPercent(value, cfg::setDeepCheckWeakTokenCoverage);
             case "forceDeepCheckOnEmpty" -> setBoolean(value, cfg::setForceDeepCheckOnEmpty);
 
+            case "enableCommandDecisions" -> setBoolean(value, cfg::setEnableCommandDecisions);
+            case "decisionCallsPerWindow" -> setInteger(value, 0, 500, cfg::setDecisionCallsPerWindow);
+            case "decisionDeadlineMs" -> setInteger(value, 1_000, 10_000, cfg::setDecisionDeadlineMs);
+            case "decisionMaxInputTokens" -> setInteger(value, 500, 32_000, cfg::setDecisionMaxInputTokens);
+            case "decisionModel" -> setDecisionModel(cfg, value);
+            case "decisionOnStrongHits" -> setBoolean(value, cfg::setDecisionOnStrongHits);
+
             case "memoryWindowMinutes" -> setInteger(value, 1, 1_440, cfg::setMemoryWindowMinutes);
             case "memoryExtractionBatchMin" -> setMemoryBatchMin(cfg, value);
             case "memoryExtractionBatchMax" -> setMemoryBatchMax(cfg, value);
@@ -296,6 +310,18 @@ public final class Player2ServerConfigAdminService {
             return UpdateResult.LIST_CHANGED;
         }
         cfg.setDefaultSuggestionPreset(value);
+        return UpdateResult.OK;
+    }
+
+    private static UpdateResult setDecisionModel(Player2ServerRuntimeConfig cfg, String raw) {
+        if (raw == null) {
+            return UpdateResult.INVALID_VALUE;
+        }
+        String value = raw.trim();
+        if (!"jev-1.14.0".equals(value) && !"jev-1.13.0".equals(value)) {
+            return UpdateResult.INVALID_VALUE;
+        }
+        cfg.setDecisionModel(value);
         return UpdateResult.OK;
     }
 

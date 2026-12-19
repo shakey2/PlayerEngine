@@ -5,6 +5,8 @@ import com.player2.playerengine.player2api.JoulesCache;
 import com.player2.playerengine.player2api.auth.AuthKey;
 import com.player2.playerengine.player2api.auth.AuthenticationManager;
 import com.player2.playerengine.player2api.auth.TokenStorage;
+import com.player2.playerengine.player2api.decision.DecisionOutcome;
+import com.player2.playerengine.player2api.decision.DecisionSendResult;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.player2.playerengine.player2api.routing.ChatRequestRouting;
@@ -63,6 +65,12 @@ public class Player2HTTPUtils {
                 Map<String, String> headers, int readTimeoutMs) throws Exception {
             return HTTPUtils.sendRequest(baseUrl, endpoint, method, body, headers, readTimeoutMs);
         }
+
+        @Override
+        public byte[] sendBounded(String baseUrl, String endpoint, byte[] body, Map<String, String> headers,
+                Player2SendBound bound) throws Exception {
+            return HTTPUtils.sendBoundedPost(baseUrl, endpoint, body, headers, bound);
+        }
     };
 
     /** System property that puts every Player2 send into refusal mode unless a test transport is installed. */
@@ -95,6 +103,12 @@ public class Player2HTTPUtils {
         @Override
         public Map<String, JsonElement> send(String baseUrl, String endpoint, String method, JsonObject body,
                 Map<String, String> headers, int readTimeoutMs) {
+            throw new IllegalStateException(SELFTEST_REFUSAL);
+        }
+
+        @Override
+        public byte[] sendBounded(String baseUrl, String endpoint, byte[] body, Map<String, String> headers,
+                Player2SendBound bound) {
             throw new IllegalStateException(SELFTEST_REFUSAL);
         }
     };
@@ -258,6 +272,82 @@ public class Player2HTTPUtils {
 
             throw e;
         }
+    }
+
+    /**
+     * One bounded, fenced decision send for {@code subject} (online payer on the server, or the local player on an
+     * updated relay client). Never throws and never retries. Unlike {@link #sendAs}: no routing headers, and a 401
+     * or 402 is returned as {@code Failed} without invalidating the token, re-authenticating, resending after an
+     * account switch, touching the 402 retry set or sending a player line. Fence check 3 runs after the token
+     * returns; the commit is the last step before the connection opens ({@link HTTPUtils#sendBoundedPost}).
+     */
+    public static DecisionSendResult sendAsBounded(TokenSubject subject, String clientId, String endpoint,
+            byte[] body, Player2SendBound bound) {
+        Objects.requireNonNull(subject, "subject");
+        Objects.requireNonNull(body, "body");
+        Objects.requireNonNull(bound, "bound");
+        Player2Transport transport = transport();
+        String token;
+        try {
+            token = transport.token(subject, clientId);
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            return new DecisionSendResult.NotSent(notSentAfterLocalFailure(bound));
+        }
+        if (bound.fence().state() != Player2SendBound.SendFence.State.OPEN || bound.remainingMs() < 1) {
+            return new DecisionSendResult.NotSent(HTTPUtils.notSentReason(bound, DecisionOutcome.EXPIRED_AUTH));
+        }
+        Map<String, String> headers = buildHeaders(clientId, token, null);
+        try {
+            byte[] response = transport.sendBounded(transport.baseUrl(), endpoint, body, headers, bound);
+            // The original bytes, unparsed: the validator applies the strict byte checks before anything else.
+            return new DecisionSendResult.Answered(200, response == null ? new byte[0] : response);
+        } catch (HTTPUtils.BoundedSendNotSentException notSent) {
+            return new DecisionSendResult.NotSent(notSent.reason());
+        } catch (HttpApiException httpFailure) {
+            return decisionResultForStatus(httpFailure.getFailureKind(), httpFailure.getStatusCode(),
+                    httpFailure.getRetryAfterSeconds());
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            if (bound.fence().state() != Player2SendBound.SendFence.State.COMMITTED) {
+                return new DecisionSendResult.NotSent(notSentAfterLocalFailure(bound));
+            }
+            if (e instanceof java.net.SocketTimeoutException) {
+                return new DecisionSendResult.Unknown(DecisionOutcome.DEADLINE);
+            }
+            if (e instanceof HTTPUtils.ResponseBodyLimitException) {
+                return new DecisionSendResult.Unknown(DecisionOutcome.RESPONSE_TOO_LARGE);
+            }
+            if (e instanceof com.google.gson.JsonParseException) {
+                return new DecisionSendResult.Unknown(DecisionOutcome.INVALID_REPLY);
+            }
+            return new DecisionSendResult.Unknown(DecisionOutcome.REQUEST_FAILED);
+        }
+    }
+
+    /**
+     * The decision result for a non-200 HTTP status that came back: a 5xx other than 503 is UNKNOWN (possibly
+     * processed); every other status is {@code Failed} with its classification and {@code Retry-After}.
+     */
+    public static DecisionSendResult decisionResultForStatus(HttpApiException.FailureKind kind, int status,
+            @Nullable Integer retryAfterSeconds) {
+        if (status >= 500 && status <= 599 && status != 503) {
+            return new DecisionSendResult.Unknown(DecisionOutcome.SERVER_ERROR);
+        }
+        return new DecisionSendResult.Failed(kind, status, retryAfterSeconds);
+    }
+
+    /** A local failure before the commit: the fence is aborted so nothing can start later. */
+    private static DecisionOutcome notSentAfterLocalFailure(Player2SendBound bound) {
+        if (bound.fence().state() == Player2SendBound.SendFence.State.ABORTED || bound.remainingMs() < 1) {
+            return HTTPUtils.notSentReason(bound, DecisionOutcome.EXPIRED_AUTH);
+        }
+        bound.abort();
+        return DecisionOutcome.INTERNAL_ERROR;
     }
 
     /**

@@ -3,6 +3,8 @@ package com.player2.playerengine.player2api.utils;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.player2.playerengine.player2api.decision.DecisionOutcome;
+import com.player2.playerengine.player2api.decision.DecisionSendResult;
 
 import org.jetbrains.annotations.Nullable;
 import java.io.ByteArrayOutputStream;
@@ -94,6 +96,180 @@ public class HTTPUtils {
         }
 
         return responseMap;
+    }
+
+    /** Opens the (not yet connected) connection of a bounded send; replaced only by self-tests. */
+    public interface BoundedConnectionOpener {
+        HttpURLConnection open(URL url) throws IOException;
+    }
+
+    /** Restores the previous opener on {@link #close()}; closing twice is a no-op. */
+    public interface BoundedOpenerInstall extends AutoCloseable {
+        @Override
+        void close();
+    }
+
+    private static final Object BOUNDED_OPENER_LOCK = new Object();
+    private static volatile BoundedConnectionOpener installedBoundedOpener;
+
+    /**
+     * TEST ONLY. Installs a recording connection opener for {@link #sendBoundedPost} until the handle is closed.
+     * Holds no data; never call from production code.
+     */
+    public static BoundedOpenerInstall installBoundedConnectionOpenerForTest(BoundedConnectionOpener opener) {
+        java.util.Objects.requireNonNull(opener, "opener");
+        final BoundedConnectionOpener previous;
+        synchronized (BOUNDED_OPENER_LOCK) {
+            previous = installedBoundedOpener;
+            installedBoundedOpener = opener;
+        }
+        java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
+        return () -> {
+            if (closed.compareAndSet(false, true)) {
+                synchronized (BOUNDED_OPENER_LOCK) {
+                    installedBoundedOpener = previous;
+                }
+            }
+        };
+    }
+
+    /**
+     * The fence refused the send: nothing was written and no connection was opened. {@link #reason()} is
+     * {@code cancelled}, {@code expired_queued}, {@code expired_auth} or {@code internal_error}.
+     */
+    public static final class BoundedSendNotSentException extends Exception {
+        private final DecisionOutcome reason;
+
+        public BoundedSendNotSentException(DecisionOutcome reason) {
+            super("Player2 bounded send not sent: " + reason.code());
+            this.reason = reason;
+        }
+
+        public DecisionOutcome reason() {
+            return reason;
+        }
+    }
+
+    /**
+     * Why a fence that will not commit refuses: an aborted fence with time left was cancelled; otherwise the
+     * deadline passed during {@code expiredReason}'s stage. Aborts an expired fence.
+     */
+    public static DecisionOutcome notSentReason(Player2SendBound bound, DecisionOutcome expiredReason) {
+        if (bound.fence().state() == Player2SendBound.SendFence.State.ABORTED) {
+            return bound.remainingMs() >= 1 ? DecisionOutcome.CANCELLED : expiredReason;
+        }
+        bound.abort();
+        return expiredReason;
+    }
+
+    /**
+     * Decision-only hardened POST (used only through {@link Player2Transport#sendBounded}). Pre-serialized body
+     * bytes, fixed-length streaming, no redirects, no caches, {@code Connection: close}, connect and read
+     * timeouts equal to the remaining milliseconds at commit. {@link Player2SendBound#tryCommit()} is the last
+     * call before {@link HttpURLConnection#getOutputStream()} (which opens the connection); if it fails, nothing
+     * is sent and {@link BoundedSendNotSentException} is thrown. After the commit every failure is a possibly-sent
+     * attempt and is never retried here. The existing {@link #sendRequest} overloads are unchanged.
+     *
+     * @return the original 200 response bytes, unparsed and untrimmed: at most 65,537 are read, so a reply past the
+     *         65,536-byte limit comes back one byte over it and {@code DecisionReplyValidator} rejects it unparsed
+     * @throws HttpApiException for any status other than 200 (with {@code Retry-After} parsed), classified by
+     *         {@link HttpApiException#classifyBoundedSend}
+     */
+    public static byte[] sendBoundedPost(String baseUrl, String endpoint, byte[] body,
+            Map<String, String> headers, Player2SendBound bound) throws Exception {
+        java.util.Objects.requireNonNull(body, "body");
+        java.util.Objects.requireNonNull(bound, "bound");
+        BoundedConnectionOpener opener = installedBoundedOpener;
+        if (opener == null && Boolean.getBoolean(Player2HTTPUtils.SELFTEST_OFFLINE_PROPERTY)) {
+            throw new IllegalStateException(Player2HTTPUtils.SELFTEST_REFUSAL);
+        }
+        if (bound.fence().state() != Player2SendBound.SendFence.State.OPEN || bound.remainingMs() < 1) {
+            throw new BoundedSendNotSentException(notSentReason(bound, DecisionOutcome.EXPIRED_AUTH));
+        }
+        HttpURLConnection connection;
+        try {
+            URL url = new URI(baseUrl + endpoint).toURL();
+            connection = opener != null ? opener.open(url) : (HttpURLConnection) url.openConnection();
+            connection.setRequestMethod("POST");
+            connection.setDoOutput(true);
+            connection.setUseCaches(false);
+            connection.setInstanceFollowRedirects(false);
+            connection.setFixedLengthStreamingMode(body.length);
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            connection.setRequestProperty("Accept", "application/json; charset=utf-8");
+            connection.setRequestProperty("Connection", "close");
+            if (headers != null) {
+                for (Map.Entry<String, String> entry : headers.entrySet()) {
+                    connection.setRequestProperty(entry.getKey(), entry.getValue());
+                }
+            }
+        } catch (Exception setupFailure) {
+            // Nothing was opened or written: the fence never committed.
+            bound.abort();
+            throw new BoundedSendNotSentException(DecisionOutcome.INTERNAL_ERROR);
+        }
+
+        int remainingMs = bound.remainingMs();
+        if (remainingMs < 1) {
+            throw new BoundedSendNotSentException(notSentReason(bound, DecisionOutcome.EXPIRED_AUTH));
+        }
+        connection.setConnectTimeout(remainingMs);
+        connection.setReadTimeout(remainingMs);
+        if (!bound.tryCommit()) {
+            throw new BoundedSendNotSentException(notSentReason(bound, DecisionOutcome.EXPIRED_AUTH));
+        }
+        try {
+            try (OutputStream os = connection.getOutputStream()) {
+                os.write(body, 0, body.length);
+            }
+            int status = connection.getResponseCode();
+            if (status != 200) {
+                Integer retryAfter = parseRetryAfterSeconds(connection.getHeaderField("Retry-After"));
+                String errorBody = status >= 400 ? readBoundedErrorBody(connection) : null;
+                throw HttpApiException.forBoundedSend(status, errorBody, retryAfter);
+            }
+            return readCappedBody(connection.getInputStream(), DecisionSendResult.Answered.MAX_RETAINED_BYTES);
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    /** Reads at most {@code maxBytes} bytes, whatever length the server advertises; the rest is never read. */
+    static byte[] readCappedBody(@Nullable InputStream input, int maxBytes) throws IOException {
+        if (input == null) {
+            return new byte[0];
+        }
+        try (InputStream body = input; ByteArrayOutputStream bytes = new ByteArrayOutputStream(Math.min(
+                maxBytes, 8192))) {
+            byte[] buffer = new byte[8192];
+            int total = 0;
+            int read;
+            while (total < maxBytes
+                    && (read = body.read(buffer, 0, Math.min(buffer.length, maxBytes - total))) != -1) {
+                bytes.write(buffer, 0, read);
+                total += read;
+            }
+            return bytes.toByteArray();
+        }
+    }
+
+    /** {@code Retry-After} delta-seconds (0..86400); an HTTP-date or anything else is ignored (null). */
+    public static @Nullable Integer parseRetryAfterSeconds(@Nullable String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        if (trimmed.isEmpty() || trimmed.length() > 6) {
+            return null;
+        }
+        for (int i = 0; i < trimmed.length(); i++) {
+            char c = trimmed.charAt(i);
+            if (c < '0' || c > '9') {
+                return null;
+            }
+        }
+        int seconds = Integer.parseInt(trimmed);
+        return seconds <= 86_400 ? seconds : null;
     }
 
     private static JsonObject getJsonObject(HttpURLConnection connection) throws IOException {
