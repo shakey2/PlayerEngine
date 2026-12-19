@@ -3,10 +3,12 @@ package com.player2.playerengine.agentic.resume;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /** Serial durable/live state-machine coordinator for acceptance, handoff, cash-in, and completion. */
@@ -23,6 +25,9 @@ public final class ChainResumeCoordinator {
     private final RecoveryFaultInjector faults;
     private final ConcurrentHashMap<UUID, Boolean> acceptanceGuards = new ConcurrentHashMap<>();
     private volatile PreparedTaskHook preparedTaskHook;
+    private volatile BiConsumer<UUID, ChainTicket.TerminalOutcome> terminalOutcomeObserver;
+    /** Operations whose committed terminal outcome was published to the observer (removed with the runtime entry). */
+    private final Set<UUID> terminalOutcomesObserved = ConcurrentHashMap.newKeySet();
 
     public ChainResumeCoordinator(
             UUID coordinatorId,
@@ -47,6 +52,15 @@ public final class ChainResumeCoordinator {
     /** Installs the optional durable-before-task-install route binder after the world runtime is wired. */
     public void setPreparedTaskHook(PreparedTaskHook hook) {
         this.preparedTaskHook = Objects.requireNonNull(hook, "hook");
+    }
+
+    /**
+     * Installs the observation-only terminal listener: it sees each operation's committed terminal outcome exactly
+     * once, whether or not a physical root is still attached, before runtime cleanup and the terminal callback. It
+     * cannot change the ticket, the cleanup or the callback; a listener failure is ignored.
+     */
+    public void setTerminalOutcomeObserver(BiConsumer<UUID, ChainTicket.TerminalOutcome> observer) {
+        this.terminalOutcomeObserver = Objects.requireNonNull(observer, "observer");
     }
 
     /** Durable PLAN_ACCEPTING acknowledgement precedes every live installation and gate open. */
@@ -1411,6 +1425,7 @@ public final class ChainResumeCoordinator {
             return completed(terminal);
         }
         ChainTicket ticket = terminal.ticket();
+        observeTerminalOutcome(ticket);
         if (!cleanupRuntime(entry)) {
             return completed(Result.rejected(ticket.operationId(), "terminal_cleanup_pending"));
         }
@@ -1429,8 +1444,21 @@ public final class ChainResumeCoordinator {
                 && fired != CompletionOwnerRegistry.FireResult.ALREADY_FIRED) {
             return completed(Result.rejected(ticket.operationId(), "terminal_callback_failed"));
         }
-        runtimes.remove(ticket.operationId(), entry);
+        if (runtimes.remove(ticket.operationId(), entry)) {
+            // No later settlement can reach this operation without its runtime entry.
+            terminalOutcomesObserved.remove(ticket.operationId());
+        }
         return completed(terminal);
+    }
+
+    /** Publishes a committed terminal outcome once per operation; retries and replays of the settlement do not. */
+    private void observeTerminalOutcome(ChainTicket ticket) {
+        BiConsumer<UUID, ChainTicket.TerminalOutcome> observer = terminalOutcomeObserver;
+        ChainTicket.TerminalOutcome outcome = ticket.completion().terminalOutcome();
+        if (observer == null || outcome == null || !terminalOutcomesObserved.add(ticket.operationId())) return;
+        try {
+            observer.accept(ticket.operationId(), outcome);
+        } catch (RuntimeException ignored) { }
     }
 
     private CompletionStage<Result> waitForContextAsync(

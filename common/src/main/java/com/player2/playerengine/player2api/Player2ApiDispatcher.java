@@ -4,8 +4,12 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
+import com.player2.playerengine.player2api.decision.DecisionAttemptContext;
+import com.player2.playerengine.player2api.decision.DecisionOutcome;
+import com.player2.playerengine.player2api.decision.DecisionSendResult;
 import com.player2.playerengine.player2api.routing.ChatRequestRouting;
 import com.player2.playerengine.player2api.utils.Player2HTTPUtils;
+import com.player2.playerengine.player2api.utils.Player2SendBound;
 import com.player2.playerengine.player2api.utils.Player2SendResult;
 import com.player2.playerengine.player2api.utils.TokenSubject;
 import com.player2.playerengine.telemetry.record.Player2CallObserver;
@@ -114,6 +118,60 @@ public final class Player2ApiDispatcher {
 
         throw new IllegalStateException(
                 "No billing player available for Player2 API call (offline or missing token).");
+    }
+
+    /**
+     * One bounded {@code POST /v1/decisions} for the turn's captured {@code billing}. Never resolves a payer when
+     * {@code billing} is null, never carries routing, never retries and never throws: proxy mode relays only to a
+     * capability-announced payer client ({@link Player2ClientApiBridge#sendJsonBounded}); a stored-token payer is
+     * refused ({@code payer_absent}); an online payer sends through {@link Player2HTTPUtils#sendAsBounded}.
+     * Decisions are not observed by telemetry.
+     */
+    public static DecisionSendResult routeDecision(String clientId, byte[] body,
+            @Nullable Player2PayerResolution.ApiBillingContext billing, Player2SendBound bound,
+            DecisionAttemptContext ctx) {
+        boolean dedicatedClientProxy;
+        try {
+            dedicatedClientProxy = Player2ServerConfigHolder.get().isDedicatedClientProxy();
+        } catch (RuntimeException configUnavailable) {
+            bound.abort();
+            return new DecisionSendResult.NotSent(DecisionOutcome.INTERNAL_ERROR);
+        }
+        return routeDecision(clientId, body, billing, bound, ctx, dedicatedClientProxy);
+    }
+
+    /** {@link #routeDecision(String, byte[], Player2PayerResolution.ApiBillingContext, Player2SendBound,
+     * DecisionAttemptContext)} with the proxy-mode flag passed explicitly (self-tests run without a config). */
+    public static DecisionSendResult routeDecision(String clientId, byte[] body,
+            @Nullable Player2PayerResolution.ApiBillingContext billing, Player2SendBound bound,
+            DecisionAttemptContext ctx, boolean dedicatedClientProxy) {
+        if (billing == null || billing.billingKey() == null) {
+            bound.abort();
+            return new DecisionSendResult.NotSent(DecisionOutcome.NO_PAYER);
+        }
+        try {
+            if (dedicatedClientProxy) {
+                if (billing.onlinePayer() == null) {
+                    bound.abort();
+                    return new DecisionSendResult.NotSent(billing.useStoredToken()
+                            ? DecisionOutcome.PAYER_ABSENT : DecisionOutcome.NO_PAYER);
+                }
+                return Player2ClientApiBridge.sendJsonBounded(billing.onlinePayer(), clientId,
+                        Player2ClientApiBridge.DECISIONS_ENDPOINT, body, bound, ctx);
+            }
+            if (billing.useStoredToken()) {
+                bound.abort();
+                return new DecisionSendResult.NotSent(DecisionOutcome.PAYER_ABSENT);
+            }
+            return Player2HTTPUtils.sendAsBounded(TokenSubject.of(billing.onlinePayer()), clientId,
+                    Player2ClientApiBridge.DECISIONS_ENDPOINT, body, bound);
+        } catch (RuntimeException unexpected) {
+            if (bound.fence().state() == Player2SendBound.SendFence.State.COMMITTED) {
+                return new DecisionSendResult.Unknown(DecisionOutcome.INTERNAL_ERROR);
+            }
+            bound.abort();
+            return new DecisionSendResult.NotSent(DecisionOutcome.INTERNAL_ERROR);
+        }
     }
 
     /** Single-player context calls (e.g. character list) where {@link PlayerEngineController} is not available. */

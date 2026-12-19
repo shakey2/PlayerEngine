@@ -28,6 +28,9 @@ import com.player2.playerengine.player2api.AgentConversationData;
 
 import dev.architectury.event.EventResult;
 import dev.architectury.event.events.common.ChatEvent;
+import dev.architectury.event.events.common.LifecycleEvent;
+import com.player2.playerengine.player2api.decision.CommandDecisionService;
+import com.player2.playerengine.player2api.decision.DecisionGate;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -67,6 +70,9 @@ public class ConversationManager {
                         message, sender, false, player.getUUID()));
                 return EventResult.pass();
             });
+            // Command decisions: the real spend ledger reconciles late relay replies for the server session only.
+            LifecycleEvent.SERVER_STARTED.register(server -> CommandDecisionService.global().onServerStarted());
+            LifecycleEvent.SERVER_STOPPED.register(server -> CommandDecisionService.global().onServerStopped());
         }
     }
 
@@ -528,7 +534,7 @@ public class ConversationManager {
             String billingKey = entry.getKey();
             AgentConversationData data = entry.getValue();
             LLMCompleter completer = getOrCreateCompleterForBillingKey(billingKey);
-            if (!completer.isAvailible()) {
+            if (isBucketBusy(completer, billingKey)) {
                 continue; // bucket busy with prior in-flight call; other buckets keep moving.
             }
             Player owner = data.getMod().getOwner();
@@ -538,6 +544,14 @@ public class ConversationManager {
         }
     }
 
+    /**
+     * A billing bucket is busy while its completer has an active chat request or while a command decision for the
+     * key holds its lease (plan §2.5): the waiting turn's chat request must find the completer free.
+     */
+    public static boolean isBucketBusy(LLMCompleter completer, String billingKey) {
+        return !completer.isAvailible() || DecisionGate.leaseOpen(billingKey);
+    }
+
     // side effects are here:
     public static void injectOnTick(MinecraftServer server) {
         queueData.forEach((k, v) -> {
@@ -545,6 +559,9 @@ public class ConversationManager {
                 despwnCompanion(k);
             }
         });
+        // Command decisions (plan §1.5): a dimension change, or the switch going off, retires a companion's
+        // decision facts; with the switch off no world state is read.
+        queueData.values().forEach(AgentConversationData::observeDecisionContextBoundaries);
 
         Consumer<Event.CharacterMessage> onCharacterEvent = (data) -> {
             AgentSideEffects.onEntityMessage(server, data);

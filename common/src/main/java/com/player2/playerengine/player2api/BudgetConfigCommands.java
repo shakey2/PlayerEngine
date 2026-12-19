@@ -4,8 +4,12 @@ import com.player2.playerengine.executor.BudgetTracker;
 import com.player2.playerengine.player2api.config.BudgetThresholds;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
 import com.player2.playerengine.player2api.config.Player2ServerRuntimeConfig;
+import com.player2.playerengine.player2api.config.Player2PayerMode;
 import com.player2.playerengine.player2api.config.PlayerBudgetConfig;
 import com.player2.playerengine.player2api.config.ProfileSwitchNotice;
+import com.player2.playerengine.player2api.decision.CommandDecisionService;
+import com.player2.playerengine.player2api.decision.DecisionGate;
+import com.player2.playerengine.player2api.decision.DecisionSpendLedger;
 import com.player2.playerengine.help.ArgNote;
 import com.player2.playerengine.help.HelpEntry;
 import com.player2.playerengine.help.HelpRegistry;
@@ -17,6 +21,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 import java.util.UUID;
+import java.util.Locale;
 
 /**
  * Read/write budget threshold fields for {@code /playerengine player2 budget …}.
@@ -144,6 +149,19 @@ public final class BudgetConfigCommands {
                 : PlayerBudgetConfigHolder.load(server, target.playerUuid());
         Player2ServerRuntimeConfig serverCfg = Player2ServerConfigHolder.get();
 
+        source.sendSuccess(() -> Component.translatable(
+                "message.playerengine.decisions.status",
+                Component.translatable(serverCfg.isEnableCommandDecisions()
+                        ? "message.playerengine.decisions.enabled" : "message.playerengine.decisions.disabled"),
+                serverCfg.getDecisionCallsPerWindowClamped(),
+                serverCfg.getDecisionDeadlineMsClamped(),
+                serverCfg.getDecisionMaxInputTokensClamped()), false);
+        ServerPlayer caller = source.getPlayer();
+        for (Component line : decisionStatusMessages(serverCfg.getPayerMode(),
+                caller == null ? null : caller.getUUID())) {
+            source.sendSuccess(() -> line, false);
+        }
+
         source.sendSuccess(() -> Component.translatable("message.playerengine.budget.status.header"), false);
         String fileNote = target.useServerFile() ? SERVER_FILE : PLAYER_FILE;
         source.sendSuccess(() -> Component.translatable("message.playerengine.budget.status.thresholds_from", fileNote), false);
@@ -204,6 +222,44 @@ public final class BudgetConfigCommands {
             }
         }
         return 1;
+    }
+
+    /** Builds the live decision status lines used by {@link #status(CommandSourceStack)}. */
+    static List<Component> decisionStatusMessages(Player2PayerMode payerMode, UUID onlineCallerUuid) {
+        String billingKey = payerMode == null || onlineCallerUuid == null
+                ? null : onlineCallerUuid.toString();
+        if (billingKey == null || billingKey.isBlank()) {
+            return List.of(Component.translatable("message.playerengine.decisions.caller_status_unknown"));
+        }
+        DecisionGate.Status gateStatus = DecisionGate.global().status(billingKey);
+        Component pause = Component.translatable(gateStatus.pauseReason() == null
+                ? "message.playerengine.decisions.pause.none"
+                : switch (gateStatus.pauseReason()) {
+                    case PAUSED_CREDITS -> "message.playerengine.decisions.pause.credits";
+                    case PAUSED_THROTTLED -> "message.playerengine.decisions.pause.throttled";
+                    default -> "message.playerengine.decisions.pause.unknown";
+                });
+        long pauseSeconds = (gateStatus.pauseRemainingMs() + 999L) / 1000L;
+        java.util.ArrayList<Component> lines = new java.util.ArrayList<>();
+        lines.add(Component.translatable("message.playerengine.decisions.gate_status",
+                gateStatus.windowSlots(), pause, pauseSeconds));
+        if (gateStatus.unsupportedBaseUrls() > 0) {
+            lines.add(Component.translatable("message.playerengine.decisions.unsupported",
+                    gateStatus.unsupportedBaseUrls()));
+        }
+        DecisionSpendLedger.Snapshot spend = CommandDecisionService.global().ledger().snapshot(billingKey);
+        String spendKey = spend.unreconciledAttempts() > 0
+                ? "message.playerengine.decisions.spend_status_unknown"
+                : "message.playerengine.decisions.spend_status";
+        lines.add(Component.translatable(spendKey,
+                String.format(Locale.ROOT, "%.3f", spend.reconciledJ()), spend.reconciledAttempts(),
+                spend.unreconciledAttempts(), String.format(Locale.ROOT, "%.3f", spend.unreconciledReservedJ())));
+        if (spend.modelMismatchAttempts() > 0) {
+            lines.add(Component.translatable("message.playerengine.decisions.spend_model_mismatch",
+                    spend.modelMismatchAttempts(),
+                    String.format(Locale.ROOT, "%.3f", spend.modelMismatchMicroJ() / 1_000_000.0)));
+        }
+        return List.copyOf(lines);
     }
 
     private enum Field {

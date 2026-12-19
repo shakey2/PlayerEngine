@@ -841,5 +841,18 @@
   "message.playerengine.farming.setup.cane.failed": "Sugar cane trench setup failed at %s: %s (%s living bases, %s open positions; planted %s this run).",
   "message.playerengine.farming.setup.cane.failed_counts_unavailable": "Sugar cane trench setup failed at %s: %s. Current living bases and open positions could not be verified; planted %s this run.",
   "message.playerengine.farming.setup.cane.index_degraded": "The waypoint was saved, but EllieGPS search indexing is degraded.",
-  "message.playerengine.farming.setup.cane.preflight_failed": "Sugar cane site selection failed: %s. No farm changes were made."
+  "message.playerengine.farming.setup.cane.preflight_failed": "Sugar cane site selection failed: %s. No farm changes were made.",
+  "message.playerengine.decisions.status": "Command decisions are %1$s; configured cap %2$s calls per window, deadline %3$s ms, input estimate limit %4$s tokens.",
+  "message.playerengine.decisions.enabled": "enabled",
+  "message.playerengine.decisions.disabled": "disabled",
+  "message.playerengine.decisions.unsupported": "Command decisions are unsupported for %1$s configured Player2 endpoint(s).",
+  "message.playerengine.decisions.gate_status": "Decision gate: %1$s calls used in this window; pause: %2$s (%3$s seconds remaining).",
+  "message.playerengine.decisions.spend_status": "Decision spend: %1$s J reconciled across %2$s attempts; %3$s unreconciled attempts, up to %4$s J reserved.",
+  "message.playerengine.decisions.spend_status_unknown": "Decision spend: %1$s J reconciled across %2$s attempts; %3$s unreconciled attempts, up to %4$s J reserved (actual usage is unknown).",
+  "message.playerengine.decisions.spend_model_mismatch": "Decision usage reported a different model: %1$s attempts, %2$s J.",
+  "message.playerengine.decisions.caller_status_unknown": "Decision gate usage is unavailable for this command source.",
+  "message.playerengine.decisions.pause.none": "none",
+  "message.playerengine.decisions.pause.credits": "credits",
+  "message.playerengine.decisions.pause.throttled": "throttled",
+  "message.playerengine.decisions.pause.unknown": "unknown"
 }

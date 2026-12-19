@@ -26,6 +26,8 @@ This makes PlayerEngine the ultimate "actuator" layer for an AI "brain" like the
 
 ## Key Features for Developers
 
+PlayerEngine can request command rankings through the Player2 API (`POST /v1/decisions`). This is off by default in the release; the companion model keeps the final choice.
+
 *   **🤖 Empower Your Mobs:** Designed for modders. Easily transform your own custom entities into player-like agents. Don't just reskin a vanilla mob—give your unique creations true agency.
 *   **⛏️ True World Interaction:** NPCs can mine blocks, use tools, and interact with objects. *(Note: complex building is not yet supported).*
 *   **🎒 Player-Like Inventories:** Each agent manages its own persistent inventory, allowing for complex resource gathering, crafting, and tool management.

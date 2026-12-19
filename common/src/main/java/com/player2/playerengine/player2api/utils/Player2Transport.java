@@ -26,4 +26,15 @@ public interface Player2Transport {
     /** Real: {@code HTTPUtils.sendRequest(baseUrl, endpoint, method, body, headers, readTimeoutMs)}. */
     Map<String, JsonElement> send(String baseUrl, String endpoint, String method, @Nullable JsonObject body,
             Map<String, String> headers, int readTimeoutMs) throws Exception;
+
+    /**
+     * Real: {@code HTTPUtils.sendBoundedPost(baseUrl, endpoint, body, headers, bound)}: one hardened, fenced
+     * {@code POST} of pre-serialized bytes, never retried; returns the original 200 response bytes (at most
+     * 65,537, unparsed). The default refuses, so fakes written before this method existed still compile and can
+     * never send a decision by accident.
+     */
+    default byte[] sendBounded(String baseUrl, String endpoint, byte[] body, Map<String, String> headers,
+            Player2SendBound bound) throws Exception {
+        throw new UnsupportedOperationException("bounded send not supported by this transport");
+    }
 }

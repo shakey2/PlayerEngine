@@ -15,6 +15,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Formats RAG retrieval hits into the {@code {{validCommands}}} block for NPC system prompts (B3).
@@ -37,7 +38,10 @@ public final class RagPromptBuilder {
     public static final Map<String, String> FOLLOW_UP_COMPANION_IDS = Map.of("get", "give", "give", "get");
 
     public static final int MAX_INJECTED_COMMANDS = 25;
-    /** Bounds the complete per-turn validCommands block, including controls, syntax and recovery. */
+    /**
+     * Bounds the complete per-turn validCommands block, including controls, syntax and recovery. A decision subset
+     * may grow up to the same turn's full list instead (see {@code decisionCeiling}).
+     */
     public static final int MAX_VALID_COMMANDS_CHARS = 12_000;
     /** Additional request capacity belongs ONLY to the code-owned, JSON-escaped catalogue. */
     public static final int MAX_FULL_CATALOG_JSON_CHARS = 128 * 1024;
@@ -48,6 +52,15 @@ public final class RagPromptBuilder {
             "Some candidates or optional details were omitted to fit the command prompt budget.\n";
     private static final String CORE_ONLY_NOTICE =
             "No task command is exposed for this turn; the list contains core controls only.\n";
+    /** Command-decision subset footer: every registered command stays usable, in detail or by name. */
+    private static final String DECISION_NOTICE =
+            "Use only the listed commands, in detail or by name. The ranking is advice; you choose. "
+            + "If none fits, ask for clarification; do not invent a command or claim completion.\n";
+    private static final String DECISION_NAME_INDEX_PREFIX = "Other commands (name only, ask if needed): ";
+    private static final String DECISION_HINT_PREFIX = "Decision hint: ";
+    /** Bounded, closed-template model hint (raw English); anything longer is replaced, never cut. */
+    public static final int MAX_DECISION_HINT_CHARS = 200;
+    private static final String DECISION_HINT_FALLBACK = "You choose; any listed command may be used.";
 
     /** The rendered command set is the authority used by active state, retry checks and caching. */
     public record RenderedPrompt(String block, List<RetrievalHit> hits, Set<String> toolIds,
@@ -59,6 +72,7 @@ public final class RagPromptBuilder {
     }
 
     private static final Set<String> WARNED_MISSING_COMMANDS = new LinkedHashSet<>();
+    private static final AtomicBoolean WARNED_DECISION_BUDGET = new AtomicBoolean();
 
     private RagPromptBuilder() {}
 
@@ -123,6 +137,36 @@ public final class RagPromptBuilder {
             List<RetrievalHit> hits,
             CommandExecutor executor,
             Set<String> alwaysIncludeIds) {
+        return render(registry, hits, executor, alwaysIncludeIds, null);
+    }
+
+    /**
+     * Command-decision subset: the always-include ids and the ranked commands (with their follow-up partners) in
+     * full, exactly as {@link #renderValidCommands} renders them, then a one-line name index of every other
+     * registered command from the live executor and one bounded hint. Name-index ids are not part of
+     * {@link RenderedPrompt#toolIds()}. The whole block stays within the larger of {@link #MAX_VALID_COMMANDS_CHARS}
+     * and the full list the same turn would send.
+     *
+     * @param rankedHits ranked command ids as hits, in rank order (advisory; never executed from here)
+     * @param hint       closed-template, raw-English model hint of at most {@link #MAX_DECISION_HINT_CHARS}
+     */
+    public static RenderedPrompt renderDecisionCommands(
+            ToolMetadataRegistry registry,
+            List<RetrievalHit> rankedHits,
+            CommandExecutor executor,
+            Set<String> alwaysIncludeIds,
+            String hint) {
+        String bounded = hint == null || hint.isBlank() || hint.length() > MAX_DECISION_HINT_CHARS
+                ? DECISION_HINT_FALLBACK : hint;
+        return render(registry, rankedHits, executor, alwaysIncludeIds, bounded);
+    }
+
+    private static RenderedPrompt render(
+            ToolMetadataRegistry registry,
+            List<RetrievalHit> hits,
+            CommandExecutor executor,
+            Set<String> alwaysIncludeIds,
+            String decisionHint) {
 
         LinkedHashSet<String> orderedIds = new LinkedHashSet<>();
         if (alwaysIncludeIds != null) {
@@ -150,9 +194,17 @@ public final class RagPromptBuilder {
             RagDeepSearchCommands.appendPromptFooter(footer);
         }
         int worldCommandLimit = MAX_INJECTED_COMMANDS - (includeDeepSearch ? 1 : 0);
-        footer.append(RECOVERY_NOTICE);
-        int remaining = MAX_VALID_COMMANDS_CHARS - footer.length()
+        boolean decision = decisionHint != null;
+        footer.append(decision ? DECISION_NOTICE : RECOVERY_NOTICE);
+        int ceiling = decision ? decisionCeiling(executor) : MAX_VALID_COMMANDS_CHARS;
+        int remaining = ceiling - footer.length()
                 - BUDGET_NOTICE.length() - CORE_ONLY_NOTICE.length();
+        String hintLine = "";
+        if (decision) {
+            // Reserve the index for every live command (an upper bound: a ranked command dropped for budget joins it).
+            hintLine = DECISION_HINT_PREFIX + decisionHint + '\n';
+            remaining -= hintLine.length() + nameIndexLine(liveIds(executor, Set.of())).length();
+        }
         Map<String, String> essentialBlocks = new LinkedHashMap<>();
         boolean limited = false;
         for (String id : orderedIds) {
@@ -189,12 +241,37 @@ public final class RagPromptBuilder {
         }
         List<RetrievalHit> renderedHits = hits == null ? List.of() : hits.stream()
                 .filter(hit -> hit != null && essentialBlocks.containsKey(hit.toolId())).distinct().toList();
+        if (decision) {
+            out.append(nameIndexLine(liveIds(executor, essentialBlocks.keySet())));
+            out.append(hintLine);
+        }
         if (essentialBlocks.keySet().stream().allMatch(ALWAYS_INCLUDE_IDS::contains)) {
             out.append(CORE_ONLY_NOTICE);
         }
         if (limited) out.append(BUDGET_NOTICE);
         out.append(footer);
+        if (decision && limited) warnDecisionDetailOmittedOnce(ceiling, essentialBlocks.size());
         return new RenderedPrompt(out.toString(), renderedHits, essentialBlocks.keySet(), limited);
+    }
+
+    /**
+     * Decision subsets keep every detailed command's full {@link #renderValidCommands} detail. Their ceiling is the
+     * larger of {@link #MAX_VALID_COMMANDS_CHARS} and the full list the same turn would send, never more.
+     */
+    private static int decisionCeiling(CommandExecutor executor) {
+        FullCommandCatalog full = renderFullCommandCatalog(executor);
+        return full == null ? MAX_VALID_COMMANDS_CHARS : Math.max(MAX_VALID_COMMANDS_CHARS, full.block().length());
+    }
+
+    /** Registered command names from the live executor, sorted, without {@code excluded}. */
+    private static List<String> liveIds(CommandExecutor executor, Set<String> excluded) {
+        if (executor == null) return List.of();
+        return executor.allCommands().stream().map(Command::getName)
+                .filter(name -> name != null && !excluded.contains(name)).sorted().distinct().toList();
+    }
+
+    private static String nameIndexLine(List<String> ids) {
+        return ids.isEmpty() ? "" : DECISION_NAME_INDEX_PREFIX + String.join(", ", ids) + '\n';
     }
 
     /**
@@ -261,6 +338,13 @@ public final class RagPromptBuilder {
         String details = Prompts.commandPromptDetails(cmd);
         if (details != null && !details.isBlank()) {
             out.append("  ").append(details.trim()).append('\n');
+        }
+    }
+
+    private static void warnDecisionDetailOmittedOnce(int ceiling, int detailed) {
+        if (WARNED_DECISION_BUDGET.compareAndSet(false, true)) {
+            LOGGER.warn("RAG prompt: decision subset omitted command detail to fit {} chars ({} detailed commands)",
+                    ceiling, detailed);
         }
     }
 

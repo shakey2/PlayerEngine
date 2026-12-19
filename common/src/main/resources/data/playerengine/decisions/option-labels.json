@@ -1,0 +1,17 @@
+{
+  "version": "pe-decisions/2",
+  "overrides": {
+    "locate_structure": {
+      "action": "locate_a_naturally_generated_world_structure",
+      "scope": "structures placed by world generation only (stronghold or desert temple); never a player-built home, base or build"
+    },
+    "locate_waypoints": {
+      "action": "query_elliegps_remembered_places",
+      "scope": "EllieGPS records in the current dimension: storage, farms, the companion's builds, and other locations the player or companion keeps track of, such as a home or base"
+    },
+    "agentic": {
+      "action": "plan_and_execute_bounded_storage_jobs_only",
+      "scope": "storage jobs only: gather loose drops, resolve a storage chest and deposit items; use direct commands for simple actions"
+    }
+  }
+}

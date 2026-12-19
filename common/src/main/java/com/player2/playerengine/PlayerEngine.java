@@ -20,8 +20,10 @@ import com.player2.playerengine.player2api.routing.ModelSuggestionStore;
 import com.player2.playerengine.player2api.network.Player2DisconnectHandler;
 import com.player2.playerengine.player2api.network.Player2ServerNetworking;
 import com.player2.playerengine.player2api.network.TtsClientPreferenceStore;
+import com.player2.playerengine.player2api.Player2RelayCapabilities;
 import com.player2.playerengine.player2api.network.CommandLocaleHintPacket;
 import com.player2.playerengine.player2api.network.CommandLocaleHintStore;
+import com.player2.playerengine.player2api.network.RelayCapabilitiesPacket;
 import com.player2.playerengine.automaton.api.enchanting.CompanionEnchantingPortProvider;
 import com.player2.playerengine.automaton.api.enchanting.CompanionEnchantingCommitRequest;
 import com.player2.playerengine.automaton.api.enchanting.CompanionEnchantingSnapshot;
@@ -115,6 +117,8 @@ public final class PlayerEngine {
     */
    public static final ResourceLocation TTS_MESSAGE_DONE_PACKET_ID = id("message_done");
    public static final ResourceLocation COMMAND_LOCALE_HINT_PACKET_ID = id("command_locale_hint");
+   /** C2S: the client's relay capabilities ({@link RelayCapabilitiesPacket}); bounded, session state only. */
+   public static final ResourceLocation RELAY_CAPABILITIES_PACKET_ID = id("relay_capabilities");
    public static final TagKey<Item> EMPTY_BUCKETS = TagKey.create(Registries.ITEM, id("empty_buckets"));
    public static final TagKey<Item> WATER_BUCKETS = TagKey.create(Registries.ITEM, id("water_buckets"));
    private static ThreadPoolExecutor threadPool;
@@ -208,7 +212,9 @@ public final class PlayerEngine {
       ModelSuggestionStore.writeReferenceCopies();
       PlayerEvent.PLAYER_QUIT.register(Player2DisconnectHandler::onPlayerQuit);
       PlayerEvent.PLAYER_QUIT.register(player -> Player2ClientApiBridge.onPlayerQuit(player.getUUID()));
+      PlayerEvent.PLAYER_QUIT.register(player -> Player2RelayCapabilities.onPlayerQuit(player.getUUID()));
       LifecycleEvent.SERVER_STOPPED.register(server -> Player2ClientApiBridge.onServerStopped());
+      LifecycleEvent.SERVER_STOPPED.register(server -> Player2RelayCapabilities.onServerStopped());
       PlayerEvent.PLAYER_JOIN.register(player -> {
          if (player instanceof ServerPlayer sp) {
             Player2ServerNetworking.sendConfigSync(sp);
@@ -303,6 +309,16 @@ public final class PlayerEngine {
                         context.getPlayer().getUUID(), CommandLocaleHintPacket.read(buf));
                } catch (RuntimeException invalidHint) {
                   LOGGER.debug("Command locale hint rejected code=CLIENT_LOCALE_UNSUPPORTED");
+               }
+            });
+      NetworkManager.registerReceiver(NetworkManager.Side.C2S,
+            RELAY_CAPABILITIES_PACKET_ID,
+            (buf, context) -> {
+               try {
+                  Player2RelayCapabilities.accept(
+                        context.getPlayer().getUUID(), RelayCapabilitiesPacket.read(buf));
+               } catch (RuntimeException invalidCapabilities) {
+                  LOGGER.debug("Relay capabilities rejected code=RELAY_CAPABILITIES_INVALID");
                }
             });
       // segment_done (C2S): per-boundary gesture trigger. Honored ONLY from the bot's PROMPTER client.

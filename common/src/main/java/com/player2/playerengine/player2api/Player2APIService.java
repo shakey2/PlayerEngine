@@ -3,11 +3,14 @@ package com.player2.playerengine.player2api;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.executor.BudgetFallbackBehavior;
 import com.player2.playerengine.executor.BudgetTracker;
+import com.player2.playerengine.executor.ChatSlotReservation;
 import com.player2.playerengine.executor.StopReason;
 import com.player2.playerengine.player2api.auth.TokenStorage;
 import com.player2.playerengine.player2api.config.BudgetThresholds;
 import com.player2.playerengine.player2api.config.Player2PayerMode;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
+import com.player2.playerengine.player2api.decision.DecisionAttemptContext;
+import com.player2.playerengine.player2api.decision.DecisionSendResult;
 import com.player2.playerengine.player2api.manager.HeartbeatManager;
 import com.player2.playerengine.player2api.network.TtsClientPreferenceStore;
 import com.player2.playerengine.player2api.routing.ChatRequestRouting;
@@ -15,6 +18,7 @@ import com.player2.playerengine.player2api.routing.ModelSuggestionResolver;
 import com.player2.playerengine.player2api.routing.Player2Feature;
 import com.player2.playerengine.player2api.routing.SuggestionContext;
 import com.player2.playerengine.player2api.routing.SuggestionPick;
+import com.player2.playerengine.player2api.utils.Player2SendBound;
 import com.player2.playerengine.player2api.utils.Utils;
 import com.player2.playerengine.telemetry.record.TelemetryCallContext;
 import com.google.gson.JsonArray;
@@ -106,6 +110,25 @@ public class Player2APIService {
    }
 
    /**
+    * The thresholds the chat call of the same turn uses: the payer's server (as in
+    * {@link #sendChatCompletionRequest}) through the overridable {@link #resolveThresholds} seam.
+    */
+   public final BudgetThresholds thresholdsFor(Player2PayerResolution.ApiBillingContext billing) {
+      MinecraftServer server = billing != null && billing.onlinePayer() != null
+            ? billing.onlinePayer().getServer() : null;
+      return resolveThresholds(server, billing);
+   }
+
+   /**
+    * One bounded {@code POST /v1/decisions} for the turn's captured {@code billing} (admission already ran, so
+    * there is no budget prologue here, and no chat call is recorded). Never throws and never retries.
+    */
+   public DecisionSendResult requestDecision(Player2PayerResolution.ApiBillingContext billing, byte[] body,
+         Player2SendBound bound, DecisionAttemptContext ctx) {
+      return Player2ApiDispatcher.routeDecision(clientId, body, billing, bound, ctx);
+   }
+
+   /**
     * Seam: the world root that holds the payer's {@code owners/<uuid>/user-settings.json}: the payer's server
     * (online payer, else this controller's server) {@code getWorldPath(LevelResource.ROOT)}; {@code null} when
     * there is no server.
@@ -125,6 +148,16 @@ public class Player2APIService {
     */
    public JsonObject completeConversation(ConversationHistory conversationHistory, AiTaskClass taskClass,
          Player2Feature feature) throws Exception {
+      return completeConversation(conversationHistory, taskClass, feature, null);
+   }
+
+   /**
+    * As {@link #completeConversation(ConversationHistory, AiTaskClass, Player2Feature)}, with the command decision's
+    * chat-slot reservation that the accepted request owns; its budget check consumes it. A null reservation sends
+    * exactly as the plain overload.
+    */
+   public JsonObject completeConversation(ConversationHistory conversationHistory, AiTaskClass taskClass,
+         Player2Feature feature, @Nullable ChatSlotReservation reservation) throws Exception {
       Objects.requireNonNull(feature, "feature");
       JsonObject requestBody = new JsonObject();
       JsonArray messagesArray = conversationHistory.getCappedMessages("Player2APIService.completeConversation");
@@ -135,7 +168,9 @@ public class Player2APIService {
       LogEgressGuard.applyChatCompletionRequestCaps(requestBody, "Player2APIService.completeConversation");
       LOGGER.info("Player2 chat completion started taskClass={} messages={} responseMode=json",
             taskClass, messagesArray.size());
-      Map<String, JsonElement> responseMap = sendChatCompletionRequest(requestBody, taskClass, feature);
+      Map<String, JsonElement> responseMap = reservation == null
+            ? sendChatCompletionRequest(requestBody, taskClass, feature)
+            : sendChatCompletionRequest(requestBody, taskClass, feature, reservation);
        String content = extractResponseContent(responseMap, taskClass, "json");
        JsonObject parsed = Utils.parseCleanedJson(content);
        LOGGER.info("Player2 chat completion finished taskClass={} responseMode=json outcome=success",
@@ -279,6 +314,15 @@ public class Player2APIService {
     */
    Map<String, JsonElement> sendChatCompletionRequest(JsonObject requestBody, AiTaskClass taskClass,
          Player2Feature feature) throws Exception {
+      return sendChatCompletionRequest(requestBody, taskClass, feature, null);
+   }
+
+   /**
+    * The chat send carrying a command decision's chat-slot reservation into the budget guard, which consumes it
+    * (or settles it) exactly once; with a null reservation the guard records exactly as today.
+    */
+   Map<String, JsonElement> sendChatCompletionRequest(JsonObject requestBody, AiTaskClass taskClass,
+         Player2Feature feature, @Nullable ChatSlotReservation reservation) throws Exception {
       Objects.requireNonNull(feature, "feature");
       final Player2PayerResolution.ApiBillingContext billing = billingOrFallback();
       String billingKey = billing != null ? billing.billingKey() : null;
@@ -291,7 +335,7 @@ public class Player2APIService {
       MinecraftServer budgetServer = payerToNotify != null ? payerToNotify.getServer() : null;
       BudgetThresholds thresholds = resolveThresholds(budgetServer, billing);
 
-      BudgetTracker.BudgetCheckResult callResult = BudgetTracker.checkAndRecord(billingKey, thresholds);
+      BudgetTracker.BudgetCheckResult callResult = BudgetTracker.checkAndRecord(billingKey, thresholds, reservation);
       JoulesCache.JoulesSnapshot joulesSnap = JoulesCache.maybeRefresh(this, billing, thresholds);
       BudgetTracker.BudgetCheckResult joulesResult = JoulesCache.checkJoulesThreshold(joulesSnap, thresholds);
       BudgetTracker.BudgetCheckResult result = BudgetTracker.stricter(callResult, joulesResult);
