@@ -41,7 +41,7 @@ public abstract class AbstractNodeCostSearch implements IPathFinder {
    protected PathNode mostRecentConsidered;
    protected final PathNode[] bestSoFar;
    private volatile boolean isFinished;
-   protected boolean cancelRequested;
+   protected volatile boolean cancelRequested;
    protected static final double[] COEFFICIENTS = new double[]{1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 10.0};
    protected static final double MIN_DIST_PATH = 5.0;
    protected static final double MIN_IMPROVEMENT = 0.01;
@@ -60,12 +60,20 @@ public abstract class AbstractNodeCostSearch implements IPathFinder {
       this.cancelRequested = true;
    }
 
+   public final boolean isCancellationRequested() {
+      return this.cancelRequested;
+   }
+
    @Override
    public synchronized PathCalculationResult calculate(long primaryTimeout, long failureTimeout) {
       if (this.isFinished) {
          throw new IllegalStateException("Path finder cannot be reused!");
       } else {
-         this.cancelRequested = false;
+         // Searches are single-use. A cancellation while queued must survive worker startup.
+         if (this.cancelRequested) {
+            this.isFinished = true;
+            return new PathCalculationResult(PathCalculationResult.Type.CANCELLATION);
+         }
 
          PathCalculationResult var8;
          try {

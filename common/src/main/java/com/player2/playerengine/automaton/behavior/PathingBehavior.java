@@ -482,66 +482,77 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior 
                      }
 
                      PathCalculationResult calcResult = pathfinder.calculate(primaryTimeout, failureTimeout);
-                     synchronized (this.pathPlanLock) {
-                        Optional<PathExecutor> executor = calcResult.getPath().map(p -> new PathExecutor(this, p));
-                        if (this.current == null) {
-                           if (executor.isPresent()) {
-                              if (executor.get().getPath().positions().contains(this.expectedSegmentStart)) {
-                                 this.queuePathEvent(PathEvent.CALC_FINISHED_NOW_EXECUTING);
-                                 this.current = executor.get();
-                                 this.resetEstimatedTicksToGoal(start);
-                              } else {
-                                 this.logDebug("Warning: discarding orphan path segment with incorrect start");
-                              }
-                           } else if (calcResult.getType() != PathCalculationResult.Type.CANCELLATION
-                              && calcResult.getType() != PathCalculationResult.Type.EXCEPTION) {
-                              this.queuePathEvent(PathEvent.CALC_FAILED);
-                           }
-                        } else if (this.next == null) {
-                           if (executor.isPresent()) {
-                              if (executor.get().getPath().getSrc().equals(this.current.getPath().getDest())) {
-                                 this.queuePathEvent(PathEvent.NEXT_SEGMENT_CALC_FINISHED);
-                                 this.next = executor.get();
-                              } else {
-                                 this.logDebug("Warning: discarding orphan next segment with incorrect start");
-                              }
-                           } else {
-                              this.queuePathEvent(PathEvent.NEXT_CALC_FAILED);
-                           }
-                        } else {
-                           this.baritone.logDirect("Warning: PathingBehavior illegal state! Discarding invalid path!");
-                        }
-
-                        if (talkAboutIt && this.current != null && this.current.getPath() != null) {
-                           if (goal.isInGoal(this.current.getPath().getDest())) {
-                              this.logDebug(
-                                 "Finished finding a path from "
-                                    + start
-                                    + " to "
-                                    + goal
-                                    + ". "
-                                    + this.current.getPath().getNumNodesConsidered()
-                                    + " nodes considered"
-                              );
-                           } else {
-                              this.logDebug(
-                                 "Found path segment from "
-                                    + start
-                                    + " towards "
-                                    + goal
-                                    + ". "
-                                    + this.current.getPath().getNumNodesConsidered()
-                                    + " nodes considered"
-                              );
-                           }
-                        }
-
-                        synchronized (this.pathCalcLock) {
-                           this.inProgress = null;
-                        }
-                     }
+                     this.publishPathResult(pathfinder, start, goal, talkAboutIt, calcResult);
                   }
                );
+         }
+      }
+   }
+
+   private void publishPathResult(AbstractNodeCostSearch pathfinder, BlockPos start, Goal goal,
+                                  boolean talkAboutIt, PathCalculationResult calcResult) {
+      synchronized (this.pathPlanLock) {
+         // Cancellation can win the lock after calculate() has already returned a successful path.
+         // A replaced worker must never install a segment or clear its successor's search.
+         if (this.inProgress != pathfinder) return;
+         try {
+            if (pathfinder.isCancellationRequested()) return;
+            Optional<PathExecutor> executor = calcResult.getPath().map(p -> new PathExecutor(this, p));
+            if (this.current == null) {
+               if (executor.isPresent()) {
+                  if (executor.get().getPath().positions().contains(this.expectedSegmentStart)) {
+                     this.queuePathEvent(PathEvent.CALC_FINISHED_NOW_EXECUTING);
+                     this.current = executor.get();
+                     this.resetEstimatedTicksToGoal(start);
+                  } else {
+                     this.logDebug("Warning: discarding orphan path segment with incorrect start");
+                  }
+               } else if (calcResult.getType() != PathCalculationResult.Type.CANCELLATION
+                  && calcResult.getType() != PathCalculationResult.Type.EXCEPTION) {
+                  this.queuePathEvent(PathEvent.CALC_FAILED);
+               }
+            } else if (this.next == null) {
+               if (executor.isPresent()) {
+                  if (executor.get().getPath().getSrc().equals(this.current.getPath().getDest())) {
+                     this.queuePathEvent(PathEvent.NEXT_SEGMENT_CALC_FINISHED);
+                     this.next = executor.get();
+                  } else {
+                     this.logDebug("Warning: discarding orphan next segment with incorrect start");
+                  }
+               } else {
+                  this.queuePathEvent(PathEvent.NEXT_CALC_FAILED);
+               }
+            } else {
+               this.baritone.logDirect("Warning: PathingBehavior illegal state! Discarding invalid path!");
+            }
+
+            if (talkAboutIt && this.current != null && this.current.getPath() != null) {
+               if (goal.isInGoal(this.current.getPath().getDest())) {
+                  this.logDebug(
+                     "Finished finding a path from "
+                        + start
+                        + " to "
+                        + goal
+                        + ". "
+                        + this.current.getPath().getNumNodesConsidered()
+                        + " nodes considered"
+                  );
+               } else {
+                  this.logDebug(
+                     "Found path segment from "
+                        + start
+                        + " towards "
+                        + goal
+                        + ". "
+                        + this.current.getPath().getNumNodesConsidered()
+                        + " nodes considered"
+                  );
+               }
+            }
+         } finally {
+            synchronized (this.pathCalcLock) {
+               if (this.inProgress == pathfinder) this.inProgress = null;
+            }
          }
       }
    }
