@@ -7,8 +7,6 @@ import com.player2.playerengine.util.helpers.StorageHelper;
 import com.player2.playerengine.util.time.TimerGame;
 import com.player2.playerengine.automaton.api.pathing.goals.Goal;
 import com.player2.playerengine.automaton.api.utils.input.Input;
-import com.player2.playerengine.automaton.pathing.movement.MovementHelper;
-import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Blocks;
 
@@ -18,6 +16,7 @@ public class GetOutOfWaterTask extends CustomBaritoneGoalTask {
 
    @Override
    protected void onStart() {
+      this.cachedGoal = null;
    }
 
    @Override
@@ -61,7 +60,7 @@ public class GetOutOfWaterTask extends CustomBaritoneGoalTask {
 
    @Override
    protected Goal newGoal(PlayerEngineController mod) {
-      return new GetOutOfWaterTask.EscapeFromWaterGoal(mod);
+      return FluidEscapeGoal.fromWater(mod.getPlayer());
    }
 
    @Override
@@ -77,42 +76,5 @@ public class GetOutOfWaterTask extends CustomBaritoneGoalTask {
    @Override
    public boolean isFinished() {
       return !this.controller.getPlayer().isInWater() && this.controller.getPlayer().onGround();
-   }
-
-   private class EscapeFromWaterGoal implements Goal {
-      private PlayerEngineController mod;
-
-      private EscapeFromWaterGoal(PlayerEngineController mod) {
-         this.mod = mod;
-      }
-
-      private boolean isWater(int x, int y, int z) {
-         return this.mod.getWorld() == null ? false : MovementHelper.isWater(this.mod.getWorld().getBlockState(new BlockPos(x, y, z)));
-      }
-
-      private boolean isWaterAdjacent(int x, int y, int z) {
-         return this.isWater(x + 1, y, z)
-            || this.isWater(x - 1, y, z)
-            || this.isWater(x, y, z + 1)
-            || this.isWater(x, y, z - 1)
-            || this.isWater(x + 1, y, z - 1)
-            || this.isWater(x + 1, y, z + 1)
-            || this.isWater(x - 1, y, z - 1)
-            || this.isWater(x - 1, y, z + 1);
-      }
-
-      @Override
-      public boolean isInGoal(int x, int y, int z) {
-         return !this.isWater(x, y, z) && !this.isWaterAdjacent(x, y, z);
-      }
-
-      @Override
-      public double heuristic(int x, int y, int z) {
-         if (this.isWater(x, y, z)) {
-            return 1.0;
-         } else {
-            return this.isWaterAdjacent(x, y, z) ? 0.5 : 0.0;
-         }
-      }
    }
 }

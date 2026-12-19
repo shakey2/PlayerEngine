@@ -1,3 +1,5 @@
+import java.time.Duration
+
 architectury {
     common rootProject.enabled_platforms.split(',')
 }
@@ -228,6 +230,16 @@ def enchantingSelfTest = tasks.register('enchantingSelfTest') {
     group = 'verification'
     description = 'Runs the pure common enchanting/session/observer self-tests.'
     dependsOn enchantingCommonSelfTests
+}
+
+def fluidEscapeGoalSelfTest = tasks.register('fluidEscapeGoalSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks nonblocking fluid escape goals during path search and publication.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass.set('com.player2.playerengine.tasks.movement.FluidEscapeGoalSelfTest')
+    enableAssertions = true
+    timeout.set(Duration.ofSeconds(60))
 }
 
 def experienceRewardSelfTestClasses = [
@@ -485,6 +497,7 @@ tasks.named('check') {
     dependsOn memoryExtractionValidatorSelfTest
     dependsOn enchantingSelfTest
     dependsOn experienceRewardSelfTest
+    dependsOn fluidEscapeGoalSelfTest
     dependsOn player2RoutingSelfTests
 }
 

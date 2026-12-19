@@ -10,7 +10,6 @@ import com.player2.playerengine.util.progresscheck.MovementProgressChecker;
 import com.player2.playerengine.automaton.api.pathing.goals.Goal;
 import com.player2.playerengine.automaton.api.utils.Rotation;
 import com.player2.playerengine.automaton.api.utils.input.Input;
-import com.player2.playerengine.automaton.pathing.movement.MovementHelper;
 import java.util.Optional;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
@@ -47,6 +46,7 @@ public class EscapeFromLavaTask extends CustomBaritoneGoalTask {
 
    @Override
    protected void onStart() {
+      this.cachedGoal = null;
       PlayerEngineController mod = this.controller;
       mod.getBehaviour().push();
       mod.getBaritone().getExploreProcess().onLostControl();
@@ -193,7 +193,7 @@ public class EscapeFromLavaTask extends CustomBaritoneGoalTask {
 
    @Override
    protected Goal newGoal(PlayerEngineController mod) {
-      return new EscapeFromLavaTask.EscapeFromLavaGoal();
+      return FluidEscapeGoal.fromLava(mod.getPlayer(), this.strength);
    }
 
    @Override
@@ -210,46 +210,5 @@ public class EscapeFromLavaTask extends CustomBaritoneGoalTask {
    @Override
    protected String toDebugString() {
       return "Escaping lava";
-   }
-
-   private class EscapeFromLavaGoal implements Goal {
-      private boolean isLava(int x, int y, int z) {
-         return EscapeFromLavaTask.this.controller.getWorld() == null
-            ? false
-            : MovementHelper.isLava(EscapeFromLavaTask.this.controller.getWorld().getBlockState(new BlockPos(x, y, z)));
-      }
-
-      private boolean isLavaAdjacent(int x, int y, int z) {
-         return this.isLava(x + 1, y, z)
-            || this.isLava(x - 1, y, z)
-            || this.isLava(x, y, z + 1)
-            || this.isLava(x, y, z - 1)
-            || this.isLava(x + 1, y, z - 1)
-            || this.isLava(x + 1, y, z + 1)
-            || this.isLava(x - 1, y, z - 1)
-            || this.isLava(x - 1, y, z + 1);
-      }
-
-      private boolean isWater(int x, int y, int z) {
-         return EscapeFromLavaTask.this.controller.getWorld() == null
-            ? false
-            : MovementHelper.isWater(EscapeFromLavaTask.this.controller.getWorld().getBlockState(new BlockPos(x, y, z)));
-      }
-
-      @Override
-      public boolean isInGoal(int x, int y, int z) {
-         return !this.isLava(x, y, z) && !this.isLavaAdjacent(x, y, z);
-      }
-
-      @Override
-      public double heuristic(int x, int y, int z) {
-         if (this.isLava(x, y, z)) {
-            return EscapeFromLavaTask.this.strength;
-         } else if (this.isLavaAdjacent(x, y, z)) {
-            return EscapeFromLavaTask.this.strength * 0.5F;
-         } else {
-            return this.isWater(x, y, z) ? -100.0 : 0.0;
-         }
-      }
    }
 }
