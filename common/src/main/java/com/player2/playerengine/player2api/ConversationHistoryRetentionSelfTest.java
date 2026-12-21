@@ -65,6 +65,10 @@ public final class ConversationHistoryRetentionSelfTest {
         try {
             reloadRetryChecks();
             previousPlayerMessageChecks();
+            fullLengthReloadChecks();
+            outboundRequestCapsChecks();
+            lifecycleFlushChecks();
+            lifecycleCloseResultChecks();
             concurrentReceiptAndAuthorityChecks();
             authorityAndCorruptionChecks();
             receiptPersistenceChecks();
@@ -1262,6 +1266,293 @@ public final class ConversationHistoryRetentionSelfTest {
             Files.deleteIfExists(beforeFile);
             Files.deleteIfExists(afterFile);
             Files.deleteIfExists(tempDir);
+        }
+    }
+
+    /** A saved message comes back exactly as saved: no reload-time content cap (Part 1a). */
+    static void fullLengthReloadChecks() throws Exception {
+        Path dir = Files.createTempDirectory("playerengine-full-length-");
+        Path file = dir.resolve("conversation.jsonl");
+        Path legacyFile = dir.resolve("legacy.jsonl");
+        try {
+            String user = "u".repeat(1_990) + "END-USER-1";
+            String assistant = "u".repeat(1_990) + "END-ASST-1";
+            ConversationHistory history = new ConversationHistory("system", file);
+            require(history.tryAddUserMessage(user, false, null) == ConversationHistory.AdmissionResult.ADDED,
+                    "the 2,000-character user message must be admitted");
+            history.addAssistantMessage(assistant, null);
+            history.saveNow();
+            ConversationHistory reloaded = new ConversationHistory("system", file);
+            require(countContent(reloaded, user) == 1 && countContent(reloaded, assistant) == 1,
+                    "2,000-character user and assistant messages must reload with exact content");
+
+            String longContent = longContent("END-LONG-40K");
+            JsonObject longRow = new JsonObject();
+            longRow.addProperty("role", "user");
+            longRow.addProperty("content", longContent);
+            require(reloaded.tryAddHistory(longRow, false, null) == ConversationHistory.AdmissionResult.ADDED,
+                    "general JSON admission must accept a valid 40,000-character row");
+            reloaded.saveNow();
+            ConversationHistory second = new ConversationHistory("system", file);
+            require(countContent(second, longContent) == 1, "a 40,000-character row must survive the first reload");
+            second.saveNow();
+            ConversationHistory third = new ConversationHistory("system", file);
+            require(countContent(third, longContent) == 1 && longContent.length() == 40_000,
+                    "a 40,000-character row must survive save, reload, save and reload with its suffix");
+
+            String legacyContent = longContent("END-LEGACY-40K");
+            JsonObject legacySystem = new JsonObject();
+            legacySystem.addProperty("role", "system");
+            legacySystem.addProperty("content", "legacy-system");
+            JsonObject legacyRow = new JsonObject();
+            legacyRow.addProperty("role", "assistant");
+            legacyRow.addProperty("content", legacyContent);
+            Files.writeString(legacyFile, legacySystem + "\n" + legacyRow + "\n", StandardCharsets.UTF_8);
+            ConversationHistory legacy = new ConversationHistory("system", legacyFile);
+            require(countContent(legacy, legacyContent) == 1, "a directly persisted long row must reload exactly");
+            legacy.saveNow();
+            require(countContent(new ConversationHistory("system", legacyFile), legacyContent) == 1,
+                    "a directly persisted long row must survive a save and a second reload");
+        } finally {
+            deleteTree(dir);
+        }
+    }
+
+    /** Full-length memory never moves the outbound request limits (LogEgressGuard caps stay). */
+    static void outboundRequestCapsChecks() throws Exception {
+        Path dir = Files.createTempDirectory("playerengine-outbound-caps-");
+        Path file = dir.resolve("conversation.jsonl");
+        try {
+            String longContent = longContent("END-CAPS-40K");
+            JsonObject longRow = new JsonObject();
+            longRow.addProperty("role", "user");
+            longRow.addProperty("content", longContent);
+            ConversationHistory history = new ConversationHistory("system", file);
+            require(history.tryAddHistory(longRow, false, null) == ConversationHistory.AdmissionResult.ADDED,
+                    "the long caps fixture row must be admitted");
+            for (int i = 0; i < 6; i++) {
+                history.addUserMessage("caps-user-" + i + "-" + "x".repeat(3_000), null);
+            }
+            history.saveNow();
+            ConversationHistory reloaded = new ConversationHistory("system", file);
+            com.google.gson.JsonArray capped = reloaded.getCappedMessages("lifecycle self-test");
+            int total = 0;
+            for (JsonElement element : capped) {
+                JsonObject row = element.getAsJsonObject();
+                int length = row.has("content") ? row.get("content").getAsString().length() : 0;
+                require(length <= 32_768, "every outbound message must stay at or below 32,768 characters");
+                total += length;
+            }
+            require(total <= 24_576, "the outbound request must stay at or below 24,576 content characters");
+            require(capped.size() <= 32, "the outbound request must stay at or below 32 messages");
+            require(countContent(reloaded, longContent) == 1,
+                    "building the capped request must not change the in-memory long row");
+            reloaded.saveNow();
+            require(countContent(new ConversationHistory("system", file), longContent) == 1,
+                    "the saved row after a capped request must still equal the 40,000-character source");
+        } finally {
+            deleteTree(dir);
+        }
+    }
+
+    /** Lifecycle flush: one checked save, fail-closed refusals as results, never an exception (Part 1b). */
+    static void lifecycleFlushChecks() throws Exception {
+        Path dir = Files.createTempDirectory("playerengine-lifecycle-flush-");
+        try {
+            Path file = dir.resolve("conversation.jsonl");
+            ConversationHistory history = new ConversationHistory("system", file);
+            for (int i = 1; i <= 3; i++) {
+                require(history.tryAddUserMessage("flush-marker-" + i, false, null)
+                                == ConversationHistory.AdmissionResult.ADDED,
+                        "lifecycle fixture user messages must be admitted");
+            }
+            require(!Files.exists(file) || !Files.readString(file).contains("flush-marker-3"),
+                    "three user messages alone must not reach disk before the lifecycle flush");
+            require(ConversationHistory.flushForLifecycle(history, "server_stopping")
+                            == ConversationHistory.SaveResult.SAVED,
+                    "a healthy current-authority flush must report SAVED");
+            List<String> reloaded = contents(new ConversationHistory("system", file));
+            require(reloaded.indexOf("flush-marker-1") >= 0
+                            && reloaded.indexOf("flush-marker-1") < reloaded.indexOf("flush-marker-2")
+                            && reloaded.indexOf("flush-marker-2") < reloaded.indexOf("flush-marker-3"),
+                    "a fresh instance must contain all three flushed turns in order");
+
+            Path doubtFile = dir.resolve("doubt.jsonl");
+            writeReceiptDoubtFile(doubtFile);
+            ConversationHistory doubt = new ConversationHistory("system", doubtFile);
+            doubt.addUserMessage("doubt-unsaved", null);
+            byte[] doubtBefore = Files.readAllBytes(doubtFile);
+            require(ConversationHistory.flushForLifecycle(doubt, "server_stopping")
+                            == ConversationHistory.SaveResult.DURABILITY_DISABLED,
+                    "receipt metadata in doubt must report DURABILITY_DISABLED");
+            require(java.util.Arrays.equals(doubtBefore, Files.readAllBytes(doubtFile)),
+                    "receipt metadata in doubt must leave the file bytes unchanged");
+
+            Path staleFile = dir.resolve("stale.jsonl");
+            ConversationHistory stale = new ConversationHistory("system", staleFile);
+            ConversationHistory newer = new ConversationHistory("system", staleFile);
+            newer.addUserMessage("newer-authority", null);
+            newer.saveNow();
+            stale.addUserMessage("stale-unsaved", null);
+            byte[] staleBefore = Files.readAllBytes(staleFile);
+            require(ConversationHistory.flushForLifecycle(stale, "server_stopping")
+                            == ConversationHistory.SaveResult.STALE_AUTHORITY,
+                    "an older instance on the same path must report STALE_AUTHORITY");
+            require(java.util.Arrays.equals(staleBefore, Files.readAllBytes(staleFile)),
+                    "a stale-authority flush must leave the newer file bytes unchanged");
+
+            Path parentIsFile = dir.resolve("not-a-directory");
+            Files.writeString(parentIsFile, "x", StandardCharsets.UTF_8);
+            ConversationHistory unwritable = new ConversationHistory("system", parentIsFile.resolve("conversation.jsonl"));
+            unwritable.addUserMessage("cannot-write", null);
+            require(ConversationHistory.flushForLifecycle(unwritable, "server_stopping")
+                            == ConversationHistory.SaveResult.WRITE_FAILED,
+                    "a write failure must be reported as WRITE_FAILED without an exception");
+
+            require(ConversationHistory.flushForLifecycle(null, "x") == ConversationHistory.SaveResult.NO_HISTORY,
+                    "a null history must report NO_HISTORY");
+            require(ConversationHistory.flushForLifecycle(new ConversationHistory("system"), "x")
+                            == ConversationHistory.SaveResult.NO_FILE,
+                    "an in-memory history must report NO_FILE");
+
+            lifecycleCloseFencesStartedCompaction(dir.resolve("compaction.jsonl"));
+        } finally {
+            deleteTree(dir);
+        }
+    }
+
+    /** An already-started summary cannot commit after the lifecycle close (existing generation fence). */
+    private static void lifecycleCloseFencesStartedCompaction(Path file) throws Exception {
+        ConversationHistory history = new ConversationHistory("system", file);
+        for (int i = 0; i < 15; i++) history.addUserMessage("compaction-source-" + i, null);
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Player2APIService blocked = responding(() -> {
+            entered.countDown();
+            await(release);
+            return validSummaryResponse();
+        });
+        try {
+            history.addAssistantMessage("compaction-trigger", blocked);
+            await(entered);
+            require(ConversationHistory.flushForLifecycle(history, "controller_unregistered")
+                            == ConversationHistory.SaveResult.SAVED,
+                    "the lifecycle flush must not wait for an in-flight summary");
+        } finally {
+            release.countDown();
+            awaitCompaction(history);
+        }
+        byte[] afterClose = Files.readAllBytes(file);
+        List<JsonObject> memoryAfterClose = history.getListJSON();
+        require(java.util.Arrays.equals(afterClose, Files.readAllBytes(file))
+                        && Files.readString(file).contains("compaction-trigger"),
+                "a summary finishing after the close must not rewrite the flushed file");
+        require(history.getListJSON().equals(memoryAfterClose)
+                        && history.getListJSON().stream().noneMatch(ConversationHistory::isTaggedSummaryFailure)
+                        && countContent(history, "compaction-source-0") == 1,
+                "a summary finishing after the close must not replace the raw history");
+    }
+
+    /** 1d: first close wins, the write block at the fence, and a deleted folder that stays absent. */
+    static void lifecycleCloseResultChecks() throws Exception {
+        Path dir = Files.createTempDirectory("playerengine-lifecycle-close-");
+        try {
+            ConversationHistory savedFirst = new ConversationHistory("system", dir.resolve("saved.jsonl"));
+            savedFirst.addUserMessage("saved-first", null);
+            require(ConversationHistory.flushForLifecycle(savedFirst, "controller_unregistered")
+                            == ConversationHistory.SaveResult.SAVED, "first preserving close must save");
+            require(ConversationHistory.closeWithoutSaveForLifecycle(savedFirst, "discard")
+                            == ConversationHistory.SaveResult.SAVED
+                            && savedFirst.saveNowChecked() == ConversationHistory.SaveResult.SAVED,
+                    "a later skip must not downgrade a cached SAVED");
+
+            Path skippedFile = dir.resolve("skipped.jsonl");
+            ConversationHistory skippedFirst = new ConversationHistory("system", skippedFile);
+            skippedFirst.addUserMessage("canonical", null);
+            skippedFirst.saveNow();
+            skippedFirst.addUserMessage("unsaved-tail", null);
+            byte[] skippedBefore = Files.readAllBytes(skippedFile);
+            require(ConversationHistory.closeWithoutSaveForLifecycle(skippedFirst, "discard")
+                            == ConversationHistory.SaveResult.SKIPPED, "a non-persisting close must report SKIPPED");
+            require(ConversationHistory.flushForLifecycle(skippedFirst, "server_stopping")
+                            == ConversationHistory.SaveResult.SKIPPED
+                            && skippedFirst.saveNowChecked() == ConversationHistory.SaveResult.SKIPPED,
+                    "a later preserving close must not upgrade SKIPPED");
+            skippedFirst.saveNow();
+            require(java.util.Arrays.equals(skippedBefore, Files.readAllBytes(skippedFile)),
+                    "later void saves on a skipped history must make zero writes");
+
+            Path failedFile = dir.resolve("failed.jsonl");
+            writeReceiptDoubtFile(failedFile);
+            ConversationHistory failedFirst = new ConversationHistory("system", failedFile);
+            require(ConversationHistory.flushForLifecycle(failedFirst, "controller_unregistered")
+                            == ConversationHistory.SaveResult.DURABILITY_DISABLED
+                            && ConversationHistory.flushForLifecycle(failedFirst, "server_stopping")
+                            == ConversationHistory.SaveResult.DURABILITY_DISABLED
+                            && ConversationHistory.closeWithoutSaveForLifecycle(failedFirst, "discard")
+                            == ConversationHistory.SaveResult.DURABILITY_DISABLED,
+                    "a failed first close keeps its cached result for every later close");
+
+            // Orphan body that is still the path authority: appends after the fence reach no save boundary.
+            Path orphanFile = dir.resolve("orphan.jsonl");
+            ConversationHistory orphan = new ConversationHistory("system", orphanFile);
+            orphan.addUserMessage("canonical-orphan", null);
+            orphan.saveNow();
+            byte[] orphanBefore = Files.readAllBytes(orphanFile);
+            require(ConversationHistory.closeWithoutSaveForLifecycle(orphan, "discard")
+                    == ConversationHistory.SaveResult.SKIPPED, "orphan skip-save must report SKIPPED");
+            for (int i = 0; i < 10; i++) {
+                orphan.addUserMessage("after-fence-user-" + i, null);
+                orphan.addAssistantMessage("after-fence-assistant-" + i, null);
+            }
+            orphan.clear();
+            require(java.util.Arrays.equals(orphanBefore, Files.readAllBytes(orphanFile)),
+                    "appends on the eighth-entry and pending-window boundaries after the fence must not write");
+
+            Path characterFolder = dir.resolve("character-folder");
+            ConversationHistory deleted = new ConversationHistory("system", characterFolder.resolve("conversation.jsonl"));
+            deleted.addUserMessage("before-delete", null);
+            deleted.saveNow();
+            require(ConversationHistory.closeWithoutSaveForLifecycle(deleted, "discard")
+                    == ConversationHistory.SaveResult.SKIPPED, "deletion discard must report SKIPPED");
+            deleteTree(characterFolder);
+            deleted.saveNow();
+            deleted.saveNowChecked();
+            ConversationHistory.flushForLifecycle(deleted, "server_stopping");
+            for (int i = 0; i < 9; i++) deleted.addAssistantMessage("late-" + i, null);
+            deleted.clear();
+            require(!Files.exists(characterFolder), "a deleted character folder must never be recreated");
+        } finally {
+            deleteTree(dir);
+        }
+    }
+
+    private static void writeReceiptDoubtFile(Path file) throws Exception {
+        // Two private metadata lines: the receipt ledger is in doubt, so every durable write fails closed.
+        Files.writeString(file,
+                "{\"_playerengine_internal\":{\"v\":1}}\n{\"_playerengine_internal\":{\"v\":1}}\n"
+                        + "{\"role\":\"system\",\"content\":\"system\"}\n{\"role\":\"user\",\"content\":\"doubt-seed\"}\n",
+                StandardCharsets.UTF_8);
+    }
+
+    private static String longContent(String suffix) {
+        return "L".repeat(40_000 - suffix.length()) + suffix;
+    }
+
+    private static List<String> contents(ConversationHistory history) {
+        List<String> out = new ArrayList<>();
+        for (JsonObject row : history.getListJSON()) {
+            if (row.has("content")) out.add(row.get("content").getAsString());
+        }
+        return out;
+    }
+
+    static void deleteTree(Path root) throws java.io.IOException {
+        if (root == null || !Files.exists(root)) return;
+        try (java.util.stream.Stream<Path> walk = Files.walk(root)) {
+            for (Path path : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(path);
+            }
         }
     }
 

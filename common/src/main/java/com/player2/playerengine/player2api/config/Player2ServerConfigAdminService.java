@@ -115,6 +115,10 @@ public final class Player2ServerConfigAdminService {
                 percent(cfg.getModIntelligenceMinQueryConfidence(), 0.50));
 
         fields.put("botTtsPlaybackAckEnabled", bool(cfg.isBotTtsPlaybackAckEnabled()));
+        fields.put("peerTalkRestraintHardGateEnabled", bool(cfg.isPeerTalkRestraintHardGateEnabled()));
+        fields.put("peerTalkRestraintGateThreshold", integer(cfg.getPeerTalkRestraintGateThresholdClamped()));
+        fields.put("peerTalkRestraintCooldownSeconds",
+                integer((int) Math.round(cfg.getPeerTalkRestraintCooldownSecondsClamped())));
         fields.put("serverOverridesPlayerConfig", bool(cfg.isServerOverridesPlayerConfig()));
         fields.put("companionSpawnAtLastDisconnectLocation",
                 bool(cfg.isCompanionSpawnAtLastDisconnectLocation()));
@@ -273,6 +277,12 @@ public final class Player2ServerConfigAdminService {
                     cfg::setModIntelligenceMinQueryConfidence);
 
             case "botTtsPlaybackAckEnabled" -> setBoolean(value, cfg::setBotTtsPlaybackAckEnabled);
+            case "peerTalkRestraintHardGateEnabled" -> setBoolean(value,
+                    cfg::setPeerTalkRestraintHardGateEnabled);
+            case "peerTalkRestraintGateThreshold" -> setInteger(value, 2, 20,
+                    cfg::setPeerTalkRestraintGateThreshold);
+            case "peerTalkRestraintCooldownSeconds" -> setInteger(value, 1, 60,
+                    v -> cfg.setPeerTalkRestraintCooldownSeconds(v));
             case "serverOverridesPlayerConfig" -> setBoolean(value, cfg::setServerOverridesPlayerConfig);
             case "companionSpawnAtLastDisconnectLocation" -> setBoolean(value,
                     cfg::setCompanionSpawnAtLastDisconnectLocation);

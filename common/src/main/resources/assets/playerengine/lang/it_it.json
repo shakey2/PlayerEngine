@@ -332,5 +332,6 @@
   "message.playerengine.gather.counts_unverified": "Non è stato possibile controllare alla fine gli oggetti raccolti, quindi potrebbero esserne stati raccolti più di quanti ne siano stati riportati.",
   "message.playerengine.farming.setup.cane.preflight_failed": "La scelta del sito per la canna da zucchero non è riuscita: %s. Non è stata apportata alcuna modifica alla fattoria.",
   "message.playerengine.farming.setup.cane.failed": "La preparazione del fossato per la canna da zucchero in %s non è riuscita: %s (%s basi di canna vive, %s posizioni libere; %s piantate questa volta).",
-  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "La preparazione del fossato per la canna da zucchero in %s non è riuscita: %s. Non è stato possibile verificare il numero attuale di basi di canna vive e di posizioni libere; %s piantate questa volta."
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "La preparazione del fossato per la canna da zucchero in %s non è riuscita: %s. Non è stato possibile verificare il numero attuale di basi di canna vive e di posizioni libere; %s piantate questa volta.",
+  "message.playerengine.conversation.history_not_saved": "Non è stato possibile salvare la conversazione recente."
 }

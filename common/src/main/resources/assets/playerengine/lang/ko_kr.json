@@ -332,5 +332,6 @@
   "message.playerengine.gather.counts_unverified": "주운 아이템의 최종 확인을 실행할 수 없어, 보고된 것보다 더 많은 아이템을 주웠을 수 있습니다.",
   "message.playerengine.farming.setup.cane.preflight_failed": "사탕수수 장소를 선택하지 못했습니다: %s. 농장은 변경되지 않았습니다.",
   "message.playerengine.farming.setup.cane.failed": "%s에서 사탕수수 도랑을 만들지 못했습니다: %s (살아 있는 사탕수수 밑동 %s개, 빈 자리 %s곳; 이번에 심은 수 %s개).",
-  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%s에서 사탕수수 도랑을 만들지 못했습니다: %s. 살아 있는 사탕수수 밑동과 빈 자리의 현재 수를 확인할 수 없습니다; 이번에 %s개를 심었습니다."
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%s에서 사탕수수 도랑을 만들지 못했습니다: %s. 살아 있는 사탕수수 밑동과 빈 자리의 현재 수를 확인할 수 없습니다; 이번에 %s개를 심었습니다.",
+  "message.playerengine.conversation.history_not_saved": "최근 대화를 저장하지 못했습니다."
 }

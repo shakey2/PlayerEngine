@@ -266,6 +266,8 @@ public final class Player2ServerConfigHolder {
         c.setDeepCheckMaxAttemptsPerTurn(c.getDeepCheckMaxAttemptsPerTurnClamped());
         c.setDeepCheckCallsPerWindow(c.getDeepCheckCallsPerWindowClamped());
         c.setDeepCheckWindowMinutes(c.getDeepCheckWindowMinutesClamped());
+        c.setPeerTalkRestraintGateThreshold(c.getPeerTalkRestraintGateThresholdClamped());
+        c.setPeerTalkRestraintCooldownSeconds(c.getPeerTalkRestraintCooldownSecondsClamped());
         c.setDeepCheckWeakBelowScore(normalizeUnitInterval(c.getDeepCheckWeakBelowScore(), 0.015));
         c.setDeepCheckWeakGapRatio(normalizeUnitInterval(c.getDeepCheckWeakGapRatio(), 0.15));
         c.setDeepCheckWeakTokenCoverage(normalizeUnitInterval(c.getDeepCheckWeakTokenCoverage(), 0.35));

@@ -4,6 +4,8 @@ import com.player2.playerengine.automaton.api.enchanting.CompanionEnchantingComm
 import com.player2.playerengine.automaton.api.enchanting.CompanionEnchantingCommitResult;
 import com.player2.playerengine.automaton.api.enchanting.CompanionEnchantingSnapshot;
 import com.player2.playerengine.automaton.api.enchanting.CompanionEnchantingStatePort;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -49,6 +51,59 @@ public final class AgentStatusSelfTest {
                 port(new CompanionEnchantingSnapshot(
                         CompanionEnchantingSnapshot.Availability.AVAILABLE,
                         STATE_GENERATION, 5L, 17, 8)))));
+        activeEffectsOmittedWhenNone();
+        activeEffectsStableOrder();
+        activeEffectsCappedToLimit();
+        secondsRounding();
+    }
+
+    private static AgentStatus.EffectView effect(String id, int ticks) {
+        return new AgentStatus.EffectView(id, ticks, false);
+    }
+
+    private static void activeEffectsOmittedWhenNone() {
+        assert AgentStatus.projectActiveEffects(List.of()).isEmpty();
+        assert AgentStatus.projectActiveEffects(null).isEmpty();
+    }
+
+    private static void activeEffectsStableOrder() {
+        AgentStatus.EffectView speed = effect("minecraft:speed", 600);
+        AgentStatus.EffectView poison = effect("minecraft:poison", 80);
+        AgentStatus.EffectView absorption = new AgentStatus.EffectView("minecraft:absorption", -1, true);
+        String expected = "minecraft:absorption infinite, minecraft:poison 4s, minecraft:speed 30s";
+        assert expected.equals(AgentStatus.projectActiveEffects(List.of(speed, poison, absorption)).orElse(null));
+        assert expected.equals(AgentStatus.projectActiveEffects(List.of(absorption, speed, poison)).orElse(null));
+    }
+
+    private static void activeEffectsCappedToLimit() {
+        List<AgentStatus.EffectView> twelve = new ArrayList<>();
+        for (int i = 0; i < 12; i++) {
+            twelve.add(effect("minecraft:e" + (char) ('a' + i), 100));
+        }
+        String capped = AgentStatus.projectActiveEffects(twelve).orElseThrow();
+        assert capped.endsWith(", +4 more") : capped;
+        assert capped.length() <= AgentStatus.MAX_ACTIVE_EFFECTS_CHARS;
+        assert capped.split(", ").length == 9 : capped;
+
+        String longId = "modid:" + "x".repeat(194);
+        String cut = AgentStatus.projectActiveEffects(List.of(effect(longId, 20))).orElseThrow();
+        assert cut.equals(longId.substring(0, AgentStatus.MAX_EFFECT_ID_CHARS) + " 1s") : cut;
+
+        List<AgentStatus.EffectView> longIds = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            longIds.add(effect("m" + i + ":" + "y".repeat(80), 600));
+        }
+        String bounded = AgentStatus.projectActiveEffects(longIds).orElseThrow();
+        assert bounded.length() <= AgentStatus.MAX_ACTIVE_EFFECTS_CHARS : bounded.length();
+        int listed = bounded.substring(0, bounded.indexOf(", +")).split(", ").length;
+        assert bounded.endsWith(", +" + (8 - listed) + " more") : bounded;
+        assert listed < 8;
+    }
+
+    private static void secondsRounding() {
+        assert "minecraft:speed 1s".equals(AgentStatus.projectActiveEffects(List.of(effect("minecraft:speed", 1))).orElse(null));
+        assert "minecraft:speed 1s".equals(AgentStatus.projectActiveEffects(List.of(effect("minecraft:speed", 20))).orElse(null));
+        assert "minecraft:speed 2s".equals(AgentStatus.projectActiveEffects(List.of(effect("minecraft:speed", 21))).orElse(null));
     }
 
     private static CompanionEnchantingStatePort port(CompanionEnchantingSnapshot snapshot) {

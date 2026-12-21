@@ -38,6 +38,158 @@ public final class PlayerEngineControllerSelfTest {
         schedulingGuardRejectsStoppedAndQueuesOnlyOffThread();
         failedRetryMapsToOneBoundedControllerEvent();
         recoveryHotPathNeverReadsSnapshot();
+        try {
+            lifecycleDisposalFlushesBeforeRemoval();
+            constructorlessControllerReadsOpenAndClosesOnce();
+        } catch (Exception failure) {
+            AssertionError assertion = new AssertionError("lifecycle disposal self-test failed");
+            assertion.initCause(failure);
+            throw assertion;
+        }
+    }
+
+    /**
+     * Self-test fixtures make controllers without the constructor (Unsafe). Such a controller reads as open, and its
+     * first lifecycle close is still exactly-once and sticky: a repeat or a racing close runs no second close.
+     */
+    private static void constructorlessControllerReadsOpenAndClosesOnce() throws Exception {
+        EntityCountingController single = allocateWithoutConstructor(EntityCountingController.class);
+        require(!single.isLifecycleClosed() && single.lifecycleCloseResult() == null,
+                "a controller made without its constructor must read as open, never closed");
+        EntityCountingController.ENTITY_READS.set(0);
+        com.player2.playerengine.player2api.ConversationHistory.SaveResult first = single.closeForLifecycle("selftest");
+        int readsOfOneClose = EntityCountingController.ENTITY_READS.get();
+        require(readsOfOneClose > 0 && single.isLifecycleClosed() && single.lifecycleCloseResult() == first
+                        && first == com.player2.playerengine.player2api.ConversationHistory.SaveResult.NO_HISTORY,
+                "the first close of a constructor-less controller must run and stick; was " + first);
+        require(single.closeForLifecycle("selftest_again") == first
+                        && EntityCountingController.ENTITY_READS.get() == readsOfOneClose
+                        && single.isLifecycleClosed(),
+                "a repeated close must return the first result and run no second close");
+
+        EntityCountingController raced = allocateWithoutConstructor(EntityCountingController.class);
+        EntityCountingController.ENTITY_READS.set(0);
+        java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+        java.util.List<Thread> racers = new java.util.ArrayList<>();
+        java.util.Set<com.player2.playerengine.player2api.ConversationHistory.SaveResult> results =
+                java.util.concurrent.ConcurrentHashMap.newKeySet();
+        for (int i = 0; i < 8; i++) {
+            Thread racer = new Thread(() -> {
+                try {
+                    go.await();
+                    results.add(raced.closeForLifecycle("selftest_race"));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }, "constructorless-close-" + i);
+            racers.add(racer);
+            racer.start();
+        }
+        go.countDown();
+        for (Thread racer : racers) {
+            racer.join(30_000L);
+            require(!racer.isAlive(), "a racing lifecycle close did not finish");
+        }
+        require(EntityCountingController.ENTITY_READS.get() == readsOfOneClose
+                        && results.equals(java.util.Set.of(first)) && raced.isLifecycleClosed(),
+                "racing closes must run exactly one close; entity reads " + EntityCountingController.ENTITY_READS.get()
+                        + " (one close: " + readsOfOneClose + "), results " + results);
+    }
+
+    private static <T> T allocateWithoutConstructor(Class<T> type) throws Exception {
+        Class<?> unsafe = Class.forName("sun.misc.Unsafe");
+        java.lang.reflect.Field singleton = unsafe.getDeclaredField("theUnsafe");
+        singleton.setAccessible(true);
+        return type.cast(unsafe.getMethod("allocateInstance", Class.class).invoke(singleton.get(null), type));
+    }
+
+    /** Counts entity lookups, which only a running close makes (fence lookup and terminal cleanup). */
+    private static final class EntityCountingController extends PlayerEngineController {
+        static final AtomicInteger ENTITY_READS = new AtomicInteger();
+
+        private EntityCountingController() { super(null, null, null); }
+
+        @Override
+        public net.minecraft.world.entity.LivingEntity getEntity() {
+            ENTITY_READS.incrementAndGet();
+            return null;
+        }
+    }
+
+    /**
+     * Removal through the real ordered helper and the real AIPersistantData -> ConversationHistory flush chain:
+     * fence -> terminal marker append -> flush -> scanner -> registry removal, and scanner/removal still run after a
+     * terminal-cleanup failure or a write failure.
+     */
+    private static void lifecycleDisposalFlushesBeforeRemoval() throws Exception {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("playerengine-controller-lifecycle-");
+        try {
+            java.nio.file.Path file = dir.resolve("conversation.jsonl");
+            java.util.List<String> order = disposeThroughLifecycle(file, false);
+            require(order.equals(java.util.List.of("fence", "terminal_marker", "flush_SAVED", "scanner",
+                            "registry_remove", "owned_state")),
+                    "removal must run fence, terminal cleanup, flush, scanner, then registry removal; was " + order);
+            String saved = java.nio.file.Files.readString(file);
+            require(saved.contains("latest-turn-before-removal") && saved.contains("terminal-cleanup-marker"),
+                    "the reload must contain the latest turn and the terminal cleanup marker");
+
+            java.util.List<String> failedCleanup = disposeThroughLifecycle(dir.resolve("cleanup-fails.jsonl"), true);
+            require(failedCleanup.equals(java.util.List.of("fence", "flush_SAVED", "scanner",
+                            "registry_remove", "owned_state")),
+                    "a failing terminal cleanup must not skip flush, scanner or removal; was " + failedCleanup);
+
+            java.nio.file.Path parentIsFile = dir.resolve("not-a-directory");
+            java.nio.file.Files.writeString(parentIsFile, "x");
+            java.util.List<String> failedWrite = disposeThroughLifecycle(parentIsFile.resolve("c.jsonl"), false);
+            require(failedWrite.equals(java.util.List.of("fence", "terminal_marker", "flush_WRITE_FAILED", "scanner",
+                            "registry_remove", "owned_state")),
+                    "a write failure must still close the scanner and remove the registry entry; was " + failedWrite);
+        } finally {
+            try (java.util.stream.Stream<java.nio.file.Path> walk = java.nio.file.Files.walk(dir)) {
+                for (java.nio.file.Path path : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                    java.nio.file.Files.deleteIfExists(path);
+                }
+            }
+        }
+    }
+
+    private static java.util.List<String> disposeThroughLifecycle(java.nio.file.Path file, boolean cleanupFails) {
+        com.player2.playerengine.player2api.ConversationHistory history =
+                new com.player2.playerengine.player2api.ConversationHistory("system", file);
+        history.addUserMessage("latest-turn-before-removal", null);
+        com.player2.playerengine.player2api.AIPersistantData data =
+                com.player2.playerengine.player2api.ConversationLifecycleSelfTest.lifecycleFixtureData(history);
+        com.player2.playerengine.player2api.AgentConversationData conversation =
+                com.player2.playerengine.player2api.ConversationLifecycleSelfTest.lifecycleFixtureConversation(data);
+        java.util.List<String> order = new java.util.ArrayList<>();
+        Object controller = new Object();
+        Object api = new Object();
+        Map<UUID, Object> apiRegistry = new HashMap<>(Map.of(ENTITY_UUID, api));
+        Map<UUID, Object> controllerRegistry = new HashMap<>(Map.of(ENTITY_UUID, controller)) {
+            @Override
+            public boolean remove(Object key, Object value) {
+                order.add("registry_remove");
+                return super.remove(key, value);
+            }
+        };
+        PlayerEngineController.unregisterLifecycleAuthority(ENTITY_UUID, controller, api, apiRegistry,
+                controllerRegistry,
+                expected -> PlayerEngineController.closeLifecycleResources(data, conversation,
+                        () -> {
+                            order.add(conversation.isLifecycleClosed() ? "fence" : "no_fence");
+                            if (cleanupFails) throw new IllegalStateException("simulated teardown failure");
+                            history.addSystemMessage("terminal-cleanup-marker", null);
+                            order.add("terminal_marker");
+                        },
+                        () -> {
+                            order.add("flush_" + history.closeResult());
+                            order.add("scanner");
+                        },
+                        "controller_unregistered"),
+                () -> order.add("owned_state"));
+        require(!controllerRegistry.containsKey(ENTITY_UUID) && !apiRegistry.containsKey(ENTITY_UUID),
+                "owned registry entries must be removed after the flush");
+        return order;
     }
 
     private static void acceptedAuthorizationRetriesOnlyWhenBindingIsAbsent() {

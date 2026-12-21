@@ -4,6 +4,7 @@
   "help.playerengine.unknown": "Unknown subcommand. Try /playerengine help",
 
   "message.playerengine.player2.request_failed": "Player2 couldn't complete that request. Check the connection or account status, then try again.",
+  "message.playerengine.conversation.history_not_saved": "Recent conversation could not be saved.",
 
   "help.playerengine.relog.short": "Re-authenticate every active companion with Player2.",
   "help.playerengine.relog.long": "Invalidates the cached Player2 auth token for each active companion so the next request forces a fresh sign-in.",

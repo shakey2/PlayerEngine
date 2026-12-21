@@ -92,6 +92,12 @@ public class Player2ServerRuntimeConfig implements BudgetThresholds {
     private double deepCheckWeakTokenCoverage = 0.35;
     private boolean forceDeepCheckOnEmpty = true;
 
+    // --- Optional limit on companion-to-companion replies (peer-talk restraint Option A; off by default) ---
+
+    private boolean peerTalkRestraintHardGateEnabled = false;
+    private int peerTalkRestraintGateThreshold = 4;
+    private double peerTalkRestraintCooldownSeconds = 8.0;
+
     // --- Jev command decisions (W5 controls) ---
 
     /** Gameplay defaults for both staging and release. Explicit server and player choices take precedence. */
@@ -597,6 +603,31 @@ public class Player2ServerRuntimeConfig implements BudgetThresholds {
         if (m < 1) return 1;
         if (m > 1440) return 1440;
         return m;
+    }
+
+    public boolean isPeerTalkRestraintHardGateEnabled() { return peerTalkRestraintHardGateEnabled; }
+    public void setPeerTalkRestraintHardGateEnabled(boolean v) { this.peerTalkRestraintHardGateEnabled = v; }
+
+    public int getPeerTalkRestraintGateThreshold() { return peerTalkRestraintGateThreshold; }
+    public void setPeerTalkRestraintGateThreshold(int v) { this.peerTalkRestraintGateThreshold = v; }
+
+    public int getPeerTalkRestraintGateThresholdClamped() {
+        int n = peerTalkRestraintGateThreshold;
+        if (n < 2) return 2;
+        if (n > 20) return 20;
+        return n;
+    }
+
+    public double getPeerTalkRestraintCooldownSeconds() { return peerTalkRestraintCooldownSeconds; }
+    public void setPeerTalkRestraintCooldownSeconds(double v) { this.peerTalkRestraintCooldownSeconds = v; }
+
+    /** Clamped to [1.0, 60.0]; NaN or infinite falls back to the 8.0 default. */
+    public double getPeerTalkRestraintCooldownSecondsClamped() {
+        double s = peerTalkRestraintCooldownSeconds;
+        if (Double.isNaN(s) || Double.isInfinite(s)) return 8.0;
+        if (s < 1.0) return 1.0;
+        if (s > 60.0) return 60.0;
+        return s;
     }
 
     public double getDeepCheckWeakBelowScore() { return deepCheckWeakBelowScore; }

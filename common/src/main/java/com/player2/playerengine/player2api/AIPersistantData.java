@@ -21,11 +21,12 @@ public class AIPersistantData {
     // permanent,
     // and persists across game state (not queue stuff)
 
-    private ConversationHistory conversationHistory;
+    // Published only under this object's monitor (rebind); volatile so unsynchronized readers see the current one.
+    private volatile ConversationHistory conversationHistory;
     private Character character;
     private PlayerEngineController mod;
     private String characterId;
-    private Path conversationHistoryFile;
+    private volatile Path conversationHistoryFile;
 
     /**
      * Per-companion current mood (Lightweight Companion Mood System — WS1). Never null; defaults to
@@ -64,21 +65,34 @@ public class AIPersistantData {
     }
 
     /**
+     * Offline lifecycle fixture only: the supplied history and in-memory defaults, with no world, config or
+     * network access (no character, controller, mood or additional-prompt file).
+     */
+    AIPersistantData(ConversationHistory history) {
+        this.conversationHistory = history;
+        this.conversationHistoryFile = history == null ? null : history.getHistoryFile();
+    }
+
+    /**
      * Re-resolves owner-scoped persistence after a controller gains its owner later in entity load.
      * This only moves from the current fallback/legacy path to the current owner's canonical path; it
      * never scans sibling owner directories, which would risk leaking another player's companion data.
+     *
+     * @return the old history's one checked save when the history path was rebound, else null. Every result
+     *         continues the rebind at once (target wins; a refused save may lose the unsaved old tail).
      */
-    public void rebindOwnerPersistenceIfChanged() {
+    public ConversationHistory.SaveResult rebindOwnerPersistenceIfChanged() {
         Path worldRoot = resolveWorldRootOrNull(mod);
         Path targetHistoryFile = getConversationHistoryFileOrNull(mod, worldRoot, this.characterId);
-        if (targetHistoryFile != null && !Objects.equals(this.conversationHistoryFile, targetHistoryFile)) {
-            invalidatePendingCompaction();
-            Path previousHistoryFile = this.conversationHistoryFile;
-            migrateLegacyHistoryIfPresent(this.character, this.characterId, worldRoot, targetHistoryFile, mod);
-            copyFileIfTargetMissing(previousHistoryFile, targetHistoryFile);
-            this.conversationHistoryFile = targetHistoryFile;
-            String systemPrompt = Prompts.getAINPCSystemPrompt(character, mod.getCommandExecutor().allCommands(), mod.getOwnerUsername());
-            this.conversationHistory = new ConversationHistory(withRelationshipSuffix(systemPrompt), this.conversationHistoryFile);
+        ConversationHistory.SaveResult oldHistorySave = null;
+        if (targetHistoryFile != null && !Objects.equals(this.conversationHistoryFile, targetHistoryFile)
+                && !isHistoryClosed()) {
+            // Built before the history lock: prompt assembly reads command/owner state only.
+            String basePrompt = withRelationshipSuffix(Prompts.getAINPCSystemPrompt(
+                    character, mod.getCommandExecutor().allCommands(), mod.getOwnerUsername()));
+            oldHistorySave = rebindHistoryIfChanged(targetHistoryFile,
+                    target -> migrateLegacyHistoryIfPresent(this.character, this.characterId, worldRoot, target, mod),
+                    basePrompt);
         }
 
         Path targetMoodFile = getMoodFileOrNull(mod, worldRoot, this.characterId);
@@ -94,6 +108,59 @@ public class AIPersistantData {
             this.additionalPromptFile = targetAdditionalPromptFile;
             loadAdditionalPromptFromDiskTolerant();
         }
+        return oldHistorySave;
+    }
+
+    /**
+     * 1d owner rebind of the history path, under this object's monitor: the single history-path authority. History
+     * admission ({@link #dumpEventQueueToConversationHistoryAndReturnLastEvent}), the reply append
+     * ({@link #addAssistantMessage}) and the lifecycle flush/close take the same monitor, so none of them can
+     * interleave between the old history's one checked save, the target-wins copy, the new history's construction
+     * and its publication. An entry admitted before the rebind is in the saved old file (and so in a missing
+     * target's copy); one admitted after it goes into the new history. Every save result continues at once
+     * (target wins; a refused save may lose the unsaved old tail, which the caller reports). A closed history is
+     * never rebound or reopened.
+     *
+     * @return the old history's checked save, or null when nothing was rebound
+     */
+    synchronized ConversationHistory.SaveResult rebindHistoryIfChanged(
+            Path targetHistoryFile, java.util.function.Consumer<Path> migrateLegacy, String basePrompt) {
+        if (targetHistoryFile == null || Objects.equals(this.conversationHistoryFile, targetHistoryFile)
+                || isHistoryClosed()) {
+            return null;
+        }
+        invalidatePendingCompaction();
+        // One non-closing checked save of the old history before copy/migration (1d owner rebind).
+        ConversationHistory.SaveResult oldHistorySave = rebindSaveOldHistory(this.conversationHistory);
+        Path previousHistoryFile = this.conversationHistoryFile;
+        migrateLegacy.accept(targetHistoryFile);
+        copyFileIfTargetMissing(previousHistoryFile, targetHistoryFile);
+        ConversationHistory rebound = new ConversationHistory(basePrompt, targetHistoryFile);
+        beforeRebindPublish();
+        this.conversationHistoryFile = targetHistoryFile;
+        this.conversationHistory = rebound;
+        return oldHistorySave;
+    }
+
+    /** Self-test hook between the rebind's copy/construction and its publication (production: nothing). */
+    void beforeRebindPublish() {
+    }
+
+    /** The rebind's one checked save; logged in the lifecycle format with reason {@code owner_rebind}. */
+    public static ConversationHistory.SaveResult rebindSaveOldHistory(ConversationHistory history) {
+        ConversationHistory.SaveResult result;
+        try {
+            result = history == null ? ConversationHistory.SaveResult.NO_HISTORY : history.saveNowChecked();
+        } catch (RuntimeException failed) {
+            result = ConversationHistory.SaveResult.WRITE_FAILED;
+        }
+        org.apache.logging.log4j.Logger logger = org.apache.logging.log4j.LogManager.getLogger(AIPersistantData.class);
+        if (result == ConversationHistory.SaveResult.SAVED) {
+            logger.info("conversation_history_flush reason=owner_rebind result={}", result);
+        } else {
+            logger.warn("conversation_history_flush reason=owner_rebind result={}", result);
+        }
+        return result;
     }
 
     private static void copyFileIfTargetMissing(Path source, Path target) {
@@ -175,7 +242,7 @@ public class AIPersistantData {
         return null;
     }
 
-    public void clearHistory() {
+    public synchronized void clearHistory() {
         conversationHistory.clear();
     }
 
@@ -222,13 +289,18 @@ public class AIPersistantData {
 
     public Event dumpEventQueueToConversationHistoryAndReturnLastEvent(Deque<Event> eventQueue, Player2APIService player2apiService){
         java.util.List<String> committedTurns = new java.util.ArrayList<>();
-        Event lastEvent = drainEventsToHistory(
-                eventQueue, conversationHistory, player2apiService, committedTurns);
+        Event lastEvent = drainEventsToCurrentHistory(eventQueue, player2apiService, committedTurns);
         // Phase D memory ingestion (W3): self-gates on patron status + the master flag — a complete
         // no-op (zero LLM calls, zero writes) for non-patrons / when memory is off. Cheap to call
         // unconditionally; returns promptly (any extraction is scheduled async, never on the tick).
         com.player2.playerengine.memory.ingest.MemoryIngestionService.onCuratedTurnsReady(this.mod, committedTurns);
         return lastEvent;
+    }
+
+    /** History admission under the history-path monitor, so an owner rebind cannot interleave (1d). */
+    synchronized Event drainEventsToCurrentHistory(
+            Deque<Event> eventQueue, Player2APIService player2apiService, java.util.List<String> committedTurns) {
+        return drainEventsToHistory(eventQueue, conversationHistory, player2apiService, committedTurns);
     }
 
     static Event drainEventsToHistory(
@@ -308,7 +380,8 @@ public class AIPersistantData {
         return conversationHistory != null && !conversationHistory.pendingCompactionCompletion().isDone();
     }
 
-    public void addAssistantMessage(String llmMessage, Player2APIService player2apiService){
+    /** Reply append under the history-path monitor (1d rebind serialization). */
+    public synchronized void addAssistantMessage(String llmMessage, Player2APIService player2apiService){
         this.conversationHistory.addAssistantMessage(llmMessage, player2apiService);
     }
 
@@ -322,7 +395,11 @@ public class AIPersistantData {
 
     public void updateSystemPrompt(){
         String systemPrompt = Prompts.getAINPCSystemPrompt(character, mod.getCommandExecutor().allCommands(), mod.getOwnerUsername());
-        conversationHistory.setBaseSystemPrompt(withRelationshipSuffix(systemPrompt));
+        setBaseSystemPromptOnCurrentHistory(withRelationshipSuffix(systemPrompt));
+    }
+
+    private synchronized void setBaseSystemPromptOnCurrentHistory(String prompt) {
+        conversationHistory.setBaseSystemPrompt(prompt);
     }
 
     /**
@@ -335,7 +412,7 @@ public class AIPersistantData {
     public void updateSystemPromptWithBlock(String validCommandsBlock) {
         String block = validCommandsBlock != null ? validCommandsBlock : "";
         String systemPrompt = Prompts.getAINPCSystemPromptWithValidCommandsBlock(character, block, mod.getOwnerUsername());
-        conversationHistory.setBaseSystemPrompt(withRelationshipSuffix(systemPrompt));
+        setBaseSystemPromptOnCurrentHistory(withRelationshipSuffix(systemPrompt));
     }
 
     /**
@@ -346,15 +423,37 @@ public class AIPersistantData {
      */
     public void updateSystemPromptStatic() {
         String systemPrompt = Prompts.getAINPCSystemPromptNoCommandsBlock(character, mod.getOwnerUsername());
-        conversationHistory.setBaseSystemPrompt(withRelationshipSuffix(systemPrompt));
+        setBaseSystemPromptOnCurrentHistory(withRelationshipSuffix(systemPrompt));
     }
 
-    public void saveHistoryNow() {
+    public synchronized void saveHistoryNow() {
         conversationHistory.saveNow();
     }
 
+    /** One non-closing checked save (relocation, rebind); a closed history returns its cached result without I/O. */
+    public synchronized ConversationHistory.SaveResult saveHistoryNowChecked() {
+        return conversationHistory == null
+                ? ConversationHistory.SaveResult.NO_HISTORY : conversationHistory.saveNowChecked();
+    }
+
+    /** Preserving lifecycle close: one checked save, then the history is closed (first close wins). */
+    public synchronized ConversationHistory.SaveResult flushHistoryForLifecycle(String reason) {
+        return ConversationHistory.flushForLifecycle(conversationHistory, reason);
+    }
+
+    /** Non-persisting lifecycle close (1d): blocks every write and writes nothing (first close wins). */
+    public synchronized ConversationHistory.SaveResult closeHistoryWithoutSaveForLifecycle(String reason) {
+        return ConversationHistory.closeWithoutSaveForLifecycle(conversationHistory, reason);
+    }
+
+    public boolean isHistoryClosed() {
+        return conversationHistory != null && conversationHistory.isClosed();
+    }
+
     public void reloadHistoryFromDisk() {
-        conversationHistory.reloadNow();
+        synchronized (this) {
+            conversationHistory.reloadNow();
+        }
         // After reload, ensure the system prompt is updated to match the current command list/owner.
         updateSystemPrompt();
     }

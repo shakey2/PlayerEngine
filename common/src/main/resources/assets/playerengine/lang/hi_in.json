@@ -292,5 +292,6 @@
   "message.playerengine.gather.counts_unverified": "उठाई गई चीज़ों की अंतिम जाँच नहीं हो सकी, इसलिए बताई गई संख्या से ज़्यादा चीज़ें उठाई गई हो सकती हैं।",
   "message.playerengine.farming.setup.cane.preflight_failed": "गन्ने की जगह चुनना विफल रहा: %s। खेत में कोई बदलाव नहीं किया गया।",
   "message.playerengine.farming.setup.cane.failed": "%s पर गन्ने की खाई बनाना विफल रहा: %s (%s जीवित गन्ने के आधार, %s खाली जगहें; इस बार %s लगाए गए)।",
-  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%s पर गन्ने की खाई बनाना विफल रहा: %s। जीवित गन्ने के आधारों और खाली जगहों की मौजूदा संख्या जाँची नहीं जा सकी; इस बार %s लगाए गए।"
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%s पर गन्ने की खाई बनाना विफल रहा: %s। जीवित गन्ने के आधारों और खाली जगहों की मौजूदा संख्या जाँची नहीं जा सकी; इस बार %s लगाए गए।",
+  "message.playerengine.conversation.history_not_saved": "हाल की बातचीत सहेजी नहीं जा सकी।"
 }

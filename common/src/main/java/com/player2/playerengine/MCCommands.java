@@ -182,7 +182,11 @@ public class MCCommands {
                 LOGGER.warn("Memory tick-end flush failed: {}", e.getClass().getSimpleName());
             }
         });
-        LifecycleEvent.SERVER_STOPPING.register(server -> {
+        LifecycleEvent.SERVER_STOPPING.register(server -> runServerStoppingCleanup(
+                // Companion lifecycle close first (fence, terminal cleanup, history flush, removal), before the
+                // default-state shutdown and the dedicated queue reset below. Idempotent with the controller's own
+                // SERVER_STOPPING registration, whichever of the two runs first.
+                () -> PlayerEngineController.closeControllersForServer(server), () -> {
             // Quiesce callback-free default executors and detach canonical bindings before other
             // server services or background executors disappear.
             CompanionDefaultStateServiceRegistry.shutdown(server);
@@ -249,7 +253,21 @@ public class MCCommands {
                 LOGGER.warn("SERVER_STOPPING memory ingestion cleanup failed: {}", e.getClass().getSimpleName());
             }
             PlayerEngine.shutdownBackgroundExecutors();
-        });
+        }));
+    }
+
+    /**
+     * Stop-handler sequence: the common controller close always runs first; a failure there is logged with its class
+     * token and never skips the remaining stop cleanup.
+     */
+    public static void runServerStoppingCleanup(Runnable closeControllers, Runnable remainingCleanup) {
+        try {
+            closeControllers.run();
+        } catch (RuntimeException e) {
+            LOGGER.warn("SERVER_STOPPING controller lifecycle close failed: {}", e.getClass().getSimpleName());
+        } finally {
+            remainingCleanup.run();
+        }
     }
 
     public static void register(MinecraftServer server) {

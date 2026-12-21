@@ -5,9 +5,14 @@ import com.player2.playerengine.automaton.api.enchanting.CompanionEnchantingSnap
 import com.player2.playerengine.automaton.api.enchanting.CompanionEnchantingStatePort;
 import com.player2.playerengine.state.CompanionDefaultStateView;
 import com.player2.playerengine.state.HeroGuardStatusProjection;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -43,9 +48,67 @@ public class AgentStatus extends ObjectStatus {
             .add("vehicleType", vehicleType)
             .add("vehicleId", vehicleId)
             .add("experienceLevel", projectEnchantingExperienceLevel(mod.enchantingStatePort()));
+      projectActiveEffects(effectViews(player)).ifPresent(v -> status.add(ACTIVE_EFFECTS_KEY, v));
       HeroGuardStatusProjection.project(defaultStateView).forEach(status::add);
       return status;
       // .add("taskTree", StatusUtils.getTaskTree(mod));
+   }
+
+   static final String ACTIVE_EFFECTS_KEY = "activeEffects";
+   static final int MAX_LISTED_EFFECTS = 8;
+   static final int MAX_EFFECT_ID_CHARS = 64;
+   static final int MAX_ACTIVE_EFFECTS_CHARS = 400;
+   /** Room kept for the longest expected {@code ", +NNN more"} suffix. */
+   private static final int MORE_SUFFIX_RESERVE = 12;
+
+   /** Plain view so the projection is testable without a Minecraft bootstrap. */
+   record EffectView(String id, int durationTicks, boolean infinite) {}
+
+   /**
+    * Sorted by id; {@code "<id> <ceil(ticks/20)>s"} or {@code "<id> infinite"}; joined by {@code ", "};
+    * {@code ", +N more"} when cut. Empty input yields {@link Optional#empty()}.
+    */
+   static Optional<String> projectActiveEffects(Collection<EffectView> effects) {
+      if (effects == null || effects.isEmpty()) return Optional.empty();
+      List<String> entries = new ArrayList<>(effects.size());
+      effects.stream()
+            .map(e -> new EffectView(boundedEffectId(e.id()), e.durationTicks(), e.infinite()))
+            .sorted(Comparator.comparing(EffectView::id).thenComparingInt(EffectView::durationTicks))
+            .forEach(e -> entries.add(e.id() + " " + (e.infinite() ? "infinite" : effectSeconds(e.durationTicks()) + "s")));
+      StringBuilder out = new StringBuilder();
+      int listed = 0;
+      for (int i = 0; i < entries.size() && listed < MAX_LISTED_EFFECTS; i++) {
+         String entry = entries.get(i);
+         int length = out.length() + (listed > 0 ? 2 : 0) + entry.length();
+         int cap = i == entries.size() - 1 ? MAX_ACTIVE_EFFECTS_CHARS : MAX_ACTIVE_EFFECTS_CHARS - MORE_SUFFIX_RESERVE;
+         if (length > cap) break;
+         if (listed > 0) out.append(", ");
+         out.append(entry);
+         listed++;
+      }
+      int dropped = entries.size() - listed;
+      if (dropped > 0) out.append(listed > 0 ? ", +" : "+").append(dropped).append(" more");
+      return Optional.of(out.toString());
+   }
+
+   private static String boundedEffectId(String id) {
+      if (id == null || id.isEmpty()) return "unregistered";
+      return id.length() > MAX_EFFECT_ID_CHARS ? id.substring(0, MAX_EFFECT_ID_CHARS) : id;
+   }
+
+   private static int effectSeconds(int ticks) {
+      return ticks <= 0 ? 0 : (ticks + 19) / 20;
+   }
+
+   /** Server thread only: reads the live effect map of the companion body. */
+   private static List<EffectView> effectViews(LivingEntity player) {
+      List<EffectView> views = new ArrayList<>();
+      for (MobEffectInstance instance : player.getActiveEffects()) {
+         String id = instance.getEffect().getRegisteredName();
+         views.add(new EffectView("[unregistered]".equals(id) ? "unregistered" : id,
+               instance.getDuration(), instance.isInfiniteDuration()));
+      }
+      return views;
    }
 
    /** Projects only the neutral, available level; failures remain a bounded constant. */

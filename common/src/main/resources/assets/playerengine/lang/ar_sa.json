@@ -341,5 +341,6 @@
   "message.playerengine.gather.counts_unverified": "تعذّر إجراء الفحص الأخير للعناصر الملتقطة، لذا ربما التُقطت عناصر أكثر مما يظهر في العدد.",
   "message.playerengine.farming.setup.cane.preflight_failed": "فشل اختيار موقع قصب السكر: %s. لم تُجرَ أي تغييرات على المزرعة.",
   "message.playerengine.farming.setup.cane.failed": "فشل إعداد خندق قصب السكر عند %s: %s (%s قواعد قصب حية، %s مواضع مفتوحة؛ زُرع %s في هذه المرة).",
-  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "فشل إعداد خندق قصب السكر عند %s: %s. تعذّر التحقق من عدد قواعد قصب السكر الحية والمواضع المفتوحة؛ زُرع %s في هذه المرة."
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "فشل إعداد خندق قصب السكر عند %s: %s. تعذّر التحقق من عدد قواعد قصب السكر الحية والمواضع المفتوحة؛ زُرع %s في هذه المرة.",
+  "message.playerengine.conversation.history_not_saved": "تعذّر حفظ المحادثة الأخيرة."
 }

@@ -330,5 +330,6 @@
   "message.playerengine.gather.counts_unverified": "Toplanan eşyaların son kontrolü yapılamadı; bildirilenden daha fazla eşya toplanmış olabilir.",
   "message.playerengine.farming.setup.cane.preflight_failed": "Şeker kamışı yeri seçilemedi: %s. Çiftlikte hiçbir değişiklik yapılmadı.",
   "message.playerengine.farming.setup.cane.failed": "%s konumunda şeker kamışı hendeği kurulamadı: %s (canlı şeker kamışı kökü %s, boş konum %s; bu sefer ekilen %s).",
-  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%s konumunda şeker kamışı hendeği kurulamadı: %s. Canlı şeker kamışı köklerinin ve boş konumların güncel sayısı doğrulanamadı; bu sefer ekilen %s."
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%s konumunda şeker kamışı hendeği kurulamadı: %s. Canlı şeker kamışı köklerinin ve boş konumların güncel sayısı doğrulanamadı; bu sefer ekilen %s.",
+  "message.playerengine.conversation.history_not_saved": "Son sohbet kaydedilemedi."
 }

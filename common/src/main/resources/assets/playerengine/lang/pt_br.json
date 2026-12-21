@@ -292,5 +292,6 @@
   "message.playerengine.gather.counts_unverified": "Não foi possível fazer a verificação final dos itens coletados, então talvez mais itens tenham sido coletados do que o informado.",
   "message.playerengine.farming.setup.cane.preflight_failed": "Falha ao escolher o local para a cana-de-açúcar: %s. A plantação não foi alterada.",
   "message.playerengine.farming.setup.cane.failed": "Falha ao preparar a vala de cana-de-açúcar em %s: %s (%s bases de cana vivas, %s espaços livres; %s plantadas desta vez).",
-  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "Falha ao preparar a vala de cana-de-açúcar em %s: %s. Não foi possível verificar a quantidade atual de bases de cana vivas e espaços livres; %s plantadas desta vez."
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "Falha ao preparar a vala de cana-de-açúcar em %s: %s. Não foi possível verificar a quantidade atual de bases de cana vivas e espaços livres; %s plantadas desta vez.",
+  "message.playerengine.conversation.history_not_saved": "Não foi possível salvar a conversa recente."
 }
