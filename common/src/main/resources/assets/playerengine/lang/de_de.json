@@ -302,5 +302,6 @@
   "message.playerengine.gather.counts_unverified": "Die abschließende Prüfung der aufgesammelten Gegenstände konnte nicht ausgeführt werden. Es könnten also mehr Gegenstände aufgesammelt worden sein, als angegeben.",
   "message.playerengine.farming.setup.cane.preflight_failed": "Die Auswahl eines Zuckerrohrstandorts ist fehlgeschlagen: %s. An der Farm wurden keine Änderungen vorgenommen.",
   "message.playerengine.farming.setup.cane.failed": "Der Aufbau des Zuckerrohrgrabens bei %s ist fehlgeschlagen: %s (%s lebende Zuckerrohrbasen, %s freie Plätze; diesmal %s gepflanzt).",
-  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "Der Aufbau des Zuckerrohrgrabens bei %s ist fehlgeschlagen: %s. Die Zahl der lebenden Zuckerrohrbasen und freien Plätze konnte nicht überprüft werden; diesmal wurden %s gepflanzt."
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "Der Aufbau des Zuckerrohrgrabens bei %s ist fehlgeschlagen: %s. Die Zahl der lebenden Zuckerrohrbasen und freien Plätze konnte nicht überprüft werden; diesmal wurden %s gepflanzt.",
+  "message.playerengine.conversation.history_not_saved": "Die letzte Unterhaltung konnte nicht gespeichert werden."
 }

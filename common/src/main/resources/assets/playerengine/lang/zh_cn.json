@@ -341,5 +341,6 @@
   "message.playerengine.gather.counts_unverified": "无法进行最后一次拾取检查，因此实际拾取的物品可能多于报告数量。",
   "message.playerengine.farming.setup.cane.preflight_failed": "甘蔗种植地点选择失败：%s。农场未作任何更改。",
   "message.playerengine.farming.setup.cane.failed": "%s处的甘蔗沟设置失败：%s（存活的甘蔗根茎%s个，空位%s处；本次种植%s个）。",
-  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%s处的甘蔗沟设置失败：%s。无法核实当前存活的甘蔗根茎数和空位数；本次种植%s个。"
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%s处的甘蔗沟设置失败：%s。无法核实当前存活的甘蔗根茎数和空位数；本次种植%s个。",
+  "message.playerengine.conversation.history_not_saved": "无法保存最近的对话。"
 }

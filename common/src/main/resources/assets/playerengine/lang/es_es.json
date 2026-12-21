@@ -341,5 +341,6 @@
   "message.playerengine.gather.counts_unverified": "No se pudo hacer la comprobación final de los objetos recogidos, así que quizá se recogieron más de los que indica el recuento.",
   "message.playerengine.farming.setup.cane.preflight_failed": "Falló la selección del sitio para la caña de azúcar: %s. No se hicieron cambios en la granja.",
   "message.playerengine.farming.setup.cane.failed": "Falló la preparación de la zanja de caña de azúcar en %s: %s (%s bases vivas, %s espacios libres; se plantaron %s esta vez).",
-  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "Falló la preparación de la zanja de caña de azúcar en %s: %s. No se pudo verificar la cantidad actual de bases vivas ni de espacios libres; se plantaron %s esta vez."
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "Falló la preparación de la zanja de caña de azúcar en %s: %s. No se pudo verificar la cantidad actual de bases vivas ni de espacios libres; se plantaron %s esta vez.",
+  "message.playerengine.conversation.history_not_saved": "No se pudo guardar la conversación reciente."
 }

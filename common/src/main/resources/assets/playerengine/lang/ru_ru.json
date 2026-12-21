@@ -341,5 +341,6 @@
   "message.playerengine.gather.counts_unverified": "Не удалось выполнить последнюю проверку поднятых предметов, поэтому их могло быть поднято больше, чем указано.",
   "message.playerengine.farming.setup.cane.preflight_failed": "Не удалось выбрать место для сахарного тростника: %s. Ферма не была изменена.",
   "message.playerengine.farming.setup.cane.failed": "Не удалось подготовить траншею для сахарного тростника у %s: %s (живых оснований тростника: %s, свободных мест: %s; посажено в этот раз: %s).",
-  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "Не удалось подготовить траншею для сахарного тростника у %s: %s. Не удалось проверить текущее число живых оснований тростника и свободных мест; посажено в этот раз: %s."
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "Не удалось подготовить траншею для сахарного тростника у %s: %s. Не удалось проверить текущее число живых оснований тростника и свободных мест; посажено в этот раз: %s.",
+  "message.playerengine.conversation.history_not_saved": "Не удалось сохранить недавний разговор."
 }

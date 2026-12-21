@@ -5,6 +5,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Deque;
+import java.util.Iterator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -13,14 +14,19 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.time.Instant;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import org.apache.logging.log4j.LogManager;
@@ -80,6 +86,7 @@ import com.player2.playerengine.retrieval.RetrievalTurnSnapshot;
 import com.player2.playerengine.retrieval.ToolRetrievalService;
 import com.player2.playerengine.retrieval.learning.AliasLearnSuggestion;
 import com.player2.playerengine.retrieval.learning.AliasLearningService;
+import com.player2.playerengine.retrieval.learning.DeepCheckAttemptResult;
 import com.player2.playerengine.retrieval.learning.DeepCheckBudgetGate;
 import com.player2.playerengine.retrieval.learning.DeepCheckRephraseService;
 import com.player2.playerengine.retrieval.RagDeepSearchCommands;
@@ -119,6 +126,13 @@ public class AgentConversationData {
     private long lastProcessTime = 0L;
     private static final long NO_ACTIVE_TURN = Long.MIN_VALUE;
     private volatile boolean isProcessing = false;
+    /**
+     * Permanent lifecycle fence (removal, server stop, pruning, discard). Set once under this monitor by
+     * {@link #closeForLifecycle}; never cleared, not even by {@link #resetForClear()}.
+     */
+    private volatile boolean lifecycleClosed = false;
+    /** Releasable relocation fence (1d): stops turn admission and old callbacks, but lets {@link #deferInfo} through. */
+    private volatile boolean relocationFenced = false;
     private long activeTurnTicket = NO_ACTIVE_TURN;
     private volatile DispatchOrigin activeTurnOrigin = DispatchOrigin.untagged();
     /** Requester frozen when the latest model command line was dispatched; give/get read it (M1). */
@@ -279,6 +293,13 @@ public class AgentConversationData {
      * processed while this one is still "speaking" client-side.
      */
     private volatile long ttsCooldownUntilNanos = 0L;
+
+    /**
+     * Transient peer-talk gate (Option A): {@link #peerTalkNanoTime()} before which this bot's next
+     * peer-only turn waits. {@code 0L} = not armed; only the enabled path in
+     * {@link #recordPeerTurnOutcome} sets it. See masterplan/companion-conversation-plan.md Workstream 2.
+     */
+    private volatile long peerReplyCooldownUntilNanos = 0L;
 
     /** Approx TTS characters/second (matches TTSManager). */
     private static final int TTS_CHARS_PER_SECOND = 25;
@@ -636,7 +657,8 @@ public class AgentConversationData {
             DispatchOrigin origin,
             long cancellationWatermark,
             @Nullable DecisionFactsCollector.Scope dispatchScope) {
-        if (!conversationTurnGate.acceptsCancellationWatermark(cancellationWatermark)) {
+        if (lifecycleClosed || relocationFenced
+                || !conversationTurnGate.acceptsCancellationWatermark(cancellationWatermark)) {
             LOGGER.info("Discarding stale command completion after conversation cancellation");
             return;
         }
@@ -721,26 +743,17 @@ public class AgentConversationData {
         return ttsCooldownUntilNanos;
     }
 
-    // --- Peer-talk restraint: deterministic fallback gate (Workstream 3) — NOT WIRED (future work) ---
-    // STUB ONLY. The primary peer-talk mechanism is model-driven (the transient consecutivePeerReplies
-    // counter + count-aware reminder, above/below). This block documents the planned deterministic
-    // safety floor that is deliberately NOT implemented this run — no field, no config, no behavior here.
-    //
-    // When a future session is explicitly asked to enable the fallback (see
-    // masterplan/peer-talk-restraint-plan.md Workstream 3), implement Option A (softest, recommended):
-    //   - Add a transient `private long peerReplyCooldownUntilNanos = 0L;` mirroring ttsCooldownUntilNanos.
-    //   - When the gate is enabled AND consecutivePeerReplies >= threshold, set the cooldown and have
-    //     getPriority() return 0 (defer, NEVER discard) until it lifts — the peer message stays queued so
-    //     the model still sees it (no model-unseen drop; preserves DESIGN.md §3 truthfulness).
-    //   - Escalation rungs B (drop-after-expiry) and C (queue-injection block in onAICharacterMessage)
-    //     are documented in the plan and carry a stronger truthfulness obligation; do not wire by default.
-    // Config keys (define in Player2ServerRuntimeConfig / Player2ServerConfigHolder, ALL default OFF;
-    // do NOT add them this run):
-    //   - peerTalkRestraintHardGateEnabled = false   (boolean; master switch, off = model-driven only)
-    //   - peerTalkRestraintGateThreshold   = 4       (clamp 2..20; streak at which the gate engages)
-    //   - peerTalkRestraintCooldownSeconds = 8.0     (clamp 1.0..60.0; Option-A defer window)
-    // Until then getPriority() below is unchanged (no peer-talk behavior).
+    // --- Peer-talk restraint: deterministic fallback gate (Option A), off by default ---
+    // The primary mechanism stays model-driven (consecutivePeerReplies + the count-aware reminder). When
+    // peerTalkRestraintHardGateEnabled is on, the reply that brings the streak to the threshold arms
+    // peerReplyCooldownUntilNanos (recordPeerTurnOutcome); getPriority() then returns 0 for a peer-only head
+    // slice until the cooldown ends. Delay, never drop: the message stays queued and is protected from
+    // capacity eviction (addEventToQueue). A queued person's message disables the wait. Options B/C are
+    // not wired. See masterplan/companion-conversation-plan.md Workstream 2.
     public long getPriority() {
+        if (lifecycleClosed || relocationFenced) {
+            return 0;
+        }
         if (!enabled || isProcessing || !hasDispatchableEvents(eventQueue)) {
             return 0;
         }
@@ -763,7 +776,109 @@ public class AgentConversationData {
                 return 0;
             }
         }
+        // Peer-talk gate: a peer-only turn waits out the armed cooldown. Never holds a person (see isPeerGateHolding).
+        if (isPeerGateHolding()) {
+            return 0;
+        }
         return System.nanoTime() - lastProcessTime;
+    }
+
+    /** Clock for the peer-talk gate (self-tests override; deliberately not {@link #decisionNanoTime}). */
+    long peerTalkNanoTime() {
+        return System.nanoTime();
+    }
+
+    private boolean isPeerGateHolding() {
+        return isPeerGateHolding(eventQueue);
+    }
+
+    /**
+     * True only when the gate is enabled and armed, the cooldown has not ended, no {@link Event.UserMessage} is
+     * queued anywhere, and the head dispatch slice is peer-only. The setting is read live, so turning it off
+     * releases at once. With the gate never armed this is always false.
+     */
+    private boolean isPeerGateHolding(Deque<Event> queue) {
+        if (peerReplyCooldownUntilNanos == 0L) {
+            return false;
+        }
+        for (Event event : queue) {
+            if (event instanceof Event.UserMessage) {
+                return false;
+            }
+        }
+        return isPeerGateCooldownActive() && isPeerOnlyHeadSlice(queue, chainInitiatorUsername);
+    }
+
+    /** Gate enabled (read live), armed, and its cooldown not yet over. Always false when never armed. */
+    private boolean isPeerGateCooldownActive() {
+        long until = peerReplyCooldownUntilNanos;
+        return until != 0L
+                && Player2ServerConfigHolder.get().isPeerTalkRestraintHardGateEnabled()
+                && peerTalkNanoTime() - until < 0L;
+    }
+
+    /** Pure: the head dispatch slice holds no person, is untagged, is not command feedback and ends with a peer line. */
+    static boolean isPeerOnlyHeadSlice(Deque<Event> queue, String chainInitiator) {
+        DispatchSlice slice = selectDispatchSlice(queue, chainInitiator);
+        if (slice.count() <= 0 || slice.lastUserUsername() != null || slice.tagged() || slice.commandFeedback()) {
+            return false;
+        }
+        Event last = null;
+        int index = 0;
+        for (Event event : queue) {
+            if (index++ >= slice.count()) {
+                break;
+            }
+            last = event;
+        }
+        return last instanceof Event.CharacterMessage;
+    }
+
+    /**
+     * Peer-talk bookkeeping after a turn (counter rules unchanged; arms/clears the Option-A cooldown). The
+     * increment for a substantive peer reply happens at dispatch; this runs once in the reply's finally.
+     */
+    void recordPeerTurnOutcome(boolean isPeerTurn, boolean substantiveReply) {
+        if (!isPeerTurn) {
+            consecutivePeerReplies = 0;
+            peerReplyCooldownUntilNanos = 0L;
+            return;
+        }
+        if (!substantiveReply) {
+            LOGGER.debug("peer_talk_silence bot={} streak_before={}", getName(), consecutivePeerReplies);
+            consecutivePeerReplies = 0;
+            peerReplyCooldownUntilNanos = 0L;
+            return;
+        }
+        Player2ServerRuntimeConfig cfg = Player2ServerConfigHolder.get();
+        if (cfg.isPeerTalkRestraintHardGateEnabled()
+                && consecutivePeerReplies >= cfg.getPeerTalkRestraintGateThresholdClamped()) {
+            long until = peerTalkNanoTime()
+                    + (long) (cfg.getPeerTalkRestraintCooldownSecondsClamped() * 1_000_000_000L);
+            peerReplyCooldownUntilNanos = until == 0L ? 1L : until;
+            LOGGER.debug("peer_talk_gate_armed bot={} streak={}", getName(), consecutivePeerReplies);
+        }
+    }
+
+    /**
+     * Capacity eviction for the event queue. Unprotected it is exactly {@code removeFirst()}. Protected, it
+     * evicts the oldest event that is neither a {@link Event.CharacterMessage} nor a {@link Event.UserMessage}:
+     * capacity is never taken from a person to protect a peer line. If there is none it removes nothing and
+     * admits over the cap (bounded by the cooldown; a queued person also releases the gate, so dispatch drains it).
+     */
+    static void evictForCapacity(Deque<Event> queue, boolean protectPeerMessages) {
+        if (!protectPeerMessages) {
+            queue.removeFirst();
+            return;
+        }
+        Iterator<Event> it = queue.iterator();
+        while (it.hasNext()) {
+            Event candidate = it.next();
+            if (!(candidate instanceof Event.CharacterMessage) && !(candidate instanceof Event.UserMessage)) {
+                it.remove();
+                return;
+            }
+        }
     }
 
     /**
@@ -816,6 +931,7 @@ public class AgentConversationData {
         modelCommandReceiptLedger.clear();
         consecutiveParseFailures = 0;
         consecutivePeerReplies = 0;
+        peerReplyCooldownUntilNanos = 0L;
         // Clear and despawn are a task boundary: earlier facts never reach a later decision.
         decisionContext.retire();
     }
@@ -1052,6 +1168,9 @@ public class AgentConversationData {
      * batch took it (and drops a carry whose retry event is no longer queued). {@code null} when no turn starts.
      */
     synchronized @Nullable TurnStart beginTurn() {
+        if (lifecycleClosed || relocationFenced) {
+            return null;
+        }
         if (isProcessing) {
             LOGGER.warn("Called queueData.process even though it was already processing! this should not happen");
             return null;
@@ -1100,6 +1219,11 @@ public class AgentConversationData {
     void handleModelErrorForTurn(long turnTicket, DispatchOrigin turnOrigin, String errMsg,
             Consumer<String> extOnErrMsg) {
         synchronized (this) {
+            if (lifecycleClosed || relocationFenced) {
+                // A closed or relocating conversation takes no parse retry, model note or player line.
+                releaseProcessing(turnTicket);
+                return;
+            }
             if (LLMCompleter.CAPTURE_RESERVED_SIGNAL.equals(errMsg) || !CompanionWorkGate.allowsInFlightWork(this)) {
                 // Work gate (staging-only feature) reserves this companion: the completer refused the send, or a late error of an
                 // older turn arrived. No parse retry, model note or "trying again" line may follow, because no
@@ -1386,6 +1510,11 @@ public class AgentConversationData {
     }
 
     private synchronized void addEventToQueue(Event event) {
+        if (lifecycleClosed || relocationFenced) {
+            LOGGER.info("[EventQueueData]: event not queued, conversation closed or relocating type={}",
+                    event == null ? "null" : event.getClass().getSimpleName());
+            return;
+        }
         if (!CompanionWorkGate.allowsInFlightWork(this)) {
             LOGGER.info("[EventQueueData]: event not queued, companion held by the work gate companion={} type={}",
                     getName(), event == null ? "null" : event.getClass().getSimpleName());
@@ -1395,7 +1524,10 @@ public class AgentConversationData {
             return; // skip
         }
         if (eventQueue.size() > MAX_EVENT_QUEUE_SIZE) {
-            eventQueue.removeFirst();
+            // Delay, never drop: while the gate's cooldown runs, peer lines and person messages are not evicted.
+            // This covers a line held before or after this append, and one a newly queued person just released
+            // but that has not been dispatched yet. Gate off (never armed): exactly removeFirst().
+            evictForCapacity(eventQueue, isPeerGateCooldownActive());
         }
         LOGGER.info("queue for UUID={} name={} adding event={} ", getUUID(), getName(), event);
         eventQueue.add(event);
@@ -1425,7 +1557,8 @@ public class AgentConversationData {
      * into a later prompt through this path.
      */
     public boolean deferInfo(Event.InfoMessage message) {
-        if (!CompanionWorkGate.allowsInFlightWork(this)) {
+        // The relocation fence deliberately lets this bounded note through; a closed conversation never takes one.
+        if (lifecycleClosed || !CompanionWorkGate.allowsInFlightWork(this)) {
             return false;
         }
         return addDeferredInfo(deferredInfoQueue, message);
@@ -1554,8 +1687,9 @@ public class AgentConversationData {
         // A turn waiting on a command decision ends here too: fence aborted, lease closed, no chat call.
         cancelActiveDecision();
         releaseRepairBucket(activeTurnTicket);
-        if (mod != null && mod.getAIPersistantData() != null) {
-            mod.getAIPersistantData().invalidatePendingCompaction();
+        AIPersistantData historyData = responseHistoryData();
+        if (historyData != null) {
+            historyData.invalidatePendingCompaction();
         }
         if (invalidateCommandCallbacks) {
             conversationTurnGate.invalidateCommandCallbacks();
@@ -1604,15 +1738,23 @@ public class AgentConversationData {
             String phase,
             boolean handoffFromActiveRequest) {
         return submitDecisionIfCurrent(turnTicket, completer, history, onResponse, onError, phase,
-                handoffFromActiveRequest, null, null);
+                handoffFromActiveRequest, null, null, null);
     }
 
-    /**
-     * As above, carrying a command decision's chat-slot reservation (initial submission only) or a governing turn
-     * deadline (the decision recovery's handoff only). The completer transfers the reservation to the accepted
-     * request; a refusal leaves it with the caller's lease, which releases it. With a deadline the completer never
-     * starts the request after it and stops waiting at it.
-     */
+    /** As above for a post-reply retry: {@code retryHandoff} is marked the moment its follow-up is accepted. */
+    private synchronized boolean submitDecisionIfCurrent(
+            long turnTicket,
+            LLMCompleter completer,
+            ConversationHistory history,
+            Consumer<JsonObject> onResponse,
+            Consumer<String> onError,
+            String phase,
+            boolean handoffFromActiveRequest,
+            RetryHandoffState retryHandoff) {
+        return submitDecisionIfCurrent(turnTicket, completer, history, onResponse, onError, phase,
+                handoffFromActiveRequest, null, null, retryHandoff);
+    }
+
     private synchronized boolean submitDecisionIfCurrent(
             long turnTicket,
             LLMCompleter completer,
@@ -1623,7 +1765,30 @@ public class AgentConversationData {
             boolean handoffFromActiveRequest,
             @Nullable ChatSlotReservation reservation,
             @Nullable Long deadlineNanos) {
-        if (activeTurnTicket != turnTicket || !conversationTurnGate.accepts(turnTicket)) {
+        return submitDecisionIfCurrent(turnTicket, completer, history, onResponse, onError, phase,
+                handoffFromActiveRequest, reservation, deadlineNanos, null);
+    }
+
+    /**
+     * As above, carrying a command decision's chat-slot reservation (initial submission only) or a governing turn
+     * deadline (the decision recovery's handoff only). The completer transfers the reservation to the accepted
+     * request; a refusal leaves it with the caller's lease, which releases it. With a deadline the completer never
+     * starts the request after it and stops waiting at it. A post-reply retry's {@code retryHandoff} is marked
+     * submitted as soon as acceptance is known, before any further step.
+     */
+    private synchronized boolean submitDecisionIfCurrent(
+            long turnTicket,
+            LLMCompleter completer,
+            ConversationHistory history,
+            Consumer<JsonObject> onResponse,
+            Consumer<String> onError,
+            String phase,
+            boolean handoffFromActiveRequest,
+            @Nullable ChatSlotReservation reservation,
+            @Nullable Long deadlineNanos,
+            @Nullable RetryHandoffState retryHandoff) {
+        if (lifecycleClosed || relocationFenced
+                || activeTurnTicket != turnTicket || !conversationTurnGate.accepts(turnTicket)) {
             LOGGER.info("Skipping stale {} model request after authenticated owner stop for bot={}",
                     phase, getName());
             releaseProcessing(turnTicket);
@@ -1658,21 +1823,11 @@ public class AgentConversationData {
         traceRetrieval("dispatch_" + phase, null);
         // Initial dispatch, deep-search handoff (C2) and post-decision retry (C3) all keep the turn's feature.
         Player2Feature feature = featureForDispatch(activeTurnOrigin);
-        LLMCompleter.Submission submission = handoffFromActiveRequest && deadlineNanos != null
-                ? completer.processToJsonAfter(activeLlmSubmission,
-                        mod.getPlayer2APIService(), history, onResponse, onError, true, AiTaskClass.DECISION,
-                        feature, deadlineNanos)
-                : handoffFromActiveRequest
-                ? completer.processToJsonAfter(activeLlmSubmission,
-                        mod.getPlayer2APIService(), history, onResponse, onError, true, AiTaskClass.DECISION,
-                        feature)
-                : reservation != null
-                ? completer.processToJson(
-                        mod.getPlayer2APIService(), history, onResponse, onError, true, AiTaskClass.DECISION,
-                        feature, reservation)
-                : completer.processToJson(
-                        mod.getPlayer2APIService(), history, onResponse, onError, true, AiTaskClass.DECISION,
-                        feature);
+        LLMCompleter.Submission submission = submitModelRequest(completer, activeLlmSubmission, history,
+                onResponse, onError, feature, handoffFromActiveRequest, reservation, deadlineNanos);
+        if (submission.accepted() && retryHandoff != null) {
+            retryHandoff.markSubmitted();
+        }
         if (!submission.accepted()) {
             LOGGER.warn("Model request submission was rejected for bot={} phase={}", getName(), phase);
             releaseProcessing(turnTicket);
@@ -1681,6 +1836,39 @@ public class AgentConversationData {
         activeLlmCompleter = completer;
         activeLlmSubmission = submission;
         return true;
+    }
+
+    /**
+     * The low-level billing-bucket submission of {@link #submitDecisionIfCurrent} (seam for the offline self-tests,
+     * which replace only the network send). The outer ticket, work-gate and request-budget checks, accepted/refused
+     * handling and active-submission bookkeeping stay in the caller. Network dependencies are resolved here.
+     */
+    LLMCompleter.Submission submitModelRequest(
+            LLMCompleter completer,
+            @Nullable LLMCompleter.Submission activeSubmission,
+            ConversationHistory history,
+            Consumer<JsonObject> onResponse,
+            Consumer<String> onError,
+            Player2Feature feature,
+            boolean handoffFromActiveRequest,
+            @Nullable ChatSlotReservation reservation,
+            @Nullable Long deadlineNanos) {
+        Player2APIService service = mod.getPlayer2APIService();
+        return handoffFromActiveRequest && deadlineNanos != null
+                ? completer.processToJsonAfter(activeSubmission,
+                        service, history, onResponse, onError, true, AiTaskClass.DECISION,
+                        feature, deadlineNanos)
+                : handoffFromActiveRequest
+                ? completer.processToJsonAfter(activeSubmission,
+                        service, history, onResponse, onError, true, AiTaskClass.DECISION,
+                        feature)
+                : reservation != null
+                ? completer.processToJson(
+                        service, history, onResponse, onError, true, AiTaskClass.DECISION,
+                        feature, reservation)
+                : completer.processToJson(
+                        service, history, onResponse, onError, true, AiTaskClass.DECISION,
+                        feature);
     }
 
     static boolean hasDispatchableEvents(Deque<Event> events) {
@@ -2464,7 +2652,7 @@ public class AgentConversationData {
         lastRagPromptSource = transition.source();
     }
 
-    private void traceRetrieval(String decision, RetrievalResult result) {
+    void traceRetrieval(String decision, RetrievalResult result) {
         RetrievalTraceLogger.record(getUUID(), mod.getOwner() == null ? null : mod.getOwner().getUUID(),
                 activeTurnTicket, retrievalQuery, Player2ServerConfigHolder.get().getRagTopKClamped(),
                 retrievalTurn == null ? null : retrievalTurn.snapshot(), decision, result,
@@ -2537,7 +2725,7 @@ public class AgentConversationData {
      *                            expired reply ends the turn once through the error path, with no history, command,
      *                            further recovery or replay of the superseded reply.
      */
-    private void handleLlmResponse(
+    void handleLlmResponse(
             JsonObject jsonResp,
             Event lastEvent,
             String relayInitiator,
@@ -2555,6 +2743,11 @@ public class AgentConversationData {
         final DecisionFactsCollector.Scope responseDecisionScope;
         synchronized (this) {
             responseDecisionScope = this.turnDecisionScope;
+            if (lifecycleClosed || relocationFenced) {
+                LOGGER.info("Discarding model response: conversation closed or relocating bot={}", getName());
+                releaseProcessing(turnTicket);
+                return;
+            }
             if (!CompanionWorkGate.allowsInFlightWork(this)) {
                 // Work gate (staging-only feature) proved this companion quiescent: a late or duplicate success must not touch mood,
                 // history, memory, learning or side effects. (A continuation during ARMING is still allowed.)
@@ -2602,23 +2795,8 @@ public class AgentConversationData {
             cmdId = null;
         }
 
-        if (!isFollowUpDecision && maybeModelRequestedDeepSearch(
-                command, cmdId, lastUserMsgForRag, relayInitiator, onCharacterEvent, onErrMsg, completer,
-                historyWithWrappedStatus, lastEvent, turnTicket)) {
-            return;
-        }
-
-        // Command decisions (plan §2.3.1): a name-only pick after a narrowed prompt gets one full-syntax re-ask,
-        // before any post-decision retry and before any side effect of this reply.
-        if (!isFollowUpDecision && maybeDecisionCatalogueRecovery(
-                cmdId, lastUserMsgForRag, relayInitiator, onCharacterEvent, onErrMsg, completer, lastEvent,
-                turnTicket)) {
-            return;
-        }
-
-        if (!isFollowUpDecision && maybePostDecisionRetry(
-                command, lastUserMsgForRag, relayInitiator, onCharacterEvent, onErrMsg, completer,
-                historyWithWrappedStatus, lastEvent, turnTicket)) {
+        if (tryPostReplyRetries(command, cmdId, lastUserMsgForRag, relayInitiator, onCharacterEvent, onErrMsg,
+                completer, historyWithWrappedStatus, lastEvent, isFollowUpDecision, turnTicket)) {
             return;
         }
 
@@ -2636,7 +2814,7 @@ public class AgentConversationData {
         SchematicLookupEpisode.Attempt automaticNoCommandAttempt = null;
         boolean automaticNoCommandWasAlreadyTerminal = false;
         synchronized (this) {
-            if (!conversationTurnGate.accepts(turnTicket)) {
+            if (lifecycleClosed || relocationFenced || !conversationTurnGate.accepts(turnTicket)) {
                 LOGGER.info("Discarding stale schematic lookup response after authenticated owner stop for bot={}",
                         getName());
                 releaseProcessing(turnTicket);
@@ -2658,7 +2836,7 @@ public class AgentConversationData {
             }
         }
 
-        String previousAssistant = mod.getAIPersistantData().getLastAssistantContent().orElse("");
+        String previousAssistant = responseHistoryData().getLastAssistantContent().orElse("");
         boolean redundantAfterInfo = lastEvent instanceof Event.InfoMessage
                 && ConversationHistory.isRedundantAssistantAfterInfo(previousAssistant, llmMessage);
         if (redundantAfterInfo) {
@@ -2700,8 +2878,10 @@ public class AgentConversationData {
         boolean substantiveReply = !strippedMessage.isEmpty()
                 || (cmdId != null && !"idle".equals(cmdId))   // a real, non-idle command counts
                 || !validBoundaries.isEmpty();                 // a valid gesture counts
+        beforeResponseCommit();
         synchronized (this) {
-            if (!conversationTurnGate.accepts(turnTicket)) {
+            // Final commit fence: a lifecycle close or relocation that won the monitor makes this reply inert.
+            if (lifecycleClosed || relocationFenced || !conversationTurnGate.accepts(turnTicket)) {
                 LOGGER.info("Discarding stale model side effects after authenticated owner stop for bot={}", getName());
                 releaseProcessing(turnTicket);
                 return;
@@ -2756,7 +2936,7 @@ public class AgentConversationData {
                 // still dispatch so its gesture fires via the TTS/segment path.
                 if (!strippedMessage.isEmpty() || command != null || !validBoundaries.isEmpty()) {
                     registerPendingLearnCandidate();
-                    mod.getAIPersistantData().addAssistantMessage(strippedMessage, mod.getPlayer2APIService());
+                    responseHistoryData().addAssistantMessage(strippedMessage, responseApiService());
                     onCharacterEvent.accept(new Event.CharacterMessage(strippedMessage, command, this, relayInitiator));
                     // Substantive reply to a peer turn: grow the peer-reply streak. (The dispatch condition
                     // above is intentionally BROADER than substantiveReply — it lets marker-only/blank-command
@@ -2772,13 +2952,8 @@ public class AgentConversationData {
                 LOGGER.error("[AICommandBridge/processChatWithAPI/onLLMResponse]: ERROR RUNNING SIDE EFFECTS, errMsg={}",
                         e.getMessage());
             } finally {
-                // Peer-talk counter reset/credit — evaluated after both dispatch branches.
-                if (!isPeerTurn) {
-                    this.consecutivePeerReplies = 0;
-                } else if (!substantiveReply) {
-                    LOGGER.debug("peer_talk_silence bot={} streak_before={}", getName(), this.consecutivePeerReplies);
-                    this.consecutivePeerReplies = 0;
-                }
+                // Peer-talk counter reset/credit and gate arming — evaluated after both dispatch branches.
+                recordPeerTurnOutcome(isPeerTurn, substantiveReply);
                 acknowledgeCommandFinishRoundIfComplete(lastEvent, command);
                 releaseProcessing(turnTicket);
             }
@@ -2786,7 +2961,24 @@ public class AgentConversationData {
     }
 
     private String resolveCommandId(String command) {
-        return resolveCommandId(command, mod.getCommandExecutor());
+        if (command == null || command.isBlank()) {
+            return null;
+        }
+        return resolveCommandId(command, decisionCommandExecutor());
+    }
+
+    /** No-op hook immediately before the reply's final commit monitor (seam for the held-reply self-tests). */
+    void beforeResponseCommit() {
+    }
+
+    /** History owner the reply handler reads and appends to (seam for the offline lifecycle self-tests). */
+    @Nullable AIPersistantData responseHistoryData() {
+        return mod == null ? null : mod.getAIPersistantData();
+    }
+
+    /** API service passed to the reply's assistant append (seam for the offline lifecycle self-tests). */
+    @Nullable Player2APIService responseApiService() {
+        return mod == null ? null : mod.getPlayer2APIService();
     }
 
     private static String resolveCommandId(String command, CommandExecutor executor) {
@@ -2860,6 +3052,152 @@ public class AgentConversationData {
         return "build".equals(normalizeCommandNameForFinishAck(commandId));
     }
 
+    /**
+     * The three post-reply branches of the response handler, in their fixed order: model-requested Deep Check, then
+     * the command-decision catalogue recovery (before any post-decision retry and any side effect of this reply),
+     * then the post-decision retry. Both Deep Check retries run through {@link #runRetryGuarded}. The offline
+     * self-tests call this same method.
+     *
+     * @return true when a branch took over (or ended) the turn, so the reply is not dispatched
+     */
+    boolean tryPostReplyRetries(
+            String command,
+            String cmdId,
+            Event.UserMessage lastUserMsgForRag,
+            String relayInitiator,
+            Consumer<Event.CharacterMessage> onCharacterEvent,
+            Consumer<String> onErrMsg,
+            LLMCompleter completer,
+            ConversationHistory historyWithWrappedStatus,
+            Event lastEvent,
+            boolean isFollowUpDecision,
+            long turnTicket) {
+        if (!isFollowUpDecision && runRetryGuarded(turnTicket, onErrMsg, handoff -> maybeModelRequestedDeepSearch(
+                command, cmdId, lastUserMsgForRag, relayInitiator, onCharacterEvent, onErrMsg, completer,
+                historyWithWrappedStatus, lastEvent, turnTicket, handoff))) {
+            return true;
+        }
+
+        // Command decisions (plan §2.3.1): a name-only pick after a narrowed prompt gets one full-syntax re-ask,
+        // before any post-decision retry and before any side effect of this reply.
+        if (!isFollowUpDecision && maybeDecisionCatalogueRecovery(
+                cmdId, lastUserMsgForRag, relayInitiator, onCharacterEvent, onErrMsg, completer, lastEvent,
+                turnTicket)) {
+            return true;
+        }
+
+        return !isFollowUpDecision && runRetryGuarded(turnTicket, onErrMsg, handoff -> maybePostDecisionRetry(
+                command, lastUserMsgForRag, relayInitiator, onCharacterEvent, onErrMsg, completer,
+                historyWithWrappedStatus, lastEvent, turnTicket, handoff));
+    }
+
+    /** Whether one post-reply retry's follow-up chat request was accepted (then its handlers own the release). */
+    static final class RetryHandoffState {
+        private volatile boolean submitted;
+
+        boolean submitted() {
+            return submitted;
+        }
+
+        void markSubmitted() {
+            submitted = true;
+        }
+    }
+
+    /** Points inside both post-reply retries where the offline self-tests inject a fault or a latch. */
+    enum RetryCheckpoint { BEFORE_HELPER, AFTER_HELPER, AFTER_SUBMIT }
+
+    /** No-op in production; the self-tests override it to throw or wait at a checkpoint. */
+    void retryCheckpoint(RetryCheckpoint checkpoint) {
+    }
+
+    /** The bounded failure signal a failed post-reply retry reports (the error path's REQUEST_FAILED category). */
+    static final String RETRY_FAILURE_SIGNAL = Player2FailureMessages.PREFIX + "request_failed";
+
+    /**
+     * Runs one post-reply retry so that a RuntimeException cannot leave the turn held. Before its follow-up chat was
+     * accepted, the failure ends the turn once through {@code onErrMsg} (the turn's error path: keyed player line and
+     * controlled model note) and a ticket-scoped release; after acceptance, the accepted request's handlers own the
+     * release and only a bounded log line is written. Never releases a newer ticket and never calls
+     * {@code onErrMsg} twice, even if it throws.
+     */
+    boolean runRetryGuarded(long turnTicket, Consumer<String> onErrMsg, Predicate<RetryHandoffState> retry) {
+        RetryHandoffState handoff = new RetryHandoffState();
+        try {
+            return retry.test(handoff);
+        } catch (RuntimeException failure) {
+            if (handoff.submitted()) {
+                LOGGER.warn("post_reply_retry_failed_after_handoff bot={} failure={}", getName(),
+                        failure.getClass().getSimpleName());
+                return true;
+            }
+            LOGGER.warn("post_reply_retry_failed bot={} failure={}", getName(), failure.getClass().getSimpleName());
+            try {
+                onErrMsg.accept(RETRY_FAILURE_SIGNAL);
+            } catch (RuntimeException reportFailed) {
+                LOGGER.warn("post_reply_retry_report_failed bot={} failure={}", getName(),
+                        reportFailed.getClass().getSimpleName());
+            } finally {
+                releaseProcessing(turnTicket);
+            }
+            return true;
+        }
+    }
+
+    /**
+     * Post-reply Deep Check: the same budget rules as the pipeline's apply with {@code reserveSlot=true}, with the
+     * HTTP request on {@link #deepCheckExecutor()} instead of the reply-handler thread. The handler waits only
+     * interruptibly and for at most one chat-worker timeout (the request's own watchdog still interrupts earlier).
+     * Interrupt, timeout, refusal or a request failure give a skipped attempt; a late result is ignored. Validation
+     * and the local merge stay on this thread.
+     */
+    RagDeepCheckPipeline.ApplyResult postReplyDeepCheck(ToolRetrievalService retriever, RetrievalTurnSnapshot snapshot,
+            String goal, RetrievalConfidenceThresholds thresholds, RetrievalResult firstPass,
+            Player2PayerResolution.ApiBillingContext billing, long turnTicket) {
+        DeepCheckBudgetGate.SkipReason skip = DeepCheckBudgetGate.preflight(billing);
+        if (skip != DeepCheckBudgetGate.SkipReason.NONE) {
+            return RagDeepCheckPipeline.ApplyResult.skipped(firstPass, skip.name());
+        }
+        if (!DeepCheckBudgetGate.reserveDeepCheckSlot(billing)) {
+            return RagDeepCheckPipeline.ApplyResult.skipped(firstPass, "deep_check_cap_skip");
+        }
+        String prompt = DeepCheckPrompt.buildUserPrompt(goal, firstPass.hits(), retriever.getRegistry(),
+                firstPass.confidence());
+        Supplier<DeepCheckRephraseService.Reply> request = deepCheckRequest(prompt);
+        DeepCheckRephraseService.Reply reply = null;
+        CompletableFuture<DeepCheckRephraseService.Reply> pending = null;
+        try {
+            pending = CompletableFuture.supplyAsync(() -> {
+                if (lifecycleClosed || relocationFenced || !conversationTurnGate.accepts(turnTicket)
+                        || !Player2ServerConfigHolder.get().isEnableDeepCheckRephrase()) return null;
+                return request.get();
+            }, deepCheckExecutor());
+            reply = pending.get(LLMCompleter.chatWorkerTimeoutNanos(), TimeUnit.NANOSECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            LOGGER.warn("deep_check_retry_wait_interrupted");
+        } catch (TimeoutException | ExecutionException | CancellationException | RejectedExecutionException failed) {
+            LOGGER.warn("deep_check_retry_request_failed failure={}", failed.getClass().getSimpleName());
+        } finally {
+            if (reply == null && pending != null) {
+                pending.cancel(true);
+            }
+        }
+        if (lifecycleClosed || relocationFenced || !conversationTurnGate.accepts(turnTicket)) {
+            reply = null;
+        }
+        DeepCheckAttemptResult attempt = reply == null
+                ? DeepCheckAttemptResult.skipped("deep_check_request_failed")
+                : reply.validate(decisionCommandExecutor());
+        try {
+            return RagDeepCheckPipeline.mergeAttempt(retriever, snapshot, goal,
+                    Player2ServerConfigHolder.get().getRagTopKClamped(), null, thresholds, firstPass, attempt);
+        } catch (RuntimeException invalid) {
+            LOGGER.warn("deep_check_retry_merge_failed");
+            return RagDeepCheckPipeline.ApplyResult.noOp(firstPass);
+        }
+    }
+
     private boolean maybeModelRequestedDeepSearch(
             String command,
             String cmdId,
@@ -2870,7 +3208,8 @@ public class AgentConversationData {
             LLMCompleter completer,
             ConversationHistory historyWithWrappedStatus,
             Event lastEvent,
-            long turnTicket) {
+            long turnTicket,
+            RetryHandoffState handoff) {
         Player2ServerRuntimeConfig config = Player2ServerConfigHolder.get();
         if (decisionAnswered || !config.isEnableDeepCheckRephrase() || !RagDeepSearchCommands.isMetaCommandId(cmdId)) {
             return false;
@@ -2886,8 +3225,7 @@ public class AgentConversationData {
 
         traceRetrieval("model_deepsearch_requested", null);
 
-        Player2PayerResolution.ApiBillingContext billing = Player2PayerResolution.resolve(
-                mod, chainInitiatorUsername, mod.getPlayer2APIService().getClientId());
+        Player2PayerResolution.ApiBillingContext billing = decisionRecoveryBilling();
         DeepCheckBudgetGate.SkipReason skip = DeepCheckBudgetGate.preflight(billing);
         if (skip != DeepCheckBudgetGate.SkipReason.NONE) {
             traceRetrieval("model_deepsearch_" + skip.name().toLowerCase(Locale.ROOT), null);
@@ -2915,20 +3253,11 @@ public class AgentConversationData {
         RetrievalResult firstPass = retriever.retrieveWithConfidence(
                 lastRagGoalText, config.getRagTopKClamped(), null, thresholds, snapshot);
         snapshot = synchronizeEffectiveRetrievalSnapshot(retriever);
+        retryCheckpoint(RetryCheckpoint.BEFORE_HELPER);
         RagDeepCheckPipeline.ApplyResult applied = isSealedRetrievalFailure(firstPass)
-                ? RagDeepCheckPipeline.ApplyResult.noOp(firstPass) : RagDeepCheckPipeline.apply(
-                retriever,
-                snapshot,
-                lastRagGoalText,
-                config.getRagTopKClamped(),
-                null,
-                thresholds,
-                firstPass,
-                mod.getPlayer2APIService(),
-                mod.getCommandExecutor(),
-                billing,
-                true,
-                "model_requested");
+                ? RagDeepCheckPipeline.ApplyResult.noOp(firstPass)
+                : postReplyDeepCheck(retriever, snapshot, lastRagGoalText, thresholds, firstPass, billing, turnTicket);
+        retryCheckpoint(RetryCheckpoint.AFTER_HELPER);
         snapshot = synchronizeEffectiveRetrievalSnapshot(retriever);
         synchronized (this) {
             if (!conversationTurnGate.accepts(turnTicket)) {
@@ -2947,7 +3276,8 @@ public class AgentConversationData {
                     jsonResp, lastEvent, relayInitiator, onCharacterEvent, onErrMsg, completer,
                     followUpHistory, lastUserMsgForRag, true, true, turnTicket);
             submitDecisionIfCurrent(turnTicket, completer, followUpHistory,
-                    followUp, onErrMsg, "deep-search-follow-up", true);
+                    followUp, onErrMsg, "deep-search-follow-up", true, handoff);
+            retryCheckpoint(RetryCheckpoint.AFTER_SUBMIT);
             return true;
         }
     }
@@ -2957,7 +3287,7 @@ public class AgentConversationData {
         applyRagPromptState(RagPromptStateTransition.fromActiveResult(
                 applied.success() ? applied.activeResult() : null, true, Set.of(), Set.of(),
                 applied.success() ? applied.promptSource() : "retry_failed_full")
-                .withGoal(lastRagGoalText).render(retriever.getRegistry(), mod.getCommandExecutor()));
+                .withGoal(lastRagGoalText).render(retriever.getRegistry(), decisionCommandExecutor()));
         pendingLearnSuggestion = applied.learnSuggestion()
                 .filter(suggestion -> activePromptToolIds.contains(suggestion.toolId()));
         // Prefix-cache restructure: do NOT mutate message 0 mid-turn (it would re-bust the cache and
@@ -2970,9 +3300,10 @@ public class AgentConversationData {
      * Rebuilds the wrapped user-tail copy for a mid-turn follow-up LLM call (deep-check / post-decision
      * retry) using the status locals captured at first-pass assembly plus the freshly-staged
      * {@link #pendingValidCommandsBlock}. Re-supplies world/agent status and reminders so the follow-up
-     * turn keeps full status; the system message stays byte-stable for the conversation.
+     * turn keeps full status; the system message stays byte-stable for the conversation. (It reads the live
+     * companion; the offline self-tests replace it.)
      */
-    private ConversationHistory rebuildWrappedStatusForFollowUp() {
+    ConversationHistory rebuildWrappedStatusForFollowUp() {
         // Thread the per-turn currentMood (resolved once in process()) through the follow-up tail rebuild
         // so deep-check / post-decision retry turns carry the same mood block. Empty memory block here
         // matches the pre-mood follow-up behavior (memory is first-pass only); mood is tail-only.
@@ -2985,6 +3316,9 @@ public class AgentConversationData {
     }
 
     private void registerPendingLearnCandidate() {
+        if (pendingLearnSuggestion.isEmpty()) {
+            return;
+        }
         UUID ownerUuid = mod.getOwner() != null ? mod.getOwner().getUUID() : null;
         if (ownerUuid == null || pendingLearnSuggestion.isEmpty()) {
             return;
@@ -3144,7 +3478,8 @@ public class AgentConversationData {
             LLMCompleter completer,
             ConversationHistory historyWithWrappedStatus,
             Event lastEvent,
-            long turnTicket) {
+            long turnTicket,
+            RetryHandoffState handoff) {
         Player2ServerRuntimeConfig config = Player2ServerConfigHolder.get();
         // A Jev shortlist has its own recovery policy. Deep Check must not bypass a disabled or skipped retry.
         if (decisionAnswered || decisionSubsetActive || !config.isEnableDeepCheckRephrase() || postDecisionRetryAttempted) {
@@ -3157,8 +3492,7 @@ public class AgentConversationData {
         if (deepCheckAttemptsThisTurn >= config.getDeepCheckMaxAttemptsPerTurnClamped()) {
             return false;
         }
-        Player2PayerResolution.ApiBillingContext billing = Player2PayerResolution.resolve(
-                mod, chainInitiatorUsername, mod.getPlayer2APIService().getClientId());
+        Player2PayerResolution.ApiBillingContext billing = decisionRecoveryBilling();
         if (DeepCheckBudgetGate.preflight(billing) != DeepCheckBudgetGate.SkipReason.NONE) {
             traceRetrieval("post_decision_retry_budget_skip", null);
             return false;
@@ -3193,20 +3527,11 @@ public class AgentConversationData {
         }
 
         String enrichedGoal = lastRagGoalText + " (model chose command: " + cmdId + ")";
+        retryCheckpoint(RetryCheckpoint.BEFORE_HELPER);
         RagDeepCheckPipeline.ApplyResult applied = isSealedRetrievalFailure(firstPass)
-                ? RagDeepCheckPipeline.ApplyResult.noOp(firstPass) : RagDeepCheckPipeline.apply(
-                retriever,
-                snapshot,
-                enrichedGoal,
-                config.getRagTopKClamped(),
-                null,
-                thresholds,
-                firstPass,
-                mod.getPlayer2APIService(),
-                mod.getCommandExecutor(),
-                billing,
-                true,
-                "post_decision_out_of_top_k");
+                ? RagDeepCheckPipeline.ApplyResult.noOp(firstPass)
+                : postReplyDeepCheck(retriever, snapshot, enrichedGoal, thresholds, firstPass, billing, turnTicket);
+        retryCheckpoint(RetryCheckpoint.AFTER_HELPER);
         snapshot = synchronizeEffectiveRetrievalSnapshot(retriever);
         synchronized (this) {
             if (!conversationTurnGate.accepts(turnTicket)) {
@@ -3225,7 +3550,8 @@ public class AgentConversationData {
                     jsonResp, lastEvent, relayInitiator, onCharacterEvent, onErrMsg, completer,
                     retryHistory, lastUserMsgForRag, true, false, turnTicket);
             submitDecisionIfCurrent(turnTicket, completer, retryHistory,
-                    retryHandler, onErrMsg, "post-decision-retry", true);
+                    retryHandler, onErrMsg, "post-decision-retry", true, handoff);
+            retryCheckpoint(RetryCheckpoint.AFTER_SUBMIT);
             return true;
         }
     }
@@ -3347,6 +3673,9 @@ public class AgentConversationData {
     // --- end B3 ---
 
     public synchronized void onEvent(Event event) {
+        if (lifecycleClosed || relocationFenced) {
+            return;
+        }
         // Work gate (staging-only feature): a new user message is a new admission; other events continue in-flight work.
         if (event instanceof Event.UserMessage ? !CompanionWorkGate.allowsOrdinaryWork(this)
                 : !CompanionWorkGate.allowsInFlightWork(this)) {
@@ -3380,7 +3709,7 @@ public class AgentConversationData {
         if (comingFromThisCharacter) {
             return;
         }
-        if (!CompanionWorkGate.allowsOrdinaryWork(this)) {
+        if (lifecycleClosed || relocationFenced || !CompanionWorkGate.allowsOrdinaryWork(this)) {
             return;
         }
         eventQueue.add(msg);
@@ -3406,6 +3735,165 @@ public class AgentConversationData {
             return;
         }
         addEventToQueue(mod.getAIPersistantData().getDeathRevivalEvent(deathCause));
+    }
+
+    /**
+     * Permanent lifecycle fence (removal, server stop, pruning, discard). Under this monitor the first call sets
+     * {@code lifecycleClosed}, invalidates the turn ticket, command callbacks, active decision and pending compaction
+     * (no executor wait) and clears queued work; a reply already committing under this monitor finished first and is
+     * included, a later one finds the fence and does nothing. Then, outside the monitor so no cleanup step can wait
+     * on a thread that wants it, {@code terminalCleanup} runs and {@code flushAndClose} runs in finally. Terminal
+     * cleanup may append to history synchronously but cannot re-enable queue or model work. A repeated call neither
+     * fences nor tears down again; the history's first-close-wins rule makes its repeated flush a no-op.
+     */
+    public void closeForLifecycle(@Nullable Runnable terminalCleanup, @Nullable Runnable flushAndClose) {
+        boolean firstClose;
+        synchronized (this) {
+            firstClose = !lifecycleClosed;
+            if (firstClose) {
+                lifecycleClosed = true;
+                try {
+                    invalidateProcessingTurn(true, true);
+                } catch (RuntimeException failed) {
+                    LOGGER.warn("conversation_lifecycle_fence step=invalidate failure={}",
+                            failed.getClass().getSimpleName());
+                }
+                deferredInfoQueue.clear();
+                pendingSegmentActions = List.of();
+                pendingChunks = List.of();
+                pendingInvalidMarkers = List.of();
+                commandAwaitingFinishAck = null;
+            }
+        }
+        try {
+            if (firstClose && terminalCleanup != null) {
+                terminalCleanup.run();
+            }
+        } catch (RuntimeException failed) {
+            LOGGER.warn("conversation_lifecycle_fence step=terminal_cleanup failure={}",
+                    failed.getClass().getSimpleName());
+        } finally {
+            if (flushAndClose != null) {
+                flushAndClose.run();
+            }
+        }
+    }
+
+    /** True once {@link #closeForLifecycle} fenced this conversation; never reset. */
+    public boolean isLifecycleClosed() {
+        return lifecycleClosed;
+    }
+
+    /** A detached queue for an already-closed controller: closed from birth, it admits nothing. */
+    public synchronized void markLifecycleClosedDetached() {
+        lifecycleClosed = true;
+    }
+
+    /**
+     * Relocation (1d): a temporary admission, callback and compaction fence, separate from the permanent lifecycle
+     * fence. Queued events stay; an in-flight turn is invalidated without waiting, and so is every command callback
+     * captured before the fence (cancellation watermark), so neither can act during the fence or after release.
+     * {@link #deferInfo} stays open.
+     */
+    public synchronized void beginRelocationFence() {
+        if (lifecycleClosed || relocationFenced) {
+            return;
+        }
+        relocationFenced = true;
+        try {
+            invalidateProcessingTurn(false, true);
+        } catch (RuntimeException failed) {
+            LOGGER.warn("conversation_relocation_fence step=invalidate failure={}", failed.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * Releases the relocation fence idempotently with a fresh turn ticket and a fresh command-callback watermark, so
+     * model and command callbacks captured before or during the fence stay stale while new turns and newly captured
+     * callbacks work again. Returns true only for the call that released it.
+     */
+    public synchronized boolean releaseRelocationFence() {
+        if (!relocationFenced) {
+            return false;
+        }
+        relocationFenced = false;
+        conversationTurnGate.invalidate();
+        conversationTurnGate.invalidateCommandCallbacks();
+        return true;
+    }
+
+    public boolean isRelocationFenced() {
+        return relocationFenced;
+    }
+
+    /** Self-test seam: queue one event through the real private {@link #addEventToQueue}. */
+    synchronized void enqueueEventForSelfTest(Event event) {
+        addEventToQueue(event);
+    }
+
+    /** Self-test seam (peer-talk gate): seeds the real peer-reply streak. */
+    synchronized void setPeerReplyStreakForSelfTest(int streak) {
+        if (streak < 0) {
+            throw new IllegalArgumentException("streak must not be negative");
+        }
+        consecutivePeerReplies = streak;
+    }
+
+    /** Self-test read accessor: the armed peer-talk cooldown end, {@code 0L} when not armed. */
+    long peerReplyCooldownUntilForSelfTest() {
+        return peerReplyCooldownUntilNanos;
+    }
+
+    /** Self-test read accessor: a copy of the queued (not deferred) events, head first. */
+    synchronized List<Event> queuedEventsForSelfTest() {
+        return List.copyOf(eventQueue);
+    }
+
+    /** Self-test read accessor: whether a turn currently holds the processing slot. */
+    synchronized boolean isProcessingForSelfTest() {
+        return isProcessing;
+    }
+
+    /** Self-test read accessor: number of queued (not deferred) events. */
+    synchronized int queuedEventCountForSelfTest() {
+        return eventQueue.size();
+    }
+
+    /** Self-test read accessor: number of deferred passive notes. */
+    int deferredInfoCountForSelfTest() {
+        return deferredInfoQueue.size();
+    }
+
+    /**
+     * Self-test seam (Deep Check retries): the retrieval state a started turn's prelude would leave behind, for a
+     * fresh turn. Resets this turn's Deep Check attempts, the one-shot post-decision retry and the decision flags.
+     */
+    synchronized void prepareRetrievalForSelfTest(String goal, ToolRetrievalService service,
+            RetrievalTurnCoordinator turn, Set<String> promptIds) {
+        lastRagGoalText = goal;
+        retrievalService = service;
+        retrievalTurn = turn;
+        activePromptToolIds = Set.copyOf(promptIds);
+        deepCheckAttemptsThisTurn = 0;
+        postDecisionRetryAttempted = false;
+        decisionAnswered = false;
+        decisionSubsetActive = false;
+        decisionRecoveryAttempted = false;
+    }
+
+    /** Self-test read accessor: Deep Check attempts counted for the current turn. */
+    synchronized int deepCheckAttemptsForSelfTest() {
+        return deepCheckAttemptsThisTurn;
+    }
+
+    /** Self-test seam: seeds this turn's Deep Check attempt count (cap-boundary cases; no other state changes). */
+    synchronized void setDeepCheckAttemptsForSelfTest(int attempts) {
+        deepCheckAttemptsThisTurn = attempts;
+    }
+
+    /** Self-test seam: the real ticket-scoped release. */
+    void releaseProcessingForSelfTest(long turnTicket) {
+        releaseProcessing(turnTicket);
     }
 
     /**
@@ -3563,6 +4051,12 @@ public class AgentConversationData {
     private synchronized void onCommandFinish(
             AgentSideEffects.CommandExecutionStopReason stopReason, DispatchOrigin origin,
             @Nullable DecisionFactsCollector.Scope dispatchScope) {
+        if (lifecycleClosed || relocationFenced) {
+            // Relocation fence: no completion (captured or untagged) may touch decision, failure-guard or queue
+            // state while the body moves; captured callbacks also stay stale after release (watermark).
+            LOGGER.info("Discarding command completion after the conversation lifecycle closed or while relocating");
+            return;
+        }
         LOGGER.info("on command finish for cmd={}", stopReason.commandName());
         recordDecisionAction(stopReason, dispatchScope);
         if (stopReason instanceof CommandExecutionStopReason.DurablyReported durable) {

@@ -302,5 +302,6 @@
   "message.playerengine.gather.counts_unverified": "La vérification finale des objets ramassés n'a pas pu être effectuée ; il se peut donc que davantage d'objets aient été ramassés que ce qui est indiqué.",
   "message.playerengine.farming.setup.cane.preflight_failed": "La sélection du site pour la canne à sucre a échoué : %s. La ferme n’a pas été modifiée.",
   "message.playerengine.farming.setup.cane.failed": "La préparation de la tranchée de canne à sucre en %s a échoué : %s (%s bases de canne vivantes, %s emplacements libres ; %s plantées cette fois-ci).",
-  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "La préparation de la tranchée de canne à sucre en %s a échoué : %s. Le nombre actuel de bases de canne vivantes et d’emplacements libres n’a pas pu être vérifié ; %s plantées cette fois-ci."
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "La préparation de la tranchée de canne à sucre en %s a échoué : %s. Le nombre actuel de bases de canne vivantes et d’emplacements libres n’a pas pu être vérifié ; %s plantées cette fois-ci.",
+  "message.playerengine.conversation.history_not_saved": "La conversation récente n'a pas pu être enregistrée."
 }

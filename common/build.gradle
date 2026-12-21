@@ -114,6 +114,33 @@ def playerEngineControllerSelfTest = tasks.register('playerEngineControllerSelfT
     enableAssertions = true
 }
 
+def conversationLifecycleSelfTest = tasks.register('conversationLifecycleSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs offline lifecycle fence, held-reply, stop-order and relocation-gate checks for conversation history.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.ConversationLifecycleSelfTest')
+    enableAssertions = true
+}
+
+def deepCheckRetrySelfTest = tasks.register('deepCheckRetrySelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs offline Deep Check main-path and post-reply retry checks (off the reply thread, guarded release, budget tracker).'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.DeepCheckRetrySelfTest')
+    enableAssertions = true
+}
+
+def peerTalkRestraintSelfTest = tasks.register('peerTalkRestraintSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs offline peer-talk gate checks (off by default, delay never drop, a person is never held).'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.PeerTalkRestraintGateSelfTest')
+    enableAssertions = true
+}
+
 def miningProgressBudgetSelfTest = tasks.register('miningProgressBudgetSelfTest', JavaExec) {
     group = 'verification'
     description = 'Runs deterministic generic mining progress and failed-path budget checks.'
@@ -486,6 +513,9 @@ tasks.named('check') {
     dependsOn telemetrySelfTest
     dependsOn telemetryOfflineProof
     dependsOn playerEngineControllerSelfTest
+    dependsOn conversationLifecycleSelfTest
+    dependsOn deepCheckRetrySelfTest
+    dependsOn peerTalkRestraintSelfTest
     dependsOn miningProgressBudgetSelfTest
     dependsOn getCommandMiningFailureSelfTest
     dependsOn getGiveFollowUpSelfTest

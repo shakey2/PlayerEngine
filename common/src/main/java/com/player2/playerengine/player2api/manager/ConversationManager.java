@@ -141,6 +141,16 @@ public class ConversationManager {
 
     // ## Utils
     public static AgentConversationData getOrCreateEventQueueData(PlayerEngineController mod) {
+        if (mod.isLifecycleClosed()) {
+            // Delayed ingress for a permanently closed controller never recreates a live queue.
+            AgentConversationData existing = queueData.get(mod.getPlayer().getUUID());
+            if (existing != null && existing.getMod() == mod) {
+                return existing;
+            }
+            AgentConversationData detached = new AgentConversationData(mod);
+            detached.markLifecycleClosedDetached();
+            return detached;
+        }
         return queueData.computeIfAbsent(mod.getPlayer().getUUID(), k -> {
             LOGGER.info(
                     "EventQueueManager/getOrCreateEventQueueData: creating new queue data for entId={}",
@@ -611,6 +621,21 @@ public class ConversationManager {
             return false;
         }
         return StatusUtils.getDistanceToUsername(mod, userName) < messagePassingMaxDistance;
+    }
+
+    /**
+     * Lookup-only: the live conversation owned by exactly this controller, or null. Never creates a queue and never
+     * returns a newer occupant of the same entity UUID.
+     */
+    public static AgentConversationData lifecycleConversationFor(UUID entityUuid, PlayerEngineController expected) {
+        if (entityUuid == null || expected == null) return null;
+        AgentConversationData data = queueData.get(entityUuid);
+        return data != null && data.getMod() == expected ? data : null;
+    }
+
+    /** After the final flush: removes the closed queue by identity only, so a successor's queue is kept. */
+    public static boolean removeClosedConversation(UUID entityUuid, AgentConversationData closed) {
+        return entityUuid != null && closed != null && queueData.remove(entityUuid, closed);
     }
 
     public static void despwnCompanion(UUID id) {

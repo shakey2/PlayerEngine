@@ -21,6 +21,7 @@ public final class Player2ServerConfigAdminServiceSelfTest {
         retiredRetrievalControlsContract();
         snapshotAndApplyContract();
         retiredProfileSettingsContract();
+        peerTalkRestraintSettingsContract();
         defaultSuggestionPresetContract();
         genericCopyAndJsonRoundTrip();
         withIsolatedPlayerEngineRoot(Player2ServerConfigAdminServiceSelfTest::productionHolderAdminRoundTrip);
@@ -38,6 +39,9 @@ public final class Player2ServerConfigAdminServiceSelfTest {
         check(config.isRagFallbackToFullList(), "full catalogue fallback defaults to enabled");
         check(!config.isFreeBuilding(), "free building defaults to false");
         check(!config.isIgnoreBuildReach(), "ignore build reach defaults to false");
+        check(!config.isPeerTalkRestraintHardGateEnabled(), "peer-talk gate defaults to off");
+        check(config.getPeerTalkRestraintGateThreshold() == 4, "peer-talk gate threshold defaults to 4");
+        check(config.getPeerTalkRestraintCooldownSeconds() == 8.0, "peer-talk cooldown defaults to 8 seconds");
 
         config.setCompanionSpawnAtLastDisconnectLocation(false);
         check(!config.isCompanionSpawnAtLastDisconnectLocation(), "setter disables the setting");
@@ -122,6 +126,94 @@ public final class Player2ServerConfigAdminServiceSelfTest {
         check(Player2ServerConfigAdminService.apply(config, "unknownSetting", "true")
                         == Player2ServerConfigAdminService.UpdateResult.UNSUPPORTED_SETTING,
                 "unknown setting is rejected");
+    }
+
+    /** The three peer-talk restraint settings: defaults, wire format, bounds, clamped reads, persistence shape. */
+    private static void peerTalkRestraintSettingsContract() {
+        String gate = "peerTalkRestraintHardGateEnabled";
+        String threshold = "peerTalkRestraintGateThreshold";
+        String cooldown = "peerTalkRestraintCooldownSeconds";
+        Player2ServerRuntimeConfig config = new Player2ServerRuntimeConfig();
+        Map<String, String> snapshot = Player2ServerConfigAdminService.snapshotOf(config);
+        check("false".equals(snapshot.get(gate)), "snapshot exposes the gate default");
+        check("4".equals(snapshot.get(threshold)), "snapshot exposes the threshold default");
+        check("8".equals(snapshot.get(cooldown)), "snapshot exposes the cooldown default in whole seconds");
+
+        check(Player2ServerConfigAdminService.apply(config, gate, "true")
+                        == Player2ServerConfigAdminService.UpdateResult.OK && config.isPeerTalkRestraintHardGateEnabled(),
+                "gate switch is applied");
+        check(Player2ServerConfigAdminService.apply(config, threshold, "2")
+                        == Player2ServerConfigAdminService.UpdateResult.OK
+                        && config.getPeerTalkRestraintGateThreshold() == 2,
+                "threshold lower bound is accepted");
+        check(Player2ServerConfigAdminService.apply(config, threshold, "20")
+                        == Player2ServerConfigAdminService.UpdateResult.OK
+                        && config.getPeerTalkRestraintGateThreshold() == 20,
+                "threshold upper bound is accepted");
+        check(Player2ServerConfigAdminService.apply(config, cooldown, "1")
+                        == Player2ServerConfigAdminService.UpdateResult.OK
+                        && config.getPeerTalkRestraintCooldownSeconds() == 1.0,
+                "cooldown lower bound is accepted");
+        check(Player2ServerConfigAdminService.apply(config, cooldown, "60")
+                        == Player2ServerConfigAdminService.UpdateResult.OK
+                        && config.getPeerTalkRestraintCooldownSeconds() == 60.0,
+                "cooldown upper bound is accepted");
+
+        for (String bad : new String[]{"1", "21", "0", "61", "x", null}) {
+            check(Player2ServerConfigAdminService.apply(config, threshold, bad)
+                            == Player2ServerConfigAdminService.UpdateResult.INVALID_VALUE,
+                    "threshold rejects: " + bad);
+        }
+        check(config.getPeerTalkRestraintGateThreshold() == 20, "rejected threshold values do not mutate config");
+        for (String bad : new String[]{"0", "61", "x", null, "-1", "1.5"}) {
+            check(Player2ServerConfigAdminService.apply(config, cooldown, bad)
+                            == Player2ServerConfigAdminService.UpdateResult.INVALID_VALUE,
+                    "cooldown rejects: " + bad);
+        }
+        check(config.getPeerTalkRestraintCooldownSeconds() == 60.0, "rejected cooldown values do not mutate config");
+        check(Player2ServerConfigAdminService.apply(config, gate, "maybe")
+                        == Player2ServerConfigAdminService.UpdateResult.INVALID_VALUE
+                        && config.isPeerTalkRestraintHardGateEnabled(),
+                "invalid gate switch is rejected without mutation");
+
+        Player2ServerRuntimeConfig raw = new Player2ServerRuntimeConfig();
+        raw.setPeerTalkRestraintGateThreshold(1);
+        check(raw.getPeerTalkRestraintGateThresholdClamped() == 2, "raw threshold 1 clamps to 2");
+        raw.setPeerTalkRestraintGateThreshold(99);
+        check(raw.getPeerTalkRestraintGateThresholdClamped() == 20, "raw threshold 99 clamps to 20");
+        raw.setPeerTalkRestraintCooldownSeconds(0.2);
+        check(raw.getPeerTalkRestraintCooldownSecondsClamped() == 1.0, "raw cooldown 0.2 clamps to 1.0");
+        raw.setPeerTalkRestraintCooldownSeconds(500.0);
+        check(raw.getPeerTalkRestraintCooldownSecondsClamped() == 60.0, "raw cooldown 500 clamps to 60.0");
+        raw.setPeerTalkRestraintCooldownSeconds(Double.NaN);
+        check(raw.getPeerTalkRestraintCooldownSecondsClamped() == 8.0, "NaN cooldown falls back to 8.0");
+        raw.setPeerTalkRestraintCooldownSeconds(Double.POSITIVE_INFINITY);
+        check(raw.getPeerTalkRestraintCooldownSecondsClamped() == 8.0, "infinite cooldown falls back to 8.0");
+        raw.setPeerTalkRestraintCooldownSeconds(2.6);
+        check("3".equals(Player2ServerConfigAdminService.snapshotOf(raw).get(cooldown)),
+                "a fractional cooldown is shown rounded to whole seconds");
+        check(raw.getPeerTalkRestraintCooldownSecondsClamped() == 2.6, "a fractional cooldown stays valid");
+
+        raw.setPeerTalkRestraintGateThreshold(99);
+        raw.setPeerTalkRestraintCooldownSeconds(0.2);
+        Player2ServerConfigHolder.validateAndFix(raw);
+        check(raw.getPeerTalkRestraintGateThreshold() == 20 && raw.getPeerTalkRestraintCooldownSeconds() == 1.0,
+                "validateAndFix writes the clamped values back");
+
+        raw.setPeerTalkRestraintHardGateEnabled(true);
+        raw.setPeerTalkRestraintGateThreshold(6);
+        raw.setPeerTalkRestraintCooldownSeconds(12.5);
+        Player2ServerRuntimeConfig copied = ConfigHelper.copyConfig(raw, Player2ServerRuntimeConfig.class);
+        check(copied != null && copied.isPeerTalkRestraintHardGateEnabled()
+                        && copied.getPeerTalkRestraintGateThreshold() == 6
+                        && copied.getPeerTalkRestraintCooldownSeconds() == 12.5,
+                "generic copy keeps the three peer-talk settings");
+        Gson gson = new Gson();
+        Player2ServerRuntimeConfig decoded = gson.fromJson(gson.toJson(raw), Player2ServerRuntimeConfig.class);
+        check(decoded != null && decoded.isPeerTalkRestraintHardGateEnabled()
+                        && decoded.getPeerTalkRestraintGateThreshold() == 6
+                        && decoded.getPeerTalkRestraintCooldownSeconds() == 12.5,
+                "Gson round-trip keeps the three peer-talk settings");
     }
 
     /** The retired profile-routing fields are not settings any more: absent from the snapshot, never applicable. */
@@ -265,6 +357,17 @@ public final class Player2ServerConfigAdminServiceSelfTest {
             check("true".equals(afterFreeBuilding.get("freeBuilding"))
                             && "false".equals(afterFreeBuilding.get("ignoreBuildReach")),
                     "the earlier free-building operation snapshot stays frozen after the second publish");
+
+            check(Player2ServerConfigAdminService.updateForSelfTest("peerTalkRestraintGateThreshold", "6")
+                            == Player2ServerConfigAdminService.UpdateResult.OK,
+                    "peer-talk threshold update uses the production admin save/publish route");
+            check(Player2ServerConfigAdminService.updateForSelfTest("peerTalkRestraintHardGateEnabled", "true")
+                            == Player2ServerConfigAdminService.UpdateResult.OK,
+                    "peer-talk gate update uses the production admin save/publish route");
+            Player2ServerConfigHolder.load();
+            check(Player2ServerConfigHolder.get().getPeerTalkRestraintGateThreshold() == 6
+                            && Player2ServerConfigHolder.get().isPeerTalkRestraintHardGateEnabled(),
+                    "holder load reads the peer-talk settings from disk");
 
             check(Player2ServerConfigHolder.saveChecked(),
                     "holder saveChecked completes the production round-trip");

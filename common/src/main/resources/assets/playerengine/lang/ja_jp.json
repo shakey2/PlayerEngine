@@ -331,5 +331,6 @@
   "message.playerengine.gather.counts_unverified": "拾ったアイテムの最終確認を実行できなかったため、報告された数より多く拾っている可能性があります。",
   "message.playerengine.farming.setup.cane.preflight_failed": "サトウキビの設置場所を選べませんでした：%s。農場には何も変更を加えていません。",
   "message.playerengine.farming.setup.cane.failed": "%sでサトウキビの溝を作れませんでした：%s（生育中のサトウキビの基部%s個、空き位置%sか所；今回植えた数%s個）。",
-  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%sでサトウキビの溝を作れませんでした：%s。生育中のサトウキビの基部と空き位置の現在数を確認できませんでした；今回植えた数%s個。"
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%sでサトウキビの溝を作れませんでした：%s。生育中のサトウキビの基部と空き位置の現在数を確認できませんでした；今回植えた数%s個。",
+  "message.playerengine.conversation.history_not_saved": "最近の会話を保存できませんでした。"
 }

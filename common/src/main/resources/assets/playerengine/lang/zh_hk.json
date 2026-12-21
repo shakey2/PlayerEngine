@@ -292,5 +292,6 @@
   "message.playerengine.gather.counts_unverified": "無法進行最後一次拾取檢查，因此實際拾取的物品可能多於報告數量。",
   "message.playerengine.farming.setup.cane.preflight_failed": "蔗種植地點選擇失敗：%s。農場沒有任何變更。",
   "message.playerengine.farming.setup.cane.failed": "%s處的蔗溝設置失敗：%s（存活的蔗根莖%s個，空位%s處；本次種植%s個）。",
-  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%s處的蔗溝設置失敗：%s。無法核實目前存活的蔗根莖數和空位數；本次種植%s個。"
+  "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%s處的蔗溝設置失敗：%s。無法核實目前存活的蔗根莖數和空位數；本次種植%s個。",
+  "message.playerengine.conversation.history_not_saved": "無法儲存最近的對話。"
 }

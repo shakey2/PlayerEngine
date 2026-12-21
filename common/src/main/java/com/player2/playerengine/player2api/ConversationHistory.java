@@ -6,6 +6,7 @@ import com.player2.playerengine.player2api.status.ObjectStatus;
 import com.player2.playerengine.player2api.utils.Utils;
 import com.player2.playerengine.automaton.utils.DirUtil;
 import com.google.gson.JsonObject;
+import org.jetbrains.annotations.Nullable;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
@@ -70,6 +71,8 @@ public class ConversationHistory {
    private int compactionFailureCount;
    private CompletableFuture<Void> pendingCompaction;
    private long authorityGeneration;
+   /** Null while open. The first lifecycle close caches SAVED, SKIPPED or its non-SAVED result here. */
+   private SaveResult closeResult;
 
    public ConversationHistory(String initialSystemPrompt, Path historyFile) {
       this.historyFile = historyFile;
@@ -299,6 +302,7 @@ public class ConversationHistory {
    }
 
    private boolean hasCompactionAuthority() {
+      if (closeResult != null) return false;
       return historyFile == null || (recoveryReceiptMetadataHealthy
             && isCurrentAuthority(historyFile.toAbsolutePath().normalize()));
    }
@@ -409,6 +413,7 @@ public class ConversationHistory {
    }
 
    private void saveToFile() {
+      if (this.closeResult != null) return;
       try {
          this.writeSnapshot(this.conversationHistory, this.recoveryFeedbackReceipts);
       } catch (IOException | RuntimeException ignored) {
@@ -423,6 +428,9 @@ public class ConversationHistory {
    ) throws IOException {
       if (this.historyFile == null) {
          throw new IOException("history persistence is unavailable");
+      }
+      if (this.closeResult != null) {
+         throw new IOException("history is closed");
       }
       if (!this.recoveryReceiptMetadataHealthy) {
          throw new IOException("receipt metadata is unavailable");
@@ -515,13 +523,7 @@ public class ConversationHistory {
                   }
                   continue;
                }
-               if (obj.has("content")) {
-                  String content = obj.get("content").getAsString();
-                  if (content.length() > 500) {
-                     obj.addProperty("content", content.substring(0, 500));
-                  }
-               }
-
+               // Valid rows keep their exact persisted content; only outbound request copies are capped.
                if (loaded.size() >= MAX_PENDING_HISTORY
                      && oldestUnprotectedRawIndex(loaded) < 0) {
                   // This can only arise from an externally modified/legacy over-cap file. Keep every
@@ -1066,7 +1068,7 @@ public class ConversationHistory {
          this.conversationHistory.add(systemPrompt);
       }
 
-      if (this.historyFile != null) {
+      if (this.historyFile != null && this.closeResult == null) {
          if (!this.recoveryReceiptMetadataHealthy) {
             // Unknown metadata may contain the only dedup evidence; never delete it on a reset.
             LOGGER.warn("clear: retained history file because recovery receipt metadata is uncertain");
@@ -1084,8 +1086,105 @@ public class ConversationHistory {
    }
 
    public synchronized void saveNow() {
-      if (this.historyFile == null) return;
-      this.saveToFile();
+      SaveResult result = this.saveNowChecked();
+      if (this.closeResult == null && result != SaveResult.SAVED && result != SaveResult.NO_FILE) {
+         // Deliberately generic: persistence diagnostics never become model-facing text.
+         LOGGER.warn("saveToFile: durable conversation history write failed");
+      }
+   }
+
+   /** Like {@link #saveNow()}, but reports why nothing was written. Never throws. A closed history does no I/O. */
+   public synchronized SaveResult saveNowChecked() {
+      if (this.closeResult != null) return this.closeResult;
+      return this.writeChecked();
+   }
+
+   private SaveResult writeChecked() {
+      if (this.historyFile == null) return SaveResult.NO_FILE;
+      if (!this.recoveryReceiptMetadataHealthy) return SaveResult.DURABILITY_DISABLED;
+      if (!this.isCurrentAuthority(this.historyFile.toAbsolutePath().normalize())) return SaveResult.STALE_AUTHORITY;
+      try {
+         this.writeSnapshot(this.conversationHistory, this.recoveryFeedbackReceipts);
+         return SaveResult.SAVED;
+      } catch (IOException | RuntimeException failed) {
+         return SaveResult.WRITE_FAILED;
+      }
+   }
+
+   /** True once a lifecycle close (preserving or non-persisting) has run; a closed history is never reopened. */
+   public synchronized boolean isClosed() {
+      return this.closeResult != null;
+   }
+
+   /** The first close's cached result, or null while the history is open. */
+   public synchronized @Nullable SaveResult closeResult() {
+      return this.closeResult;
+   }
+
+   /** First close wins: makes the one checked terminal write, then blocks every later write path. */
+   private synchronized CloseOutcome closeAndFlush() {
+      if (this.closeResult != null) return new CloseOutcome(this.closeResult, false);
+      SaveResult result = SaveResult.WRITE_FAILED;
+      try {
+         result = this.writeChecked();
+      } finally {
+         this.closeResult = result;
+         this.invalidatePendingCompaction();
+      }
+      return new CloseOutcome(result, true);
+   }
+
+   /** First close wins: blocks every write path without writing (a discarded or orphan body). */
+   private synchronized CloseOutcome closeWithoutSave() {
+      if (this.closeResult != null) return new CloseOutcome(this.closeResult, false);
+      this.closeResult = SaveResult.SKIPPED;
+      this.invalidatePendingCompaction();
+      return new CloseOutcome(SaveResult.SKIPPED, true);
+   }
+
+   /**
+    * Lifecycle entry point (server stop, removal): one checked save, then the history is closed. Bounded log only;
+    * never throws; never waits on an executor. A repeated call returns the first close's cached result without I/O.
+    */
+   public static SaveResult flushForLifecycle(@Nullable ConversationHistory history, String reason) {
+      if (history == null) {
+         logLifecycleResult(reason, SaveResult.NO_HISTORY);
+         return SaveResult.NO_HISTORY;
+      }
+      CloseOutcome outcome;
+      try {
+         outcome = history.closeAndFlush();
+      } catch (RuntimeException failed) {
+         outcome = new CloseOutcome(SaveResult.WRITE_FAILED, true);
+      }
+      if (outcome.firstClose()) logLifecycleResult(reason, outcome.result());
+      return outcome.result();
+   }
+
+   /** Non-persisting lifecycle close (1d): every write is blocked, nothing is written. Never throws. */
+   public static SaveResult closeWithoutSaveForLifecycle(@Nullable ConversationHistory history, String reason) {
+      if (history == null) {
+         return SaveResult.NO_HISTORY;
+      }
+      CloseOutcome outcome;
+      try {
+         outcome = history.closeWithoutSave();
+      } catch (RuntimeException failed) {
+         outcome = new CloseOutcome(SaveResult.SKIPPED, true);
+      }
+      if (outcome.firstClose()) logLifecycleResult(reason, outcome.result());
+      return outcome.result();
+   }
+
+   private static void logLifecycleResult(String reason, SaveResult result) {
+      if (result == SaveResult.SAVED || result == SaveResult.SKIPPED) {
+         LOGGER.info("conversation_history_flush reason={} result={}", reason, result);
+      } else {
+         LOGGER.warn("conversation_history_flush reason={} result={}", reason, result);
+      }
+   }
+
+   private record CloseOutcome(SaveResult result, boolean firstClose) {
    }
 
    /**
@@ -1159,6 +1258,17 @@ public class ConversationHistory {
    }
 
    private record ActiveHistory(long generation, WeakReference<ConversationHistory> reference) {
+   }
+
+   public enum SaveResult {
+      SAVED,
+      NO_FILE,
+      DURABILITY_DISABLED,
+      STALE_AUTHORITY,
+      WRITE_FAILED,
+      NO_HISTORY,
+      /** 1d: closed without saving on purpose. */
+      SKIPPED
    }
 
    public enum AppendOnceResult {

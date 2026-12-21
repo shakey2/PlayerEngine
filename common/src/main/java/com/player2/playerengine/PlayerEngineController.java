@@ -28,6 +28,9 @@ import com.player2.playerengine.player2api.manager.ConversationManager;
 import com.player2.playerengine.player2api.AgentSideEffects;
 import com.player2.playerengine.player2api.AiConversationFeedback;
 import com.player2.playerengine.player2api.AIPersistantData;
+import com.player2.playerengine.player2api.AgentConversationData;
+import com.player2.playerengine.player2api.ConversationHistory;
+import com.player2.playerengine.player2api.Event;
 import com.player2.playerengine.player2api.Player2APIService;
 import com.player2.playerengine.retrieval.RetrievalTurnHandoff;
 
@@ -65,7 +68,6 @@ import com.player2.playerengine.trackers.CacheTracker;
 
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
-import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -75,9 +77,14 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.HashMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
+import org.jetbrains.annotations.Nullable;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import com.player2.playerengine.executor.IStepExecutorAdapter;
@@ -180,6 +187,16 @@ public class PlayerEngineController {
    /** Per-companion follow behavior. Default NORMAL; setter drives shouldDefendFromHostiles as a derived side-effect. */
    private FollowMode followMode = FollowMode.NORMAL;
    private boolean enchantingRecoveryCancelIssued;
+   /**
+    * Once-only lifecycle close (removal, pruning, server stop, discard); 0 = open, 1 = started, never reset. A plain
+    * field behind a static updater, so an instance made without its constructor (self-test fixtures) reads as open.
+    */
+   private volatile int lifecycleCloseStarted;
+   private static final AtomicIntegerFieldUpdater<PlayerEngineController> LIFECYCLE_CLOSE_STARTED =
+         AtomicIntegerFieldUpdater.newUpdater(PlayerEngineController.class, "lifecycleCloseStarted");
+   /** 1d sticky skip-save: selected before disposal; a later remove, prune, stop or despawn cannot undo it. */
+   private volatile boolean historySaveSkipped;
+   private volatile ConversationHistory.SaveResult lifecycleCloseResult;
 
    /**
     * Throttle floor (ms) for non-milestone agentic progress lines. Identical across branches so a
@@ -432,28 +449,237 @@ public class PlayerEngineController {
     * Call when the companion entity is removed or discarded — not on {@link #stop()} alone.
     */
    public void unregisterFromGlobalRegistry() {
-      try {
-         if (this.getWorld() != null && this.getEntity() != null) {
-            PlayerEngine.enchantingOfferManager().teardownBody(
-                  this.getWorld().getServer(), this.getEntity().getUUID());
-         }
-      } catch (RuntimeException ignored) {
-         // Registry removal continues; teardown is idempotent and retried by pruning/stop.
-      }
-      this.unbindDefaultState();
-     clearAgenticRetrievalHandoff();
-      com.player2.playerengine.agentic.resume.minecraft.TaskChainRecoveryRuntimeManager.unregisterExisting(
-            this, "controller_unregistered");
-       unregisterFromGlobalRegistry(this.getEntity().getUUID(), this);
+      unregisterFromGlobalRegistryWithReason("controller_unregistered");
    }
 
-   private static void unregisterFromGlobalRegistry(UUID entityUuid, PlayerEngineController expected) {
-      CompanionWorkGate.onBodyRemoved(entityUuid);
-      disposeExpectedRegistryAuthority(
-            entityUuid, expected, expected == null ? null : expected.player2apiService,
+   /**
+    * Preserving removal with a bounded lifecycle reason token for the history log line (for example
+    * {@code return_retire} for a disconnect-return hand-over). Same ordered close as {@link #unregisterFromGlobalRegistry()}.
+    */
+   public void unregisterFromGlobalRegistryWithReason(String reasonToken) {
+      UUID entityUuid = this.getEntity().getUUID();
+      unregisterLifecycleAuthority(entityUuid, this, this.player2apiService,
             staticAPIServices, staticControllers,
-            PlayerEngineController::closeBlockScanner,
+            controller -> controller.closeLifecycle(reasonToken, null, false),
             () -> AgenticRunRegistry.clear(entityUuid));
+   }
+
+   /**
+    * 1d non-persisting removal for a body that is being thrown away (explicit discard, deletion, rejected spawn,
+    * quarantine, orphan/clone): the history is closed as SKIPPED at the fence, before terminal cleanup, so no write
+    * path can reach disk; then the same terminal cleanup, scanner close and owned-registry removal, with no flush.
+    * The skip is sticky: it is set before disposal and no later remove, prune, stop or despawn can undo it.
+    */
+   public void unregisterFromGlobalRegistryWithoutHistorySave() {
+      this.historySaveSkipped = true;
+      unregisterFromGlobalRegistry();
+   }
+
+   /** Once-only lifecycle close of this controller (preserving unless the sticky skip-save was selected). */
+   public ConversationHistory.SaveResult closeForLifecycle(String reason) {
+      return closeLifecycle(reason, null, false);
+   }
+
+   /** True once this controller's lifecycle close started; never reset. */
+   public boolean isLifecycleClosed() {
+      return this.lifecycleCloseStarted != 0;
+   }
+
+   /** The first lifecycle close's result, or null while open. */
+   public @Nullable ConversationHistory.SaveResult lifecycleCloseResult() {
+      return this.lifecycleCloseResult;
+   }
+
+   private ConversationHistory.SaveResult closeLifecycle(
+         String reasonToken, @Nullable MinecraftServer explicitServer, boolean serverStopping) {
+      if (!LIFECYCLE_CLOSE_STARTED.compareAndSet(this, 0, 1)) {
+         // Repeated close: no second fence, teardown or flush. Scanner close stays idempotent.
+         closeBlockScanner();
+         ConversationHistory.SaveResult cached = this.lifecycleCloseResult;
+         return cached != null ? cached : ConversationHistory.SaveResult.NO_HISTORY;
+      }
+      boolean persistHistory = !this.historySaveSkipped;
+      String historyReason = persistHistory ? reasonToken : "discard";
+      UUID entityUuid = lifecycleEntityUuidOrNull();
+      AgentConversationData conversation = ConversationManager.lifecycleConversationFor(entityUuid, this);
+      ConversationHistory.SaveResult result = closeLifecycleResources(this.aiPersistantData, conversation,
+            lifecycleTerminalCleanup(explicitServer, reasonToken, serverStopping), this::closeBlockScanner,
+            historyReason, persistHistory);
+      this.lifecycleCloseResult = result;
+      ConversationManager.removeClosedConversation(entityUuid, conversation);
+      return result;
+   }
+
+   public static ConversationHistory.SaveResult closeLifecycleResources(
+         @Nullable AIPersistantData data,
+         @Nullable AgentConversationData conversation,
+         Runnable terminalCleanup,
+         Runnable closeScanner,
+         String reason) {
+      return closeLifecycleResources(data, conversation, terminalCleanup, closeScanner, reason, true);
+   }
+
+   /**
+    * The ordered lifecycle close shared by removal, UUID removal, pruning, server stop and the 1d discard:
+    * (non-persisting only: SKIPPED write block) -> conversation fence -> terminal cleanup -> the real
+    * {@code AIPersistantData#flushHistoryForLifecycle} -> {@code ConversationHistory#flushForLifecycle} chain ->
+    * scanner close in finally. Null data yields NO_HISTORY; a null conversation still runs cleanup, flush and
+    * scanner. Never throws and never waits on an executor; registry removal follows in the caller.
+    */
+   public static ConversationHistory.SaveResult closeLifecycleResources(
+         @Nullable AIPersistantData data,
+         @Nullable AgentConversationData conversation,
+         Runnable terminalCleanup,
+         Runnable closeScanner,
+         String reason,
+         boolean persistHistory) {
+      AtomicReference<ConversationHistory.SaveResult> result =
+            new AtomicReference<>(ConversationHistory.SaveResult.NO_HISTORY);
+      try {
+         if (!persistHistory && data != null) {
+            // 1d: block every write path before terminal cleanup can append on a save boundary.
+            result.set(data.closeHistoryWithoutSaveForLifecycle(reason));
+         }
+         Runnable flushAndClose = () -> {
+            try {
+               result.set(data == null ? ConversationHistory.SaveResult.NO_HISTORY
+                     : data.flushHistoryForLifecycle(reason));
+            } catch (RuntimeException failed) {
+               result.set(ConversationHistory.SaveResult.WRITE_FAILED);
+            }
+         };
+         if (conversation != null) {
+            conversation.closeForLifecycle(terminalCleanup, flushAndClose);
+         } else {
+            try {
+               terminalCleanup.run();
+            } catch (RuntimeException failed) {
+               LOGGER.warn("controller_lifecycle_close step=terminal_cleanup failure={}",
+                     failed.getClass().getSimpleName());
+            } finally {
+               flushAndClose.run();
+            }
+         }
+      } catch (RuntimeException failed) {
+         LOGGER.warn("controller_lifecycle_close step=fence failure={}", failed.getClass().getSimpleName());
+      } finally {
+         try {
+            closeScanner.run();
+         } catch (RuntimeException failed) {
+            LOGGER.warn("controller_lifecycle_close step=scanner failure={}", failed.getClass().getSimpleName());
+         }
+      }
+      return result.get();
+   }
+
+   /**
+    * Existing removal teardown, moved behind the fence. Server stop keeps its previous cleanup set (no recovery
+    * cancellation, enchanting abandonment or default-state unbind, which the stop handlers own) so a restart can
+    * still resume them. Each step is isolated: a failure is logged with its class token and skips nothing else.
+    */
+   private Runnable lifecycleTerminalCleanup(
+         @Nullable MinecraftServer explicitServer, String reasonToken, boolean serverStopping) {
+      return () -> {
+         UUID entityUuid = lifecycleEntityUuidOrNull();
+         if (!serverStopping) {
+            runLifecycleCleanupStep("enchanting_teardown", () -> {
+               MinecraftServer server = explicitServer != null ? explicitServer
+                     : this.getWorld() == null ? null : this.getWorld().getServer();
+               if (server != null && entityUuid != null) {
+                  PlayerEngine.enchantingOfferManager().teardownBody(server, entityUuid);
+               }
+            });
+            runLifecycleCleanupStep("default_state", this::unbindDefaultState);
+         }
+         runLifecycleCleanupStep("retrieval_handoff", this::clearAgenticRetrievalHandoff);
+         if (!serverStopping) {
+            runLifecycleCleanupStep("task_chain_recovery", () ->
+                  com.player2.playerengine.agentic.resume.minecraft.TaskChainRecoveryRuntimeManager.unregisterExisting(
+                        this, reasonToken));
+            // Optional notification after fencing; the public hooks stay allow-all and never fence.
+            runLifecycleCleanupStep("work_gate", () -> {
+               if (entityUuid != null) CompanionWorkGate.onBodyRemoved(entityUuid);
+            });
+         }
+      };
+   }
+
+   private static void runLifecycleCleanupStep(String step, Runnable cleanup) {
+      try {
+         cleanup.run();
+      } catch (RuntimeException failed) {
+         LOGGER.warn("controller_lifecycle_cleanup step={} failure={}", step, failed.getClass().getSimpleName());
+      }
+   }
+
+   private @Nullable UUID lifecycleEntityUuidOrNull() {
+      try {
+         LivingEntity entity = this.getEntity();
+         return entity == null ? null : entity.getUUID();
+      } catch (RuntimeException unavailable) {
+         return null;
+      }
+   }
+
+   /**
+    * Instance, UUID and pruning removal all delegate here: the expected controller's ordered lifecycle close
+    * (fence -> terminal cleanup -> flush -> scanner) first, then compare/remove of only the entries it owns.
+    */
+   public static <A, C> boolean unregisterLifecycleAuthority(
+         UUID entityUuid,
+         C expectedController,
+         A expectedApi,
+         Map<UUID, A> apiRegistry,
+         Map<UUID, C> controllerRegistry,
+         Consumer<C> closeLifecycle,
+         Runnable clearOwnedState) {
+      return disposeExpectedRegistryAuthority(entityUuid, expectedController, expectedApi,
+            apiRegistry, controllerRegistry, closeLifecycle, clearOwnedState);
+   }
+
+   /**
+    * UUID removal: look the expected controller up first and route it through {@link #unregisterLifecycleAuthority};
+    * no registry entry is removed before its flush, and a successor published meanwhile is never removed. With no
+    * controller, the existing orphan-registry cleanup runs.
+    */
+   public static <A, C> boolean unregisterLifecycleAuthorityByUuid(
+         UUID entityUuid,
+         Map<UUID, A> apiRegistry,
+         Map<UUID, C> controllerRegistry,
+         Function<C, A> apiForController,
+         Consumer<C> closeLifecycle,
+         Consumer<UUID> clearOwnedState) {
+      if (entityUuid == null) return false;
+      C expected = controllerRegistry.get(entityUuid);
+      if (expected == null) {
+         apiRegistry.remove(entityUuid);
+         clearOwnedState.accept(entityUuid);
+         return false;
+      }
+      return unregisterLifecycleAuthority(entityUuid, expected, apiForController.apply(expected),
+            apiRegistry, controllerRegistry, closeLifecycle, () -> clearOwnedState.accept(entityUuid));
+   }
+
+   /** Server-stop matching loop: every controller of the scope goes through {@link #unregisterLifecycleAuthority}. */
+   public static <S, A, C> int closeServerLifecycleAuthorities(
+         S scope,
+         Map<UUID, A> apiRegistry,
+         Map<UUID, C> controllerRegistry,
+         BiPredicate<C, S> belongsToScope,
+         Function<C, A> apiForController,
+         Consumer<C> closeLifecycle,
+         Consumer<UUID> clearOwnedState) {
+      int removed = 0;
+      for (Map.Entry<UUID, C> entry : new ArrayList<>(controllerRegistry.entrySet())) {
+         C controller = entry.getValue();
+         if (controller == null || !belongsToScope.test(controller, scope)) continue;
+         UUID entityUuid = entry.getKey();
+         if (unregisterLifecycleAuthority(entityUuid, controller, apiForController.apply(controller),
+               apiRegistry, controllerRegistry, closeLifecycle, () -> clearOwnedState.accept(entityUuid))) {
+            removed++;
+         }
+      }
+      return removed;
    }
 
    static <A, C> boolean disposeExpectedRegistryAuthority(
@@ -473,24 +699,22 @@ public class PlayerEngineController {
    }
 
    public static void unregisterFromGlobalRegistry(UUID entityUuid) {
-      if (entityUuid == null) {
-         return;
-      }
-      PlayerEngineController removed = staticControllers.remove(entityUuid);
-      if (removed != null) {
-         removed.closeBlockScanner();
-         CompanionWorkGate.onBodyRemoved(entityUuid);
-      }
-      staticAPIServices.remove(entityUuid);
-      AgenticRunRegistry.clear(entityUuid);
+      unregisterLifecycleAuthorityByUuid(entityUuid, staticAPIServices, staticControllers,
+            controller -> controller.player2apiService,
+            controller -> controller.closeLifecycle("controller_unregistered", null, false),
+            AgenticRunRegistry::clear);
    }
 
-   private static void closeControllersForServer(MinecraftServer server) {
-      disposeMatchingRegistryAuthorities(
+   /**
+    * Idempotent server-stop entry, registered on SERVER_STOPPING and called first by the MCCommands stop handler:
+    * the first invocation fences, flushes and removes each matching controller; the second finds none.
+    */
+   static void closeControllersForServer(MinecraftServer server) {
+      closeServerLifecycleAuthorities(
             server, staticAPIServices, staticControllers,
             PlayerEngineController::belongsToServer,
             controller -> controller.player2apiService,
-            PlayerEngineController::closeBlockScanner,
+            controller -> controller.closeLifecycle("server_stopping", server, true),
             AgenticRunRegistry::clear);
    }
 
@@ -517,6 +741,27 @@ public class PlayerEngineController {
       return removed;
    }
 
+   /** Stale-controller pruning loop: each stale entry goes through {@link #unregisterLifecycleAuthority}. */
+   public static <A, C> int pruneLifecycleAuthorities(
+         Map<UUID, A> apiRegistry,
+         Map<UUID, C> controllerRegistry,
+         BiPredicate<UUID, C> isStale,
+         Function<C, A> apiForController,
+         Consumer<C> closeLifecycle,
+         Consumer<UUID> clearOwnedState) {
+      int removed = 0;
+      for (Map.Entry<UUID, C> entry : new ArrayList<>(controllerRegistry.entrySet())) {
+         UUID entityUuid = entry.getKey();
+         C controller = entry.getValue();
+         if (controller == null || !isStale.test(entityUuid, controller)) continue;
+         if (unregisterLifecycleAuthority(entityUuid, controller, apiForController.apply(controller),
+               apiRegistry, controllerRegistry, closeLifecycle, () -> clearOwnedState.accept(entityUuid))) {
+            removed++;
+         }
+      }
+      return removed;
+   }
+
    private boolean belongsToServer(MinecraftServer server) {
       if (server == null) {
          return false;
@@ -534,27 +779,12 @@ public class PlayerEngineController {
       if (server == null || staticControllers.isEmpty()) {
          return 0;
       }
-      int removed = 0;
-      for (Iterator<Map.Entry<UUID, PlayerEngineController>> it = staticControllers.entrySet().iterator();
-           it.hasNext(); ) {
-         Map.Entry<UUID, PlayerEngineController> entry = it.next();
-         UUID uuid = entry.getKey();
-         PlayerEngineController controller = entry.getValue();
-           if (!isControllerEntityActive(server, controller, uuid)) {
-              PlayerEngine.enchantingOfferManager().teardownBody(server, uuid);
-              controller.unbindDefaultState();
-             com.player2.playerengine.agentic.resume.minecraft.TaskChainRecoveryRuntimeManager.unregisterExisting(
-                   controller, "controller_pruned");
-            if (disposeExpectedRegistryAuthority(
-                  uuid, controller, controller.player2apiService,
-                  staticAPIServices, staticControllers,
-                  PlayerEngineController::closeBlockScanner,
-                  () -> AgenticRunRegistry.clear(uuid))) {
-               removed++;
-            }
-         }
-      }
-      return removed;
+      // Teardown moved behind the fence: same ordered close as removal, matching identity only.
+      return pruneLifecycleAuthorities(staticAPIServices, staticControllers,
+            (uuid, controller) -> !isControllerEntityActive(server, controller, uuid),
+            controller -> controller.player2apiService,
+            stale -> stale.closeLifecycle("controller_pruned", server, false),
+            AgenticRunRegistry::clear);
    }
 
    private static boolean isControllerEntityActive(MinecraftServer server,
@@ -1562,9 +1792,80 @@ public class PlayerEngineController {
 
    public void setOwner(Player owner) {
       this.owner = owner;
-      if (aiPersistantData != null) {
-         aiPersistantData.rebindOwnerPersistenceIfChanged();
-         aiPersistantData.updateSystemPrompt();
+      if (aiPersistantData != null && !isLifecycleClosed()) {
+         AIPersistantData data = aiPersistantData;
+         rebindOwnerHistoryAndReport(data::rebindOwnerPersistenceIfChanged, data::updateSystemPrompt,
+               this::reportConversationHistoryNotSaved);
+      }
+   }
+
+   /**
+    * 1d owner rebind sequence: the serialized rebind ({@code AIPersistantData#rebindHistoryIfChanged} under the
+    * history-path monitor), the system-prompt refresh, then the refused-save report to the same controller (the
+    * conversation stays open). Every result continues; a null result (nothing rebound) reports nothing.
+    */
+   @Nullable
+   public static ConversationHistory.SaveResult rebindOwnerHistoryAndReport(
+         Supplier<ConversationHistory.SaveResult> rebind,
+         Runnable refreshSystemPrompt,
+         Predicate<ConversationHistory.SaveResult> reportToSameController) {
+      ConversationHistory.SaveResult oldHistorySave = rebind.get();
+      refreshSystemPrompt.run();
+      reportToSameController.test(oldHistorySave);
+      return oldHistorySave;
+   }
+
+   /** Model-facing note for a hand-over whose checked history save did not succeed (raw English, bounded). */
+   public static final String HISTORY_NOT_SAVED_MODEL_NOTE =
+         "Note: your recent conversation could not be saved, so the last few exchanges may be missing later. "
+         + "Do not claim they were saved.";
+
+   /** The player line's lang key for {@link #reportConversationHistoryNotSaved}. */
+   public static final String HISTORY_NOT_SAVED_KEY = "message.playerengine.conversation.history_not_saved";
+
+   /**
+    * 1d hand-over degradation (disconnect-return, relocation, owner rebind): when a checked save did not succeed and
+    * a live consumer remains (owner online and this conversation still open), sends one keyed player line through
+    * the existing progress broadcast and one bounded raw-English note through {@code deferInfo}. Never wakes the
+    * model, never recreates a queue. The caller sends it once per history and result.
+    *
+    * @return true when the degradation was delivered
+    */
+   public boolean reportConversationHistoryNotSaved(@Nullable ConversationHistory.SaveResult result) {
+      return reportHistoryNotSaved(result,
+            () -> getOwner() instanceof ServerPlayer owner && !owner.isRemoved(),
+            () -> ConversationManager.lifecycleConversationFor(lifecycleEntityUuidOrNull(), this),
+            line -> reportAgenticProgress(line, true),
+            AgentConversationData::deferInfo);
+   }
+
+   /**
+    * The hand-over report with its dependencies injected (the production method above passes the owner check, the
+    * lookup-only conversation, the progress broadcast and {@code deferInfo}). Non-SAVED/SKIPPED/null with a live
+    * owner and an open conversation: exactly one raw-English model note, then one keyed player line. Anything else
+    * sends nothing. Never throws.
+    */
+   public static boolean reportHistoryNotSaved(
+         @Nullable ConversationHistory.SaveResult result,
+         BooleanSupplier ownerLive,
+         Supplier<AgentConversationData> conversationLookup,
+         Consumer<Component> playerSink,
+         BiPredicate<AgentConversationData, Event.InfoMessage> modelSink) {
+      if (result == null || result == ConversationHistory.SaveResult.SAVED
+            || result == ConversationHistory.SaveResult.SKIPPED) {
+         return false;
+      }
+      try {
+         AgentConversationData conversation = conversationLookup.get();
+         if (conversation == null || conversation.isLifecycleClosed() || !ownerLive.getAsBoolean()) {
+            return false;
+         }
+         modelSink.test(conversation, new Event.InfoMessage(HISTORY_NOT_SAVED_MODEL_NOTE));
+         playerSink.accept(Component.translatable(HISTORY_NOT_SAVED_KEY));
+         return true;
+      } catch (RuntimeException failed) {
+         LOGGER.warn("conversation_history_not_saved_report failure={}", failed.getClass().getSimpleName());
+         return false;
       }
    }
 
