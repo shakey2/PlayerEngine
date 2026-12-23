@@ -9,6 +9,7 @@ import com.google.common.base.Suppliers;
 import com.player2.playerengine.automaton.KeepName;
 import com.player2.playerengine.automaton.command.defaults.DefaultCommands;
 import com.player2.playerengine.commands.EnchantChooseCommand;
+import com.player2.playerengine.chunkloading.ChunkLoadingGlobals;
 import com.player2.playerengine.chunkloading.ChunkLoadingNotice;
 import com.player2.playerengine.commands.HostOrOperator;
 import com.player2.playerengine.commands.EnchantPreviewCommand;
@@ -205,6 +206,7 @@ public final class PlayerEngine {
    }
 
    public static void onInitialize() {
+      ChunkLoadingGlobals.registerLifecycle();
       Player2ServerConfigHolder.load();
       // Model suggestions: initial load of the built-in presets, the preset folder and the surge file, plus the
       // reference copies in suggestion_presets_examples/. Never registered with ConfigHelper.registerReload;
