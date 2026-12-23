@@ -429,7 +429,7 @@ public class EntityTracker extends Tracker {
 
             this.entitiesCollidingWithPlayerAccumulator.clear();
 
-            for (Entity entity : this.mod.getWorld().getAllEntities()) {
+            for (Entity entity : com.player2.playerengine.util.helpers.LoadedEntityScan.scan(this.mod.getWorld(), this.mod.getPlayer()).entities()) {
                Class<?> type = entity.getClass();
                type = squashType(type);
                if (entity != null && entity.isAlive() && (type != LivingEntity.class || !entity.equals(this.mod.getPlayer()))) {

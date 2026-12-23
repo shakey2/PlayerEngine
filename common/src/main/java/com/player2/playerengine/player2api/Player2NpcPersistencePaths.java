@@ -404,6 +404,34 @@ public final class Player2NpcPersistencePaths {
     }
 
     // -------------------------------------------------------------------------
+    // Chunk-loading paths
+    // -------------------------------------------------------------------------
+
+    /** Filename for a companion's own chunk-loading switch and range. */
+    public static final String CHUNK_LOADING_FILE_NAME = "chunk_loading.json";
+    /** Filename of the per-world marker of the one-time chunk-loading notice. */
+    public static final String CHUNK_LOADING_NOTICE_FILE_NAME = "chunk_loading_notice.json";
+
+    /** {@code .../persistentdata/owners/<ownerUuid>/<characterId>/chunk_loading.json}. */
+    public static Path chunkLoadingFile(Path worldRoot, UUID ownerUuid, String characterId) {
+        return characterDirectory(worldRoot, ownerUuid, CompanionCharacterId.of(characterId))
+                .resolve(CHUNK_LOADING_FILE_NAME);
+    }
+
+    public static Path chunkLoadingFile(MinecraftServer server, UUID ownerUuid, String characterId) {
+        return chunkLoadingFile(server.getWorldPath(LevelResource.ROOT), ownerUuid, characterId);
+    }
+
+    /** {@code .../persistentdata/chunk_loading_notice.json}. */
+    public static Path chunkLoadingNoticeFile(Path worldRoot) {
+        return persistentDataRoot(worldRoot).resolve(CHUNK_LOADING_NOTICE_FILE_NAME);
+    }
+
+    public static Path chunkLoadingNoticeFile(MinecraftServer server) {
+        return chunkLoadingNoticeFile(server.getWorldPath(LevelResource.ROOT));
+    }
+
+    // -------------------------------------------------------------------------
     // Deferred-job store paths (WS7)
     // -------------------------------------------------------------------------
 

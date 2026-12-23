@@ -51,7 +51,7 @@ public class PlayerDefenseChain extends SingleTaskChain {
          this.recentlyDamagedUnknown = null;
          LivingEntity player = this.mod.getPlayer();
 
-         for (Entity entity : this.mod.getWorld().getAllEntities()) {
+         for (Entity entity : com.player2.playerengine.util.helpers.LoadedEntityScan.scan(this.mod.getWorld(), player).entities()) {
             if (entity != this.mod.getOwner()) {
                if (entity != null && (!this.recentlySwung.containsKey(entity.getId()) || !this.recentlySwung.get(entity.getId()).elapsed())) {
                   if (!(entity.distanceTo(player) > 5.0F)) {

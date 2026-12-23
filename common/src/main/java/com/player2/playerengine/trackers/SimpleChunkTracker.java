@@ -1,19 +1,23 @@
 package com.player2.playerengine.trackers;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.chunkloading.CompanionChunkHolds;
 import com.player2.playerengine.util.Debug;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
-import com.player2.playerengine.automaton.utils.accessor.ServerChunkManagerAccessor;
 import dev.architectury.event.events.common.ChunkEvent;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 
 public class SimpleChunkTracker {
    private final PlayerEngineController mod;
@@ -22,7 +26,7 @@ public class SimpleChunkTracker {
 
    public SimpleChunkTracker(PlayerEngineController mod) {
       this.mod = mod;
-      ChunkEvent.LOAD_DATA.register((chunk, level, data) -> this.onLoad(chunk.getPos()));
+      ChunkEvent.LOAD_DATA.register((chunk, level, data) -> this.onLoad(chunk.getPos(), level));
       ChunkEvent.SAVE_DATA.register((chunk, level, data) -> this.onUnload(chunk.getPos()));
    }
 
@@ -35,7 +39,11 @@ public class SimpleChunkTracker {
       this.loadCallbacks.remove(callback);
    }
 
-   private void onLoad(ChunkPos pos) {
+   private void onLoad(ChunkPos pos, Level level) {
+      // A chunk at the same position in another level says nothing about this companion's level.
+      if (level != this.mod.getWorld()) {
+         return;
+      }
       this.loaded.add(pos);
       if (!this.loadCallbacks.isEmpty()) {
          for (Consumer<ChunkPos> callback : List.copyOf(this.loadCallbacks)) {
@@ -44,33 +52,25 @@ public class SimpleChunkTracker {
       }
    }
 
+   /** For the chunk manager: a held chunk became ready. A newly generated chunk fires no load event. */
+   public void onHeldChunkReady(ChunkPos pos) {
+      this.onLoad(pos, this.mod.getWorld());
+   }
+
    private void onUnload(ChunkPos pos) {
       this.loaded.remove(pos);
    }
 
    /**
-    * Whether a chunk is ALREADY in memory, via a live, NON-LOADING chunk-source query.
+    * Whether the chunk is ready to be read and worked in ({@link ChunkReadiness#isReady}). A chunk that is
+    * requested but still loading is not loaded here: a block read in it would wait on the server thread.
     *
-    * <p>Issue C fix (preserved): this must never call {@code Level.getChunk(pos.x, pos.z)}, which is
-    * {@code getChunk(x, z, ChunkStatus.FULL, nonnull=true)} — a SYNCHRONOUS chunk LOAD/GENERATION on
-    * the server thread (ServerChunkCache.getChunkFutureMainThread -> managedBlock). When used as a
-    * guard inside a per-candidate hot loop (e.g. ChestPlacementSelector's 1445-candidate scan near
-    * unloaded-chunk boundaries) it WAS the multi-second server-thread stall it was meant to prevent.
-    *
-    * <p>The previous Issue C implementation checked membership in the event-maintained {@link #loaded}
-    * set, but the Architectury ChunkEvent LOAD_DATA/SAVE_DATA signals are wrong for "currently in
-    * memory": LOAD_DATA never fires for freshly GENERATED chunks (only disk deserialization), chunks
-    * loaded before this tracker's construction are never added, and SAVE_DATA fires on every
-    * world save for chunks that REMAIN loaded — so the set was empty/stale and every chunk-gated
-    * feature saw the world as unloaded (the "chunk_unloaded x1445 / no_valid_site" failure).
-    *
-    * <p>{@code ServerChunkCache.hasChunk(x, z)} is a pure {@code getVisibleChunkIfPresent} holder
-    * lookup against ChunkStatus.FULL — it NEVER loads or generates a chunk — so it is both
-    * authoritative and safe in hot loops.
+    * <p>Never loads, generates or waits for a chunk, so it is safe in hot loops. It does not use the
+    * event-maintained {@link #loaded} set: load events don't fire for newly generated chunks.
     */
    public boolean isChunkLoaded(ChunkPos pos) {
       var world = this.mod.getWorld();
-      return world != null && world.getChunkSource().hasChunk(pos.x, pos.z);
+      return world != null && ChunkReadiness.isReady(world, pos.x, pos.z);
    }
 
    public boolean isChunkLoaded(BlockPos pos) {
@@ -78,34 +78,29 @@ public class SimpleChunkTracker {
    }
 
    /**
-    * Whether the chunk containing {@code pos} is at BLOCK-TICKING level — i.e. a furnace (or any
-    * other block entity) at that position will actually progress this tick.
-    *
-    * <p>Uses {@link ServerChunkManagerAccessor#automatone$getChunkNow(int, int)}, which delegates to
-    * {@code chunkHolder.getTickingChunk()}. Non-null means the chunk is at EntityTicking/BlockTicking
-    * level; null means it is absent or not yet ticking.
-    *
-    * <p>This is a CHECKS-ONLY call — it never generates, loads, or force-loads any chunk.
-    * It is hot-loop safe (pure holder map lookup, same as {@link #isChunkLoaded}).
-    *
-    * <p>NOT the same as {@link #isChunkLoaded}: a chunk can be visible/present (isChunkLoaded=true)
-    * without being at block-ticking level. Only isChunkSimulated=true guarantees furnace progress.
+    * Whether block entities at this chunk, for example a furnace, can make progress. The same test as
+    * {@link #isChunkLoaded(ChunkPos)}: a ready chunk is at block-ticking level.
     */
    public boolean isChunkSimulated(ChunkPos pos) {
-      var world = this.mod.getWorld();
-      if (world == null) return false;
-      var src = world.getChunkSource();
-      if (!(src instanceof ServerChunkManagerAccessor accessor)) return false;
-      return accessor.automatone$getChunkNow(pos.x, pos.z) != null;
+      return this.isChunkLoaded(pos);
    }
 
    public boolean isChunkSimulated(BlockPos pos) {
       return this.isChunkSimulated(new ChunkPos(pos));
    }
 
+   /** The ready chunks among those seen loading, the companion's own chunk and the chunks held for it. */
    public List<ChunkPos> getLoadedChunks() {
-      List<ChunkPos> result = new ArrayList<>(this.loaded);
-      return result.stream().filter(this::isChunkLoaded).distinct().collect(Collectors.toList());
+      Set<ChunkPos> candidates = new LinkedHashSet<>(this.loaded);
+      LivingEntity entity = this.mod.getPlayer();
+      if (entity != null) {
+         candidates.add(entity.chunkPosition());
+      }
+      // Held chunks count on their own: a newly generated one fires no load event.
+      if (entity != null && this.mod.getWorld() != null) {
+         candidates.addAll(CompanionChunkHolds.heldChunks(entity.getUUID(), this.mod.getWorld()));
+      }
+      return candidates.stream().filter(this::isChunkLoaded).collect(Collectors.toList());
    }
 
    public boolean scanChunk(ChunkPos chunk, Predicate<BlockPos> onBlockStop) {

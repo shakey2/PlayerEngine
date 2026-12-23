@@ -9,6 +9,7 @@ import com.player2.playerengine.schematics.SchematicBlueprintCodec;
 import com.player2.playerengine.schematics.SchematicCatalogEntry;
 import com.player2.playerengine.schematics.VanillaPlacementPolicy;
 import com.player2.playerengine.tasks.farming.FarmBreakToolRequirement;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
@@ -2004,7 +2005,7 @@ public final class VanillaPlacementRecipeResolver {
             return Optional.empty();
         }
         return issuePreviewReceipt(identity, orientedFingerprint, scaffoldPlan, level, placer,
-                level::hasChunkAt, position -> false, Map.of());
+                position -> ChunkReadiness.isReady(level, position), position -> false, Map.of());
     }
 
     /**
@@ -5571,7 +5572,7 @@ public final class VanillaPlacementRecipeResolver {
     private static boolean hasLoadedPreviewHalo(
             Level level, BlockPos target, BlockState desired, BlockPos clickedPos) {
         for (BlockPos position : previewReadHalo(target, desired, clickedPos)) {
-            if (debugAuthorityReject(!level.hasChunkAt(position), "preview_halo_unloaded", position)) return false; // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
+            if (debugAuthorityReject(!ChunkReadiness.isReady(level, position), "preview_halo_unloaded", position)) return false; // [DEBUG-INSTR:schematic-site-authority-2026-09-11]
         }
         return true;
     }
@@ -5658,21 +5659,21 @@ public final class VanillaPlacementRecipeResolver {
         Objects.requireNonNull(target, "target");
         Objects.requireNonNull(desired, "desired");
         for (BlockPos position : footprint(target, desired)) {
-            if (!level.hasChunkAt(position)) return false;
+            if (!ChunkReadiness.isReady(level, position)) return false;
         }
         BlockPos root = multipartRoot(target, desired);
         if (isMultipartState(desired)) {
             BlockState expectedRoot = isSecondaryState(desired) ? lowerOrFoot(desired) : desired;
             if (!expectedRoot.equals(level.getBlockState(root))) return false;
             BlockPos mate = matePosition(root, expectedRoot);
-            return mate != null && level.hasChunkAt(mate)
+            return mate != null && ChunkReadiness.isReady(level, mate)
                     && upperOrHead(expectedRoot).equals(level.getBlockState(mate));
         }
         if (!desired.equals(level.getBlockState(target))) return false;
         if (desired.getBlock() instanceof ChestBlock && desired.hasProperty(ChestBlock.TYPE)
                 && desired.getValue(ChestBlock.TYPE) != ChestType.SINGLE) {
             BlockPos mate = target.relative(ChestBlock.getConnectedDirection(desired));
-            if (!level.hasChunkAt(mate)) return false;
+            if (!ChunkReadiness.isReady(level, mate)) return false;
             BlockState expectedMate = pairedState(desired);
             return expectedMate != null && expectedMate.equals(level.getBlockState(mate));
         }

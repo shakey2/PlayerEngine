@@ -30,7 +30,7 @@ public class EntityStuckTracker extends Tracker {
          this.blockedSpots.clear();
          LivingEntity clientPlayerEntity = this.mod.getEntity();
 
-         for (Entity entity : this.mod.getWorld().getAllEntities()) {
+         for (Entity entity : com.player2.playerengine.util.helpers.LoadedEntityScan.scan(this.mod.getWorld(), clientPlayerEntity).entities()) {
             if (entity != null && entity.isAlive() && !entity.equals(clientPlayerEntity) && clientPlayerEntity.closerThan(entity, 25.0)) {
                AABB b = entity.getBoundingBox();
 

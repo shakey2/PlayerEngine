@@ -57,6 +57,7 @@ import com.player2.playerengine.tasks.construction.schematic.TemporaryStorageRun
 import com.player2.playerengine.tasks.construction.schematic.SchematicFaultPoint;
 import com.player2.playerengine.tasks.construction.schematic.SchematicFeedback;
 import com.player2.playerengine.tasks.construction.schematic.VanillaPlacementRecipeResolver;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -578,8 +579,8 @@ public final class SchematicBuildCommand extends Command {
                 : new VanillaPlacementRecipeResolver().issueSiteAuthority(
                         operationId, site, entry, preview.orientedHash(), level, mod.getEntity(),
                         basePolicy.freeBuilding(),
-                        level::hasChunkAt,
-                        position -> level.hasChunkAt(position)
+                        position -> ChunkReadiness.isReady(level, position),
+                        position -> ChunkReadiness.isReady(level, position)
                                 && !basePolicy.hardProtected().test(position))
                         .orElse(null);
         if (siteAuthority == null

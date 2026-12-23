@@ -1,5 +1,6 @@
 package com.player2.playerengine.agentic.resume.minecraft;
 
+import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.agentic.AgenticSchemas;
 import com.player2.playerengine.agentic.AgenticStepSpec;
 import com.player2.playerengine.agentic.resume.GatherLooseItemsRecoveryAdapter;
@@ -20,10 +21,13 @@ import com.player2.playerengine.agentic.resume.TypedValue;
 import com.player2.playerengine.agentic.resume.WorldEffectContract;
 import com.player2.playerengine.agentic.resume.YieldContract;
 import com.player2.playerengine.agentic.steps.GatherLooseItemsParams;
+import com.player2.playerengine.automaton.api.IBaritone;
+import com.player2.playerengine.automaton.utils.accessor.ServerChunkManagerAccessor;
 import com.player2.playerengine.tasks.agentic.GatherLooseItemsTask;
 import com.player2.playerengine.tasks.agentic.MineBlockParams;
 import com.player2.playerengine.tasks.agentic.MineBlockTask;
 import com.player2.playerengine.tasks.base.TaskSuspensionCause;
+import com.player2.playerengine.tasks.construction.DestroyBlockTask;
 import com.player2.playerengine.tasks.farming.SetupFarmTask;
 import com.player2.playerengine.tasks.farming.SugarCaneSetupTaskSelfTest;
 import com.player2.playerengine.tasks.farming.FarmPlotPolicy;
@@ -36,6 +40,14 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerChunkCache;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 
 /** Deterministic mid-step capture/reconstruct/reconcile and farm fault-boundary assertions. */
 public final class LiveTaskRecoveryBridgeSelfTest {
@@ -73,6 +85,8 @@ public final class LiveTaskRecoveryBridgeSelfTest {
         mineMaximumCheckpointFitsFieldBudget();
         gatherMidStepCaptureReconstructReconcile();
         mineMidStepCaptureReconstructReconcile();
+        mineProgressLimitSurvivesSuspension();
+        mineBreakThatFillsWithWaterIsSettled();
         farmMidStepCaptureReconstructReconcile();
         everyFarmFaultBoundaryIsTypedAndOneShot();
         soleFarmBridgeAcceptsTypedCaneCheckpoint();
@@ -824,6 +838,75 @@ public final class LiveTaskRecoveryBridgeSelfTest {
                 "mine unloaded chunk was not retained as waiting work");
     }
 
+    /** The limit of the current target goes on after a suspend; the checkpoint knows nothing of limits or skips. */
+    private static void mineProgressLimitSurvivesSuspension() throws Exception {
+        MineBlockParams params = new MineBlockParams("minecraft:stone", 4, 32.0, 120.0, 8, 6);
+        MineBlockTask task = new MineBlockTask(params, null, null);
+        Class<?> limitType = Class.forName("com.player2.playerengine.tasks.agentic.MineBlockProgressLimit");
+        var constructor = limitType.getDeclaredConstructor(BlockPos.class);
+        constructor.setAccessible(true);
+        Object limit = constructor.newInstance(new BlockPos(1, 64, 1));
+        set(task, "progressLimit", limit);
+        setInt(task, "skippedStalled", 2);
+        setInt(task, "skippedNoRoute", 1);
+        setInt(task, "skippedEarlier", 3);
+        require(task.prepareForTransientResume(TaskSuspensionCause.HIGHER_PRIORITY_CHAIN),
+                "mine with a progress limit did not prepare");
+        task.afterChildrenStopped();
+        require(field(task, "progressLimit") == limit && field(task, "skippedStalled").equals(2)
+                        && field(task, "skippedNoRoute").equals(1),
+                "a transient suspend restarted the progress limit or lost the skip counts");
+
+        MineBlockTask fresh = new MineBlockTask(params, null, null);
+        require(fresh.prepareForTransientResume(TaskSuspensionCause.HIGHER_PRIORITY_CHAIN),
+                "fresh mine did not prepare");
+        fresh.afterChildrenStopped();
+        require(task.durableRecoveryCheckpoint(OPERATION, DEADLINE, TICKS)
+                        .equals(fresh.durableRecoveryCheckpoint(OPERATION, DEADLINE, TICKS)),
+                "limits or skips changed the mine checkpoint");
+        StepRecoveryContract contract = outputContract("mine_limit", AgenticSchemas.STEP_MINE_BLOCK,
+                ResourceKey.simple("minecraft:item", "minecraft:cobblestone"));
+        MineBlockLiveTaskRecoveryBridge bridge = new MineBlockLiveTaskRecoveryBridge();
+        require(bridge.capture(task, request(contract)).checkpoint().state()
+                        .equals(bridge.capture(fresh, request(contract)).checkpoint().state()),
+                "limits or skips changed the stored mine fields");
+        require(field(fresh, "progressLimit") == null && field(fresh, "skippedStalled").equals(0)
+                        && !field(fresh, "requestId").equals(field(task, "requestId")),
+                "a reconstructed mine must start with a fresh limit, no skips and its own request id");
+    }
+
+    /** Suspended in the tick where the block broke and water flowed in: broken, not a changed block. */
+    @SuppressWarnings("unchecked")
+    private static void mineBreakThatFillsWithWaterIsSettled() throws Exception {
+        BlockPos pos = new BlockPos(4, 1, 5);
+        MineWorld world = allocateWithoutConstructor(MineWorld.class);
+        world.chunks = allocateWithoutConstructor(MineChunks.class);
+        world.chunks.chunk = allocateWithoutConstructor(MineChunk.class);
+        MineSection section = allocateWithoutConstructor(MineSection.class);
+        world.chunks.chunk.sections = new LevelChunkSection[]{section};
+        MineController controller = allocateWithoutConstructor(MineController.class);
+        controller.world = world;
+        for (BlockState state : List.of(Blocks.WATER.defaultBlockState(), Blocks.OAK_PLANKS.defaultBlockState())) {
+            section.state = state;
+            MineBlockTask task = new MineBlockTask(
+                    new MineBlockParams("minecraft:stone", 4, 32.0, 120.0, 8, 6), null, null);
+            task.controller = controller;
+            set(task, "activePos", pos);
+            set(task, "activeBlockId", "minecraft:stone");
+            set(task, "breakChild", new DestroyBlockTask(pos));
+            boolean prepared = task.prepareForTransientResume(TaskSuspensionCause.HIGHER_PRIORITY_CHAIN);
+            var receipts = (List<MineBlockRecoveryAdapter.HarvestReceipt>) field(task, "harvestReceipts");
+            if (state.is(Blocks.WATER)) {
+                require(prepared && field(task, "minedTotal").equals(1) && receipts.size() == 1
+                                && receipts.get(0).status()
+                                == MineBlockRecoveryAdapter.HarvestStatus.BROKEN_PENDING_CREDIT,
+                        "water in the hole hid a finished break");
+            } else {
+                require(!prepared && receipts.isEmpty(), "another block in its place counted as broken");
+            }
+        }
+    }
+
     @SuppressWarnings("unchecked")
     private static void farmMidStepCaptureReconstructReconcile() throws Exception {
         require(SetupFarmTask.classifyRecoveredMutationAvailability(
@@ -1313,6 +1396,56 @@ public final class LiveTaskRecoveryBridgeSelfTest {
         Field field = target.getClass().getDeclaredField(name);
         field.setAccessible(true);
         return field.get(target);
+    }
+
+    private static void set(Object target, String name, Object value) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
+    }
+
+    /** Skips constructors that need a running server. Only the overridden methods are used. */
+    private static <T> T allocateWithoutConstructor(Class<T> type) throws Exception {
+        Class<?> unsafe = Class.forName("sun.misc.Unsafe");
+        Field singleton = unsafe.getDeclaredField("theUnsafe");
+        singleton.setAccessible(true);
+        return type.cast(unsafe.getMethod("allocateInstance", Class.class).invoke(singleton.get(null), type));
+    }
+
+    private static final class MineController extends PlayerEngineController {
+        private MineWorld world;
+        private MineController() { super(null, null, null); }
+        @Override public ServerLevel getWorld() { return world; }
+        @Override public IBaritone getBaritone() { return null; }
+    }
+
+    private static final class MineWorld extends ServerLevel {
+        private MineChunks chunks;
+        private MineWorld() { super(null, null, null, null, null, null, null, false, 0, null, false, null); }
+        @Override public ServerChunkCache getChunkSource() { return chunks; }
+        @Override public net.minecraft.resources.ResourceKey<Level> dimension() { return Level.OVERWORLD; }
+        @Override public boolean isOutsideBuildHeight(int y) { return y < 0 || y >= 16; }
+        @Override public int getSectionIndex(int y) { return 0; }
+    }
+
+    private static final class MineChunks extends ServerChunkCache implements ServerChunkManagerAccessor {
+        private MineChunk chunk;
+        private MineChunks() { super(null, null, null, null, null, null, 0, 0, false, null, null, null); }
+        @Override public LevelChunk automatone$getChunkNow(int x, int z) { return chunk; }
+    }
+
+    private static final class MineChunk extends LevelChunk {
+        private LevelChunkSection[] sections;
+        private MineChunk() { super(null, (ChunkPos) null); }
+        @Override public boolean isEmpty() { return false; }
+        @Override public LevelChunkSection[] getSections() { return sections; }
+    }
+
+    private static final class MineSection extends LevelChunkSection {
+        private BlockState state;
+        private MineSection() { super(null, null); }
+        @Override public boolean hasOnlyAir() { return false; }
+        @Override public BlockState getBlockState(int x, int y, int z) { return state; }
     }
 
     private static void setInt(Object target, String name, int value) throws Exception {

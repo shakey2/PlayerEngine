@@ -1,5 +1,6 @@
 package com.player2.playerengine.containeraccess;
 
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -73,14 +74,13 @@ public final class ContainerResolver {
      * Resolves the live container at {@code pos}.
      *
      * <p>The chunk guard is the sanctioned non-loading check
-     * ({@code ServerChunkCache.hasChunk} — see the Issue C doc on
-     * {@code SimpleChunkTracker.isChunkLoaded}); never {@code Level.getChunk}, which
+     * ({@code ChunkReadiness.isReady}); never {@code Level.getChunk}, which
      * sync-loads on the server thread. In practice the bot's arrival has already loaded the
      * chunk, so this guard is defensive only.
      */
     public static Resolution resolve(ServerLevel level, BlockPos pos) {
         ChunkPos chunk = new ChunkPos(pos);
-        if (!level.getChunkSource().hasChunk(chunk.x, chunk.z)) {
+        if (!ChunkReadiness.isReady(level, chunk.x, chunk.z)) {
             return Resolution.failure(
                     StorageAccessCode.CONTAINER_UNREACHABLE,
                     "chunk not loaded at " + formatPos(pos));
@@ -123,7 +123,7 @@ public final class ContainerResolver {
         BlockPos unloaded = firstUnloadedChestPosition(
                 pos,
                 otherHalf,
-                chunk -> level.getChunkSource().hasChunk(chunk.x, chunk.z));
+                chunk -> ChunkReadiness.isReady(level, chunk.x, chunk.z));
         if (unloaded != null) {
             // Do not call getContainer until both halves are already visible. Vanilla's
             // double-block combiner reads the neighbor and may synchronously load its chunk.

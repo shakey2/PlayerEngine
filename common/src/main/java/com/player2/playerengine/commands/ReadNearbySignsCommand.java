@@ -22,6 +22,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 public class ReadNearbySignsCommand extends Command {
+    public static final int MAX_BLOCK_ENTITIES = 20_000;
     private static final int DEFAULT_RADIUS = 32;
     private static final int MAX_RADIUS = 64;
 
@@ -64,21 +65,24 @@ public class ReadNearbySignsCommand extends Command {
         BlockPos origin = bot.blockPosition();
         int rSq = radius * radius;
         JsonArray signs = new JsonArray();
-        int r = radius;
-        int count = 0;
-        for (int dx = -r; dx <= r && count < SignScanSupport.MAX_SIGNS; dx++) {
-            for (int dy = -r; dy <= r && count < SignScanSupport.MAX_SIGNS; dy++) {
-                for (int dz = -r; dz <= r && count < SignScanSupport.MAX_SIGNS; dz++) {
-                    if (dx * dx + dy * dy + dz * dz > rSq) {
-                        continue;
-                    }
-                    BlockPos p = origin.offset(dx, dy, dz);
-                    if (!level.isLoaded(p)) {
-                        continue;
-                    }
-                    if (!(level.getBlockEntity(p) instanceof SignBlockEntity sign)) {
-                        continue;
-                    }
+        int count = 0, visited = 0, unready = 0;
+        boolean truncated = false;
+        int reach = (radius + 15) / 16;
+        var centerChunk = new net.minecraft.world.level.ChunkPos(origin);
+        outer: for (int i = 0; i < com.player2.playerengine.chunkloading.ChunkOffsets.count(reach); i++) {
+            var pos = new net.minecraft.world.level.ChunkPos(centerChunk.x + com.player2.playerengine.chunkloading.ChunkOffsets.dx(i),
+                    centerChunk.z + com.player2.playerengine.chunkloading.ChunkOffsets.dz(i));
+            if (pos.getMaxBlockX() < origin.getX() - radius || pos.getMinBlockX() > origin.getX() + radius
+                    || pos.getMaxBlockZ() < origin.getZ() - radius || pos.getMinBlockZ() > origin.getZ() + radius) continue;
+            if (!com.player2.playerengine.util.helpers.ChunkReadiness.isReady(level, pos.x, pos.z)) { unready++; continue; }
+            var chunk = ((com.player2.playerengine.automaton.utils.accessor.ServerChunkManagerAccessor) level.getChunkSource())
+                    .automatone$getChunkNow(pos.x, pos.z);
+            if (chunk == null) { unready++; continue; }
+            for (var blockEntity : chunk.getBlockEntities().values()) {
+                    if (visited == MAX_BLOCK_ENTITIES || count == SignScanSupport.MAX_SIGNS) { truncated = true; break outer; }
+                    visited++;
+                    BlockPos p = blockEntity.getBlockPos();
+                    if (p.distSqr(origin) > rSq || !(blockEntity instanceof SignBlockEntity sign)) continue;
                     count++;
                     BlockState st = level.getBlockState(p);
                     ResourceLocation blockId = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(st.getBlock());
@@ -95,9 +99,10 @@ public class ReadNearbySignsCommand extends Command {
                     one.add("front", linesJson(sign, true));
                     one.add("back", linesJson(sign, false));
                     signs.add(one);
-                }
             }
         }
+        if (unready != 0) root.addProperty("unreadyChunks", unready);
+        if (truncated) root.addProperty("truncated", true);
         root.add("signs", signs);
         root.addProperty("signCount", signs.size());
 

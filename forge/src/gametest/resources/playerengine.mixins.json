@@ -11,6 +11,7 @@
     "client.EnchantingTableBlockEntityMixin"
   ],
   "mixins": [
+    "DistanceManagerAccessor",
     "ChunkMapEntityMapAccessor",
     "ChunkMapTrackedEntityAccessor",
     "MinecraftServerReloadGenerationMixin",

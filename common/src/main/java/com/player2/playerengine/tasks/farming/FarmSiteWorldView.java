@@ -5,6 +5,7 @@ import com.player2.playerengine.agentic.elliegps.FarmWaypointData;
 import com.player2.playerengine.agentic.elliegps.WaypointRecord;
 import com.player2.playerengine.agentic.elliegps.WaypointTypes;
 import com.player2.playerengine.structureprotection.PlayerPlacedBlockStore;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -289,7 +290,7 @@ public interface FarmSiteWorldView {
             assertServerThread();
             BlockPos position = requestedPosition.immutable();
             boolean inBuildHeight = level.isInWorldBounds(position);
-            boolean loaded = inBuildHeight && level.isLoaded(position);
+            boolean loaded = inBuildHeight && ChunkReadiness.isReady(level, position);
             boolean withinBorder = inBuildHeight
                     && level.getWorldBorder().isWithinBounds(position);
             if (!loaded || !withinBorder) {

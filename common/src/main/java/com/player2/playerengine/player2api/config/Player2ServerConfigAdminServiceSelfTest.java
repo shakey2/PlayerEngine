@@ -23,6 +23,7 @@ public final class Player2ServerConfigAdminServiceSelfTest {
         retiredProfileSettingsContract();
         peerTalkRestraintSettingsContract();
         defaultSuggestionPresetContract();
+        chunkLoadingSettingsContract();
         genericCopyAndJsonRoundTrip();
         withIsolatedPlayerEngineRoot(Player2ServerConfigAdminServiceSelfTest::productionHolderAdminRoundTrip);
     }
@@ -259,6 +260,54 @@ public final class Player2ServerConfigAdminServiceSelfTest {
         } finally {
             Player2ServerConfigAdminService.loadedPresetCheckForTest = previousCheck;
         }
+    }
+
+    /** The three server chunk-loading keys: defaults, bounds, snapshot, old files. */
+    private static void chunkLoadingSettingsContract() {
+        String overrides = "serverOverridesChunkLoading";
+        String enabled = "serverChunkLoadingEnabled";
+        String range = "serverChunkLoadingMaxRange";
+        Player2ServerRuntimeConfig config = new Player2ServerRuntimeConfig();
+        Map<String, String> snapshot = Player2ServerConfigAdminService.snapshotOf(config);
+        check("true".equals(snapshot.get(overrides)), "server override of chunk loading defaults to on");
+        check("false".equals(snapshot.get(enabled)), "server chunk loading defaults to off");
+        check("12".equals(snapshot.get(range)), "server chunk-loading limit defaults to 12");
+
+        check(Player2ServerConfigAdminService.apply(config, overrides, "false")
+                        == Player2ServerConfigAdminService.UpdateResult.OK && !config.isServerOverridesChunkLoading(),
+                "chunk-loading override is applied");
+        check(Player2ServerConfigAdminService.apply(config, enabled, "true")
+                        == Player2ServerConfigAdminService.UpdateResult.OK && config.isServerChunkLoadingEnabled(),
+                "chunk-loading switch is applied");
+        for (int bound : new int[]{5, 32}) {
+            check(Player2ServerConfigAdminService.apply(config, range, Integer.toString(bound))
+                            == Player2ServerConfigAdminService.UpdateResult.OK
+                            && config.getServerChunkLoadingMaxRange() == bound,
+                    "chunk-loading limit accepts: " + bound);
+        }
+        for (String bad : new String[]{"4", "33", "-5", "x", "", null}) {
+            check(Player2ServerConfigAdminService.apply(config, range, bad)
+                            == Player2ServerConfigAdminService.UpdateResult.INVALID_VALUE,
+                    "chunk-loading limit rejects: " + bad);
+        }
+        check(config.getServerChunkLoadingMaxRange() == 32, "rejected limits do not mutate config");
+
+        config.setServerChunkLoadingMaxRange(4);
+        Player2ServerConfigHolder.validateAndFix(config);
+        check(config.getServerChunkLoadingMaxRange() == 5, "a low limit from a file is clamped");
+        config.setServerChunkLoadingMaxRange(33);
+        Player2ServerConfigHolder.validateAndFix(config);
+        check(config.getServerChunkLoadingMaxRange() == 32, "a high limit from a file is clamped");
+
+        Gson gson = new Gson();
+        Player2ServerRuntimeConfig decoded = gson.fromJson(gson.toJson(config), Player2ServerRuntimeConfig.class);
+        check(!decoded.isServerOverridesChunkLoading() && decoded.isServerChunkLoadingEnabled()
+                        && decoded.getServerChunkLoadingMaxRange() == 32,
+                "Gson round-trip keeps the three chunk-loading settings");
+        Player2ServerRuntimeConfig old = gson.fromJson("{}", Player2ServerRuntimeConfig.class);
+        check(old.isServerOverridesChunkLoading() && !old.isServerChunkLoadingEnabled()
+                        && old.getServerChunkLoadingMaxRange() == 12,
+                "a file without the chunk-loading keys gets the defaults");
     }
 
     private static void genericCopyAndJsonRoundTrip() {

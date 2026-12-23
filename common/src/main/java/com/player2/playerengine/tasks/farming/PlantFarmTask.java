@@ -25,6 +25,7 @@ import com.player2.playerengine.tasks.base.TaskSuspensionCause;
 import com.player2.playerengine.tasks.base.TrackedTaskOutcomeProvider;
 import com.player2.playerengine.tasks.base.TransientlyResumableTask;
 import com.player2.playerengine.tasks.movement.GetToBlockTask;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -1000,7 +1001,7 @@ public final class PlantFarmTask extends Task
         if (pendingCaneIntent == null || !pendingCaneIntent.inputIssued()
                 || controller == null || ellieGpsAccess == null || farm == null
                 || !Objects.equals(commandDimension, currentDimension())
-                || !controller.getWorld().hasChunkAt(target)) return false;
+                || !ChunkReadiness.isReady(controller.getWorld(), target)) return false;
         WaypointRecord current = ellieGpsAccess.byId(farm.id);
         if (current == null || !caneAuthorityCurrent()) return false;
         WaypointMutationResult advanced = FarmWaypointService.advanceCaneAttemptLedger(
@@ -1030,7 +1031,7 @@ public final class PlantFarmTask extends Task
         }
         BlockPos target = intent.target();
         if (controller == null || !Objects.equals(commandDimension, currentDimension())
-                || !controller.getWorld().hasChunkAt(target)) {
+                || !ChunkReadiness.isReady(controller.getWorld(), target)) {
             requestFailure(PlantFarmReason.STORE_UNAVAILABLE);
             return false;
         }
@@ -1072,7 +1073,7 @@ public final class PlantFarmTask extends Task
         if (pendingCaneIntent == null) return true;
         BlockPos target = pendingCaneIntent.target();
         if (controller == null || !Objects.equals(commandDimension, currentDimension())
-                || !controller.getWorld().hasChunkAt(target)
+                || !ChunkReadiness.isReady(controller.getWorld(), target)
                 || requestIndex >= descriptors.size()) {
             requestFailure(PlantFarmReason.STORE_UNAVAILABLE);
             return false;

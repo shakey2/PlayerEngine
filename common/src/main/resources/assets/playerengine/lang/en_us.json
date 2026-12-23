@@ -1,6 +1,7 @@
 {
   "help.playerengine.index_header": "PlayerEngine commands",
   "help.playerengine.index_empty": "No commands available to you here.",
+  "help.playerengine.host_access": "You host this world, so you can use the operator commands below, also with cheats off.",
   "help.playerengine.unknown": "Unknown subcommand. Try /playerengine help",
 
   "message.playerengine.player2.request_failed": "Player2 couldn't complete that request. Check the connection or account status, then try again.",
@@ -71,6 +72,15 @@
   "help.playerengine.player2-npc-max-stored-ids.arg.value": "Maximum stored character ids per player (0-100).",
   "help.playerengine.player2-chain-status.short": "Show each active companion's agentic task-chain status.",
   "help.playerengine.player2-chain-status.long": "Lists every live companion with its current agentic run, active step, recent log, and task progress.",
+
+  "help.playerengine.chunks-list.short": "List the chunks companions keep loaded and the force-loaded chunks.",
+  "help.playerengine.chunks-list.long": "Shows both groups for each dimension, with at most 100 positions per group and the total. The mod can't tell chunks that an older version force-loaded from ones set with /forceload.",
+  "help.playerengine.chunks-clear.short": "Remove one force-loaded chunk in this dimension.",
+  "help.playerengine.chunks-clear.long": "Removes the force-loading of one chunk in the dimension you are in, also if it was set with /forceload. Chunks that companions keep loaded are not affected.",
+  "help.playerengine.chunks-clear.arg.chunk": "Chunk coordinates, as shown by chunks list: block coordinates divided by 16, rounded down.",
+  "help.playerengine.chunks-clear-all.short": "Remove every force-loaded chunk in this dimension.",
+  "help.playerengine.chunks-clear-all.long": "Removes the force-loading of every chunk in the dimension you are in, including chunks that you or others set with /forceload, and says how many there were. Chunks that companions keep loaded are not affected.",
+  "help.playerengine.chunks.perm": "For operators, the server console and the player who hosts the world.",
 
   "help.playerengine.player2-budget-soft.short": "Set the soft per-window AI call budget.",
   "help.playerengine.player2-budget-soft.arg.value": "Soft call limit per window (0 = disabled).",
@@ -351,6 +361,17 @@
   "message.playerengine.mine.partial_range_exhausted": "Mined %1$s %2$s — no more within reach.",
   "message.playerengine.mine.partial_drops_lost": "Mined %1$s %2$s — %3$s drop(s) were lost (unreachable).",
   "message.playerengine.mine.failed": "Couldn't mine %1$s (%2$s).",
+  "message.playerengine.mine.skipped_block.stalled": "I'm giving up on the %1$s at %2$s %3$s %4$s: I made no progress on it. I'll leave it out for about 5 minutes.",
+  "message.playerengine.mine.skipped_block.no_route": "I'm giving up on the %1$s at %2$s %3$s %4$s: I found no route to it. I'll leave it out for about 5 minutes.",
+  "message.playerengine.mine.partial_blocks_skipped.stalled": "Mined %1$s %2$s. I made no progress on %3$s more in range, so I'm skipping them for about 5 minutes.",
+  "message.playerengine.mine.partial_blocks_skipped.no_route": "Mined %1$s %2$s. I found no route to %3$s more in range, so I'm skipping them for about 5 minutes.",
+  "message.playerengine.mine.partial_blocks_skipped.mixed": "Mined %1$s %2$s. I made no progress on %3$s more and found no route to %4$s, so I'm skipping them for about 5 minutes.",
+  "message.playerengine.mine.partial_blocks_skipped.earlier": "Mined %1$s %2$s. I gave up on %3$s more in range during an earlier request and am still skipping them, for up to 5 minutes.",
+  "message.playerengine.mine.failed_blocks_skipped.stalled": "Couldn't mine %1$s: I made no progress on %2$s in range, so I'm skipping them for about 5 minutes.",
+  "message.playerengine.mine.failed_blocks_skipped.no_route": "Couldn't mine %1$s: I found no route to %2$s in range, so I'm skipping them for about 5 minutes.",
+  "message.playerengine.mine.failed_blocks_skipped.mixed": "Couldn't mine %1$s: I made no progress on %2$s and found no route to %3$s, so I'm skipping them for about 5 minutes.",
+  "message.playerengine.mine.failed_blocks_skipped.earlier": "Couldn't mine %1$s: I gave up on %2$s in range during an earlier request and am still skipping them, for up to 5 minutes.",
+  "message.playerengine.mine.skipped_earlier_suffix": " %s more are still skipped from an earlier request.",
 
   "message.playerengine.smelt.disabled": "Deferred smelting is disabled in the configuration.",
   "message.playerengine.smelt.invalid_args_count": "Specify exactly one item to smelt, e.g. `smelt iron 16`.",
@@ -856,5 +877,17 @@
   "message.playerengine.decisions.pause.none": "none",
   "message.playerengine.decisions.pause.credits": "credits",
   "message.playerengine.decisions.pause.throttled": "throttled",
-  "message.playerengine.decisions.pause.unknown": "unknown"
+  "message.playerengine.decisions.pause.unknown": "unknown",
+  "message.playerengine.search.none_in_searched_area": "No matches found in the searched area (%1$s chunks). The search was unfinished.",
+  "message.playerengine.chunk_loading.lag_notice": "[PlayerEngine] Companions can keep the area around them loaded, also when no player is near. With several companions this can cause a lot of lag, depending on the computer. To change it, open the companion screen (H key by default) and go to Behavior > Chunk loading.",
+  "command.playerengine.chunks.list_header": "Chunks that are kept loaded, as [x, z] chunk coordinates:",
+  "command.playerengine.chunks.list_dimension": "In %1$s:",
+  "command.playerengine.chunks.list_held": "Held by companions (%1$s): %2$s",
+  "command.playerengine.chunks.list_forced": "Force-loaded (%1$s): %2$s",
+  "command.playerengine.chunks.list_more": "and %1$s more",
+  "command.playerengine.chunks.list_origin_unknown": "Force-loaded chunks can come from /forceload or from an older version of this mod; the mod can't tell which.",
+  "command.playerengine.chunks.list_none": "No chunks are held by companions or force-loaded.",
+  "command.playerengine.chunks.cleared": "Chunk [%1$s, %2$s] in %3$s is no longer force-loaded.",
+  "command.playerengine.chunks.cleared_all": "Force-loaded chunks removed in %1$s: %2$s.",
+  "command.playerengine.chunks.not_forced": "Chunk [%1$s, %2$s] in %3$s isn't force-loaded."
 }

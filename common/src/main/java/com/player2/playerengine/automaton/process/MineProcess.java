@@ -66,6 +66,11 @@ import net.minecraft.world.level.block.state.BlockState;
 
 public final class MineProcess extends BaritoneProcessHelper implements IMineProcess {
    private static final int ORE_LOCATIONS_COUNT = 64;
+   public static final int SCAN_WAIT_TICKS = 600;
+   private final com.player2.playerengine.automaton.cache.WorldScan.Handover scans = new com.player2.playerengine.automaton.cache.WorldScan.Handover();
+   private com.player2.playerengine.automaton.cache.WorldScan.Result lastScan;
+   private boolean firstScan;
+
    private BlockOptionalMetaLookup filter;
    private List<BlockPos> knownOreLocations;
    private List<BlockPos> blacklist;
@@ -86,6 +91,28 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
 
    @Override
    public PathingCommand onTick(boolean calcFailed, boolean isSafeToCancel) {
+      if (this.baritone.settings().legitMine.get()) {
+         this.scans.cancel(); this.firstScan = false;
+      } else {
+         var reply = this.scans.tick(SCAN_WAIT_TICKS);
+         if (reply != null) {
+            this.firstScan = false;
+            this.lastScan = reply.resolve(this.knownOreLocations);
+            this.knownOreLocations = new ArrayList<>(this.lastScan.positions());
+            this.knownOreLocations.removeIf(this.blacklist::contains);
+         }
+         if (this.firstScan) return new PathingCommand(null, PathingCommandType.REQUEST_PAUSE);
+         if (this.knownOreLocations.isEmpty() && this.lastScan != null) {
+            if (!this.lastScan.complete()) reportIncomplete(this.ctx, this.lastScan.lookedAtChunks(), this::logDirect);
+            else {
+               this.logDirect("No locations for " + this.filter + " known, cancelling");
+               if (this.baritone.settings().desktopNotifications.get() && this.baritone.settings().notificationOnMineFail.get())
+                  NotificationHelper.notify("No locations for " + this.filter + " known, cancelling", true);
+            }
+            this.cancel(); return null;
+         }
+      }
+
       if (this.desiredQuantity > 0) {
          LivingEntityInventory inventory = this.ctx.inventory();
          int curr = inventory == null ? -1 : inventory.main.stream().filter(stack -> this.filter.has(stack)).mapToInt(ItemStack::getCount).sum();
@@ -125,11 +152,8 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
          this.updateLoucaSystem();
          int mineGoalUpdateInterval = this.baritone.settings().mineGoalUpdateInterval.get();
          List<BlockPos> curr = new ArrayList<>(this.knownOreLocations);
-         if (mineGoalUpdateInterval != 0 && this.tickCount++ % mineGoalUpdateInterval == 0) {
-            // S3: exempt the current candidate set being (re)scanned so a freshly-placed player-block mine target is never pruned as "protected".
-            CalculationContext context = new MineCalculationContext(this.baritone, true);
-            PlayerEngine.getExecutor().execute(() -> this.rescan(curr, context));
-         }
+         if (!this.baritone.settings().legitMine.get() && mineGoalUpdateInterval != 0
+               && this.tickCount++ % mineGoalUpdateInterval == 0 && !this.scans.pending()) this.rescan(curr);
 
          if (this.baritone.settings().legitMine.get()) {
             this.addNearby();
@@ -245,24 +269,35 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
       }
    }
 
-   private void rescan(List<BlockPos> already, CalculationContext context) {
-      if (this.filter != null) {
-         if (!this.baritone.settings().legitMine.get()) {
-            List<BlockPos> dropped = this.droppedItemsScan();
-            List<BlockPos> locs = searchWorld(context, this.filter, 64, already, this.blacklist, dropped);
-            locs.addAll(dropped);
-            if (locs.isEmpty()) {
-               this.logDirect("No locations for " + this.filter + " known, cancelling");
-               if (this.baritone.settings().desktopNotifications.get() && this.baritone.settings().notificationOnMineFail.get()) {
-                  NotificationHelper.notify("No locations for " + this.filter + " known, cancelling", true);
-               }
-
-               this.cancel();
-            } else {
-               this.knownOreLocations = locs;
-            }
-         }
+   private void rescan(List<BlockPos> already) {
+      if (this.filter == null || this.baritone.settings().legitMine.get()) return;
+      try {
+         var target = this.filter;
+         List<BlockPos> blocked = List.copyOf(this.blacklist);
+         List<BlockPos> dropped = this.droppedItemsScan(); // Entity access stays on the server thread.
+         CalculationContext context = new MineCalculationContext(this.baritone, true);
+         this.scans.start(PlayerEngine.getExecutor(), () -> {
+            var result = searchWorldResult(context, target, 64, already, blocked, dropped);
+            List<BlockPos> positions = new ArrayList<>(result.positions());
+            positions.addAll(dropped);
+            return new com.player2.playerengine.automaton.cache.WorldScan.Result(positions, result.complete(), result.searchedChunks(), result.work(),
+               result.unreadyChunks(), result.lookedAtChunks());
+         });
+      } catch (RuntimeException unavailable) {
+         this.scans.start(Runnable::run, () -> null);
       }
+   }
+
+   static void reportIncomplete(com.player2.playerengine.automaton.api.utils.IEntityContext ctx, int searched,
+                                java.util.function.Consumer<net.minecraft.network.chat.Component> fallback) {
+      var text = net.minecraft.network.chat.Component.translatable("message.playerengine.search.none_in_searched_area", searched);
+      var controller = com.player2.playerengine.PlayerEngineController.staticControllers.get(ctx.entity().getUUID());
+      if (controller == null) { fallback.accept(text); return; }
+      if (controller.getOwner() instanceof net.minecraft.server.level.ServerPlayer owner)
+         com.player2.playerengine.player2api.AgentSideEffects.broadcastChatToPlayer(ctx.world().getServer(), text, owner);
+      else fallback.accept(text);
+      com.player2.playerengine.player2api.AiConversationFeedback.deferInfo(controller,
+         "Search unfinished: no matches found in the searched area (" + searched + " chunks examined). Unsearched areas may contain matches.");
    }
 
    private boolean internalMiningGoal(BlockPos pos, CalculationContext context, List<BlockPos> locs) {
@@ -300,7 +335,7 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
       } else {
          List<BlockPos> ret = new ArrayList<>();
 
-         for (Entity entity : this.ctx.world().getAllEntities()) {
+         for (Entity entity : com.player2.playerengine.util.helpers.LoadedEntityScan.scan(this.ctx.world(), this.ctx.entity()).entities()) {
             if (entity instanceof ItemEntity ei && this.filter.has(ei.getItem())) {
                ret.add(entity.blockPosition());
             }
@@ -312,6 +347,10 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
    }
 
    public static List<BlockPos> searchWorld(
+      CalculationContext ctx, BlockOptionalMetaLookup filter, int max, List<BlockPos> alreadyKnown, List<BlockPos> blacklist, List<BlockPos> dropped
+   ) { return searchWorldResult(ctx, filter, max, alreadyKnown, blacklist, dropped).positions(); }
+
+   public static com.player2.playerengine.automaton.cache.WorldScan.Result searchWorldResult(
       CalculationContext ctx, BlockOptionalMetaLookup filter, int max, List<BlockPos> alreadyKnown, List<BlockPos> blacklist, List<BlockPos> dropped
    ) {
       List<BlockPos> locs = new ArrayList<>();
@@ -332,12 +371,15 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
       }
 
       locs = prune(ctx, locs, filter, max, blacklist, dropped);
+      var scan = com.player2.playerengine.automaton.cache.WorldScan.Result.unavailable(List.of());
       if (!untracked.isEmpty() || ctx.baritone.settings().extendCacheOnThreshold.get() && locs.size() < max) {
-         locs.addAll(WorldScanner.INSTANCE.scanChunkRadius(ctx.getBaritone().getEntityContext(), filter, max, 10, 32));
+         scan = WorldScanner.INSTANCE.scanChunkRadiusResult(ctx.getBaritone().getEntityContext(), filter, max, 32);
+         locs.addAll(scan.positions());
       }
 
       locs.addAll(alreadyKnown);
-      return prune(ctx, locs, filter, max, blacklist, dropped);
+      return new com.player2.playerengine.automaton.cache.WorldScan.Result(
+         prune(ctx, locs, filter, max, blacklist, dropped), scan.complete(), scan.searchedChunks(), scan.work(), scan.unreadyChunks(), scan.lookedAtChunks());
    }
 
    private void addNearby() {
@@ -428,6 +470,7 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
 
    @Override
    public void mine(int quantity, BlockOptionalMetaLookup filter) {
+      this.scans.cancel(); this.lastScan = null; this.firstScan = false;
       this.filter = filter;
       if (filter != null && !this.baritone.settings().allowBreak.get()) {
          this.logDirect("Unable to mine when allowBreak is false!");
@@ -439,8 +482,9 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
          this.branchPoint = null;
          this.branchPointRunaway = null;
          this.anticipatedDrops = new HashMap<>();
-         if (filter != null) {
-            this.rescan(new ArrayList<>(), new MineCalculationContext(this.baritone, false));
+         if (filter != null && !this.baritone.settings().legitMine.get()) {
+            this.firstScan = true;
+            this.rescan(new ArrayList<>());
          }
       }
    }

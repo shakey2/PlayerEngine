@@ -19,6 +19,8 @@ package com.player2.playerengine.automaton.command.defaults;
 
 import com.player2.playerengine.PlayerEngine;
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.chunkloading.ChunkLoadingCommands;
+import com.player2.playerengine.commands.HostOrOperator;
 import com.player2.playerengine.executor.BudgetTracker;
 import com.player2.playerengine.executor.StepExecution;
 import com.player2.playerengine.executor.StepState;
@@ -207,7 +209,8 @@ public final class DefaultCommands {
       contributePlayer2Help();
       BudgetConfigCommands.registerHelpEntries();
       SuggestionCommands.registerHelpEntries();
-      LiteralArgumentBuilder<CommandSourceStack> root = Commands.literal(PlayerEngine.MOD_ID).requires(s -> s.hasPermission(2));
+      LiteralArgumentBuilder<CommandSourceStack> root = Commands.literal(PlayerEngine.MOD_ID).requires(HostOrOperator.requirement(2));
+      root.then(ChunkLoadingCommands.branch());
       root.then(Commands.literal("player2")
             .then(Commands.literal("reload").executes(ctx -> {
                if (!isLogicalServer(ctx.getSource())) {

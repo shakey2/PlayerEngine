@@ -26,16 +26,18 @@ import com.player2.playerengine.automaton.pathing.movement.MovementHelper;
 import com.player2.playerengine.automaton.pathing.movement.MovementState;
 import com.player2.playerengine.automaton.pathing.path.PathExecutor;
 import com.player2.playerengine.automaton.utils.BaritoneProcessHelper;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.EmptyLevelChunk;
 
 public final class BackfillProcess extends BaritoneProcessHelper {
    public HashMap<BlockPos, BlockState> blocksToReplace = new HashMap<>();
@@ -56,11 +58,7 @@ public final class BackfillProcess extends BaritoneProcessHelper {
          } else {
             this.amIBreakingABlockHMMMMMMM();
 
-            for (BlockPos pos : new ArrayList<>(this.blocksToReplace.keySet())) {
-               if (this.ctx.world().getChunk(pos) instanceof EmptyLevelChunk) {
-                  this.blocksToReplace.remove(pos);
-               }
-            }
+            dropUnreadyPositions(this.blocksToReplace, this.ctx.world());
 
             this.baritone.getInputOverrideHandler().clearAllKeys();
             return !this.toFillIn().isEmpty();
@@ -68,6 +66,11 @@ public final class BackfillProcess extends BaritoneProcessHelper {
       } else {
          return false;
       }
+   }
+
+   /** Forgets the positions whose chunk isn't ready, without loading it: reading one would wait on the tick. */
+   public static void dropUnreadyPositions(Map<BlockPos, BlockState> positions, Level level) {
+      positions.keySet().removeIf(pos -> !ChunkReadiness.isReady(level, pos));
    }
 
    @Override

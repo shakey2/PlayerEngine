@@ -164,10 +164,11 @@ public final class ChainTicketCommands {
         return Component.translatable(message.key(), arguments);
     }
 
-    private static ActorContext actor(CommandSourceStack source) {
+    /** Package-private for the command access test. */
+    static ActorContext actor(CommandSourceStack source) {
         ServerPlayer player = source.getPlayer();
         if (player != null) {
-            int permissionLevel = source.hasPermission(4) ? 4 : 0;
+            int permissionLevel = HostOrOperator.allows(source, 4) ? 4 : 0;
             String worldId = player.serverLevel().dimension().location().toString();
             return ActorContext.player(player.getUUID(), permissionLevel, worldId);
         }
@@ -176,7 +177,7 @@ public final class ChainTicketCommands {
     }
 
     private static boolean isLevelFourPlayerOrConsole(CommandSourceStack source) {
-        return source.hasPermission(4) && (source.getPlayer() != null || isServerConsole(source));
+        return HostOrOperator.allows(source, 4) && (source.getPlayer() != null || isServerConsole(source));
     }
 
     /**

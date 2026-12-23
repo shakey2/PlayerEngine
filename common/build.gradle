@@ -4,6 +4,15 @@ architectury {
     common rootProject.enabled_platforms.split(',')
 }
 
+tasks.register('commandAccessSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks who can use which command: the merged tree against its recorded baseline, tickets, chunks and help.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass.set('com.player2.playerengine.commands.CommandAccessSelfTest')
+    enableAssertions = true
+}
+
 repositories {
 	mavenCentral()
 }
@@ -338,6 +347,133 @@ tasks.withType(JavaExec).configureEach {
     }
 }
 
+// Chunk loading and the mine progress limit (masterplan/chunk-loading-plan.md). All of them are part of check.
+// Suites whose class is in src/main run on the main classpath, the others on the test classpath.
+[
+        chunkLoadingPolicySelfTest : 'com.player2.playerengine.chunkloading.ChunkLoadingPolicySelfTest',
+        chunkHoldsSelfTest         : 'com.player2.playerengine.chunkloading.ChunkHoldLedgerSelfTest',
+        chunkLoadingStorageSelfTest: 'com.player2.playerengine.chunkloading.ChunkLoadingStorageSelfTest',
+        boundedSearchSelfTest      : 'com.player2.playerengine.util.helpers.BoundedSearchSelfTest',
+        mineBlockProgressSelfTest  : 'com.player2.playerengine.tasks.agentic.MineBlockProgressSelfTest',
+        mineSkipReportingSelfTest  : 'com.player2.playerengine.commands.MineSkipReportingSelfTest'
+].each { String taskName, String mainClassName ->
+    tasks.register(taskName, JavaExec) {
+        group = 'verification'
+        description = "Runs the deterministic self-test ${mainClassName.tokenize('.').last()}."
+        dependsOn tasks.named('classes')
+        classpath = sourceSets.main.runtimeClasspath
+        mainClass.set(mainClassName)
+        enableAssertions = true
+    }
+}
+
+[
+        mineBlockTaskStallSelfTest: 'com.player2.playerengine.tasks.agentic.MineBlockTaskStallSelfTest',
+        chunkLoadingWorldSelfTest : 'com.player2.playerengine.chunkloading.ChunkLoadingWorldSelfTest'
+].each { String taskName, String mainClassName ->
+    tasks.register(taskName, JavaExec) {
+        group = 'verification'
+        description = "Runs the deterministic self-test ${mainClassName.tokenize('.').last()}."
+        dependsOn tasks.named('testClasses')
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass.set(mainClassName)
+        enableAssertions = true
+    }
+}
+
+// Source guard: only ChunkReadiness decides whether a chunk is usable. No direct loaded check and no chunk fetch that
+// can wait, written as a call or a method reference. It has no outputs, so it always runs.
+def chunkReadinessSources = fileTree('src/main/java') {
+    include '**/*.java'
+    exclude '**/*SelfTest.java'
+    exclude '**/*SelfTestSuite.java'
+}
+
+tasks.register('chunkReadinessCallersSelfTest') {
+    group = 'verification'
+    description = 'Rejects direct loaded checks and blocking chunk reads outside ChunkReadiness.'
+    inputs.files(chunkReadinessSources)
+
+    doLast {
+        String root = 'src/main/java/com/player2/playerengine'
+        String readiness = "${root}/util/helpers/ChunkReadiness.java"
+        String access = /\s*(?:\.|::)\s*/
+        def rules = [
+                [name: 'hasChunk check',
+                 pattern: java.util.regex.Pattern.compile(access + /(?:hasChunkAt|hasChunk)\b/),
+                 allowed: [readiness, "${root}/PlayerEngineClient.java",
+                           "${root}/enchanting/visual/EnchantingActivityClientState.java"].collect { it.toString() }],
+                [name: 'isLoaded on a level',
+                 pattern: java.util.regex.Pattern.compile(
+                         /(?:\b\w*(?i:level|world)|\b(?:getWorld|getLevel|serverLevel|level|world)\s*\(\s*\))/
+                                 + access + /isLoaded\b/),
+                 allowed: [readiness.toString()]],
+                [name: 'blocking chunk read',
+                 pattern: java.util.regex.Pattern.compile(access + /(?:getChunk|getChunkAt)\b/),
+                 allowed: ["${root}/util/Playground.java".toString()]]
+        ]
+        // Literals are matched first and kept, so "//" inside a string doesn't hide the rest of its line.
+        def literalOrComment = java.util.regex.Pattern.compile(
+                '("""(?s:.*?)(?<!\\\\)"""|"[^"\\\\\\n]*+(?:\\\\.[^"\\\\\\n]*+)*+"|\'(?:\\\\.[^\'\\n]*+|[^\'\\\\\\n])\')'
+                        + '|//[^\\n]*+|/\\*(?s:.*?)\\*/')
+        def withoutComments = { String source ->
+            def matcher = literalOrComment.matcher(source)
+            StringBuffer result = new StringBuffer()
+            while (matcher.find()) {
+                String kept = matcher.group(1) != null ? matcher.group(1) : matcher.group().replaceAll('[^\\n]', ' ')
+                matcher.appendReplacement(result, java.util.regex.Matcher.quoteReplacement(kept))
+            }
+            matcher.appendTail(result)
+            return result.toString()
+        }
+        def violations = { String source, String path ->
+            String code = withoutComments(source)
+            def found = []
+            rules.each { rule ->
+                if (rule.allowed.contains(path)) {
+                    return
+                }
+                def matcher = rule.pattern.matcher(code)
+                while (matcher.find()) {
+                    int line = code.substring(0, matcher.start()).count('\n') + 1
+                    found << "${path}:${line} ${rule.name}".toString()
+                }
+            }
+            return found
+        }
+
+        // The guard first proves itself on sample lines.
+        String sample = "${root}/fixture/Sample.java".toString()
+        ['level.isLoaded(p);', 'level::isLoaded', 'level::hasChunkAt', 'world().getChunk(p);',
+         'serverLevel . isLoaded(p);', 'controller.getWorld()\n   .hasChunk(0, 0);', 'level.getChunkAt(p);',
+         'log("http://x"); level.hasChunkAt(p);'].each { String line ->
+            if (violations(line, sample).isEmpty()) {
+                throw new GradleException("chunkReadinessCallersSelfTest: sample was not found: ${line}")
+            }
+        }
+        ['snapshot.isLoaded(id);', 'getChunkNow(x, z);', 'chunks.getChunkNow(x, z);', 'level.getChunkSource();',
+         'ChunkReadiness.isReady(level, p);', '// level.isLoaded(p);', '/* world().getChunk(p);\n */'].each { String line ->
+            if (!violations(line, sample).isEmpty()) {
+                throw new GradleException("chunkReadinessCallersSelfTest: sample was wrongly found: ${line}")
+            }
+        }
+        if (!violations('level.hasChunk(x, z);', readiness.toString()).isEmpty()) {
+            throw new GradleException('chunkReadinessCallersSelfTest: ChunkReadiness was not allowed')
+        }
+
+        def found = []
+        chunkReadinessSources.files.sort().each { File sourceFile ->
+            String path = project.relativePath(sourceFile).replace('\\', '/')
+            found.addAll(violations(sourceFile.getText('UTF-8'), path))
+        }
+        if (!found.isEmpty()) {
+            throw new GradleException("chunkReadinessCallersSelfTest: ${found.size()} direct chunk check(s); use "
+                    + "ChunkReadiness:\n  " + found.join('\n  '))
+        }
+        println 'chunkReadinessCallersSelfTest: all checks passed'
+    }
+}
+
 def ellieGpsAtomicCallerFiles = files(
         'src/main/java/com/player2/playerengine/commands/CreateWaypointCommand.java',
         'src/main/java/com/player2/playerengine/commands/AuditWaypointCommand.java',
@@ -529,6 +665,16 @@ tasks.named('check') {
     dependsOn experienceRewardSelfTest
     dependsOn fluidEscapeGoalSelfTest
     dependsOn player2RoutingSelfTests
+    dependsOn chunkLoadingPolicySelfTest
+    dependsOn chunkHoldsSelfTest
+    dependsOn chunkLoadingStorageSelfTest
+    dependsOn chunkLoadingWorldSelfTest
+    dependsOn commandAccessSelfTest
+    dependsOn chunkReadinessCallersSelfTest
+    dependsOn boundedSearchSelfTest
+    dependsOn mineBlockProgressSelfTest
+    dependsOn mineBlockTaskStallSelfTest
+    dependsOn mineSkipReportingSelfTest
 }
 
 // Staging-only code (mod backlog M12): the debug and Jev features live in ../staging-only, a separate private

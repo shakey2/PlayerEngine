@@ -7,6 +7,7 @@ import com.player2.playerengine.commands.BlockScanner;
 import com.player2.playerengine.containeraccess.ContainerResolver;
 import com.player2.playerengine.structureprotection.PlayerPlacedBlockStore;
 import com.player2.playerengine.tasks.agentic.MarkedChestItemLocator;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -383,7 +384,7 @@ public final class PlantableSourcePlanner {
             String dimensionId,
             BreakCandidate candidate) {
         if (level == null || plantingItem == null || candidate == null
-                || !level.hasChunkAt(candidate.position())
+                || !ChunkReadiness.isReady(level, candidate.position())
                 || !level.getBlockState(candidate.position()).equals(candidate.expectedState())) {
             return false;
         }
@@ -430,10 +431,10 @@ public final class PlantableSourcePlanner {
             String dimensionId,
             ChestCandidate candidate) {
         if (level == null || candidate == null
-                || !level.hasChunkAt(candidate.position())
+                || !ChunkReadiness.isReady(level, candidate.position())
                 || !level.getBlockState(candidate.position()).is(Blocks.CHEST)
                 || (candidate.secondaryPosition() != null
-                && (!level.hasChunkAt(candidate.secondaryPosition())
+                && (!ChunkReadiness.isReady(level, candidate.secondaryPosition())
                 || !level.getBlockState(candidate.secondaryPosition()).is(Blocks.CHEST)))) {
             return false;
         }
@@ -551,7 +552,7 @@ public final class PlantableSourcePlanner {
             if (attemptedPositions.contains(position)
                     || !seen.add(position)
                     || !withinRadius(origin, position)
-                    || !level.hasChunkAt(position)
+                    || !ChunkReadiness.isReady(level, position)
                     || !isInsideVillageStructure(level, position)
                     || protectionDenied(
                     playerPlaced, farms, dimensionId, position, position.below())) {
@@ -613,7 +614,7 @@ public final class PlantableSourcePlanner {
     }
 
     private static ChestCandidate canonicalChest(ServerLevel level, BlockPos raw) {
-        if (raw == null || !level.hasChunkAt(raw)) {
+        if (raw == null || !ChunkReadiness.isReady(level, raw)) {
             return null;
         }
         BlockState state = level.getBlockState(raw);
@@ -624,7 +625,7 @@ public final class PlantableSourcePlanner {
             return new ChestCandidate(raw, null);
         }
         BlockPos partner = raw.relative(ChestBlock.getConnectedDirection(state));
-        if (!level.hasChunkAt(partner) || !level.getBlockState(partner).is(Blocks.CHEST)) {
+        if (!ChunkReadiness.isReady(level, partner) || !level.getBlockState(partner).is(Blocks.CHEST)) {
             return null;
         }
         BlockPos first = comparePositions(raw, partner) <= 0 ? raw : partner;
@@ -633,7 +634,7 @@ public final class PlantableSourcePlanner {
     }
 
     private static BlockPos canonicalGrassPosition(ServerLevel level, BlockPos raw) {
-        if (raw == null || !level.hasChunkAt(raw)) {
+        if (raw == null || !ChunkReadiness.isReady(level, raw)) {
             return null;
         }
         BlockState state = level.getBlockState(raw);
@@ -646,7 +647,7 @@ public final class PlantableSourcePlanner {
         BlockPos canonical = state.getValue(DoublePlantBlock.HALF) == DoubleBlockHalf.UPPER
                 ? raw.below()
                 : raw;
-        if (!level.hasChunkAt(canonical)) {
+        if (!ChunkReadiness.isReady(level, canonical)) {
             return null;
         }
         BlockState lower = level.getBlockState(canonical);

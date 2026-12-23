@@ -18,6 +18,7 @@ import com.player2.playerengine.tasks.base.TrackedTaskOutcomeProvider;
 import com.player2.playerengine.util.ItemTarget;
 import com.player2.playerengine.util.MiningRequirement;
 import com.player2.playerengine.util.helpers.AutomaticMiningSourcePolicy;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import com.player2.playerengine.util.helpers.MaterialAvailability;
 import com.player2.playerengine.util.helpers.StorageHelper;
 import com.player2.playerengine.util.helpers.WorldHelper;
@@ -441,7 +442,7 @@ public class MineAndCollectTask extends ResourceTask implements TrackedTaskOutco
                }
             }
          }
-         boolean completed = this.miningPos != null && mod.getWorld().hasChunkAt(this.miningPos)
+         boolean completed = this.miningPos != null && ChunkReadiness.isReady(mod.getWorld(), this.miningPos)
                && mod.getWorld().isEmptyBlock(this.miningPos);
          BlockPos breakingBlock = null;
          int breakStage = -1;

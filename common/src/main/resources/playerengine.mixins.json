@@ -15,6 +15,7 @@
     "client.SystemReportRunTagMixin"
   ],
   "mixins": [
+    "DistanceManagerAccessor",
     "ChunkMapEntityMapAccessor",
     "ChunkMapTrackedEntityAccessor",
     "MinecraftServerReloadGenerationMixin",

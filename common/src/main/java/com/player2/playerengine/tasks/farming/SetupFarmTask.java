@@ -37,6 +37,7 @@ import com.player2.playerengine.tasks.base.TaskSuspensionCause;
 import com.player2.playerengine.tasks.base.TrackedTaskOutcomeProvider;
 import com.player2.playerengine.tasks.base.TransientlyResumableTask;
 import com.player2.playerengine.tasks.movement.GetToBlockTask;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Items;
@@ -554,7 +555,7 @@ public final class SetupFarmTask extends Task
                 List<SetupFarmRecoveryAdapter.PlannedMutation>> entry : chains.entrySet()) {
             TypedValue.CoordinateValue target = entry.getKey();
             BlockPos position = new BlockPos(target.x(), target.y(), target.z());
-            if (!world.hasChunkAt(position)) return false;
+            if (!ChunkReadiness.isReady(world, position)) return false;
             String live = durableStateFingerprint(world.getBlockState(position));
             if (plannedMutationPrefix(entry.getValue(), live) < 0) return false;
         }
@@ -3019,7 +3020,7 @@ public final class SetupFarmTask extends Task
         List<BlockPos> positions = FarmPlotGeometry.scanEnvelope(center);
         List<String> fingerprints = new ArrayList<>(positions.size());
         for (BlockPos position : positions) {
-            if (!world.hasChunkAt(position)) return null;
+            if (!ChunkReadiness.isReady(world, position)) return null;
             fingerprints.add(durableStateFingerprint(world.getBlockState(position)));
         }
         return SetupFarmRecoveryAdapter.digestFootprintFingerprints(fingerprints);
@@ -3558,7 +3559,7 @@ public final class SetupFarmTask extends Task
         BlockPos target = new BlockPos(
                 pending.target().x(), pending.target().y(), pending.target().z());
         if (!pending.target().dimensionId().equals(currentDimension())) return false;
-        if (!controller.getWorld().hasChunkAt(target)) return false;
+        if (!ChunkReadiness.isReady(controller.getWorld(), target)) return false;
         String live = SetupFarmRecoveryAdapter.digestStateFingerprint(
                 stateFingerprint(controller.getWorld().getBlockState(target)));
         if (pending.beforeStateFingerprint().equals(live)) {
@@ -3592,7 +3593,7 @@ public final class SetupFarmTask extends Task
                 List<SetupFarmRecoveryAdapter.MutationReceipt>> entry : chains.entrySet()) {
             TypedValue.CoordinateValue coordinate = entry.getKey();
             BlockPos target = new BlockPos(coordinate.x(), coordinate.y(), coordinate.z());
-            boolean loaded = controller.getWorld().hasChunkAt(target);
+            boolean loaded = ChunkReadiness.isReady(controller.getWorld(), target);
             RecoveredMutationAvailability availability = classifyRecoveredMutationAvailability(
                     currentDimension(), coordinate.dimensionId(), loaded,
                     recoveryContextExpired());

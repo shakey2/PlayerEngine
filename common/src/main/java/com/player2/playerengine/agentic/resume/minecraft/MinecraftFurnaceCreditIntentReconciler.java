@@ -11,6 +11,7 @@ import com.player2.playerengine.agentic.resume.LiveCustodyObserver;
 import com.player2.playerengine.agentic.resume.ResourceKey;
 import com.player2.playerengine.automaton.api.entity.IInventoryProvider;
 import com.player2.playerengine.automaton.api.entity.LivingEntityInventory;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.util.List;
 import java.util.Objects;
 import net.minecraft.core.BlockPos;
@@ -47,7 +48,7 @@ public final class MinecraftFurnaceCreditIntentReconciler
         BlockPos source = BlockPos.of(intent.sourceBlockPosition());
         FrozenFurnaceCustodyGate.Result<?> access = FrozenFurnaceCustodyGate.resolve(
                 intent.sourceDimensionId(), world.dimension().location().toString(),
-                () -> world.hasChunkAt(source), () -> world.getBlockEntity(source));
+                () -> ChunkReadiness.isReady(world, source), () -> world.getBlockEntity(source));
         if (!access.available()) {
             return result(ClaimBackedReservationService.CreditMutationStatus.WAITING_CONTEXT,
                     "credit_furnace_unavailable");

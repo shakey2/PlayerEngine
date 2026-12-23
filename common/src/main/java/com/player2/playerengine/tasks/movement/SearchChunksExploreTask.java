@@ -59,17 +59,15 @@ public abstract class SearchChunksExploreTask extends Task {
    }
 
    private void onChunkLoad(ChunkPos pos) {
-      if (this.searcher == null) {
-         if (this.isActive()) {
-            if (this.isChunkWithinSearchSpace(this.controller, pos)) {
-               synchronized (this.searcherMutex) {
-                  if (!this.alreadyExplored.contains(pos)) {
-                     Debug.logMessage("New searcher: " + pos);
-                     this.searcher = new SearchChunksExploreTask.SearchSubTask(pos);
-                  }
-               }
-            }
+      synchronized (this.searcherMutex) {
+         if (!this.isActive()) return;
+         if (this.searcher != null && this.searcher.finished()) {
+            this.alreadyExplored.addAll(this.searcher.getSearchedChunks());
+            this.searcher = null;
          }
+         if (this.alreadyExplored.contains(pos)) return;
+         if (this.searcher == null) this.searcher = new SearchSubTask(pos);
+         this.searcher.enqueue(pos);
       }
    }
 
@@ -85,10 +83,27 @@ public abstract class SearchChunksExploreTask extends Task {
       this.searcher = null;
       this.alreadyExplored.clear();
 
-      for (ChunkPos start : this.controller.getChunkTracker().getLoadedChunks()) {
-         this.onChunkLoad(start);
-      }
+      var center = new ChunkPos(this.controller.getPlayer().blockPosition());
+      var starts = nearestStarts(this.controller.getChunkTracker().getLoadedChunks(), center);
+      this.searcher = new SearchSubTask(starts.isEmpty() ? center : starts.get(0));
+      for (ChunkPos pos : starts) this.searcher.enqueue(pos);
    }
+
+   /** Bounded top-k selection, then distance order. The extra seed records overflow. */
+   public static List<ChunkPos> nearestStarts(Iterable<ChunkPos> loaded, ChunkPos center) {
+      java.util.Comparator<ChunkPos> order = java.util.Comparator
+         .comparingLong((ChunkPos p) -> Math.max(Math.abs((long)p.x - center.x), Math.abs((long)p.z - center.z)))
+         .thenComparingInt(p -> p.x).thenComparingInt(p -> p.z);
+      int limit = ChunkFlood.MAX_CONSIDERED_CHUNKS + 1;
+      var nearest = new java.util.TreeSet<ChunkPos>(order);
+      for (ChunkPos pos : loaded) {
+         nearest.add(pos);
+         if (nearest.size() > limit) nearest.pollLast();
+      }
+      return List.copyOf(nearest);
+   }
+
+   protected java.util.Set<net.minecraft.world.level.block.Block> searchBlocks() { return null; }
 
    protected abstract boolean isChunkWithinSearchSpace(PlayerEngineController var1, ChunkPos var2);
 
@@ -96,6 +111,9 @@ public abstract class SearchChunksExploreTask extends Task {
       public SearchSubTask(ChunkPos start) {
          super(start);
       }
+
+      @Override
+      protected java.util.Set<net.minecraft.world.level.block.Block> searchBlocks() { return SearchChunksExploreTask.this.searchBlocks(); }
 
       @Override
       protected boolean isChunkPartOfSearchSpace(PlayerEngineController mod, ChunkPos pos) {

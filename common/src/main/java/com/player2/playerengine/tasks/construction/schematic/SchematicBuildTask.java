@@ -829,7 +829,7 @@ public final class SchematicBuildTask extends Task
             if (place != null) {
                 PlaceSchematicUnitTask.Receipt receipt = place.receipt().orElse(null);
                 boolean anchorLoaded = controller != null && controller.getWorld() != null
-                        && controller.getWorld().hasChunkAt(place.target());
+                        && com.player2.playerengine.util.helpers.ChunkReadiness.isReady(controller.getWorld(), place.target());
                 String observed = anchorLoaded
                         ? debugStallText(controller.getWorld().getBlockState(place.target()).toString(), 144)
                         : "anchor_unloaded";

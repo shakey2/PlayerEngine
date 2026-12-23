@@ -18,6 +18,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 
 import com.player2.playerengine.commands.ChainTicketCommands;
+import com.player2.playerengine.commands.HostOrOperator;
 import com.player2.playerengine.player2api.Player2PayerResolution;
 import com.player2.playerengine.player2api.auth.AuthenticationManager;
 import com.player2.playerengine.player2api.Player2APIService;
@@ -283,6 +284,8 @@ public class MCCommands {
         contributeHelpEntries();
         dispatcher.register(
                 Commands.literal("playerengine")
+                         // Same rule as the root in DefaultCommands: Brigadier keeps the one registered first.
+                         .requires(HostOrOperator.requirement(2))
                          .then(registerRelog())
                          .then(registerSummon())
                          .then(registerQueueClear())
@@ -315,7 +318,7 @@ public class MCCommands {
      */
     private static LiteralArgumentBuilder<CommandSourceStack> registerMemory() {
         return Commands.literal("memory")
-                .requires(src -> src.hasPermission(2))
+                .requires(HostOrOperator.requirement(2))
                 .then(Commands.literal("status")
                         .executes(MCCommands::executeMemoryStatus));
     }
@@ -516,7 +519,7 @@ public class MCCommands {
      */
     private static LiteralArgumentBuilder<CommandSourceStack> registerQueueClear() {
         return Commands.literal("queue")
-                .requires(src -> src.hasPermission(2))
+                .requires(HostOrOperator.requirement(2))
                 .then(Commands.literal("clear")
                         .executes(ctx -> {
                             ConversationManager.QueueClearSummary summary = ConversationManager.clearPendingWork();
@@ -565,7 +568,7 @@ public class MCCommands {
      */
     private static LiteralArgumentBuilder<CommandSourceStack> registerRag() {
         return Commands.literal("rag")
-                .requires(src -> src.hasPermission(2))
+                .requires(HostOrOperator.requirement(2))
                 .then(buildRagRetrieveCommand())
                 .then(Commands.literal("reload")
                         .executes(ctx -> {
@@ -885,7 +888,7 @@ public class MCCommands {
 
     private static LiteralArgumentBuilder<CommandSourceStack> registerCapability() {
         return Commands.literal("capability")
-                .requires(src -> src.hasPermission(2))
+                .requires(HostOrOperator.requirement(2))
                 .then(Commands.literal("status")
                         .executes(ctx -> capabilityStatus(ctx.getSource())))
                 .then(Commands.literal("query")
@@ -1080,7 +1083,7 @@ public class MCCommands {
      */
     private static LiteralArgumentBuilder<CommandSourceStack> registerResolve() {
         return Commands.literal("resolve")
-                .requires(src -> src.hasPermission(2))
+                .requires(HostOrOperator.requirement(2))
                 .then(Commands.argument("item", StringArgumentType.word())
                         .executes(ctx -> executeResolve(ctx, 1))
                         .then(Commands.argument("count", IntegerArgumentType.integer(1))

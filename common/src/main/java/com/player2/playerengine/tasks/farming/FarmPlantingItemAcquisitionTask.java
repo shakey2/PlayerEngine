@@ -13,6 +13,7 @@ import com.player2.playerengine.tasks.movement.GetToBlockTask;
 import com.player2.playerengine.tasks.movement.GetToEntityTask;
 import com.player2.playerengine.tasks.movement.TimeoutWanderTask;
 import com.player2.playerengine.structureprotection.PlayerPlacedBlockStore;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -601,7 +602,7 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
                     return null;
                 }
                 checkpoint.wildCane = checkpoint.caneScan.upperGrowth(
-                                at -> level.hasChunkAt(at) && level.getBlockState(at).is(Blocks.SUGAR_CANE),
+                                at -> ChunkReadiness.isReady(level, at) && level.getBlockState(at).is(Blocks.SUGAR_CANE),
                                 at -> store.contains(dimensionId, at) || farms.contains(at))
                         .stream().map(at -> new PlantableSourcePlanner.BreakCandidate(
                                 PlantableSourcePlanner.SourceKind.WILD_CANE, at, level.getBlockState(at))).toList();
@@ -823,7 +824,7 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
             return null;
         }
         PlantableSourcePlanner.BreakCandidate candidate = candidates.get(cursor);
-        if (!controller.getWorld().hasChunkAt(candidate.position())) {
+        if (!ChunkReadiness.isReady(controller.getWorld(), candidate.position())) {
             if (phase == Phase.WILD_CANE) {
                 advanceBreakCursor(candidate);
                 return null;
@@ -904,7 +905,7 @@ public final class FarmPlantingItemAcquisitionTask extends Task implements Descr
             return null;
         }
         BlockPos position = broken.candidate().position();
-        if (!controller.getWorld().hasChunkAt(position)) {
+        if (!ChunkReadiness.isReady(controller.getWorld(), position)) {
             setDebugState("reconciling-frozen-break-receipt");
             return new GetToBlockTask(position);
         }

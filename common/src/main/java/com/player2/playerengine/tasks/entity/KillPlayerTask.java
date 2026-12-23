@@ -20,7 +20,7 @@ public class KillPlayerTask extends AbstractKillEntityTask {
 
    @Override
    protected Optional<Entity> getEntityTarget(PlayerEngineController mod) {
-      for (Entity entity : this.controller.getWorld().getAllEntities()) {
+      for (Entity entity : com.player2.playerengine.util.helpers.LoadedEntityScan.scan(this.controller.getWorld(), this.controller.getPlayer()).entities()) {
          if (entity.isAlive() && entity instanceof Player) {
             String playerName = entity.getName().getString().toLowerCase();
             if (playerName != null && playerName.equals(this.playerName.toLowerCase())) {

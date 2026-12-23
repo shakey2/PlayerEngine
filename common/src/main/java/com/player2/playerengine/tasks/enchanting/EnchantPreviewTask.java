@@ -10,6 +10,7 @@ import com.player2.playerengine.enchanting.session.PendingEnchantOffer;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TaskSuspensionCause;
 import com.player2.playerengine.tasks.base.TransientlyResumableTask;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import com.player2.playerengine.util.helpers.LookHelper;
 import java.util.HashSet;
 import java.util.Optional;
@@ -221,7 +222,7 @@ public final class EnchantPreviewTask extends Task implements TransientlyResumab
     }
 
     private boolean controllerTableStillValid(BlockPos position) {
-        return position != null && this.controller.getWorld().hasChunkAt(position)
+        return position != null && ChunkReadiness.isReady(this.controller.getWorld(), position)
                 && this.controller.getWorld().getBlockState(position)
                 .is(net.minecraft.world.level.block.Blocks.ENCHANTING_TABLE)
                 && locator.isReached(this.controller, position);

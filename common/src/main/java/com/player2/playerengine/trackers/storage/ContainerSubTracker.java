@@ -4,6 +4,7 @@ import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.trackers.Tracker;
 import com.player2.playerengine.trackers.TrackerManager;
 import com.player2.playerengine.util.Dimension;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import com.player2.playerengine.util.helpers.WorldHelper;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -30,7 +31,7 @@ public class ContainerSubTracker extends Tracker {
 
    public Optional<ContainerCache> WritableCache(PlayerEngineController controller, BlockPos pos) {
       ChunkPos chunk = new ChunkPos(pos);
-      if (!controller.getWorld().getChunkSource().hasChunk(chunk.x, chunk.z)) {
+      if (!ChunkReadiness.isReady(controller.getWorld(), chunk.x, chunk.z)) {
          // Cache refresh is best effort. Evict stale state without touching an unloaded world.
          this.containerCaches.get(WorldHelper.getCurrentDimension(controller)).remove(pos);
          return Optional.empty();

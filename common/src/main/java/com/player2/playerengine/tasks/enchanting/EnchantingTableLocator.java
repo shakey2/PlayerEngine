@@ -3,6 +3,7 @@ package com.player2.playerengine.tasks.enchanting;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.commands.BlockScanner;
 import com.player2.playerengine.tasks.movement.GetCloseToBlockTask;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import com.player2.playerengine.util.helpers.LookHelper;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -67,7 +68,7 @@ public final class EnchantingTableLocator {
             for (BlockPos position : window.locations()) {
                 BlockPos immutable = position.immutable();
                 if (seen.contains(immutable) || scanner.isUnreachable(immutable)
-                        || !level.hasChunkAt(immutable)
+                        || !ChunkReadiness.isReady(level, immutable)
                         || !level.getBlockState(immutable).is(Blocks.ENCHANTING_TABLE)
                         || frozenOrigin.distSqr(immutable) > radiusSquared) {
                     continue;
@@ -107,7 +108,7 @@ public final class EnchantingTableLocator {
     public boolean isReached(PlayerEngineController controller, BlockPos position) {
         Objects.requireNonNull(controller, "controller");
         Objects.requireNonNull(position, "position");
-        if (controller.getWorld() == null || !controller.getWorld().hasChunkAt(position)
+        if (controller.getWorld() == null || !ChunkReadiness.isReady(controller.getWorld(), position)
                 || !controller.getWorld().getBlockState(position).is(Blocks.ENCHANTING_TABLE)) {
             return false;
         }

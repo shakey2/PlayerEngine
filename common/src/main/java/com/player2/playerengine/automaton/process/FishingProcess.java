@@ -257,7 +257,7 @@ public final class FishingProcess extends BaritoneProcessHelper implements IBari
 
    @Nullable
    private CustomFishingBobberEntity findOurBobber() {
-      return (CustomFishingBobberEntity) StreamSupport.stream(this.ctx.world().getAllEntities().spliterator(), false)
+      return (CustomFishingBobberEntity) StreamSupport.stream(com.player2.playerengine.util.helpers.LoadedEntityScan.scan(this.ctx.world(), this.ctx.entity()).entities().spliterator(), false)
          .filter(e -> e instanceof CustomFishingBobberEntity)
          .filter(e -> ((CustomFishingBobberEntity)e).getPlayerOwner() == this.ctx.entity())
          .findFirst()

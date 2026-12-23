@@ -123,7 +123,7 @@ public class AttackPlayerOrMobCommand extends Command {
 
       @Override
       protected Task onResourceTick(PlayerEngineController mod) {
-         for (Entity entity : mod.getWorld().getAllEntities()) {
+         for (Entity entity : com.player2.playerengine.util.helpers.LoadedEntityScan.scan(mod.getWorld(), mod.getPlayer()).entities()) {
             if (!this.trackedDeadEntities.contains(entity) && this.shouldAttackPredicate.test(entity) && !entity.isAlive()) {
                this.markEntityDead(entity);
             }
