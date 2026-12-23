@@ -9,6 +9,7 @@ import com.player2.playerengine.agentic.resume.minecraft.*;
 import com.player2.playerengine.structureprotection.PlayerPlacedBlockStore;
 import com.player2.playerengine.tasks.base.*;
 import com.player2.playerengine.tasks.movement.GetToBlockTask;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.util.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -1031,7 +1032,7 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
             upperGrowth.add(base.above()); upperGrowth.add(base.above(2));
         }
         for (BlockPos at : SugarCaneFarmGeometry.protectedColumns(source, direction)) {
-            if (!world.hasChunkAt(at)) return null;
+            if (!ChunkReadiness.isReady(world, at)) return null;
             BlockState state = world.getBlockState(at);
             value.append(at.asLong()).append('=');
             value.append(footprintStateToken(state, upperGrowth.contains(at)));
@@ -1047,7 +1048,7 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
                 ? "natural_growth_slot" : caneStateFingerprint(state);
     }
     public static String targetDigest(ServerLevel world, BlockPos at) {
-        if (world == null || at == null || !world.hasChunkAt(at)) return null;
+        if (world == null || at == null || !ChunkReadiness.isReady(world, at)) return null;
         return SugarCaneSetupRecoveryAdapter.digest(
                 caneStateFingerprint(world.getBlockState(at)));
     }
@@ -1128,7 +1129,7 @@ public final class SugarCaneSetupTask extends Task implements TrackedTaskOutcome
                     : FarmSiteWorldView.liveForOwnedCane(controller.getWorld(), access, owned);
         }
         @Override public BlockState state(BlockPos at) { return controller.getWorld().getBlockState(at); }
-        @Override public boolean loaded(BlockPos at) { return controller.getWorld().hasChunkAt(at); }
+        @Override public boolean loaded(BlockPos at) { return ChunkReadiness.isReady(controller.getWorld(), at); }
         @Override public WaypointRecord record(BlockPos at) { return access.byPosition(dimension, at); }
         @Override public WaypointRecord selectExisting(BlockPos at) {
             if (access.recordCount() > FarmPlotPolicy.MAX_CANDIDATE_CENTERS) {

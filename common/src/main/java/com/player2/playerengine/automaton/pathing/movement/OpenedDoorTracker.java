@@ -19,6 +19,7 @@ package com.player2.playerengine.automaton.pathing.movement;
 
 import com.player2.playerengine.automaton.api.IBaritone;
 import com.player2.playerengine.automaton.api.utils.IEntityContext;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -103,7 +104,7 @@ public final class OpenedDoorTracker {
             continue;
          }
          // Chunk unloaded — can't safely touch it; drop the record rather than force-load.
-         if (!level.hasChunkAt(pos)) {
+         if (!ChunkReadiness.isReady(level, pos)) {
             it.remove();
             continue;
          }

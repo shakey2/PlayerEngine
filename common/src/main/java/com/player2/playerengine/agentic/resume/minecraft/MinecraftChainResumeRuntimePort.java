@@ -58,6 +58,7 @@ import com.player2.playerengine.tasks.cooking.FurnaceStateReader;
 import com.player2.playerengine.tasks.cooking.SmeltDeferredTask;
 import com.player2.playerengine.tasks.construction.schematic.SchematicBuildOutcome;
 import com.player2.playerengine.tasks.construction.schematic.SchematicBuildTask;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -1457,7 +1458,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             }
             BlockPos position = new BlockPos(
                     pending.position().x(), pending.position().y(), pending.position().z());
-            loaded = session.controller.getWorld().hasChunkAt(position);
+            loaded = ChunkReadiness.isReady(session.controller.getWorld(), position);
             if (!loaded) return StepLiveEvidence.waiting("cash_in_mine_chunk_unloaded");
             ResourceLocation liveBlock = BuiltInRegistries.BLOCK.getKey(
                     session.controller.getWorld().getBlockState(position).getBlock());
@@ -1494,7 +1495,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         }
         BlockPos furnacePos = new BlockPos(
                 local.furnace().x(), local.furnace().y(), local.furnace().z());
-        if (!session.controller.getWorld().hasChunkAt(furnacePos)) {
+        if (!ChunkReadiness.isReady(session.controller.getWorld(), furnacePos)) {
             return StepLiveEvidence.waiting("cash_in_smelt_chunk_unloaded");
         }
         String furnaceType = registryId(session.controller.getWorld().getBlockState(furnacePos).getBlock());

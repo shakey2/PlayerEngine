@@ -1,5 +1,6 @@
 package com.player2.playerengine.player2api.config;
 
+import com.player2.playerengine.chunkloading.ChunkLoadingPolicy;
 import com.player2.playerengine.player2api.network.Player2ServerNetworking;
 import com.player2.playerengine.player2api.routing.ModelSuggestionStore;
 import com.player2.playerengine.player2api.routing.SuggestionContext;
@@ -126,6 +127,10 @@ public final class Player2ServerConfigAdminService {
         fields.put("ignoreBuildReach", bool(cfg.isIgnoreBuildReach()));
         fields.put("botKeepInventoryOverride", cfg.getBotKeepInventoryOverride().name());
         fields.put(Player2ServerRuntimeConfig.KEY_DEFAULT_SUGGESTION_PRESET, cfg.getDefaultSuggestionPreset());
+        fields.put("serverOverridesChunkLoading", bool(cfg.isServerOverridesChunkLoading()));
+        fields.put("serverChunkLoadingEnabled", bool(cfg.isServerChunkLoadingEnabled()));
+        fields.put("serverChunkLoadingMaxRange",
+                integer(ChunkLoadingPolicy.clampRange(cfg.getServerChunkLoadingMaxRange())));
         return Collections.unmodifiableMap(fields);
     }
 
@@ -290,6 +295,10 @@ public final class Player2ServerConfigAdminService {
             case "ignoreBuildReach" -> setBoolean(value, cfg::setIgnoreBuildReach);
             case "botKeepInventoryOverride" -> setKeepInventoryOverride(cfg, value);
             case Player2ServerRuntimeConfig.KEY_DEFAULT_SUGGESTION_PRESET -> setDefaultSuggestionPreset(cfg, value);
+            case "serverOverridesChunkLoading" -> setBoolean(value, cfg::setServerOverridesChunkLoading);
+            case "serverChunkLoadingEnabled" -> setBoolean(value, cfg::setServerChunkLoadingEnabled);
+            case "serverChunkLoadingMaxRange" -> setInteger(value, ChunkLoadingPolicy.MIN_RANGE,
+                    ChunkLoadingPolicy.MAX_RANGE, cfg::setServerChunkLoadingMaxRange);
             default -> UpdateResult.UNSUPPORTED_SETTING;
         };
     }

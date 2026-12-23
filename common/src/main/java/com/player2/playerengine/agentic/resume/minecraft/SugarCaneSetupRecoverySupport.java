@@ -15,6 +15,7 @@ import com.player2.playerengine.agentic.resume.RecoverySchema;
 import com.player2.playerengine.agentic.resume.SugarCaneSetupRecoveryAdapter;
 import com.player2.playerengine.agentic.resume.TypedValue;
 import com.player2.playerengine.tasks.farming.SugarCaneSetupTask;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.util.LinkedHashMap;
 import java.util.ArrayList;
 import java.util.List;
@@ -347,7 +348,7 @@ public final class SugarCaneSetupRecoverySupport {
             int count = -1;
             if (active != null) {
                 BlockPos at = pos(active.target());
-                if (!controller.getWorld().hasChunkAt(at))
+                if (!ChunkReadiness.isReady(controller.getWorld(), at))
                     return new SugarCaneSetupRecoveryAdapter.LiveObservation(
                             false, dimension, footprint, null, -1, durable, false);
                 target = SugarCaneSetupTask.targetDigest(controller.getWorld(), at);

@@ -3,6 +3,7 @@ package com.player2.playerengine.agentic;
 import com.player2.playerengine.agentic.AgenticRunRegistry.AgenticRunState;
 import com.player2.playerengine.agentic.AgenticRunRegistry.DegradationLevel;
 import com.player2.playerengine.automaton.api.experience.CompanionExperienceRewardFeedback;
+import com.player2.playerengine.tasks.agentic.MineSkipReport;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -114,6 +115,8 @@ public final class AgenticDegradationSummary {
 
         String supportClause = minePathMaterialClause(s.getMineProgress());
         if (supportClause != null) clauses.add(supportClause);
+        String skipClause = mineSkipClause(s.getMineDegradationReason(), s.getMineProgress());
+        if (skipClause != null) clauses.add(skipClause);
 
         // --- Farming (finite setup_farm / harvest_farm tasks) ---
         if (s.getFarmDegradation() != DegradationLevel.CLEAN) {
@@ -492,12 +495,13 @@ public final class AgenticDegradationSummary {
 
     /**
      * Renders a mine_block degradation reason token into a model-facing clause. The mine step records
-     * four partial degradations, all PARTIAL level: the no-drops-on-incorrect-tool case
+     * partial degradations, all PARTIAL level: the no-drops-on-incorrect-tool case
      * ({@code incorrect_tool_no_drops}), a genuine overall timeout ({@code timeout} — more blocks may
      * remain, retrying can continue), range exhaustion ({@code no_more_blocks_in_range} — no more
      * matching blocks within reach, the bot must RELOCATE to mine more), and drops-unreachable
      * ({@code drops_unreachable} — the ore WAS broken but one or more drops fell into water/void and
-     * could not be collected). The factual mined/no-drops/lost-drops count and target block are parsed
+     * could not be collected), and skipped blocks ({@code mine_blocks_skipped} — blocks are left in range but
+     * all were given up on; {@link MineSkipReport} writes that text). The factual mined/no-drops/lost-drops count and target block are parsed
      * from {@code mineProgress}
      * ({@code "mined=<N> noDrops=<M> lostDrops=<L> block=<id>"}). Hard failures (no tool / unknown block / no
      * target) do NOT pass through here — they surface via {@code progressForKind("mine_block")}.
@@ -517,7 +521,16 @@ public final class AgenticDegradationSummary {
         return facts.isEmpty() ? null : facts;
     }
 
+    /** Blocks this mine skipped, for every result except the one whose own text names them; null when none. */
+    static String mineSkipClause(String reason, String progress) {
+        return MineSkipReport.REASON.equals(reason) ? null : MineSkipReport.fromProgress(progress).skipNote();
+    }
+
     private static String mineClause(String reason, String progress) {
+        if (MineSkipReport.REASON.equals(reason)) {
+            return MineSkipReport.fromProgress(progress).modelNote(
+                    Math.max(0, parseToken(progress, "mined=")), parseStringToken(progress, "block="));
+        }
         if (reason != null && reason.startsWith("path_material_")) {
             return "mine partial: " + com.player2.playerengine.tasks.agentic.MineBlockTask.pathFailureForModel(reason);
         }

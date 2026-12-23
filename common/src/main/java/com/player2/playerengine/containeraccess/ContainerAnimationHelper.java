@@ -1,6 +1,7 @@
 package com.player2.playerengine.containeraccess;
 
 import com.player2.playerengine.util.Debug;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -101,7 +102,7 @@ public final class ContainerAnimationHelper {
 
     private static boolean hasLoadedChunk(ServerLevel level, BlockPos pos) {
         ChunkPos chunk = new ChunkPos(pos);
-        return level.getChunkSource().hasChunk(chunk.x, chunk.z);
+        return ChunkReadiness.isReady(level, chunk.x, chunk.z);
     }
 
     // ------------------------------------------------------------------ chests

@@ -5,6 +5,7 @@ import com.player2.playerengine.multiversion.schematic.BlockEntityPayloadBridge;
 import com.player2.playerengine.schematics.SchematicCatalogEntry;
 import com.player2.playerengine.structureprotection.PlayerPlacedBlockStore;
 import com.player2.playerengine.tasks.farming.FarmBreakToolRequirement;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
@@ -1176,7 +1177,7 @@ public final class SchematicBuildSiteSelector {
             assertServerThread();
             BlockPos position = requested.immutable();
             boolean inBounds = level.isInWorldBounds(position);
-            boolean loaded = inBounds && level.isLoaded(position);
+            boolean loaded = inBounds && ChunkReadiness.isReady(level, position);
             boolean withinBorder = inBounds && level.getWorldBorder().isWithinBounds(position);
             if (!loaded || !withinBorder) {
                 return new CellObservation(
@@ -1208,7 +1209,7 @@ public final class SchematicBuildSiteSelector {
             return target != null && expected != null
                     && level.getBlockState(target).equals(expected)
                     && VanillaPlacementRecipeResolver.removalNeighborStatesUnchanged(
-                            level, target, level::isLoaded);
+                            level, target, position -> ChunkReadiness.isReady(level, position));
         }
 
         @Override
@@ -1216,7 +1217,7 @@ public final class SchematicBuildSiteSelector {
                 SchematicPrestateClearPlan.RemovalClosure closure) {
             assertServerThread();
             return VanillaPlacementRecipeResolver.removalClosureNeighborStatesUnchanged(
-                    level, closure, level::isLoaded);
+                    level, closure, position -> ChunkReadiness.isReady(level, position));
         }
 
         @Override
@@ -1224,7 +1225,7 @@ public final class SchematicBuildSiteSelector {
                 BlockPos dependent, BlockState desired, BlockPos support) {
             assertServerThread();
             return VanillaPlacementRecipeResolver.finalStateSurvivesSupportRemoval(
-                    level, dependent, desired, support, level::isLoaded);
+                    level, dependent, desired, support, position -> ChunkReadiness.isReady(level, position));
         }
     }
 }

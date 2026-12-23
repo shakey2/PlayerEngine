@@ -1,5 +1,6 @@
 package com.player2.playerengine;
 
+import com.player2.playerengine.chunkloading.ChunkLoadingPolicy;
 import com.player2.playerengine.control.KillAura;
 import com.player2.playerengine.tasks.movement.DefaultGoToDimensionTask;
 import com.player2.playerengine.util.BlockRange;
@@ -128,6 +129,10 @@ public class PlayerEngineSettings implements IFailableConfigFile {
    private boolean ellieGpsUseCharacterScopedStorage = true;
    private int ellieGpsSnapshotSlotThreshold = 45;
    private boolean ellieGpsUseModelDescription = true;
+   // Chunk loading around companions (ChunkLoadingPolicy). These apply live. A null switch is unset.
+   private Boolean chunkLoadingEnabled = null;
+   private int chunkLoadingRange = ChunkLoadingPolicy.DEFAULT_RANGE;
+   private boolean chunkLoadingGlobalOverride = false;
 
    private List<Item> throwawayItems = Arrays.asList(
       Items.DRIPSTONE_BLOCK,
@@ -637,6 +642,21 @@ public class PlayerEngineSettings implements IFailableConfigFile {
       return this.ellieGpsUseModelDescription;
    }
 
+   /** The global chunk-loading switch; null while the player never set it. */
+   public Boolean getChunkLoadingEnabled() {
+      return this.chunkLoadingEnabled;
+   }
+
+   /** The global chunk-loading range in chunks, clamped to the policy's limits. */
+   public int getChunkLoadingRange() {
+      return ChunkLoadingPolicy.clampRange(this.chunkLoadingRange);
+   }
+
+   /** Singleplayer and LAN: the global values apply to every companion. */
+   public boolean isChunkLoadingGlobalOverride() {
+      return this.chunkLoadingGlobalOverride;
+   }
+
    PlayerEngineSettings defensiveCopy() {
       PlayerEngineSettings copy = new PlayerEngineSettings();
       copy.failedToLoad = this.failedToLoad;
@@ -722,6 +742,9 @@ public class PlayerEngineSettings implements IFailableConfigFile {
       copy.ellieGpsUseCharacterScopedStorage = this.ellieGpsUseCharacterScopedStorage;
       copy.ellieGpsSnapshotSlotThreshold = this.ellieGpsSnapshotSlotThreshold;
       copy.ellieGpsUseModelDescription = this.ellieGpsUseModelDescription;
+      copy.chunkLoadingEnabled = this.chunkLoadingEnabled;
+      copy.chunkLoadingRange = this.chunkLoadingRange;
+      copy.chunkLoadingGlobalOverride = this.chunkLoadingGlobalOverride;
       copy.throwawayItems = copyItems(this.throwawayItems);
       copy.reservedBuildingBlockCount = this.reservedBuildingBlockCount;
       copy.dontThrowAwayCustomNameItems = this.dontThrowAwayCustomNameItems;
@@ -842,6 +865,7 @@ public class PlayerEngineSettings implements IFailableConfigFile {
       this.wanderBoundDefaultSeconds = normalizeInt(this.wanderBoundDefaultSeconds, 0, 600);
       this.wanderNoImprovementSeconds = normalizeInt(this.wanderNoImprovementSeconds, 0, 300);
       this.ellieGpsSnapshotSlotThreshold = normalizeInt(this.ellieGpsSnapshotSlotThreshold, 1, 54);
+      this.chunkLoadingRange = ChunkLoadingPolicy.clampRange(this.chunkLoadingRange);
 
       PlayerEngineSettings defaults = new PlayerEngineSettings();
       this.throwawayItems = normalizeItems(this.throwawayItems, defaults.throwawayItems);
@@ -898,6 +922,8 @@ public class PlayerEngineSettings implements IFailableConfigFile {
          case "dontThrowAwayEnchantedItems" -> this.dontThrowAwayEnchantedItems = value;
          case "throwAwayUnusedItems" -> this.throwAwayUnusedItems = value;
          case "limitFuelsToSupportedFuels" -> this.limitFuelsToSupportedFuels = value;
+         case "chunkLoadingEnabled" -> this.chunkLoadingEnabled = value;
+         case "chunkLoadingGlobalOverride" -> this.chunkLoadingGlobalOverride = value;
          default -> throw new IllegalArgumentException("Unsupported boolean setting: " + key);
       }
    }
@@ -917,6 +943,7 @@ public class PlayerEngineSettings implements IFailableConfigFile {
          case "wanderBoundDefaultSeconds" -> this.wanderBoundDefaultSeconds = value;
          case "wanderNoImprovementSeconds" -> this.wanderNoImprovementSeconds = value;
          case "ellieGpsSnapshotSlotThreshold" -> this.ellieGpsSnapshotSlotThreshold = value;
+         case "chunkLoadingRange" -> this.chunkLoadingRange = value;
          default -> throw new IllegalArgumentException("Unsupported integer setting: " + key);
       }
    }

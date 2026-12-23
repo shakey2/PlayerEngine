@@ -9,7 +9,9 @@ import com.google.common.base.Suppliers;
 import com.player2.playerengine.automaton.KeepName;
 import com.player2.playerengine.automaton.command.defaults.DefaultCommands;
 import com.player2.playerengine.commands.EnchantChooseCommand;
+import com.player2.playerengine.chunkloading.ChunkLoadingNotice;
 import com.player2.playerengine.commands.EnchantPreviewCommand;
+import com.player2.playerengine.commands.HostOrOperator;
 import com.player2.playerengine.commands.SchematicBuildCommand;
 import com.player2.playerengine.automaton.entity.CustomFishingBobberEntity;
 import com.player2.playerengine.player2api.Player2ClientApiBridge;
@@ -70,6 +72,7 @@ import com.player2.playerengine.player2api.auth.TokenStorage;
 import com.player2.playerengine.player2api.manager.ConversationManager;
 import com.player2.playerengine.player2api.manager.TTSManager;
 import com.player2.playerengine.util.ExecutorShutdown;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import com.player2.playerengine.player2api.Event;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
@@ -219,9 +222,9 @@ public final class PlayerEngine {
          if (player instanceof ServerPlayer sp) {
             Player2ServerNetworking.sendConfigSync(sp);
             MinecraftServer joinServer = sp.getServer();
-            boolean canManage = sp.hasPermissions(2)
-                  || (joinServer != null && joinServer.isSingleplayerOwner(sp.getGameProfile()));
+            boolean canManage = HostOrOperator.allows(joinServer, sp, 2);
             ProfileSwitchNotice.onJoin(canManage, sp::sendSystemMessage);
+            ChunkLoadingNotice.onJoin(joinServer, canManage, sp::sendSystemMessage);
          }
       });
       // Respect-player-structures (WS2): record real-player block placements and prune them on
@@ -564,7 +567,7 @@ public final class PlayerEngine {
                 && offer.targetSlot() < controller.getInventory().getContainerSize()
                 && EnchantingKernel.matchesOfferTarget(
                       offer.targetStack(), controller.getInventory().getItem(offer.targetSlot()))
-                && level.hasChunkAt(offer.tablePosition())
+                && ChunkReadiness.isReady(level, offer.tablePosition())
                 && level.getBlockState(offer.tablePosition())
                       .is(net.minecraft.world.level.block.Blocks.ENCHANTING_TABLE);
        };
@@ -654,7 +657,7 @@ public final class PlayerEngine {
                    || owner.getWorld().getServer() != offer.server()
                    || !owner.getEntity().getUUID().equals(offer.bodyUuid())
                    || !owner.getWorld().dimension().equals(offer.dimension())
-                   || !owner.getWorld().hasChunkAt(offer.tablePosition())
+                   || !ChunkReadiness.isReady(owner.getWorld(), offer.tablePosition())
                    || !owner.getWorld().getBlockState(offer.tablePosition()).is(
                          net.minecraft.world.level.block.Blocks.ENCHANTING_TABLE)) {
                 return EnchantingOutcome.message(EnchantingOutcome.Kind.COMMITTED_VISUAL_DEGRADED);

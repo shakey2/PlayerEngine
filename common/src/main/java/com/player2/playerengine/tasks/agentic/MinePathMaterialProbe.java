@@ -13,6 +13,7 @@ import com.player2.playerengine.automaton.pathing.movement.Movement;
 import com.player2.playerengine.automaton.process.BuilderProcess;
 import com.player2.playerengine.automaton.utils.pathing.Favoring;
 import com.player2.playerengine.automaton.utils.BlockStateInterface;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import net.minecraft.world.level.Level;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -194,9 +195,9 @@ public final class MinePathMaterialProbe {
         return new Result(reason, start, target, start, generation, List.of(), Set.of());
     }
 
-    /** FULL chunks only; unlike Level.hasChunkAt these checks cannot wait, load, or generate. */
+    /** Ready chunks inside the build height only; this check cannot wait, load, or generate. */
     public static boolean loaded(Level world, BlockPos pos) {
-        return new BlockStateInterface(world).worldContainsLoadedChunk(pos.getX(), pos.getZ());
+        return ChunkReadiness.isReady(world, pos);
     }
 
     public static BlockState liveState(PlayerEngineController controller, BlockPos pos) {

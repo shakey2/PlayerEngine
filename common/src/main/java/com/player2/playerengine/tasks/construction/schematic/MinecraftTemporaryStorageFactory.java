@@ -20,6 +20,7 @@ import com.player2.playerengine.containeraccess.ScanMode;
 import com.player2.playerengine.containeraccess.StorageAccessCode;
 import com.player2.playerengine.structureprotection.PlayerPlacedBlockStore;
 import com.player2.playerengine.tasks.container.BoundedContainerTransferTask;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -966,7 +967,7 @@ public final class MinecraftTemporaryStorageFactory {
             ServerLevel level = controller.getWorld();
             if (level == null || position == null) return false;
             ChunkPos chunk = new ChunkPos(position);
-            return level.getChunkSource().hasChunk(chunk.x, chunk.z);
+            return ChunkReadiness.isReady(level, chunk.x, chunk.z);
         }
 
         private final class CandidatePredicatesImpl implements TemporaryStoragePlan.CandidatePredicates {

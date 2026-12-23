@@ -70,6 +70,7 @@ import com.player2.playerengine.util.slots.Slot;
 import com.player2.playerengine.util.time.TimerGame;
 import com.player2.playerengine.automaton.api.entity.LivingEntityInventory;
 import com.player2.playerengine.automaton.api.utils.input.Input;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -1042,7 +1043,7 @@ public class BeatMinecraftTask extends Task {
    private void blackListDangerousBlock(PlayerEngineController mod, Block block) {
       Optional<BlockPos> nearestTracking = mod.getBlockScanner().getNearestBlock(block);
       if (nearestTracking.isPresent()) {
-         for (Entity entity : mod.getWorld().getAllEntities()) {
+         for (Entity entity : com.player2.playerengine.util.helpers.LoadedEntityScan.scan(mod.getWorld(), mod.getPlayer()).entities()) {
             if (!mod.getBlockScanner().isUnreachable(nearestTracking.get())
                && entity instanceof Monster
                && mod.getPlayer().distanceToSqr(entity.position()) < 150.0
@@ -1145,7 +1146,7 @@ public class BeatMinecraftTask extends Task {
       }
 
       for (BlockPos log : this.mod.getBlockScanner().getKnownLocations(ItemHelper.itemsToBlocks(ItemHelper.LOG))) {
-         for (Entity entity : this.mod.getWorld().getAllEntities()) {
+         for (Entity entity : com.player2.playerengine.util.helpers.LoadedEntityScan.scan(this.mod.getWorld(), this.mod.getPlayer()).entities()) {
             if (entity instanceof Pillager && !this.mod.getBlockScanner().isUnreachable(log) && log.closerToCenterThan(entity.position(), 40.0)) {
                Debug.logMessage("Blacklisting pillage log.");
                this.mod.getBlockScanner().requestBlockUnreachable(log, 0);
@@ -1564,7 +1565,7 @@ public class BeatMinecraftTask extends Task {
                         return this.getEyesOfEnderTask(this.mod, eyesNeeded);
                      }
                   }
-               } else if (!this.mod.getWorld().hasChunk(0, 0)) {
+               } else if (!ChunkReadiness.isReady(this.mod.getWorld(), 0, 0)) {
                   this.setDebugState("Waiting for chunks to load");
                   return null;
                } else {

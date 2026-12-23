@@ -6,6 +6,7 @@ import com.player2.playerengine.agentic.elliegps.FarmObservationStatus;
 import com.player2.playerengine.agentic.elliegps.FarmWaypointData;
 import com.player2.playerengine.agentic.elliegps.FarmWaypointObservation;
 import com.player2.playerengine.agentic.elliegps.WaypointRecord;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -169,7 +170,7 @@ public final class FarmCropScanner {
             return failure(FarmObservationStatus.UNLOADED, "farm is in a different dimension");
         }
         for (BlockPos position : SugarCaneFarmGeometry.scanEnvelope(source, direction)) {
-            if (!level.hasChunkAt(position) || !level.isInWorldBounds(position)) {
+            if (!ChunkReadiness.isReady(level, position) || !level.isInWorldBounds(position)) {
                 return failure(FarmObservationStatus.UNLOADED,
                         "sugar cane farm footprint is not fully loaded");
             }
@@ -246,7 +247,7 @@ public final class FarmCropScanner {
 
     private static boolean footprintLoaded(ServerLevel level, BlockPos center) {
         for (BlockPos cell : FarmPlotGeometry.allCells(center)) {
-            if (!level.hasChunkAt(cell) || !level.hasChunkAt(cell.above())) {
+            if (!ChunkReadiness.isReady(level, cell) || !ChunkReadiness.isReady(level, cell.above())) {
                 return false;
             }
         }

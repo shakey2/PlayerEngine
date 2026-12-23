@@ -34,8 +34,8 @@ import net.minecraft.commands.CommandSourceStack;
  *
  * <p><b>Known structural exceptions (see {@code EXPLICIT_REQUIRED}):</b> a few entries whose head
  * literal mixes an executable arg child with literal children ({@code rag retrieve},
- * {@code routing probe}) or whose executable node is two arg hops down ({@code capability inspect})
- * have no literal the walk can count at the collapsed entry's path. Those are intentional
+ * {@code routing probe}) or whose executable node is two arg hops down ({@code capability inspect},
+ * {@code chunks clear}) have no literal the walk can count at the collapsed entry's path. Those are intentional
  * variant-collapse exceptions (plan decision 6) and are verified by explicit path assertion instead,
  * so the no-backlog guarantee still holds for them.</p>
  *
@@ -51,10 +51,12 @@ public final class HelpCoverageVerifier {
      * Entries whose head literal the structural walk cannot count as a leaf, so they are verified by
      * explicit path assertion instead. Two shapes land here:
      * <ul>
-     *   <li><b>2-hop argument tail</b> — {@code capability inspect <kind> <id>}: the executable node
-     *       is two argument hops below the literal, so {@code inspect}'s only direct child is a
-     *       non-executable arg and the leaf rule's "every direct child is an executable arg" test
-     *       fails — the walk finds no countable literal at {@code capability inspect}.</li>
+     *   <li><b>2-hop argument tail</b> — {@code capability inspect <kind> <id>} and
+     *       {@code chunks clear <chunkX> <chunkZ>}: the executable node is two argument hops below the
+     *       literal, so the literal's direct arg child is non-executable and the leaf rule's "every
+     *       direct child is an executable arg" test fails — the walk finds no countable literal at
+     *       {@code capability inspect} or {@code chunks clear} (it does count the {@code all} literal
+     *       below {@code chunks clear}).</li>
      *   <li><b>Mixed arg+literal children (variant collapse, plan decision 6)</b> —
      *       {@code rag retrieve} (direct {@code <goal>} arg PLUS a {@code --category} literal chain):
      *       the head literal has both an executable arg child and literal children, so neither leaf
@@ -67,7 +69,7 @@ public final class HelpCoverageVerifier {
      * at unregistered paths). Add any future mixed/2-hop-arg collapsed entry here.
      */
     private static final Map<String, List<String>> EXPLICIT_REQUIRED = Map.of(
-        "playerengine", List.of("capability inspect", "rag retrieve"));
+        "playerengine", List.of("capability inspect", "chunks clear", "rag retrieve"));
 
     private HelpCoverageVerifier() {
     }

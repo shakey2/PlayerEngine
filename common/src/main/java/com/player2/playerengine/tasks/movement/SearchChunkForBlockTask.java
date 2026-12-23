@@ -16,8 +16,13 @@ public class SearchChunkForBlockTask extends SearchChunksExploreTask {
    }
 
    @Override
+   protected java.util.Set<Block> searchBlocks() { return this.toSearchFor; }
+
+   @Override
    protected boolean isChunkWithinSearchSpace(PlayerEngineController mod, ChunkPos pos) {
-      return mod.getChunkTracker().scanChunk(pos, block -> {return this.toSearchFor.contains(mod.getWorld().getBlockState(block).getBlock());});
+      return !com.player2.playerengine.automaton.cache.WorldScan.scan(
+         p -> com.player2.playerengine.automaton.cache.WorldScanner.readyChunk(mod.getWorld(), p, mod.getPlayer().getBlockY()),
+         pos, 0, new com.player2.playerengine.automaton.cache.WorldScan.Matcher(this.toSearchFor, java.util.List.of()), 1).positions().isEmpty();
    }
 
    @Override

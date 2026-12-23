@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import com.google.gson.reflect.TypeToken;
+import com.player2.playerengine.chunkloading.ChunkLoadingPolicy;
 import com.player2.playerengine.control.KillAura;
 import com.player2.playerengine.tasks.movement.DefaultGoToDimensionTask;
 import com.player2.playerengine.util.helpers.ConfigHelper;
@@ -73,7 +74,9 @@ public final class PlayerEngineSettingsAdminService {
             "dontThrowAwayCustomNameItems",
             "dontThrowAwayEnchantedItems",
             "throwAwayUnusedItems",
-            "limitFuelsToSupportedFuels"
+            "limitFuelsToSupportedFuels",
+            "chunkLoadingEnabled",
+            "chunkLoadingGlobalOverride"
     );
 
     private static final Set<String> ITEM_LIST_KEYS = Set.of(
@@ -308,6 +311,10 @@ public final class PlayerEngineSettingsAdminService {
         values.put("supportedFuels", formatItems(settings.adminSupportedFuels()));
         BlockPos home = settings.getHomeBasePosition();
         values.put("homeBasePosition", home.getX() + "," + home.getY() + "," + home.getZ());
+        Boolean chunkLoading = settings.getChunkLoadingEnabled();
+        values.put("chunkLoadingEnabled", chunkLoading == null ? "" : String.valueOf(chunkLoading));
+        values.put("chunkLoadingRange", String.valueOf(settings.getChunkLoadingRange()));
+        values.put("chunkLoadingGlobalOverride", String.valueOf(settings.isChunkLoadingGlobalOverride()));
         return Collections.unmodifiableMap(values);
     }
 
@@ -401,6 +408,7 @@ public final class PlayerEngineSettingsAdminService {
             case "wanderBoundDefaultSeconds" -> new IntRange(0, 600);
             case "wanderNoImprovementSeconds" -> new IntRange(0, 300);
             case "ellieGpsSnapshotSlotThreshold" -> new IntRange(1, 54);
+            case "chunkLoadingRange" -> new IntRange(ChunkLoadingPolicy.MIN_RANGE, ChunkLoadingPolicy.MAX_RANGE);
             default -> null;
         };
     }

@@ -4,6 +4,8 @@ import java.util.List;
 
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 
+import com.player2.playerengine.commands.HostOrOperator;
+
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 
@@ -14,7 +16,7 @@ import net.minecraft.commands.Commands;
  * without supplying a non-blank {@code shortDescKey}, so help coverage cannot silently rot.
  *
  * <p>The returned builder is the leaf's own literal node (named from the last segment of
- * {@code helpPath}) with {@code .requires(hasPermission(permLevel))} pre-applied; the callsite
+ * {@code helpPath}) with {@code .requires(HostOrOperator.requirement(permLevel))} pre-applied; the callsite
  * chains {@code .executes(...)} (and any argument children) onto it. For <b>argument-node</b> leaves
  * (where the executable node is an argument, e.g. {@code tpto <username>}) the callsite instead does
  * an explicit {@link HelpRegistry#register(HelpEntry)} on the parent literal.</p>
@@ -89,6 +91,6 @@ public final class HelpfulCommand {
         HelpRegistry.register(new HelpEntry(
             rootId, canonical, usage, shortDescKey, longDescKey, argNotes, permLevel, permNoteKey, category));
 
-        return Commands.literal(literalName).requires(source -> source.hasPermission(permLevel));
+        return Commands.literal(literalName).requires(HostOrOperator.requirement(permLevel));
     }
 }

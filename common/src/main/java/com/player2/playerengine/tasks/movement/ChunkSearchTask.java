@@ -3,8 +3,6 @@ package com.player2.playerengine.tasks.movement;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.tasks.base.Task;
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -15,12 +13,9 @@ import net.minecraft.world.phys.Vec3;
 abstract class ChunkSearchTask extends Task {
    private final BlockPos startPoint;
    private final Object searchMutex = new Object();
-   private final Set<ChunkPos> consideredAlready = new HashSet<>();
-   private final Set<ChunkPos> searchedAlready = new HashSet<>();
-   private final ArrayList<ChunkPos> searchLater = new ArrayList<>();
-   private final ArrayList<ChunkPos> justLoaded = new ArrayList<>();
-   private boolean first = true;
-   private boolean finished = false;
+   private final Set<ChunkPos> seeds = new java.util.LinkedHashSet<>();
+   private ChunkFlood flood;
+   private boolean seedsTruncated;
    private java.util.function.Consumer<ChunkPos> chunkLoadCallback;
 
    public ChunkSearchTask(BlockPos startPoint) {
@@ -31,56 +26,52 @@ abstract class ChunkSearchTask extends Task {
       this(chunkPos.getWorldPosition().offset(1, 1, 1));
    }
 
-   public Set<ChunkPos> getSearchedChunks() {
-      return this.searchedAlready;
+   public void enqueue(ChunkPos pos) {
+      synchronized (this.searchMutex) {
+         if (this.flood != null) this.flood.enqueue(pos);
+         else if (!this.seeds.contains(pos)) {
+            if (this.seeds.size() < ChunkFlood.MAX_CONSIDERED_CHUNKS) this.seeds.add(pos);
+            else this.seedsTruncated = true;
+         }
+      }
    }
 
-   public boolean finished() {
-      return this.finished;
-   }
+   public Set<ChunkPos> getSearchedChunks() { return this.flood == null ? Set.of() : this.flood.searched(); }
+   public boolean finished() { return this.flood != null && this.flood.isFinished(); }
+   protected Set<net.minecraft.world.level.block.Block> searchBlocks() { return null; }
 
    @Override
    protected void onStart() {
-      if (this.first) {
-         this.finished = false;
-         this.first = false;
-         ChunkPos startPos = this.controller.getWorld().getChunk(this.startPoint).getPos();
-         synchronized (this.searchMutex) {
-            this.searchChunkOrQueueSearch(this.controller, startPos);
+      synchronized (this.searchMutex) {
+         if (this.flood == null) {
+            var blocks = searchBlocks();
+            this.flood = new ChunkFlood(new ChunkFlood.Port() {
+               public boolean readyNow(ChunkPos pos) { return com.player2.playerengine.util.helpers.ChunkReadiness.isReady(controller.getWorld(), pos.x, pos.z); }
+               public com.player2.playerengine.automaton.cache.WorldScan.Chunk ready(ChunkPos pos) {
+                  return com.player2.playerengine.automaton.cache.WorldScanner.readyChunk(controller.getWorld(), pos, controller.getPlayer().getBlockY());
+               }
+               public boolean within(ChunkPos pos) { return isChunkPartOfSearchSpace(controller, pos); }
+            }, blocks == null ? null : new com.player2.playerengine.automaton.cache.WorldScan.Matcher(blocks, List.of()));
+            this.flood.enqueue(new ChunkPos(this.startPoint));
+            for (ChunkPos seed : this.seeds) this.flood.enqueue(seed);
+            if (this.seedsTruncated) this.flood.markIncomplete();
+            this.seeds.clear();
          }
       }
-
-      this.chunkLoadCallback = pos -> {
-         synchronized (this.searchMutex) {
-            if (!this.searchedAlready.contains(pos)) {
-               this.justLoaded.add(pos);
-            }
-         }
-      };
+      this.chunkLoadCallback = this::enqueue;
       this.controller.getChunkTracker().addLoadCallback(this.chunkLoadCallback);
    }
 
    @Override
    protected Task onTick() {
       synchronized (this.searchMutex) {
-         if (!this.justLoaded.isEmpty()) {
-            for (ChunkPos justLoaded : this.justLoaded) {
-               if (this.searchLater.contains(justLoaded) && this.trySearchChunk(this.controller, justLoaded)) {
-                  this.searchLater.remove(justLoaded);
-               }
-            }
+         this.flood.tick();
+         if (this.flood.isFinished()) {
+            Debug.logMessage("Searched " + this.flood.searched().size() + " chunks; complete=" + this.flood.complete());
+            return null;
          }
-
-         this.justLoaded.clear();
-      }
-
-      ChunkPos closest = this.getBestChunk(this.controller, this.searchLater);
-      if (closest == null) {
-         this.finished = true;
-         Debug.logWarning("Failed to find any chunks to go to. If we finish, that means we scanned all possible chunks.");
-         return null;
-      } else {
-         return new GetToChunkTask(closest);
+         ChunkPos closest = this.getBestChunk(this.controller, this.flood.waiting());
+         return closest == null ? null : new GetToChunkTask(closest);
       }
    }
 
@@ -115,41 +106,12 @@ abstract class ChunkSearchTask extends Task {
    }
 
    @Override
-   public boolean isFinished() {
-      return this.searchLater.size() == 0;
-   }
+   public boolean isFinished() { return this.finished(); }
 
    @Override
    protected boolean isEqual(Task other) {
       if (other instanceof ChunkSearchTask task) {
          return !task.startPoint.equals(this.startPoint) ? false : this.isChunkSearchEqual(task);
-      } else {
-         return false;
-      }
-   }
-
-   private void searchChunkOrQueueSearch(PlayerEngineController mod, ChunkPos pos) {
-      if (!this.consideredAlready.contains(pos)) {
-         this.consideredAlready.add(pos);
-         if (!this.trySearchChunk(mod, pos) && !this.searchedAlready.contains(pos)) {
-            this.searchLater.add(pos);
-         }
-      }
-   }
-
-   private boolean trySearchChunk(PlayerEngineController mod, ChunkPos pos) {
-      if (this.searchedAlready.contains(pos)) {
-         return true;
-      } else if (mod.getChunkTracker().isChunkLoaded(pos)) {
-         this.searchedAlready.add(pos);
-         if (this.isChunkPartOfSearchSpace(mod, pos)) {
-            this.searchChunkOrQueueSearch(mod, new ChunkPos(pos.x + 1, pos.z));
-            this.searchChunkOrQueueSearch(mod, new ChunkPos(pos.x - 1, pos.z));
-            this.searchChunkOrQueueSearch(mod, new ChunkPos(pos.x, pos.z + 1));
-            this.searchChunkOrQueueSearch(mod, new ChunkPos(pos.x, pos.z - 1));
-         }
-
-         return true;
       } else {
          return false;
       }

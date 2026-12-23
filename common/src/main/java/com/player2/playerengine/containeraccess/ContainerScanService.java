@@ -2,6 +2,7 @@ package com.player2.playerengine.containeraccess;
 
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.util.Debug;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -160,7 +161,7 @@ public final class ContainerScanService {
 
     private static boolean hasLoadedChunk(ServerLevel level, BlockPos position) {
         ChunkPos chunk = new ChunkPos(position);
-        return level.getChunkSource().hasChunk(chunk.x, chunk.z);
+        return ChunkReadiness.isReady(level, chunk.x, chunk.z);
     }
 
     private static List<ItemCount> toItemCounts(Map<String, Integer> sortedCounts) {

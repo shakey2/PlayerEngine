@@ -15,6 +15,8 @@ import com.player2.playerengine.chains.UnstuckChain;
 import com.player2.playerengine.chains.UserTaskChain;
 import com.player2.playerengine.chains.DefaultStateChain;
 import com.player2.playerengine.chains.WorldSurvivalChain;
+import com.player2.playerengine.chunkloading.ChunkLoadingGlobals;
+import com.player2.playerengine.chunkloading.CompanionChunkHolds;
 import com.player2.playerengine.commands.BlockScanner;
 import com.player2.playerengine.commands.base.CommandExecutor;
 import com.player2.playerengine.control.InputControls;
@@ -36,6 +38,7 @@ import com.player2.playerengine.retrieval.RetrievalTurnHandoff;
 
 import com.player2.playerengine.agentic.AgenticRunRegistry;
 import com.player2.playerengine.player2api.Character;
+import com.player2.playerengine.tasks.agentic.MineTargetSkipList;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TaskRunner;
 import com.player2.playerengine.tasks.movement.BodyLanguageTask;
@@ -139,6 +142,7 @@ public class PlayerEngineController {
    private EntityTracker entityTracker;
    private BlockScanner blockScanner;
    private SimpleChunkTracker chunkTracker;
+   private final MineTargetSkipList mineTargetSkipList = new MineTargetSkipList();
    private CacheTracker cacheTracker;
    private MiscBlockTracker miscBlockTracker;
    private CraftingRecipeTracker craftingRecipeTracker;
@@ -157,7 +161,6 @@ public class PlayerEngineController {
    private int stagedAdoptionFailures;
    private volatile long settingsPublicationGeneration;
    private volatile SettingsLiveState settingsLiveState = SettingsLiveState.APPLIED;
-   private ChunkLoadingTracker chunkLoader;
    private boolean paused = false;
    private Task storedTask;
    public boolean isStopping = false;
@@ -175,7 +178,7 @@ public class PlayerEngineController {
       StagingExtensions.initialize();
       // Memory work of a stopped server can no longer be applied (the staging-only capture runtime used to clear it).
       LifecycleEvent.SERVER_STOPPED.register(server -> AuxiliaryWork.clear());
-      LifecycleEvent.SERVER_STOPPING.register(PlayerEngineController::closeControllersForServer);
+      LifecycleEvent.SERVER_STOPPING.register(PlayerEngineController::onServerStopping);
    }
    /** PlayerEngine-owned additions, keyed by the identity of Baritone's shared mutable setting list. */
    private static final IdentityHashMap<List<Item>, LinkedHashSet<Item>> THROWAWAY_INJECTIONS =
@@ -271,7 +274,6 @@ public class PlayerEngineController {
       this.aiPersistantData = new AIPersistantData(this, character);
       this.player2apiService = new Player2APIService(this, player2GameId);
       UUID entityUuid = this.getEntity().getUUID();
-      this.chunkLoader = new ChunkLoadingTracker(this);
       publishGlobalRegistries(entityUuid, this.player2apiService, this,
             staticAPIServices, staticControllers);
    }
@@ -432,7 +434,6 @@ public class PlayerEngineController {
       this.inputControls.onTickPost();
       this.baritone.serverTick();
       this.player2apiService.trySendHeartbeat();
-      this.chunkLoader.tick();
    }
 
    public static void staticServerTick(MinecraftServer server) {
@@ -443,6 +444,19 @@ public class PlayerEngineController {
       com.player2.playerengine.agentic.resume.minecraft.TaskChainRecoveryRuntimeManager.tickServer(server);
       if (server != null && server.getTickCount() % 200 == 0) {
          pruneStaleControllers(server);
+      }
+      // Last: it sees this tick's registrations, removals and moves, after vanilla's ticket purge in the level ticks.
+      if (server != null) {
+         CompanionChunkHolds.tick(server);
+      }
+   }
+
+   private static void onServerStopping(MinecraftServer server) {
+      try {
+         closeControllersForServer(server);
+      } finally {
+         // Only the records go; vanilla removes the tickets when it closes the levels.
+         CompanionChunkHolds.serverStopping(server);
       }
    }
 
@@ -1425,6 +1439,11 @@ public class PlayerEngineController {
       return this.chunkTracker;
    }
 
+   /** The blocks this companion's mine task gave up on, for every request of this controller. */
+   public MineTargetSkipList getMineTargetSkipList() {
+      return this.mineTargetSkipList;
+   }
+
    public MiscBlockTracker getMiscBlockTracker() {
       return this.miscBlockTracker;
    }
@@ -1463,6 +1482,8 @@ public class PlayerEngineController {
       if (settings == null) {
          return new SettingsPublicationOutcome(1, 0, 0, 1);
       }
+      // Live at once, also for companions without a controller.
+      ChunkLoadingGlobals.publish(settings);
       List<PlayerEngineController> controllers;
       try {
          controllers = List.copyOf(staticControllers.values());
@@ -1558,6 +1579,7 @@ public class PlayerEngineController {
             ? newSettings.defensiveCopy() : new PlayerEngineSettings();
       this.reconcileAcceptableThrowawayItems(initial);
       this.settings = initial;
+      ChunkLoadingGlobals.publish(initial);
       this.stagedSettings = null;
       this.stagedAdoptionFailures = 0;
       this.settingsLiveState = SettingsLiveState.APPLIED;

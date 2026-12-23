@@ -12,6 +12,7 @@ import com.player2.playerengine.tasks.agentic.MineBlockParams;
 import com.player2.playerengine.tasks.agentic.MineBlockTask;
 import com.player2.playerengine.tasks.agentic.MineBlockTask.Outcome;
 import com.player2.playerengine.tasks.agentic.MineBlockTask.OutcomeKind;
+import com.player2.playerengine.tasks.agentic.MineSkipReport;
 
 /**
  * Standalone {@code mine <block> [count]} command — the generic block-mining trigger surface (R2).
@@ -95,7 +96,7 @@ public class MineCommand extends Command {
     /**
      * Tracked-step completion gate: maps the task's single {@link Outcome} to the dual-audience
      * report. The player line fires FIRST (milestone, bypasses the throttle), then the model-facing
-     * finish: clean success -> {@code finishWithInfo}; partial (no-drops / timeout) ->
+     * finish: clean success -> {@code finishWithInfo}; partial (no-drops / timeout / skipped) ->
      * {@code finishWithNote}; hard failure -> {@code finishWithError} with a humanized reason.
      */
     private void onMineComplete(PlayerEngineController mod, MineBlockTask task, int count) {
@@ -108,41 +109,52 @@ public class MineCommand extends Command {
         }
         Component playerLine = playerLine(o, count);
         mod.reportAgenticProgress(playerLine, true);
+        String modelText = modelText(o, count);
+        switch (o.kind()) {
+            case CLEAN_SUCCESS -> this.finishWithInfo(modelText);
+            case FAILED -> this.finishWithError(modelText);
+            default -> this.finishWithNote(modelText);
+        }
+    }
+
+    /** The model's raw-English text for each terminal outcome. */
+    static String modelText(Outcome o, int count) {
         String materialNote = o.pathExcavated() > 0
                 ? "; incidentally excavated " + o.pathExcavated() + " extra path-material blocks and collected "
                         + o.pathAcquired() + " usable support blocks (excluded from the requested count)"
                 : "";
         if (o.pathFailure() != null) materialNote += "; support resupply incomplete: "
                 + MineBlockTask.pathFailureForModel(o.pathFailure());
-        switch (o.kind()) {
-            case CLEAN_SUCCESS ->
-                    this.finishWithInfo("mined " + o.mined() + " " + o.blockId() + materialNote);
-            case PARTIAL_NO_DROPS ->
-                    this.finishWithNote("partial: mined " + o.mined() + " " + o.blockId() + "; "
-                            + o.noDrops() + " gave no drops (tool too weak)" + materialNote);
-            case PARTIAL_TIMEOUT ->
-                    this.finishWithNote("partial: mined " + o.mined() + " of " + count + " "
-                            + o.blockId() + "; timed out before finishing (more may remain — "
-                            + "retrying can continue)" + materialNote);
-            case PARTIAL_RANGE_EXHAUSTED ->
-                    this.finishWithNote("partial: mined " + o.mined() + " "
-                            + o.blockId() + "; no more " + o.blockId() + " within range "
-                            + "(relocate to mine more)" + materialNote);
-            case PARTIAL_DROPS_LOST ->
-                    this.finishWithNote("partial: mined " + o.mined() + " " + o.blockId() + "; "
-                            + o.lostDrops() + " drop(s) fell into water/void and could not be collected" + materialNote);
-            case PARTIAL_PATH_MATERIAL ->
-                    this.finishWithNote("partial: mined " + o.mined() + " " + o.blockId()
-                            + "; " + MineBlockTask.pathFailureForModel(o.reasonToken()) + materialNote);
-            case FAILED ->
-                    this.finishWithError("could not mine " + o.blockId() + ": "
-                            + readable(o.reasonToken()) + materialNote);
+        if (o.kind() == OutcomeKind.PARTIAL_BLOCKS_SKIPPED || MineSkipReport.REASON.equals(o.reasonToken())) {
+            return o.skips().modelNote(o.mined(), o.blockId()) + materialNote;
         }
+        String result = switch (o.kind()) {
+            case CLEAN_SUCCESS -> "mined " + o.mined() + " " + o.blockId();
+            case PARTIAL_NO_DROPS -> "partial: mined " + o.mined() + " " + o.blockId() + "; "
+                    + o.noDrops() + " gave no drops (tool too weak)";
+            case PARTIAL_TIMEOUT -> "partial: mined " + o.mined() + " of " + count + " "
+                    + o.blockId() + "; timed out before finishing (more may remain — "
+                    + "retrying can continue)";
+            case PARTIAL_RANGE_EXHAUSTED -> "partial: mined " + o.mined() + " "
+                    + o.blockId() + "; no more " + o.blockId() + " within range "
+                    + "(relocate to mine more)";
+            case PARTIAL_DROPS_LOST -> "partial: mined " + o.mined() + " " + o.blockId() + "; "
+                    + o.lostDrops() + " drop(s) fell into water/void and could not be collected";
+            case PARTIAL_PATH_MATERIAL -> "partial: mined " + o.mined() + " " + o.blockId()
+                    + "; " + MineBlockTask.pathFailureForModel(o.reasonToken());
+            case PARTIAL_BLOCKS_SKIPPED, FAILED -> "could not mine " + o.blockId() + ": "
+                    + readable(o.reasonToken());
+        };
+        String skipNote = o.skips().skipNote();
+        return result + materialNote + (skipNote == null ? "" : "; " + skipNote);
     }
 
     /** Concise, human-readable player chat line for each terminal outcome. */
-    private static Component playerLine(Outcome o, int count) {
-        Component block = display(o.blockId());
+    static Component playerLine(Outcome o, int count) {
+        if (MineSkipReport.REASON.equals(o.reasonToken())) {
+            return o.skips().playerLine(o.mined(), o.blockId());
+        }
+        Component block = MineSkipReport.blockName(o.blockId());
         return switch (o.kind()) {
             case CLEAN_SUCCESS -> Component.translatable(
                     "message.playerengine.mine.success", o.mined(), block);
@@ -157,27 +169,12 @@ public class MineCommand extends Command {
             case PARTIAL_PATH_MATERIAL -> Component.translatable(
                     "message.playerengine.mine.partial_path_material", o.mined(), block,
                     MineBlockTask.pathFailureForPlayer(o.reasonToken()));
+            case PARTIAL_BLOCKS_SKIPPED -> o.skips().playerLine(o.mined(), o.blockId());
             case FAILED -> Component.translatable(
                     "message.playerengine.mine.failed", block,
                     o.reasonToken() != null && o.reasonToken().startsWith("path_material_")
                             ? MineBlockTask.pathFailureForPlayer(o.reasonToken()) : readable(o.reasonToken()));
         };
-    }
-
-    /** Strips the namespace and replaces underscores with spaces for a human-readable block name. */
-    private static Component display(String id) {
-        if (id == null || id.isBlank()) {
-            return Component.translatable("message.playerengine.mine.block_fallback");
-        }
-        String s = id.trim();
-        int colon = s.indexOf(':');
-        if (colon >= 0 && colon + 1 < s.length()) {
-            s = s.substring(colon + 1);
-        }
-        if (s.startsWith("#")) {
-            s = s.substring(1);
-        }
-        return Component.literal(s.replace('_', ' '));
     }
 
     /**
@@ -186,11 +183,11 @@ public class MineCommand extends Command {
      * Tokens enumerated from {@code MineBlockTask.terminateFailed}/{@code finishPartial}/{@code onStop}:
      * {@code unknown_block_id}, {@code no_target_block_in_range}, {@code mine_timeout},
      * {@code timeout}, {@code no_more_blocks_in_range}, {@code incorrect_tool_no_drops},
-     * {@code drops_unreachable}, {@code interrupted}, and the compound
+     * {@code drops_unreachable}, {@code interrupted}, {@code mine_blocks_skipped}, and the compound
      * {@code could_not_acquire_tool:<tier>}. Any unrecognized token falls back to stripping
      * underscores and colons rather than surfacing a raw machine token.
      */
-    private static String readable(String token) {
+    static String readable(String token) {
         if (token == null || token.isBlank()) {
             return "unknown reason";
         }
@@ -208,6 +205,7 @@ public class MineCommand extends Command {
             case "incorrect_tool_no_drops" -> "tool too weak";
             case "drops_unreachable" -> "drops fell into water or void";
             case "interrupted" -> "interrupted";
+            case MineSkipReport.REASON -> MineSkipReport.FALLBACK;
             default -> t.replace('_', ' ').replace(':', ' ');
         };
     }

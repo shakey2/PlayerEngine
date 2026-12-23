@@ -10,6 +10,7 @@ import com.player2.playerengine.agentic.resume.LiveClaimObservation;
 import com.player2.playerengine.agentic.resume.LiveCustodyObserver;
 import com.player2.playerengine.agentic.resume.ResourceKey;
 import com.player2.playerengine.automaton.api.entity.LivingEntityInventory;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -618,7 +619,7 @@ public final class MinecraftInventoryToFurnaceMutationPort implements DebitMutat
         FrozenFurnaceCustodyGate.Result<?> destination = FrozenFurnaceCustodyGate.resolve(
                 furnaceDimensionId,
                 world.dimension().location().toString(),
-                () -> world.hasChunkAt(furnacePos),
+                () -> ChunkReadiness.isReady(world, furnacePos),
                 () -> world.getBlockEntity(furnacePos));
         if (!destination.available()) {
             String reason = switch (destination.status()) {

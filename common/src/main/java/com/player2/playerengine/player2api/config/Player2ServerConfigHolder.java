@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import com.player2.playerengine.PlayerEnginePaths;
+import com.player2.playerengine.chunkloading.ChunkLoadingPolicy;
 import com.player2.playerengine.util.helpers.ConfigHelper;
 import java.io.IOException;
 import java.io.Reader;
@@ -208,6 +209,13 @@ public final class Player2ServerConfigHolder {
         if (c.getPayerMode() == Player2PayerMode.PROMPTER_PAYS && c.isOwnerOfflineServerContinuation()) {
             LOGGER.warn("Player2 config: ownerOfflineServerContinuation only applies to OWNER_PAYS_ALL; disabling.");
             c.setOwnerOfflineServerContinuation(false);
+        }
+        int chunkRange = c.getServerChunkLoadingMaxRange();
+        if (chunkRange != ChunkLoadingPolicy.clampRange(chunkRange)) {
+            LOGGER.warn("Player2 config: serverChunkLoadingMaxRange out of range {}-{} (got {}); using clamped value {}.",
+                    ChunkLoadingPolicy.MIN_RANGE, ChunkLoadingPolicy.MAX_RANGE, chunkRange,
+                    ChunkLoadingPolicy.clampRange(chunkRange));
+            c.setServerChunkLoadingMaxRange(ChunkLoadingPolicy.clampRange(chunkRange));
         }
         int maxSpawn = c.getMaxSpawnedCompanionsPerPlayer();
         if (maxSpawn < 1 || maxSpawn > 20) {

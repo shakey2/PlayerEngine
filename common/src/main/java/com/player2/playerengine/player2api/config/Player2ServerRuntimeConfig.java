@@ -1,5 +1,6 @@
 package com.player2.playerengine.player2api.config;
 
+import com.player2.playerengine.chunkloading.ChunkLoadingPolicy;
 import com.player2.playerengine.executor.BudgetFallbackBehavior;
 
 /**
@@ -236,6 +237,22 @@ public class Player2ServerRuntimeConfig implements BudgetThresholds {
     private Boolean serverBotPermadeath = null;
     /** Server-sided override for bot keepInventory. Default FOLLOW_GAMERULE = obey the world gamerule. */
     private KeepInventoryOverride botKeepInventoryOverride = KeepInventoryOverride.FOLLOW_GAMERULE;
+
+    // --- Chunk loading around companions (ChunkLoadingPolicy), read on a dedicated server only ---
+
+    /** When true, the server switch and limit win over the players' chunk-loading settings. */
+    private boolean serverOverridesChunkLoading = true;
+    /** Off by default: several large areas can overload a server. */
+    private boolean serverChunkLoadingEnabled = false;
+    /** Largest range a companion may hold on this server, in chunks. */
+    private int serverChunkLoadingMaxRange = ChunkLoadingPolicy.DEFAULT_RANGE;
+
+    public boolean isServerOverridesChunkLoading() { return serverOverridesChunkLoading; }
+    public void setServerOverridesChunkLoading(boolean v) { this.serverOverridesChunkLoading = v; }
+    public boolean isServerChunkLoadingEnabled() { return serverChunkLoadingEnabled; }
+    public void setServerChunkLoadingEnabled(boolean v) { this.serverChunkLoadingEnabled = v; }
+    public int getServerChunkLoadingMaxRange() { return serverChunkLoadingMaxRange; }
+    public void setServerChunkLoadingMaxRange(int v) { this.serverChunkLoadingMaxRange = v; }
 
     public Player2PayerMode getPayerMode() {
         return payerMode == null ? Player2PayerMode.PROMPTER_PAYS : payerMode;

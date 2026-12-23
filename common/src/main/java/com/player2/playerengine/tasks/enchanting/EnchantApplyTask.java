@@ -14,6 +14,7 @@ import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TaskSuspensionCause;
 import com.player2.playerengine.tasks.base.TransientlyResumableTask;
 import com.player2.playerengine.tasks.movement.GetToBlockTask;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import com.player2.playerengine.util.helpers.LookHelper;
 import java.util.ArrayList;
 import java.util.List;
@@ -290,7 +291,7 @@ public final class EnchantApplyTask extends Task implements TransientlyResumable
                 && com.player2.playerengine.enchanting.EnchantingReloadGeneration.isActive(
                 offer.server(), offer.offer().reloadGeneration())
                 && offer.dimension().equals(controller.getWorld().dimension())
-                && controller.getWorld().hasChunkAt(offer.tablePosition())
+                && ChunkReadiness.isReady(controller.getWorld(), offer.tablePosition())
                 && controller.getWorld().getBlockState(offer.tablePosition())
                 .is(net.minecraft.world.level.block.Blocks.ENCHANTING_TABLE)
                 && targetSlot >= 0 && targetSlot < LivingEntityInventory.getHotbarSize()

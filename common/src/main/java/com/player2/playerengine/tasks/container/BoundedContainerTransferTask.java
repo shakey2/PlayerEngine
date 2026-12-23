@@ -11,6 +11,7 @@ import com.player2.playerengine.containeraccess.StorageItemArgs;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.crafting.DescribesProgress;
 import com.player2.playerengine.tasks.movement.GetToBlockTask;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -638,10 +639,10 @@ public final class BoundedContainerTransferTask extends Task implements Describe
     private static boolean hasLoadedChunks(ServerLevel level, BlockPos canonical, BlockPos secondary) {
         if (canonical == null) return false;
         ChunkPos first = new ChunkPos(canonical);
-        if (!level.getChunkSource().hasChunk(first.x, first.z)) return false;
+        if (!ChunkReadiness.isReady(level, first.x, first.z)) return false;
         if (secondary == null) return true;
         ChunkPos second = new ChunkPos(secondary);
-        return level.getChunkSource().hasChunk(second.x, second.z);
+        return ChunkReadiness.isReady(level, second.x, second.z);
     }
 
     // ------------------------------------------------------------------ validation

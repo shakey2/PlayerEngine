@@ -3,6 +3,7 @@ package com.player2.playerengine.tasks.construction.schematic;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.movement.RunAwayFromPositionTask;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.function.BooleanSupplier;
@@ -202,7 +203,7 @@ final class SchematicPlacementObstruction {
         for (int x = -2; x <= 2; x++) {
             for (int z = -2; z <= 2; z++) {
                 BlockPos floor = feet.offset(x, -1, z);
-                if (!level.hasChunkAt(floor) || !level.hasChunkAt(floor.above(2))) return false;
+                if (!ChunkReadiness.isReady(level, floor) || !ChunkReadiness.isReady(level, floor.above(2))) return false;
                 BlockState support = level.getBlockState(floor);
                 if (!support.isFaceSturdy(level, floor, Direction.UP) || dangerous(support)) return false;
                 if (dangerous(level.getBlockState(floor.above()))
@@ -292,7 +293,7 @@ final class SchematicPlacementObstruction {
         CollisionContext context = placer instanceof Player ? CollisionContext.of(placer) : CollisionContext.empty();
         LinkedHashSet<Entity> blockers = new LinkedHashSet<>();
         for (BlockPos position : VanillaPlacementRecipeResolver.footprint(target, desired)) {
-            if (!level.hasChunkAt(position)) throw new IllegalStateException("placement footprint unloaded");
+            if (!ChunkReadiness.isReady(level, position)) throw new IllegalStateException("placement footprint unloaded");
             BlockState state = footprintState(target, desired, position);
             VoxelShape shape = state.getCollisionShape(level, position, context)
                     .move(position.getX(), position.getY(), position.getZ());

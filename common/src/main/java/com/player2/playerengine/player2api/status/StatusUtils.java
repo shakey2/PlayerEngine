@@ -109,11 +109,14 @@ public class StatusUtils {
       int radius = 12;
       BlockPos center = mod.getPlayer().blockPosition();
       Map<String, Integer> blockCounts = new HashMap<>();
+      boolean unready = false;
 
       for (int dx = -radius; dx <= radius; dx++) {
          for (int dy = -radius; dy <= radius; dy++) {
             for (int dz = -radius; dz <= radius; dz++) {
                BlockPos pos = center.offset(dx, dy, dz);
+               if (mod.getWorld().isOutsideBuildHeight(pos)) continue;
+               if (!com.player2.playerengine.util.helpers.ChunkReadiness.isReady(mod.getWorld(), pos.getX() >> 4, pos.getZ() >> 4)) { unready = true; continue; }
                // Render modded blocks as their registry id (iceandfire:silver_ore), vanilla as the
                // bare path. The old getDescriptionId() leaked the lang key (block.iceandfire.silver_ore)
                // into worldStatus, which the model then echoed back as a (rejected) @get token — the
@@ -138,7 +141,7 @@ public class StatusUtils {
          status.add(entry.getKey(), entry.getValue().toString());
       }
 
-      return status.toString();
+      return status.toString() + (unready ? " Part of the area is not loaded." : "");
    }
 
    public static String getOxygenString(PlayerEngineController mod) {
@@ -148,8 +151,9 @@ public class StatusUtils {
    public static String getNearbyHostileMobs(PlayerEngineController mod) {
       int radius = 32;
       List<String> descriptions = new ArrayList<>();
+      var scan = com.player2.playerengine.util.helpers.LoadedEntityScan.scan(mod.getWorld(), mod.getPlayer());
 
-      for (Entity entity : mod.getWorld().getAllEntities()) {
+      for (Entity entity : scan.entities()) {
          if (entity instanceof Monster && entity.distanceTo(mod.getPlayer()) < radius) {
             String type = entity.getType().getDescriptionId();
             String niceName = type.replace("entity.minecraft.", "");
@@ -158,9 +162,10 @@ public class StatusUtils {
          }
       }
 
-      return descriptions.isEmpty()
-            ? String.format("no nearby hostile mobs within %d", radius)
+      String found = descriptions.isEmpty()
+            ? (scan.complete() ? String.format("no nearby hostile mobs within %d", radius) : "No nearby hostile mobs seen in the bounded entity search.")
             : "[" + String.join(",", descriptions.stream().map(s -> "\"" + s + "\"").toArray(String[]::new)) + "]";
+      return found + (scan.complete() ? "" : " The entity search was unfinished.");
    }
 
    public static String getEquippedArmorStatusString(PlayerEngineController mod) {
@@ -267,18 +272,8 @@ public class StatusUtils {
    }
 
    public static float getDistanceToUUID(PlayerEngineController mod, UUID target) {
-      // for (Player player : mod.getWorld().players()) {
-      // if (player.getUUID().equals(target)) {
-      // return player.distanceTo(mod.getPlayer());
-      // }
-      // }
-      for (Entity entity : mod.getWorld().getAllEntities()) {
-         if (entity.getUUID().equals(target)) {
-            return entity.distanceTo(mod.getPlayer());
-         }
-      }
-
-      return Float.MAX_VALUE;
+      Entity entity = mod.getWorld().getEntity(target);
+      return entity == null ? Float.MAX_VALUE : entity.distanceTo(mod.getPlayer());
    }
 
    public static float getDistanceToUsername(PlayerEngineController mod, String username) {

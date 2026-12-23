@@ -15,6 +15,7 @@ import com.player2.playerengine.agentic.resume.TypedValue;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.farming.SetupFarmTask;
 import com.player2.playerengine.tasks.farming.SugarCaneSetupTask;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.util.LinkedHashMap;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -350,7 +351,7 @@ public final class SetupFarmLiveTaskRecoveryBridge implements LiveTaskRecoveryBr
                 List<SetupFarmRecoveryAdapter.PlannedMutation>> entry : chains.entrySet()) {
             TypedValue.CoordinateValue target = entry.getKey();
             BlockPos pos = new BlockPos(target.x(), target.y(), target.z());
-            boolean loaded = controller.getWorld().hasChunkAt(pos);
+            boolean loaded = ChunkReadiness.isReady(controller.getWorld(), pos);
             String live = loaded
                     ? SetupFarmTask.durableStateFingerprint(controller.getWorld().getBlockState(pos))
                     : null;
@@ -390,7 +391,7 @@ public final class SetupFarmLiveTaskRecoveryBridge implements LiveTaskRecoveryBr
             TypedValue.CoordinateValue target,
             PlayerEngineController controller) {
         BlockPos pos = new BlockPos(target.x(), target.y(), target.z());
-        boolean loaded = controller.getWorld().hasChunkAt(pos);
+        boolean loaded = ChunkReadiness.isReady(controller.getWorld(), pos);
         String fingerprint = loaded
                 ? SetupFarmTask.durableStateFingerprint(
                 controller.getWorld().getBlockState(pos))

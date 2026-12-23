@@ -6,6 +6,7 @@ import java.util.List;
 import com.mojang.brigadier.tree.CommandNode;
 
 import com.player2.playerengine.automaton.api.command.helpers.Paginator;
+import com.player2.playerengine.commands.HostOrOperator;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
@@ -58,6 +59,11 @@ public final class HelpRenderer {
             return;
         }
 
+        if (HostOrOperator.onlyAsHost(source, 2)) {
+            source.sendSuccess(
+                () -> Component.translatable("help.playerengine.host_access").withStyle(ChatFormatting.GRAY),
+                false);
+        }
         source.sendSuccess(
             () -> Component.translatable("help." + rootId + ".index_header").withStyle(ChatFormatting.GOLD),
             false);
@@ -160,19 +166,19 @@ public final class HelpRenderer {
      * Whether the caller may run this leaf. Walks the full path root -&gt; leaf and ANDs every node's
      * live brigadier requirement, because access restrictions commonly sit on a PARENT literal (e.g.
      * {@code rag}, {@code routing}, {@code capability}, {@code memory}, {@code storage op} all carry
-     * {@code .requires(hasPermission(2))} while their executable leaf carries only the Brigadier
+     * {@code .requires(HostOrOperator.requirement(2))} while their executable leaf carries only the Brigadier
      * default predicate). Testing the leaf alone would let a non-OP see OP-restricted commands in the
      * index. Falls back to the static {@code permLevel} only when the live tree is unavailable.
      */
     private static boolean canRun(CommandSourceStack source, HelpEntry entry) {
         MinecraftServer server = source.getServer();
         if (server == null) {
-            return source.hasPermission(entry.permLevel());
+            return HostOrOperator.allows(source, entry.permLevel());
         }
         CommandNode<CommandSourceStack> node =
             server.getCommands().getDispatcher().getRoot().getChild(entry.rootId());
         if (node == null) {
-            return source.hasPermission(entry.permLevel());
+            return HostOrOperator.allows(source, entry.permLevel());
         }
         if (!testRequirement(node, source)) {
             return false;

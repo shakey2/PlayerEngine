@@ -7,7 +7,6 @@ import com.player2.playerengine.agentic.resume.MineBlockRecoveryAdapter;
 import com.player2.playerengine.agentic.resume.MineBlockRecoveryAdapter.HarvestStatus;
 import com.player2.playerengine.agentic.resume.MineBlockRecoveryAdapter.PathCheckpoint;
 import com.player2.playerengine.agentic.resume.MineBlockRecoveryAdapter.MaterialAcquisition;
-import com.player2.playerengine.automaton.Baritone;
 import com.player2.playerengine.automaton.api.pathing.calc.IPath;
 import com.player2.playerengine.automaton.pathing.movement.CalculationContext;
 import com.player2.playerengine.automaton.process.BuilderProcess;
@@ -25,7 +24,6 @@ import com.player2.playerengine.util.ItemTarget;
 import com.player2.playerengine.util.MiningRequirement;
 import com.player2.playerengine.util.helpers.ItemHelper;
 import com.player2.playerengine.util.helpers.StorageHelper;
-import com.player2.playerengine.util.helpers.WorldHelper;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -33,6 +31,7 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -41,6 +40,8 @@ import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.LiquidBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -94,6 +95,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         PARTIAL_RANGE_EXHAUSTED,
         PARTIAL_DROPS_LOST,
         PARTIAL_PATH_MATERIAL,
+        PARTIAL_BLOCKS_SKIPPED,
         FAILED
     }
 
@@ -116,13 +118,96 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
      *   <li>{@link #DROPS_UNREACHABLE} — one or more correct-tool breaks produced a drop that could not be
      *       reached within the pickup budget (fell into water/void). The ore WAS destroyed, so this is still
      *       a partial SUCCESS with a visible degradation — never a failure.</li>
+     *   <li>{@link #BLOCKS_SKIPPED} — matching blocks are left in range, but all of them were given up on.</li>
      * </ul>
      */
     private enum PartialCause {
         TIMEOUT,
         RANGE_EXHAUSTED,
         DROPS_UNREACHABLE,
-        PATH_MATERIAL
+        PATH_MATERIAL,
+        BLOCKS_SKIPPED
+    }
+
+    /** What the current target needs this tick. The order is the order of the checks; the first match wins. */
+    enum TargetCase {
+        /** The block is already broken; COLLECTING and recovery own it. */
+        PENDING_HARVEST,
+        MISSING_CHUNK,
+        BROKEN,
+        CHANGED_TARGET,
+        FAILED_ROUTE,
+        STALLED_BREAK,
+        WORKING
+    }
+
+    /**
+     * What is known about the current target. While its chunk isn't ready, nothing about its block is.
+     *
+     * @param sameBlock  the block that was chosen is still there
+     * @param brokenAway the position holds another state now, and that is air or a plain fluid
+     */
+    record TargetFacts(boolean pendingHarvest, boolean chunkReady, boolean breakStarted, boolean sameBlock,
+            boolean brokenAway, boolean routeFailed, boolean stalled) {
+    }
+
+    static TargetCase classifyTarget(TargetFacts facts) {
+        if (facts.pendingHarvest()) return TargetCase.PENDING_HARVEST;
+        if (!facts.chunkReady()) return TargetCase.MISSING_CHUNK;
+        if (!facts.sameBlock()) {
+            return facts.breakStarted() && facts.brokenAway() ? TargetCase.BROKEN : TargetCase.CHANGED_TARGET;
+        }
+        if (facts.routeFailed()) return TargetCase.FAILED_ROUTE;
+        return facts.stalled() ? TargetCase.STALLED_BREAK : TargetCase.WORKING;
+    }
+
+    /**
+     * The result of a run that has nothing left to choose.
+     *
+     * @param lastGivenUp     the result of the last target given up since the last broken block, or null
+     * @param skippedInRange  a block would be selectable without the skip list
+     */
+    static String resultWithoutTarget(String lastGivenUp, boolean skippedInRange, boolean minedAny) {
+        if (lastGivenUp != null) return lastGivenUp;
+        if (skippedInRange) return MineSkipReport.REASON;
+        return minedAny ? "no_more_blocks_in_range" : "no_target_block_in_range";
+    }
+
+    /** Whether a break has finished. Water that flows into the hole doesn't hide it. */
+    static boolean brokenAway(BlockState state) {
+        return state.isAir() || state.getBlock() instanceof LiquidBlock;
+    }
+
+    /** The skip-list part of one selection query. It counts what only another request's entries leave out. */
+    static final class SkipFilter {
+        private final MineTargetSkipList skips;
+        private final String dimension;
+        private final long gameTime;
+        private final long requestId;
+        private final Vec3 origin;
+        private final double radius;
+        private int earlier;
+
+        SkipFilter(MineTargetSkipList skips, String dimension, long gameTime, long requestId, Vec3 origin,
+                double radius) {
+            this.skips = skips;
+            this.dimension = dimension;
+            this.gameTime = gameTime;
+            this.requestId = requestId;
+            this.origin = origin;
+            this.radius = radius;
+        }
+
+        boolean allows(BlockPos pos, String blockId) {
+            Optional<MineTargetSkipList.Entry> entry = skips.find(dimension, pos, blockId, gameTime);
+            if (entry.isEmpty()) return true;
+            if (entry.get().requestId() != requestId && withinRadius(origin, pos, radius)) earlier++;
+            return false;
+        }
+
+        int earlier() {
+            return earlier;
+        }
     }
 
     /**
@@ -131,7 +216,13 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
      * (the command humanizes it for both audiences); it is null on clean success.
      */
     public record Outcome(OutcomeKind kind, int mined, int noDrops, int lostDrops, String blockId,
-            String reasonToken, int pathAcquired, int pathExcavated, String pathFailure) {
+            String reasonToken, int pathAcquired, int pathExcavated, String pathFailure, MineSkipReport skips) {
+        public Outcome(OutcomeKind kind, int mined, int noDrops, int lostDrops, String blockId,
+                String reasonToken, int pathAcquired, int pathExcavated, String pathFailure) {
+            this(kind, mined, noDrops, lostDrops, blockId, reasonToken, pathAcquired, pathExcavated, pathFailure,
+                    MineSkipReport.NONE);
+        }
+
         public Outcome(OutcomeKind kind, int mined, int noDrops, int lostDrops, String blockId,
                 String reasonToken) { this(kind, mined, noDrops, lostDrops, blockId, reasonToken, 0, 0, null); }
     }
@@ -228,6 +319,29 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
     private MinePathMaterialTask materialChild;
     private MinePathMaterialTask.Evidence materialEvidence;
     private Set<BlockPos> routeFooting = Set.of();
+    private MineLiveAccess live;
+
+    /** 10 s for a requested chunk to load. */
+    static final int CHUNK_WAIT_TICKS = 200;
+    /** The same three tries as the route probe. */
+    static final int MAX_BREAK_PATH_FAILURES = 3;
+    /** Blocks given up since the last broken one; ends a run where nothing works. */
+    static final int MAX_REJECTIONS = 8;
+    private static final AtomicLong REQUEST_IDS = new AtomicLong();
+
+    /** Marks this task's entries in the controller's skip list. */
+    private final long requestId = REQUEST_IDS.incrementAndGet();
+    /** One per chosen target; it survives a transient suspend. */
+    private MineBlockProgressLimit progressLimit;
+    private int chunkWaitTicks;
+    private int breakPathFailures;
+    private int rejections;
+    /** The result of the last target given up since the last broken block. */
+    private String lastGivenUp;
+    private int skippedStalled;
+    private int skippedNoRoute;
+    /** From the last selection query; part of the report only once the run has ended. */
+    private int skippedEarlier;
 
     public MineBlockTask(
             MineBlockParams params,
@@ -299,6 +413,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         this.params = params;
         this.runState = runState;
         this.ledger = ledger;
+        this.live = new MineLiveAccess.Game(() -> controller, ledger);
         if (durableMaximumBlocks < 1 || priorMutatedBlocks < 0
                 || priorMutatedBlocks > durableMaximumBlocks) {
             throw new IllegalArgumentException("invalid recovered mine bounds");
@@ -332,6 +447,12 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
             this.resumeStartPending = true;
             this.recoveredPendingHarvest = true;
         }
+    }
+
+    /** Test seam: replaces the calls that need a running game before the first tick. */
+    MineBlockTask withLiveAccess(MineLiveAccess access) {
+        this.live = access;
+        return this;
     }
 
     @Override
@@ -425,6 +546,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
             return null;
         }
         if (recoveryRemainingActiveTicks <= 0L) {
+            skipIdleTargetAtDeadline();
             terminateFailed("mine_timeout");
             return null;
         }
@@ -442,6 +564,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         double elapsedSec = (System.currentTimeMillis() - startMs) / 1000.0;
         if (System.currentTimeMillis() >= recoveryHardDeadlineEpochMs
                 || elapsedSec >= params.timeoutSeconds() && phase != Phase.RESOLVING) {
+            skipIdleTargetAtDeadline();
             snapshotMaterialChild();
             if (minedTotal > 0) {
                 finishPartial("timeout after partial mine", PartialCause.TIMEOUT);
@@ -515,7 +638,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
             phase = Phase.RESOLVING;
             return false;
         }
-        if (!live.isAir()) {
+        if (!brokenAway(live)) {
             terminateFailed("mine_pending_block_drift");
             return false;
         }
@@ -680,15 +803,9 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
             setDebugState(phase.name());
             return null;
         }
-        Optional<BlockPos> nearest = getClosestBlock();
+        Optional<BlockPos> nearest = rejections >= MAX_REJECTIONS ? Optional.empty() : getClosestBlock(true);
         if (nearest.isEmpty()) {
-            // None within radius. If we already mined some this run, that is a partial success;
-            // otherwise a hard "nothing to mine" failure.
-            if (minedTotal > 0) {
-                finishPartial("no more target blocks in range", PartialCause.RANGE_EXHAUSTED);
-            } else {
-                terminateFailed("no_target_block_in_range");
-            }
+            endWithoutTarget();
             return null;
         }
         this.activePos = nearest.get();
@@ -700,43 +817,226 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         this.routeGeneration++;
         this.probeFailures = 0;
         this.probeRetryTicks = 0;
+        this.breakPathFailures = 0;
+        this.chunkWaitTicks = 0;
+        this.pathRecheckRequested = false;
+        this.progressLimit = new MineBlockProgressLimit(pathOrigin);
         this.phase = Phase.PROBING_PATH;
         installPathScopes();
         setDebugState(phase.name() + "@" + activePos.toShortString());
         return null;
     }
 
+    /** Nothing can be chosen, or too many targets in a row were given up. */
+    private void endWithoutTarget() {
+        boolean skippedInRange = lastGivenUp == null && getClosestBlock(false).isPresent();
+        String result = resultWithoutTarget(lastGivenUp, skippedInRange, minedTotal > 0);
+        if (result.startsWith("path_material_")) {
+            terminatePathFailure(result);
+        } else if (minedTotal == 0) {
+            terminateFailed(result);
+        } else if (result.equals(MineSkipReport.REASON)) {
+            finishPartial("the blocks left in range are skipped", PartialCause.BLOCKS_SKIPPED);
+        } else {
+            finishPartial("no more target blocks in range", PartialCause.RANGE_EXHAUSTED);
+        }
+    }
+
     /**
-     * Nearest reachable, breakable target block within radius. Copies the
-     * {@code MineOrCollectTask.getClosestBlock} predicate (unreachable filter + {@link WorldHelper#canBreak})
+     * Nearest reachable, breakable target block within radius that isn't on the skip list. Copies the
+     * {@code MineOrCollectTask.getClosestBlock} predicate (unreachable filter + {@link MineLiveAccess#canBreak})
      * rather than extending {@code MineAndCollectTask}.
+     *
+     * @param useSkips false ignores the skip list and leaves the count of earlier skips as it was
      */
-    private Optional<BlockPos> getClosestBlock() {
+    private Optional<BlockPos> getClosestBlock(boolean useSkips) {
+        MineTargetSkipList skips = this.controller.getMineTargetSkipList();
         Vec3 origin = this.controller.getPlayer().position();
         Block[] blocks = targetBlocks.toArray(Block[]::new);
+        SkipFilter filter = new SkipFilter(skips, dimensionId(), this.controller.getWorld().getGameTime(), requestId,
+                origin, params.radius());
         Optional<BlockPos> found = this.controller.getBlockScanner().getNearestBlock(
                 origin,
                 check -> MinePathMaterialProbe.loaded(this.controller.getWorld(), check)
                         && !this.controller.getBlockScanner().isUnreachable(check)
-                        && WorldHelper.canBreak(this.controller, check),
+                        && live.canBreak(check)
+                        // Last, so it counts only what nothing else leaves out.
+                        && (!useSkips || skips.size() == 0 || filter.allows(check, blockIdAt(check))),
                 blocks);
+        if (useSkips) skippedEarlier = filter.earlier();
         // Enforce the configured radius (BlockScanner returns the nearest known, which may be farther).
-        double radiusSq = params.radius() * params.radius();
-        if (found.isPresent()) {
-            BlockPos p = found.get();
-            double dx = p.getX() + 0.5 - origin.x;
-            double dy = p.getY() + 0.5 - origin.y;
-            double dz = p.getZ() + 0.5 - origin.z;
-            if (dx * dx + dy * dy + dz * dz > radiusSq) {
-                return Optional.empty();
-            }
+        if (found.isPresent() && !withinRadius(origin, found.get(), params.radius())) {
+            return Optional.empty();
         }
         return found;
+    }
+
+    private static boolean withinRadius(Vec3 origin, BlockPos pos, double radius) {
+        double dx = pos.getX() + 0.5 - origin.x;
+        double dy = pos.getY() + 0.5 - origin.y;
+        double dz = pos.getZ() + 0.5 - origin.z;
+        return dx * dx + dy * dy + dz * dz <= radius * radius;
+    }
+
+    private String dimensionId() {
+        return controller.getWorld().dimension().location().toString();
+    }
+
+    /** Only for a position whose chunk is ready. */
+    private String blockIdAt(BlockPos pos) {
+        return BuiltInRegistries.BLOCK.getKey(MinePathMaterialProbe.liveState(controller, pos).getBlock()).toString();
+    }
+
+    // ------------------------------------------------------------------------------ CURRENT TARGET
+
+    /**
+     * Checks the current target before PROBING_PATH or BREAKING works on it.
+     *
+     * @return true when the phase may go on; otherwise this tick is done
+     */
+    private boolean targetStillWorks() {
+        if (activeBlockId == null || pathTargetDimension == null || !pathTargetDimension.equals(dimensionId())) {
+            terminatePathFailure("path_material_target_changed");
+            return false;
+        }
+        TargetCase now = classifyTarget(targetFacts());
+        if (now != TargetCase.MISSING_CHUNK && chunkWaitTicks > 0) {
+            // The chunk is back. The route was found before it went away.
+            chunkWaitTicks = 0;
+            probeFailures = 0;
+            probeRetryTicks = 0;
+            routeGeneration++;
+            if (now == TargetCase.WORKING) {
+                installPathScopes();
+                if (isTerminalPhase()) return false;
+            }
+        }
+        switch (now) {
+            case WORKING:
+                return true;
+            case MISSING_CHUNK:
+                if (chunkWaitTicks++ == 0) {
+                    stopBreaking();
+                    phase = Phase.PROBING_PATH;
+                    setDebugState("WAITING_TARGET_CHUNK@" + activePos.toShortString());
+                } else if (chunkWaitTicks >= CHUNK_WAIT_TICKS) {
+                    dropTarget("path_material_chunk_unavailable");
+                }
+                return false;
+            case BROKEN:
+                finishBreak();
+                return false;
+            case CHANGED_TARGET:
+                dropTarget("path_material_target_changed");
+                return false;
+            case FAILED_ROUTE:
+                rejectTarget(MineSkipReport.Kind.NO_ROUTE, "path_material_target_unreachable");
+                return false;
+            case STALLED_BREAK:
+                rejectTarget(MineSkipReport.Kind.STALLED, MineSkipReport.REASON);
+                return false;
+            case PENDING_HARVEST:
+            default:
+                phase = Phase.COLLECTING;
+                return false;
+        }
+    }
+
+    /** Readiness first: every other check reads the block, which could load the chunk on the tick. */
+    private TargetFacts targetFacts() {
+        boolean pending = pendingHarvestSequence >= 0;
+        boolean ready = MinePathMaterialProbe.loaded(controller.getWorld(), activePos);
+        if (pending || !ready) return new TargetFacts(pending, ready, breakChild != null, false, false, false, false);
+        BlockState state = MinePathMaterialProbe.liveState(controller, activePos);
+        boolean sameId = activeBlockId.equals(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString());
+        boolean sameBlock = sameId && targetBlocks.contains(state.getBlock());
+        boolean routeFailed = sameBlock && breakChild != null
+                && (breakChild.pathFailed() || breakChild.stopped() || breakChild.isFinished());
+        return new TargetFacts(false, true, breakChild != null, sameBlock, !sameId && brokenAway(state),
+                routeFailed, sameBlock && progressStalled());
+    }
+
+    /** Counts this tick on the target's limit, unless the companion is paused or eating. */
+    private boolean progressStalled() {
+        BlockPos feet = controller.getPlayer().blockPosition();
+        if (progressLimit == null) progressLimit = new MineBlockProgressLimit(feet);
+        MineLiveAccess.BreakSight sight = live.breakSight();
+        if (!sight.paused()) progressLimit.tick(feet, sight.pos(), sight.stage(), sight.ticksPerStage());
+        return progressLimit.stalled();
+    }
+
+    /** At the mine's own deadline an idle target also stays out of the next request. The result is the timeout. */
+    private void skipIdleTargetAtDeadline() {
+        if (phase != Phase.PROBING_PATH && phase != Phase.BREAKING) return;
+        if (activePos == null || activeBlockId == null || progressLimit == null
+                || !progressLimit.stalledAtDeadline() || !dimensionId().equals(pathTargetDimension)
+                || !MinePathMaterialProbe.loaded(controller.getWorld(), activePos)
+                || !activeBlockId.equals(blockIdAt(activePos))) {
+            return;
+        }
+        rejectTarget(MineSkipReport.Kind.STALLED, MineSkipReport.REASON);
+    }
+
+    /** Gives the target up: the block stays, and every request leaves it out for a while. */
+    private void rejectTarget(MineSkipReport.Kind cause, String result) {
+        BlockPos pos = activePos;
+        Component block = MinePathMaterialProbe.liveState(controller, pos).getBlock().getName();
+        String blockId = activeBlockId;
+        // Stop first: if that throws, there is no entry and the mine's own deadline bounds the run.
+        stopBreaking();
+        controller.getMineTargetSkipList().add(
+                pathTargetDimension, pos, blockId, requestId, controller.getWorld().getGameTime());
+        if (cause == MineSkipReport.Kind.STALLED) skippedStalled++;
+        else skippedNoRoute++;
+        rejections++;
+        releaseTarget(result);
+        controller.reportAgenticProgress(MineSkipReport.skipLine(cause, block, pos), true);
+        recordProgress();
+    }
+
+    /** Lets the target go without a skip entry. */
+    private void dropTarget(String result) {
+        stopBreaking();
+        releaseTarget(result);
+    }
+
+    private void releaseTarget(String result) {
+        lastGivenUp = result;
+        activePos = null;
+        activeBlockId = null;
+        progressLimit = null;
+        routeFooting = Set.of();
+        phase = Phase.FINDING_BLOCK;
+        setDebugState(phase.name());
+    }
+
+    private void stopBreaking() {
+        if (breakChild != null && !breakChild.stopped()) breakChild.stop(this);
+        breakChild = null;
+        pathRecheckRequested = false;
+        clearPathScopes();
+        quiesceMovement();
+    }
+
+    /** The one place that counts a broken block. */
+    private void countBrokenBlock() {
+        minedTotal++;
+        rejections = 0;
+        lastGivenUp = null;
+        beginHarvestReceipt();
+    }
+
+    /** What was skipped; the earlier requests' part is known only at the end of the run. */
+    private MineSkipReport skipReport() {
+        return new MineSkipReport(skippedStalled, skippedNoRoute, isTerminalPhase() ? skippedEarlier : 0);
     }
 
     // ----------------------------------------------------------------------------------- BREAKING
 
     private Task breakBlock() {
+        if (activePos != null && !targetStillWorks()) {
+            return null;
+        }
         if (pathRecheckRequested) {
             pathRecheckRequested = false;
             if (breakChild != null && breakChild.controller != null && !breakChild.stopped()) breakChild.stop(this);
@@ -772,20 +1072,19 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
             // independent of and not worsened by WS1; closing it (hotbar-aware tier check) is out of scope.
             this.usedWrongTool =
                     !StorageHelper.miningRequirementMetInventory(this.controller, requirement);
-            breakChild = new DestroyBlockTask(activePos);
+            breakChild = live.newBreakChild(
+                    activePos, () -> ++breakPathFailures >= MAX_BREAK_PATH_FAILURES);
             report("breaking " + blockNameAt(activePos), false);
             setDebugState(phase.name() + "@" + activePos.toShortString());
-            return breakChild;
         }
-        if (!breakChild.isFinished() && !breakChild.stopped()) {
-            return breakChild; // still breaking
-        }
-        if (!MinePathMaterialProbe.liveState(controller, activePos).isAir()) {
-            terminatePathFailure("path_material_target_unreachable");
-            return null;
-        }
+        return breakChild;
+    }
+
+    private void finishBreak() {
+        // A break that ended in water leaves the builder at work on that water.
+        if (!breakChild.isFinished() && !breakChild.stopped()) breakChild.stop(this);
         clearPathScopes();
-        // Block broken (now air) — move to collection. Count-at-BREAK: minedTotal is the single source
+        // Block broken (now air or a fluid) — move to collection. Count-at-BREAK: minedTotal is the single source
         // of truth for "blocks broken" and is incremented here exactly once per break, so a broken-but-
         // uncollected block (drop fell into water/void) is never miscounted as 0. The collect() paths no
         // longer increment minedTotal (that would double-count).
@@ -793,11 +1092,9 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         this.phase = Phase.COLLECTING;
         this.settleStartMs = -1L;
         this.pickupStartMs = -1L;
-        minedTotal++;
-        beginHarvestReceipt();
+        countBrokenBlock();
         updateProgress();
         setDebugState(phase.name());
-        return null;
     }
 
     // --------------------------------------------------------------------------------- COLLECTING
@@ -986,7 +1283,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         String dimension = this.controller.getWorld().dimension().location().toString();
         boolean loaded = MinePathMaterialProbe.loaded(controller.getWorld(), activePos);
         boolean observedBroken = loaded
-                && MinePathMaterialProbe.liveState(controller, activePos).isAir();
+                && brokenAway(MinePathMaterialProbe.liveState(controller, activePos));
         harvestReceipts.add(new MineBlockRecoveryAdapter.HarvestReceipt(
                 sequence,
                 new TypedValue.CoordinateValue(
@@ -1011,10 +1308,9 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
                 // The side effect never crossed the world boundary. Discard only transient break state.
                 breakChild = null;
                 phase = Phase.PROBING_PATH;
-            } else if (liveState.isAir()) {
+            } else if (brokenAway(liveState)) {
                 if (pendingHarvestSequence < 0) {
-                    minedTotal++;
-                    beginHarvestReceipt();
+                    countBrokenBlock();
                 }
                 phase = Phase.COLLECTING;
             } else {
@@ -1093,16 +1389,16 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
     }
 
     private Task probePath() {
-        if (!validateFrozenTarget()) return null;
+        if (!targetStillWorks()) return null;
         if (probeRetryTicks-- > 0) return null;
-        MinePathMaterialProbe.Result route = MinePathMaterialProbe.probe(
-                controller, activePos, params.radius(), routeGeneration, true, Set.of());
+        MinePathMaterialProbe.Result route = live.probe(
+                controller.getPlayer().blockPosition(), activePos, params.radius(), routeGeneration);
         if (!route.complete()) {
-            if (++probeFailures >= 3) terminatePathFailure(route.reason());
+            if (++probeFailures >= 3) rejectTarget(MineSkipReport.Kind.NO_ROUTE, route.reason());
             else probeRetryTicks = MinePathMaterialProbe.RETRY_TICKS;
             return null;
         }
-        MinePathMaterialProbe.Stock stock = MinePathMaterialProbe.stock(controller, ledger);
+        MinePathMaterialProbe.Stock stock = live.stock();
         if (!stock.available()) {
             terminatePathFailure(stock.reason());
             return null;
@@ -1148,8 +1444,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         if (materialChild == null) {
             // A reconstructed root derives route footing anew before excavating another source.
             if (routeFooting.isEmpty()) {
-                var route = MinePathMaterialProbe.probe(controller, pathOrigin, activePos,
-                        params.radius(), routeGeneration, true, Set.of());
+                var route = live.probe(pathOrigin, activePos, params.radius(), routeGeneration);
                 if (!route.complete()) {
                     terminatePathFailure(route.reason());
                     return null;
@@ -1165,7 +1460,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
             terminatePathFailure(pathFailure);
             return null;
         }
-        var returnedStock = MinePathMaterialProbe.stock(controller, ledger);
+        var returnedStock = live.stock();
         if (!returnedStock.available() || returnedStock.units() < materialCheckpoint.targetStock()) {
             terminatePathFailure(returnedStock.available() ? "path_material_stock_short" : returnedStock.reason());
             return null;
@@ -1185,6 +1480,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         return null;
     }
 
+    /** While path material is gathered, every change ends the run: the material belongs to this one target. */
     private boolean validateFrozenTarget() {
         if (activePos == null || activeBlockId == null || pathTargetDimension == null
                 || !pathTargetDimension.equals(controller.getWorld().dimension().location().toString())) {
@@ -1206,12 +1502,10 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
     }
 
     private void installPathScopes() {
-        Baritone baritone = (Baritone) controller.getBaritone();
         try {
-            baritone.getInventoryBehavior().setThrowawayPolicy(this, stack ->
+            live.installScopes(this, stack ->
                     materialCheckpoint == null && phase == Phase.BREAKING
-                            && MinePathMaterialProbe.maySelect(controller, ledger, stack));
-            baritone.getPathingBehavior().setPathAdmission(this, this::admitPath);
+                            && MinePathMaterialProbe.maySelect(controller, ledger, stack), this::admitPath);
         } catch (RuntimeException unavailable) {
             clearPathScopes();
             terminatePathFailure("path_material_route_unknown");
@@ -1219,10 +1513,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
     }
 
     private void clearPathScopes() {
-        if (controller == null || controller.getBaritone() == null) return;
-        Baritone baritone = (Baritone) controller.getBaritone();
-        baritone.getInventoryBehavior().clearThrowawayPolicy(this);
-        baritone.getPathingBehavior().clearPathAdmission(this);
+        live.clearScopes(this);
     }
 
     private boolean admitPath(IPath path) {
@@ -1239,7 +1530,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
             return false;
         }
         var demand = MinePathMaterialProbe.count(path, context, activePos, routeGeneration);
-        var stock = MinePathMaterialProbe.stock(controller, ledger);
+        var stock = live.stock();
         if (!demand.complete() || !stock.available() || stock.units() < demand.required()) {
             pathRecheckRequested = true;
             return false;
@@ -1334,7 +1625,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
                     totalPathExcavated(), totalPathAcquired()), true);
         }
         return new Outcome(kind, mined, noDrops, lost, block, reason,
-                totalPathAcquired(), totalPathExcavated(), pathFailure);
+                totalPathAcquired(), totalPathExcavated(), pathFailure, skipReport());
     }
 
     private void terminatePathFailure(String reason) {
@@ -1348,6 +1639,11 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
     private void reportPathFailure() {
         controller.reportAgenticProgress(Component.translatable(
                 "message.playerengine.mine.path_material_failed", pathFailureForPlayer(pathFailure)), true);
+    }
+
+    /** The same component as {@code MineCommand}'s line, so the controller drops the second copy. */
+    private void reportBlocksSkipped() {
+        controller.reportAgenticProgress(skipReport().playerLine(minedTotal, targetLabel()), true);
     }
 
     public static String pathFailureForModel(String reason) {
@@ -1438,6 +1734,10 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         } else if (cause == PartialCause.PATH_MATERIAL) {
             this.outcome = newOutcome(OutcomeKind.PARTIAL_PATH_MATERIAL, minedTotal, 0, 0,
                     targetLabel(), pathFailure);
+        } else if (cause == PartialCause.BLOCKS_SKIPPED) {
+            // Matching blocks are left in range, but all of them were given up on. Never "no more blocks".
+            this.outcome = newOutcome(OutcomeKind.PARTIAL_BLOCKS_SKIPPED, minedTotal, 0, 0,
+                    targetLabel(), MineSkipReport.REASON);
         } else if (cause == PartialCause.RANGE_EXHAUSTED) {
             // No more matching blocks within range — NOT a timeout; the bot must relocate to mine more.
             this.outcome = newOutcome(OutcomeKind.PARTIAL_RANGE_EXHAUSTED, minedTotal, 0, 0,
@@ -1460,6 +1760,8 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
                 runState.setMineDegraded(DegradationLevel.PARTIAL, "drops_unreachable");
             } else if (cause == PartialCause.PATH_MATERIAL) {
                 runState.setMineDegraded(DegradationLevel.PARTIAL, pathFailure);
+            } else if (cause == PartialCause.BLOCKS_SKIPPED) {
+                runState.setMineDegraded(DegradationLevel.PARTIAL, MineSkipReport.REASON);
             } else if (cause == PartialCause.RANGE_EXHAUSTED) {
                 runState.setMineDegraded(DegradationLevel.PARTIAL, "no_more_blocks_in_range");
             } else {
@@ -1478,6 +1780,8 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         } else if (cause == PartialCause.DROPS_UNREACHABLE || lostDrops > 0) {
             report("mined " + minedTotal + " " + describeTarget() + ", lost " + lostDrops
                     + " drop(s) (unreachable).", true);
+        } else if (cause == PartialCause.BLOCKS_SKIPPED) {
+            reportBlocksSkipped();
         } else {
             report("mined " + minedTotal + " " + describeTarget() + " (" + message + ").", true);
         }
@@ -1491,13 +1795,14 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         // Hard-failure channel (B1): write the reason to mineProgress so the executor's
         // progressForKind("mine_block") surfaces the SPECIFIC reason to the model (DESIGN.md §3).
         if (runState != null) {
-            runState.setMineProgress(reason + " mined=" + minedTotal + " noDrops=" + minedNoDrops
-                    + " lostDrops=" + lostDrops + " block=" + targetLabel() + pathProgress());
+            runState.setMineProgress(MineSkipReport.failureLine(reason, minedTotal, minedNoDrops, lostDrops,
+                    targetLabel(), pathProgress(), skipReport()));
         }
         stopChildren();
         setDebugState("FAILED:" + reason);
         this.controller.log("[Agentic] mine_block: " + reason + " (block=" + targetLabel() + ")");
         if (reason.startsWith("path_material_")) reportPathFailure();
+        else if (reason.equals(MineSkipReport.REASON)) reportBlocksSkipped();
         else report("couldn't mine " + describeTarget() + ": " + reason, true);
         if (!this.stopped()) {
             this.stop(this);
@@ -1532,7 +1837,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
             this.outcome = newOutcome(OutcomeKind.FAILED, minedTotal, minedNoDrops, lostDrops,
                     targetLabel(), pathFailure != null ? pathFailure : "interrupted");
             if (runState != null) {
-                runState.setMineProgress("interrupted" + pathProgress());
+                runState.setMineProgress(MineSkipReport.interruptedLine(pathProgress(), skipReport()));
             }
             setDebugState("FAILED:interrupted");
         }
@@ -1604,9 +1909,8 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
     /** Writes the always-rewritten factual progress token (mined / noDrops / block) for the model. */
     private void recordProgress() {
         if (runState != null) {
-            runState.setMineProgress(
-                    "mined=" + minedTotal + " noDrops=" + minedNoDrops + " lostDrops=" + lostDrops
-                            + " block=" + targetLabel() + pathProgress());
+            runState.setMineProgress(MineSkipReport.progressLine(minedTotal, minedNoDrops, lostDrops,
+                    targetLabel(), pathProgress(), skipReport()));
         }
     }
 

@@ -3,6 +3,7 @@ package com.player2.playerengine.tasks.cooking;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.agentic.resume.minecraft.FrozenFurnaceCustodyGate;
 import com.player2.playerengine.mixins.MixinAbstractFurnaceBlockEntity;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.inventory.ContainerData;
 import net.minecraft.world.item.ItemStack;
@@ -114,7 +115,7 @@ public final class FurnaceStateReader {
                 FrozenFurnaceCustodyGate.resolve(
                         frozenDimensionId,
                         world.dimension().location().toString(),
-                        () -> world.hasChunkAt(pos),
+                        () -> ChunkReadiness.isReady(world, pos),
                         () -> world.getBlockEntity(pos) instanceof AbstractFurnaceBlockEntity furnace
                                 ? furnace : null);
         if (access.status() == FrozenFurnaceCustodyGate.Status.WRONG_DIMENSION) {

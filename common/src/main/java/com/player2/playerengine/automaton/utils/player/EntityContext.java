@@ -105,7 +105,7 @@ public class EntityContext implements IEntityContext {
       BetterBlockPos feet = new BetterBlockPos(x, this.entity().getY() + 0.1251, z);
       ServerLevel world = this.world();
       if (world != null) {
-         LevelChunk chunk = ((ServerChunkManagerAccessor)world.getChunkSource()).automatone$getChunkNow((int)x << 4, (int)z << 4);
+         LevelChunk chunk = ((ServerChunkManagerAccessor)world.getChunkSource()).automatone$getChunkNow(feet.x >> 4, feet.z >> 4);
          if (chunk != null && chunk.getBlockState(feet).getBlock() instanceof SlabBlock) {
             return feet.up();
          }

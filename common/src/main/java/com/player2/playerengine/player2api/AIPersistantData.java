@@ -8,6 +8,8 @@ import java.util.Objects;
 import java.util.UUID;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.chunkloading.CompanionChunkSettings;
+import com.player2.playerengine.chunkloading.CompanionChunkSettingsStore;
 import com.player2.playerengine.player2api.Event.InfoMessage;
 import com.player2.playerengine.automaton.utils.DirUtil;
 import net.minecraft.server.MinecraftServer;
@@ -39,6 +41,9 @@ public class AIPersistantData {
     private Path moodFile;
     private String additionalPrompt = "";
     private Path additionalPromptFile;
+    /** The companion's own chunk-loading values; read by the holds from memory, never per tick from disk. */
+    private volatile CompanionChunkSettings chunkSettings = CompanionChunkSettings.UNSET;
+    private Path chunkSettingsFile;
 
     public AIPersistantData(PlayerEngineController mod, Character character) {
         this.character = character;
@@ -62,6 +67,8 @@ public class AIPersistantData {
         loadMoodFromDiskTolerant();
         this.additionalPromptFile = getAdditionalPromptFileOrNull(mod, worldRoot, this.characterId);
         loadAdditionalPromptFromDiskTolerant();
+        this.chunkSettingsFile = getChunkSettingsFileOrNull(mod, worldRoot, this.characterId);
+        loadChunkSettingsFromDisk();
     }
 
     /**
@@ -107,6 +114,13 @@ public class AIPersistantData {
             copyFileIfTargetMissing(this.additionalPromptFile, targetAdditionalPromptFile);
             this.additionalPromptFile = targetAdditionalPromptFile;
             loadAdditionalPromptFromDiskTolerant();
+        }
+
+        Path targetChunkSettingsFile = getChunkSettingsFileOrNull(mod, worldRoot, this.characterId);
+        if (targetChunkSettingsFile != null && !Objects.equals(this.chunkSettingsFile, targetChunkSettingsFile)) {
+            copyFileIfTargetMissing(this.chunkSettingsFile, targetChunkSettingsFile);
+            this.chunkSettingsFile = targetChunkSettingsFile;
+            loadChunkSettingsFromDisk();
         }
         return oldHistorySave;
     }
@@ -550,6 +564,36 @@ public class AIPersistantData {
         } catch (java.nio.file.AtomicMoveNotSupportedException e) {
             Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // Companion chunk-loading settings
+    // -------------------------------------------------------------------------
+
+    /** This companion's own switch and range (never null; unset values follow the global ones). */
+    public CompanionChunkSettings getChunkSettings() {
+        return this.chunkSettings;
+    }
+
+    /** Replaces the values in memory. Saving is {@link CompanionChunkSettingsStore#update}'s job. */
+    public void updateChunkSettings(CompanionChunkSettings settings) {
+        this.chunkSettings = settings == null ? CompanionChunkSettings.UNSET : settings;
+    }
+
+    /** Where this companion's values are read from; null while unresolvable. */
+    public Path getChunkSettingsFile() {
+        return this.chunkSettingsFile;
+    }
+
+    private void loadChunkSettingsFromDisk() {
+        this.chunkSettings = CompanionChunkSettingsStore.read(this.chunkSettingsFile);
+    }
+
+    /** Like the additional prompt: the owner's folder, or the entity-UUID folder before the owner is known. */
+    private static Path getChunkSettingsFileOrNull(PlayerEngineController mod, Path worldRoot, String characterId) {
+        Path promptFile = getAdditionalPromptFileOrNull(mod, worldRoot, characterId);
+        return promptFile == null ? null
+                : promptFile.resolveSibling(Player2NpcPersistencePaths.CHUNK_LOADING_FILE_NAME);
     }
 
     // -------------------------------------------------------------------------

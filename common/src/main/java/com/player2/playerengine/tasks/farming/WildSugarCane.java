@@ -2,6 +2,7 @@ package com.player2.playerengine.tasks.farming;
 
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.structureprotection.PlayerPlacedBlockStore;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -127,7 +128,7 @@ final class WildSugarCane {
     static BlockPos stance(PlayerEngineController controller, BlockPos top, Set<BlockPos> missed) {
         var level = controller.getWorld();
         var store = PlayerPlacedBlockStore.get();
-        if (store == null || !level.hasChunkAt(top)) return null;
+        if (store == null || !ChunkReadiness.isReady(level, top)) return null;
         String dimension = level.dimension().location().toString();
         Predicate<BlockPos> protectedAt = at -> store.contains(dimension, at);
         BlockPos base = liveBase(top, at -> level.getBlockState(at).is(Blocks.SUGAR_CANE), protectedAt);

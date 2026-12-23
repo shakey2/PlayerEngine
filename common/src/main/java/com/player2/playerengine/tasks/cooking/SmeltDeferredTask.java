@@ -41,6 +41,7 @@ import com.player2.playerengine.tasks.deferred.DeferredJobRecord;
 import com.player2.playerengine.tasks.deferred.DeferredJobStore;
 import com.player2.playerengine.tasks.deferred.DeferredProgress;
 import com.player2.playerengine.tasks.movement.GetCloseToBlockTask;
+import com.player2.playerengine.util.helpers.ChunkReadiness;
 import java.util.Locale;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -2479,7 +2480,7 @@ public final class SmeltDeferredTask extends Task
         return FrozenFurnaceCustodyGate.resolve(
                 furnaceDimensionId,
                 world.dimension().location().toString(),
-                () -> world.hasChunkAt(furnacePos),
+                () -> ChunkReadiness.isReady(world, furnacePos),
                 () -> world.getBlockEntity(furnacePos) instanceof AbstractFurnaceBlockEntity furnace
                         ? furnace : null);
     }

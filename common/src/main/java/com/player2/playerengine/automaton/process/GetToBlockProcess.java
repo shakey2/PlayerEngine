@@ -46,12 +46,16 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 
 public final class GetToBlockProcess extends BaritoneProcessHelper implements IGetToBlockProcess {
+   public static final int SCAN_WAIT_TICKS = 600;
+   private final com.player2.playerengine.automaton.cache.WorldScan.Handover scans = new com.player2.playerengine.automaton.cache.WorldScan.Handover();
+   private com.player2.playerengine.automaton.cache.WorldScan.Result lastScan;
    private BlockOptionalMeta gettingTo;
    private List<BlockPos> knownLocations;
    private List<BlockPos> blacklist;
    private BlockPos start;
    private int tickCount = 0;
    private int arrivalTickCount = 0;
+   private boolean emptyResultReported;
 
    public GetToBlockProcess(Baritone baritone) {
       super(baritone);
@@ -64,7 +68,7 @@ public final class GetToBlockProcess extends BaritoneProcessHelper implements IG
       this.start = this.ctx.feetPos();
       this.blacklist = new ArrayList<>();
       this.arrivalTickCount = 0;
-      this.rescan(new ArrayList<>(), new CalculationContext(this.baritone));
+      this.rescan(new ArrayList<>());
    }
 
    @Override
@@ -74,9 +78,13 @@ public final class GetToBlockProcess extends BaritoneProcessHelper implements IG
 
    @Override
    public synchronized PathingCommand onTick(boolean calcFailed, boolean isSafeToCancel) {
-      if (this.knownLocations == null) {
-         this.rescan(new ArrayList<>(), new CalculationContext(this.baritone));
+      var reply = this.scans.tick(SCAN_WAIT_TICKS);
+      if (reply != null) {
+         this.lastScan = reply.resolve(this.knownLocations);
+         this.knownLocations = new ArrayList<>(this.lastScan.positions());
+         this.knownLocations.removeIf(this.blacklist::contains);
       }
+      if (this.knownLocations == null) return new PathingCommand(null, PathingCommandType.REQUEST_PAUSE);
 
       if (this.knownLocations.isEmpty()) {
          if (this.baritone.settings().exploreForBlocks.get() && !calcFailed) {
@@ -92,7 +100,11 @@ public final class GetToBlockProcess extends BaritoneProcessHelper implements IG
                }
             }, PathingCommandType.FORCE_REVALIDATE_GOAL_AND_PATH);
          } else {
-            this.logDirect("No known locations of " + this.gettingTo + ", canceling GetToBlock");
+            if (!this.emptyResultReported) {
+               this.emptyResultReported = true;
+               if (this.lastScan != null && !this.lastScan.complete()) MineProcess.reportIncomplete(this.ctx, this.lastScan.lookedAtChunks(), this::logDirect);
+               else this.logDirect("No known locations of " + this.gettingTo + ", canceling GetToBlock");
+            }
             if (isSafeToCancel) {
                this.onLostControl();
             }
@@ -116,10 +128,8 @@ public final class GetToBlockProcess extends BaritoneProcessHelper implements IG
             }
          } else {
             int mineGoalUpdateInterval = this.baritone.settings().mineGoalUpdateInterval.get();
-            if (mineGoalUpdateInterval != 0 && this.tickCount++ % mineGoalUpdateInterval == 0) {
-               List<BlockPos> current = new ArrayList<>(this.knownLocations);
-               CalculationContext context = new CalculationContext(this.baritone, true);
-               PlayerEngine.getExecutor().execute(() -> this.rescan(current, context));
+            if (mineGoalUpdateInterval != 0 && this.tickCount++ % mineGoalUpdateInterval == 0 && !this.scans.pending()) {
+               this.rescan(new ArrayList<>(this.knownLocations));
             }
 
             if (goal.isInGoal(this.ctx.feetPos()) && goal.isInGoal(this.baritone.getPathingBehavior().pathStart()) && isSafeToCancel) {
@@ -174,6 +184,8 @@ public final class GetToBlockProcess extends BaritoneProcessHelper implements IG
 
    @Override
    public synchronized void onLostControl() {
+      this.scans.cancel(); this.lastScan = null;
+      this.emptyResultReported = false;
       this.gettingTo = null;
       this.knownLocations = null;
       this.start = null;
@@ -183,17 +195,21 @@ public final class GetToBlockProcess extends BaritoneProcessHelper implements IG
 
    @Override
    public String displayName0() {
-      return this.knownLocations.isEmpty()
+      return this.knownLocations == null || this.knownLocations.isEmpty()
          ? "Exploring randomly to find " + this.gettingTo + ", no known locations"
          : "Get To " + this.gettingTo + ", " + this.knownLocations.size() + " known locations";
    }
 
-   private synchronized void rescan(List<BlockPos> known, CalculationContext context) {
-      List<BlockPos> positions = MineProcess.searchWorld(
-         context, new BlockOptionalMetaLookup(this.gettingTo), 64, known, this.blacklist, Collections.emptyList()
-      );
-      positions.removeIf(this.blacklist::contains);
-      this.knownLocations = positions;
+   private void rescan(List<BlockPos> known) {
+      try {
+         var target = new BlockOptionalMetaLookup(this.gettingTo);
+         var blocked = List.copyOf(this.blacklist);
+         CalculationContext context = new CalculationContext(this.baritone, true);
+         this.scans.start(PlayerEngine.getExecutor(), () -> MineProcess.searchWorldResult(
+            context, target, 64, known, blocked, Collections.emptyList()));
+      } catch (RuntimeException unavailable) {
+         this.scans.start(Runnable::run, () -> null);
+      }
    }
 
    private Goal createGoal(BlockPos pos) {
