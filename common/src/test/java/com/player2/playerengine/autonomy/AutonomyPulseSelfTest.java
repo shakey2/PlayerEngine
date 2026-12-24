@@ -71,6 +71,8 @@ public final class AutonomyPulseSelfTest {
       runScope();
       actionLogText();
       messageText();
+      ownerAndTimeText();
+      freeTimeGiven();
       reportsAndHeard();
       System.out.println("AutonomyPulseSelfTest: all checks passed");
    }
@@ -1135,11 +1137,15 @@ public final class AutonomyPulseSelfTest {
    }
 
    private static void messageText() {
+      // Owner decision 2026-12-24 (heartbeat round 1): what the character wants, a contentment check, no examples.
       String own = """
-            Nobody is waiting for an answer, and nobody gave you a task. Earlier player messages were already handled; do not repeat them.
-            You are your own person. Decide for yourself what you want to do now, as the character described above: go by who you are, what you remember, what is around you and how you are doing.
-            Doing nothing for now is a fine choice. If you want to act, use one command. For example, you could walk somewhere nearby to explore, gather something useful, look around for something, or follow your owner for a while.
-            If there is nothing you want to say, leave "message" empty. If you do not want to act now, leave "command" empty.
+            This is your free time. Nobody is waiting for an answer, and earlier player messages were already handled; do not repeat them.
+            What, if anything, would you personally want to be different a minute from now?
+            Let your character, relationships, memories and what just happened decide what matters to you.
+            First check whether you are already content. Things nearby are not things you need just because they are there; do not invent chores, shortages or reasons to stockpile.
+            If nothing interests or worries you right now, reply {"reason":"settled","command":"","message":""}.
+            Otherwise choose one concrete outcome you care about and take one achievable step toward it with one command. Keep at an unfinished aim while it still matters, stop when you have enough, and do not repeat a failed attempt unless something changed.
+            Decide separately whether to speak. Usually leave "message" empty, even when acting.
             To see how a command works, put what you want to do in the field "lookup" and leave "command" empty.
             Lookups left: 2.""";
       equal(own, AutonomyMessage.EMPTY.autonomyText(2), "the fixed text");
@@ -1148,14 +1154,82 @@ public final class AutonomyPulseSelfTest {
       equal(own.substring(0, own.indexOf("\nTo see how")), AutonomyMessage.EMPTY.autonomyText(AutonomyMessage.NO_LOOKUP),
             "lookup not offered");
       AutonomyMessage step = new AutonomyMessage(PLAYER, "Bob", "Bob", 3, null, List.of(), List.of(), List.of());
-      equal(own.replace(own.substring(0, own.indexOf('\n')), "You are still working on a request from Bob.")
-            .replace(" For example, you could walk somewhere nearby to explore, gather something useful, look around "
-                  + "for something, or follow your owner for a while.", ""), step.autonomyText(2),
-            "a player's request");
-      for (String word : List.of("help", "work for", "serve", "build")) {
-         check(!own.contains(word), "not a worker, and no building yet: " + word);
+      equal("""
+            You are still working on a request from Bob. Take the next step toward finishing it with one command.
+            If it is finished or cannot go further, leave "command" empty and say so briefly in "message" if that helps Bob.
+            To see how a command works, put what you want to do in the field "lookup" and leave "command" empty.
+            Lookups left: 2.""", step.autonomyText(2), "a player's request");
+      // Fix rounds 1 and 2: a turn started because another companion named this one is not told that nobody waits for
+      // an answer, and is invited to answer.
+      equal("""
+            This is your free time. Earlier player messages were already handled; do not repeat them.
+            What, if anything, would you personally want to be different a minute from now?
+            Let your character, relationships, memories and what just happened decide what matters to you.
+            First check whether you are already content. Things nearby are not things you need just because they are there; do not invent chores, shortages or reasons to stockpile.
+            If nothing interests or worries you right now, reply {"reason":"settled","command":"","message":""}.
+            Otherwise choose one concrete outcome you care about and take one achievable step toward it with one command. Keep at an unfinished aim while it still matters, stop when you have enough, and do not repeat a failed attempt unless something changed.
+            Someone near you spoke to you; see heardNearby. Answer them in "message" if you want to; otherwise leave it empty.
+            To see how a command works, put what you want to do in the field "lookup" and leave "command" empty.
+            Lookups left: 2.""", AutonomyMessage.EMPTY.autonomyText(2, true), "spoken to");
+      equal(own, AutonomyMessage.EMPTY.autonomyText(2, false), "a periodic turn is unchanged");
+      equal(step.autonomyText(2), step.autonomyText(2, true), "a request is not changed by it");
+      String settled = own.substring(own.indexOf("reply {") + "reply ".length(), own.indexOf("}.\n") + 1);
+      com.google.gson.JsonObject example = com.google.gson.JsonParser.parseString(settled).getAsJsonObject();
+      check(example.size() == 3 && "settled".equals(example.get("reason").getAsString())
+            && example.get("command").getAsString().isEmpty() && example.get("message").getAsString().isEmpty(),
+            "the settled reply is valid JSON of the reply contract: " + settled);
+      for (String word : List.of("help", "work for", "serve", "build", "Doing nothing", "For example", "follow")) {
+         check(!own.contains(word), "not a worker, no building, no example that favours a command: " + word);
       }
       equal("You are Mia. Continue acting as yourself.", step.userMessage("Mia"), "userMessage");
+   }
+
+   /** Owner decision 2026-12-24 (heartbeat round 1): the envelope's owner and time fields. */
+   private static void ownerAndTimeText() {
+      equal("Alex is 13 blocks away.", AutonomyMessage.ownerLine("Alex", 13, -1, 0), "first check");
+      equal("Alex is 13 blocks away and walking away (was 3 blocks away 30 seconds ago).",
+            AutonomyMessage.ownerLine("Alex", 13, 3, 600), "walking away");
+      equal("Alex is 17 blocks away and coming closer (was 20 blocks away 1 minute ago).",
+            AutonomyMessage.ownerLine("Alex", 17, 20, 1_200), "coming closer by exactly 3 blocks");
+      equal("Alex is 5 blocks away, about where they were 2 minutes ago.",
+            AutonomyMessage.ownerLine("Alex", 5, 7, 2_419), "a change under 3 blocks");
+      equal("Alex is 1 block away, about where they were 59 seconds ago.",
+            AutonomyMessage.ownerLine("Alex", 1, 0, 1_199), "one block, under a minute");
+      equal("Alex is in another dimension.", AutonomyMessage.ownerElsewhere("Alex"), "another dimension");
+      String[][] bands = {
+            {"0", "early morning, the sun is rising"}, {"999", "early morning, the sun is rising"},
+            {"1000", "morning"}, {"4999", "morning"}, {"5000", "midday"}, {"6999", "midday"},
+            {"7000", "afternoon"}, {"10999", "afternoon"}, {"11000", "late afternoon, daylight is fading"},
+            {"11999", "late afternoon, daylight is fading"}, {"12000", "sunset, it is getting dark"},
+            {"12999", "sunset, it is getting dark"}, {"13000", "night"}, {"22299", "night"},
+            {"22300", "dawn, it is getting light"}, {"23999", "dawn, it is getting light"},
+            {"24000", "early morning, the sun is rising"}, {"241000", "morning"}, {"-1", "dawn, it is getting light"}};
+      for (String[] band : bands) {
+         equal(band[1], AutonomyMessage.timeOfDay(Long.parseLong(band[0])), "time of day at " + band[0]);
+      }
+   }
+
+   /** Owner decision 2026-12-24 (heartbeat round 1): "do your own thing" while nothing holds the pulse. */
+   private static void freeTimeGiven() {
+      Rig rig = Rig.withN(3);
+      rig.pulse.freeTimeGiven();
+      rig.expectDueAfter(40, "the choice was left to the companion");
+      equal(0, rig.beginN(), "the quiet backoff starts again");
+
+      Rig stopped = Rig.withN(3);
+      stopped.pulse.stopped(AutonomyRun.NONE);
+      stopped.pulse.freeTimeGiven();
+      stopped.expectNothing(3_000, "a stop holds");
+      stopped.pulse.resumed();
+      stopped.expectDueAfter(40, "the stop ended");
+      equal(3, stopped.beginN(), "held: the backoff stays");
+
+      Rig running = Rig.withN(3);
+      AutonomyRun run = running.run("mine dirt 3");
+      running.pulse.freeTimeGiven();
+      running.expectNothing(500, "a running command goes first");
+      running.end(run, Result.DONE, null);
+      running.expectDueAfter(40, "the command ended");
    }
 
    private static void reportsAndHeard() {

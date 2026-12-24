@@ -63,6 +63,13 @@ final class OfflineChatService extends Player2APIService {
     void scriptFailure(Exception failure) {
         replies.add(new Reply(null, failure, false));
     }
+
+    /** A failure that is held like a held reply: the request is in flight until it is closed. */
+    Reply scriptFailure(Exception failure, boolean held) {
+        Reply reply = new Reply(null, failure, held);
+        replies.add(reply);
+        return reply;
+    }
     @Nullable BudgetThresholds thresholdsOverride;
     @Nullable Path worldRoot;
     boolean followActiveBilling;

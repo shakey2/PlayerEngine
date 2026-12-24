@@ -418,12 +418,22 @@ public class AIPersistantData {
 
     synchronized ConversationHistory copyForAutonomy(com.google.gson.JsonObject envelope,
             com.player2.playerengine.retrieval.RagPromptBuilder.FullCommandCatalog catalog) {
+        return copyForAutonomy(envelope, catalog, false);
+    }
+
+    /**
+     * @param freeTime the turn has no requester: its system prompt is the free-time prompt (owner decision 2026-12-24,
+     *                 heartbeat round 1). A turn that continues a player's request keeps the ordinary prompt.
+     */
+    synchronized ConversationHistory copyForAutonomy(com.google.gson.JsonObject envelope,
+            com.player2.playerengine.retrieval.RagPromptBuilder.FullCommandCatalog catalog, boolean freeTime) {
         // Autonomy always carries its bounded, filtered command set in the envelope. A full legacy
         // catalogue here would expose player-only commands and leave no room for that envelope when
         // RAG is off. Change only the throwaway copy, preserving the durable/ordinary-turn prefix.
         if (mod == null || character == null) return this.conversationHistory.copyForAutonomy(envelope,
                 this.conversationHistory.getListJSON().get(0).get("content").getAsString(), catalog);
-        String systemPrompt = Prompts.getAINPCSystemPromptNoCommandsBlock(character, mod.getOwnerUsername());
+        String systemPrompt = freeTime ? Prompts.getAutonomySystemPrompt(character, mod.getOwnerUsername())
+                : Prompts.getAINPCSystemPromptNoCommandsBlock(character, mod.getOwnerUsername());
         return this.conversationHistory.copyForAutonomy(envelope, withRelationshipSuffix(systemPrompt), catalog);
     }
 

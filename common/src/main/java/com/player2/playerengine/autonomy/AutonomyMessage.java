@@ -20,24 +20,65 @@ public record AutonomyMessage(UUID requester, String requesterName, String payer
       return "You are " + companionName + ". Continue acting as yourself.";
    }
 
+   /**
+    * The heartbeat question of a free-time message (owner decision 2026-12-24, heartbeat round 1): what the character
+    * wants, then whether it is content; no examples, so no command is favoured.
+    */
+   static final String FREE_TIME_TEXT = """
+         This is your free time. Nobody is waiting for an answer, and earlier player messages were already handled; do not repeat them.
+         What, if anything, would you personally want to be different a minute from now?
+         Let your character, relationships, memories and what just happened decide what matters to you.
+         First check whether you are already content. Things nearby are not things you need just because they are there; do not invent chores, shortages or reasons to stockpile.
+         If nothing interests or worries you right now, reply {"reason":"settled","command":"","message":""}.
+         Otherwise choose one concrete outcome you care about and take one achievable step toward it with one command. Keep at an unfinished aim while it still matters, stop when you have enough, and do not repeat a failed attempt unless something changed.
+         Decide separately whether to speak. Usually leave "message" empty, even when acting.""";
+
+   /**
+    * For a turn started because another companion named this one (fix rounds 1 and 2): the free-time text without
+    * "nobody is waiting for an answer", and with the speech line replaced by one that invites an answer.
+    */
+   static final String SPOKEN_TO_TEXT = FREE_TIME_TEXT
+         .replace("Nobody is waiting for an answer, and earlier player messages", "Earlier player messages")
+         .replace("\nDecide separately whether to speak. Usually leave \"message\" empty, even when acting.",
+               "\nSomeone near you spoke to you; see heardNearby. Answer them in \"message\" if you want to; "
+                     + "otherwise leave it empty.");
+
+   /**
+    * A player turn's reminder while autonomous mode is on and nothing holds it (heartbeat round 1; wording of fix
+    * round 1, after the replay).
+    */
+   public static final String RESUME_OFFER = "Autonomous mode is on. Only if the player wants you to go off and decide "
+         + "for yourself (for example \"do your own thing\" or \"find something to do\"), leave command empty and add "
+         + "\"autonomy\":\"resume\" to your JSON reply, like "
+         + "{\"reason\":\"...\",\"command\":\"\",\"message\":\"...\",\"autonomy\":\"resume\"}; you will choose for "
+         + "yourself in a moment. Never add it when the player wants you to come along, follow, stay, wait or do a "
+         + "specific job.";
+   /** A player turn's reminder while a stop or an order holds autonomous mode (heartbeat round 1, fix round 1). */
+   public static final String RESUME_OFFER_HELD = "Only if the player wants you to go off and decide for yourself (for "
+         + "example \"do your own thing\" or \"find something to do\"), leave command empty and add "
+         + "\"autonomy\":\"resume\" to your JSON reply, like "
+         + "{\"reason\":\"...\",\"command\":\"\",\"message\":\"...\",\"autonomy\":\"resume\"}. That ends the current "
+         + "order. Never add it when the player wants you to come along, follow, stay, wait or do a specific job.";
+
    /** The envelope's {@code autonomy} field. */
    public String autonomyText(int lookupsLeft) {
-      boolean request = requester != null;
+      return autonomyText(lookupsLeft, false);
+   }
+
+   /**
+    * The envelope's {@code autonomy} field. spokenTo: the turn was started because another companion named this one;
+    * only a turn without a requester uses it.
+    */
+   public String autonomyText(int lookupsLeft, boolean spokenTo) {
       StringBuilder text = new StringBuilder();
-      text.append(request
-            ? "You are still working on a request from " + requesterName + "."
-            : "Nobody is waiting for an answer, and nobody gave you a task. Earlier player messages were already "
-                  + "handled; do not repeat them.");
-      text.append("\nYou are your own person. Decide for yourself what you want to do now, as the character described "
-            + "above: go by who you are, what you remember, what is around you and how you are doing.");
-      text.append("\nDoing nothing for now is a fine choice. If you want to act, use one command.");
-      if (!request) {
-         // Each example is a real command: goto, get or mine, scan, follow. Nothing that builds.
-         text.append(" For example, you could walk somewhere nearby to explore, gather something useful, look around "
-               + "for something, or follow your owner for a while.");
+      if (requester != null) {
+         text.append("You are still working on a request from ").append(requesterName)
+               .append(". Take the next step toward finishing it with one command.");
+         text.append("\nIf it is finished or cannot go further, leave \"command\" empty and say so briefly in "
+               + "\"message\" if that helps ").append(requesterName).append('.');
+      } else {
+         text.append(spokenTo ? SPOKEN_TO_TEXT : FREE_TIME_TEXT);
       }
-      text.append("\nIf there is nothing you want to say, leave \"message\" empty. If you do not want to act now, "
-            + "leave \"command\" empty.");
       if (lookupsLeft >= 0) {
          text.append("\nTo see how a command works, put what you want to do in the field \"lookup\" and leave "
                + "\"command\" empty.");
@@ -47,5 +88,66 @@ public record AutonomyMessage(UUID requester, String requesterName, String payer
          }
       }
       return text.toString();
+   }
+
+   /**
+    * The envelope's {@code owner} while the owner is in the companion's dimension (heartbeat round 1).
+    * previousDistance is negative when there is no earlier value; elapsedTicks is the game time since it.
+    */
+   public static String ownerLine(String ownerName, int distance, int previousDistance, long elapsedTicks) {
+      String now = ownerName + " is " + blocks(distance) + " away";
+      if (previousDistance < 0) {
+         return now + ".";
+      }
+      String ago = elapsed(elapsedTicks) + " ago";
+      int change = distance - previousDistance;
+      if (Math.abs(change) >= 3) {
+         return now + (change > 0 ? " and walking away" : " and coming closer") + " (was " + blocks(previousDistance)
+               + " away " + ago + ").";
+      }
+      return now + ", about where they were " + ago + ".";
+   }
+
+   /** The envelope's {@code owner} while the owner is in another dimension. */
+   public static String ownerElsewhere(String ownerName) {
+      return ownerName + " is in another dimension.";
+   }
+
+   /** The envelope's {@code time}, from {@code Level.getDayTime()}. */
+   public static String timeOfDay(long dayTime) {
+      long time = Math.floorMod(dayTime, 24_000L);
+      if (time < 1_000) {
+         return "early morning, the sun is rising";
+      }
+      if (time < 5_000) {
+         return "morning";
+      }
+      if (time < 7_000) {
+         return "midday";
+      }
+      if (time < 11_000) {
+         return "afternoon";
+      }
+      if (time < 12_000) {
+         return "late afternoon, daylight is fading";
+      }
+      if (time < 13_000) {
+         return "sunset, it is getting dark";
+      }
+      return time < 22_300 ? "night" : "dawn, it is getting light";
+   }
+
+   private static String blocks(int count) {
+      return count + (count == 1 ? " block" : " blocks");
+   }
+
+   /** Under a minute in seconds, else in whole minutes. */
+   private static String elapsed(long ticks) {
+      long seconds = Math.max(0L, ticks) / 20L;
+      if (seconds < 60L) {
+         return seconds + (seconds == 1L ? " second" : " seconds");
+      }
+      long minutes = seconds / 60L;
+      return minutes + (minutes == 1L ? " minute" : " minutes");
    }
 }
