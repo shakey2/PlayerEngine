@@ -150,6 +150,11 @@ public class AgentConversationData {
     private long greetingTurnTicket = NO_ACTIVE_TURN;
     /** That turn carries this spawn's greeting event (not only the legacy "first reply" flag). */
     private boolean greetingTurnCarriesSpawnGreeting;
+    /**
+     * That event is a first-meeting greeting, which asks for the greeting gesture; a return message does not (playtest
+     * 3). Only then is the turn's reply forced into the gesture.
+     */
+    private boolean greetingTurnForcesGesture;
     private final java.util.Map<String, UUID> requesterIds = new java.util.HashMap<>();
 
     private static short MAX_EVENT_QUEUE_SIZE = 10;
@@ -1384,6 +1389,10 @@ public class AgentConversationData {
             try {
                 if (command != null && !command.isBlank()) {
                     acceptedAutonomyRun = acceptAutonomyCommand(command, activeTurnOrigin, AutonomyPulse.TurnKind.AUTONOMY);
+                    // Its own run keeps the reply's reason for its lastActions line (owner decision 2026-12-24,
+                    // playtest 3); the pulse ignores it for a step of a player's request.
+                    var reason = reply.get("reason");
+                    pulse.aim(acceptedAutonomyRun, reason != null && reason.isJsonPrimitive() ? reason.getAsString() : null);
                     if (repeatedCommandFailureGuard.heldBack(command)) {
                         pulse.refused(acceptedAutonomyRun, "this failed twice with the same error");
                         command = null;
@@ -1795,6 +1804,8 @@ public class AgentConversationData {
         greetingTurnTicket = isGreetingResponse ? turnTicket : NO_ACTIVE_TURN;
         greetingTurnCarriesSpawnGreeting = isGreetingResponse && spawnGreeting != null
                 && containsSameEvent(selection.events(), spawnGreeting);
+        greetingTurnForcesGesture = greetingTurnCarriesSpawnGreeting
+                && AIPersistantData.asksForGreetingGesture(spawnGreeting);
         isProcessing = true;
         activeTurnOrigin = selection.origin();
         autonomyMessage = null;
@@ -2375,6 +2386,17 @@ public class AgentConversationData {
         }
     }
 
+    /**
+     * The turn of this ticket carries the first-meeting greeting: its reply is forced into the greeting gesture, it
+     * sees the core controls only and skips the decision pre-check. Any other first reply of a conversation (a return
+     * or death-revival message, a player's first message after a relocation) is an ordinary turn (owner decision
+     * 2026-12-24, playtest 3).
+     */
+    private boolean firstMeetingGreetingTurn(long turnTicket) {
+        return isGreetingResponse && turnTicket != NO_ACTIVE_TURN && greetingTurnTicket == turnTicket
+                && greetingTurnForcesGesture;
+    }
+
     /** Serializes the final ticket check, billing-bucket submission, and cancellable handle capture. */
     private synchronized boolean submitDecisionIfCurrent(
             long turnTicket,
@@ -2642,8 +2664,9 @@ public class AgentConversationData {
                     RagPromptBuilder.ALWAYS_INCLUDE_IDS, cached.hits());
         }
 
-        // Greeting turn: inject the always-include set only (no content-based retrieval yet).
-        if (isGreetingResponse) {
+        // Greeting turn: inject the always-include set only (no content-based retrieval yet). Only the first-meeting
+        // greeting's turn; any other first reply of a conversation retrieves as usual (playtest 3).
+        if (firstMeetingGreetingTurn(activeTurnTicket)) {
             updateSystemPromptAlwaysIncludeOnly();
             traceRetrieval("greeting", null);
             return null;
@@ -2713,7 +2736,8 @@ public class AgentConversationData {
             Player2PayerResolution.ApiBillingContext billing) {
         Player2ServerRuntimeConfig config = Player2ServerConfigHolder.get();
         Event.UserMessage userMsg = continuation.lastUserMsgForRag();
-        if (!config.isEnableCommandDecisions() || !continuation.playerTurn() || isGreetingResponse
+        if (!config.isEnableCommandDecisions() || !continuation.playerTurn()
+                || firstMeetingGreetingTurn(continuation.turnTicket())
                 || userMsg == null || !RagPromptBuilder.hasSubstantiveGoalText(userMsg.message(), 1) || billing == null) {
             return false;
         }
@@ -3451,8 +3475,9 @@ public class AgentConversationData {
             }
             // A response reached us = the LLM reply parsed successfully; clear the parse-retry guard.
             this.consecutiveParseFailures = 0;
-            // Only the reply of the turn that began owing the greeting is the forced gesture (fix round 2).
-            greetingResponse = this.isGreetingResponse && this.greetingTurnTicket == turnTicket;
+            // Only the reply of the turn that carries the first-meeting greeting is the forced gesture (fix round 2,
+            // playtest 3).
+            greetingResponse = firstMeetingGreetingTurn(turnTicket);
             responseOrigin = this.activeTurnOrigin;
             this.isGreetingResponse = false;
             if (!isFollowUpDecision && !isModelDeepSearchFollowUp) {

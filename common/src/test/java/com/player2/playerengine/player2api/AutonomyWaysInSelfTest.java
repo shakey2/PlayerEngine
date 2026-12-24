@@ -35,6 +35,7 @@ public final class AutonomyWaysInSelfTest {
         run(failures, "fix1 greeting before binding", AutonomyWaysInSelfTest::greetingQueuedBeforeTheOwnerIsBound);
         run(failures, "fix2 failed greeting", AutonomyWaysInSelfTest::failedGreetingDoesNotTakeThePlayersCommand);
         run(failures, "fix2 greeting and work gate", AutonomyWaysInSelfTest::greetingWaitsWhileTheWorkGateIsClosed);
+        run(failures, "pt3 first reply", AutonomyWaysInSelfTest::onlyTheFirstMeetingGreetingIsForcedIntoTheGesture);
         run(failures, "1g", AutonomyWaysInSelfTest::dimensionChange);
         run(failures, "1e", AutonomyWaysInSelfTest::ownerReturns);
         run(failures, "2b", AutonomyWaysInSelfTest::sameDimensionReloadPreservesLoadedWait);
@@ -573,6 +574,58 @@ public final class AutonomyWaysInSelfTest {
             require(greetings(f, before) == 1, "fix2: exactly one greeting");
         } finally {
             com.player2.playerengine.gate.CompanionWorkGate.install(null);
+        }
+    }
+
+    /**
+     * Owner decision 2026-12-24 (playtest 3): only the reply of the first-meeting greeting is forced into the greeting
+     * gesture. The first reply of a new body to a death revival, to a return message, or to the player's first message
+     * after a relocation (autonomy off) keeps its command.
+     */
+    private static void onlyTheFirstMeetingGreetingIsForcedIntoTheGesture() throws Exception {
+        for (String kind : java.util.List.of("revival", "return", "relocation", "first meeting")) {
+            try (var f = new AutonomyFixture()) {
+                f.backedOff();
+                if (kind.equals("relocation")) AutonomyService.setOwn(f.server, f.owner.id, f.character.id(), false);
+                f.replaceBody(kind.equals("relocation") ? net.minecraft.world.level.Level.NETHER
+                        : net.minecraft.world.level.Level.OVERWORLD, true);
+                var data = f.controller.getAIPersistantData();
+                require(AIPersistantData.asksForGreetingGesture(data.getGreetingEvent())
+                        && !AIPersistantData.asksForGreetingGesture(data.getReturnEvent("Owner"))
+                        && !AIPersistantData.asksForGreetingGesture(data.getDeathRevivalEvent("a fall")),
+                        "pt3: only the greeting event asks for the gesture");
+                AutonomyCommandsSelfTest.Probe.register(f);
+                AutonomyCommandsSelfTest.Probe.calls = 0;
+                f.transport.script(AutonomyCommandsSelfTest.command("probe clean"), false);
+                for (int i = 0; i < 4; i++) f.transport.script(AutonomyFixture.EMPTY, false);
+                int before = f.chats().size();
+                switch (kind) {
+                    case "revival" -> com.player2.playerengine.player2api.manager.ConversationManager
+                            .sendDeathRevival(f.controller, f.character, "a fall");
+                    case "return" -> com.player2.playerengine.player2api.manager.ConversationManager
+                            .sendReturnMessage(f.controller, f.character, "Owner");
+                    case "relocation" -> f.conversation.onEvent(
+                            new Event.UserMessage("Ada, run the probe", "Owner", false, f.owner.id));
+                    default -> com.player2.playerengine.player2api.manager.ConversationManager
+                            .sendGreeting(f.controller, f.character);
+                }
+                int gestures = 0;
+                boolean inGesture = false;
+                for (int i = 0; i < 400; i++) {
+                    f.ticks(1);
+                    boolean now = f.controller.getUserTaskChain().getCurrentTask()
+                            instanceof com.player2.playerengine.tasks.movement.BodyLanguageTask;
+                    if (now && !inGesture) gestures++;
+                    inGesture = now;
+                    if (i % 50 == 0) f.conversation.clearTtsCooldown();
+                }
+                f.settle();
+                boolean forced = kind.equals("first meeting");
+                require(f.chats().size() > before && !f.isAutonomy(before), "pt3: the first turn of the new body " + kind);
+                require(AutonomyCommandsSelfTest.Probe.calls == (forced ? 0 : 1),
+                        "pt3: " + kind + (forced ? ": the reply is the greeting gesture" : ": the reply's command runs"));
+                require(gestures == (forced ? 1 : 0), "pt3: " + kind + " gestures " + gestures);
+            }
         }
     }
 

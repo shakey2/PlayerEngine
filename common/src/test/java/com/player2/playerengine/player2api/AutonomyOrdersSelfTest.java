@@ -47,11 +47,13 @@ public final class AutonomyOrdersSelfTest {
         run(failures, "11b off", AutonomyOrdersSelfTest::withAutonomyOffALatePlanStarts);
         run(failures, "12 orders", AutonomyOrdersSelfTest::ordersKeepTheSavedState);
         run(failures, "12b asked job", () -> anOrderWaitsForARunningJob(false));
-        run(failures, "12b own job", () -> anOrderWaitsForARunningJob(true));
+        // Owner decision 2026-12-24 (playtest 3): an order cuts off any job the companion chose itself.
+        run(failures, "12b own job", () -> anOrderCancelsAnOwnJob("goto 500 64 500", "hero"));
+        run(failures, "12b continued request", AutonomyOrdersSelfTest::anOrderWaitsForAContinuedRequest);
         run(failures, "12b second step", AutonomyOrdersSelfTest::anOrderWaitsForTheSecondPart);
         run(failures, "12b stop", AutonomyOrdersSelfTest::aStopEndsTheJobAndTheOrder);
-        run(failures, "12b own follow", () -> anOrderCancelsAnOwnEndlessJob("follow", "set_default_state IDLE"));
-        run(failures, "12b own fish", () -> anOrderCancelsAnOwnEndlessJob("fish", "hero"));
+        run(failures, "12b own follow", () -> anOrderCancelsAnOwnJob("follow", "set_default_state IDLE"));
+        run(failures, "12b own fish", () -> anOrderCancelsAnOwnJob("fish", "hero"));
         for (String plan : PLANS) for (boolean stop : new boolean[]{false, true}) {
             run(failures, "12c " + (stop ? "stop " : "order ") + plan, () -> aLatePlanEndsTheHold(plan, stop));
         }
@@ -296,7 +298,33 @@ public final class AutonomyOrdersSelfTest {
         }
     }
 
-    private static void anOrderCancelsAnOwnEndlessJob(String job, String order) throws Exception {
+    /**
+     * A step that continues a player's request is the player's job: an order waits for it, as for any job a player
+     * asked for (owner decision 2026-12-24, playtest 3, keeps this).
+     */
+    private static void anOrderWaitsForAContinuedRequest() throws Exception {
+        try (var f = started()) {
+            say(f, "go there for me", command("probe clean"));
+            f.conversation.clearTtsCooldown();
+            int before = f.chats().size();
+            f.transport.script(command("goto 500 64 500"), false);
+            f.advanceToRequest(before);
+            f.settle();
+            f.conversation.clearTtsCooldown();
+            require(f.isAutonomy(before) && f.envelope(before).get("autonomy").getAsString()
+                    .startsWith("You are still working on a request from Owner."), "12b: the request goes on");
+            f.ticks(3);
+            AutonomyRun step = f.pulse().openRun();
+            require(working(f) && step != AutonomyRun.NONE && step.requester() != null && !step.ownChoice(),
+                    "12b: its next step runs " + log(f));
+            var job = f.controller.getUserTaskChain().getCurrentTask();
+            guard(f, "running job is finished first", "order_waiting");
+            require(f.controller.getUserTaskChain().getCurrentTask() == job && order(f) == CompanionDefaultState.HERO
+                    && !step.dropped(), "12b: the step goes on");
+        }
+    }
+
+    private static void anOrderCancelsAnOwnJob(String job, String order) throws Exception {
         try (var f = started()) {
             byte[] saved = behavior(f);
             f.body.inventory.setItem(0, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.FISHING_ROD));
@@ -381,12 +409,22 @@ public final class AutonomyOrdersSelfTest {
             require(body(f) == CompanionDefaultExecutionStatus.ACTIVE_HERO, "12e: it guards while the plan is made");
             release(f, plan);
             f.ticks(1);
-            require(working(f) && order(f) == CompanionDefaultState.HERO, "12e: the job runs and the order stays");
-            silent(f, 100, "12e: during the job");
-            f.controller.getUserTaskChain().cancel(f.controller);
-            f.ticks(3);
-            require(log(f).stream().filter(line -> line.startsWith("agentic")).count() == 1 && f.pulse().openRun() == AutonomyRun.NONE,
-                    "12e: ended once " + log(f));
+            if (own) {
+                // Owner decision 2026-12-24 (playtest 3): the order cuts off her own plan too; it starts no job.
+                require(!working(f) && order(f) == CompanionDefaultState.HERO, "12e: her own plan starts nothing");
+                f.ticks(3);
+                var agentic = log(f).stream().filter(line -> line.startsWith("agentic")).toList();
+                require(agentic.size() == 1 && agentic.get(0).startsWith("agentic do it CANCELLED")
+                        && f.pulse().openRun() == AutonomyRun.NONE,
+                        "12e: cancelled once " + log(f));
+            } else {
+                require(working(f) && order(f) == CompanionDefaultState.HERO, "12e: the job runs and the order stays");
+                silent(f, 100, "12e: during the job");
+                f.controller.getUserTaskChain().cancel(f.controller);
+                f.ticks(3);
+                require(log(f).stream().filter(line -> line.startsWith("agentic")).count() == 1 && f.pulse().openRun() == AutonomyRun.NONE,
+                        "12e: ended once " + log(f));
+            }
             require(order(f) == CompanionDefaultState.HERO && body(f) == CompanionDefaultExecutionStatus.ACTIVE_HERO, "12e: then it guards");
             int before = f.chats().size();
             for (int i = 0; i < 3; i++) f.transport.script(EMPTY, false);

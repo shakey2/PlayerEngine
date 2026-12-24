@@ -110,7 +110,8 @@ public final class SetDefaultStateCommand extends Command {
 
     /**
      * With autonomous mode on, the state is an order: it is not saved as the default state, and it ends with the
-     * player's next job. A running job is finished first, except the companion's own endless one.
+     * player's next job. A running job a player asked for is finished first; a job the companion chose itself is
+     * cancelled at once (owner decision 2026-12-24, playtest 3).
      */
     private static void applyOrder(
             PlayerEngineController mod,

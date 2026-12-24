@@ -269,8 +269,21 @@ public class AIPersistantData {
         conversationHistory.clear();
     }
 
+    /**
+     * The greeting event asks for the greeting gesture only; the reply of its turn is forced into it. A return or
+     * death-revival message has no such suffix (Q3 default) and its reply keeps its command.
+     */
+    private static final String GREETING_GESTURE_SUFFIX =
+            " IMPORTANT: SINCE THIS IS THE FIRST MESSAGE, ONLY USE COMMAND `bodylang greeting`";
+
+    /** True for a greeting event of {@link #getGreetingEvent}: its turn's reply is forced into the greeting gesture. */
+    static boolean asksForGreetingGesture(Event event) {
+        return event instanceof InfoMessage info && info.message() != null
+                && info.message().endsWith(GREETING_GESTURE_SUFFIX);
+    }
+
     public Event getGreetingEvent() {
-        String suffix = " IMPORTANT: SINCE THIS IS THE FIRST MESSAGE, ONLY USE COMMAND `bodylang greeting`";
+        String suffix = GREETING_GESTURE_SUFFIX;
         if (conversationHistory.isLoadedFromFile()) {
             return (new InfoMessage("You want to welcome user back." + suffix));
         } else {

@@ -289,8 +289,8 @@ public final class AutonomyPulse {
    }
 
    /**
-    * The ORDER hold now belongs to the request of by. The companion's own endless job makes way for the order, see
-    * {@link #takeJobToCancel}.
+    * The ORDER hold now belongs to the request of by. Any job the companion chose itself makes way for the order
+    * (owner decision 2026-12-24, playtest 3), see {@link #takeJobToCancel}.
     */
    public synchronized void ordered(AutonomyRun by) {
       authorityRevision++;
@@ -305,9 +305,22 @@ public final class AutonomyPulse {
       quiet = false;
       forgetRequest();
       dropUnstartedAutonomyRuns(by);
-      if (open != null && open != by && ownEndless(open)) {
-         cancelOpenJob();
+      // Owner decision 2026-12-24 (playtest 3): an order cuts off any job the companion chose itself, not only an
+      // endless one, and a plan of its own that is still being made. Dropped, so a late plan or a later part of its
+      // line starts nothing more.
+      for (AutonomyRun run : List.copyOf(runs)) {
+         if (run != by && ownJob(run)) {
+            if (run == open && !run.planning) {
+               jobToCancel = run; // a plan being made has no job yet; dropped, it gets none
+            }
+            drop(run);
+         }
       }
+   }
+
+   /** A job the companion chose itself (no requester) that has begun. */
+   private static boolean ownJob(AutonomyRun run) {
+      return run.ownChoice() && run.stage == AutonomyRun.Stage.STARTED;
    }
 
    /**
@@ -536,6 +549,16 @@ public final class AutonomyPulse {
       return run;
    }
 
+   /**
+    * The reason of the free-time reply that started run, kept for its lastActions line (owner decision 2026-12-24,
+    * playtest 3). Only for the companion's own runs; a player's run or a step of a player's request keeps none.
+    */
+   public synchronized void aim(AutonomyRun run, String reason) {
+      if (mine(run) && run.ownChoice()) {
+         run.aim = ActionLog.aim(reason);
+      }
+   }
+
    /** Right before the command runs; false = drop it. -> RUNNING. */
    public synchronized boolean start(AutonomyRun run) {
       if (!mine(run)) {
@@ -605,9 +628,10 @@ public final class AutonomyPulse {
    }
 
    /**
-    * The companion's own endless job that has to be cancelled now with {@code UserTaskChain.cancel}, or NONE; each one
-    * is returned once. Ask right after {@link #tick} and {@link #ordered}. Its run is closed already, so the end
-    * that the cancel reports only reaches the log.
+    * The companion's own job that has to be cancelled now with {@code UserTaskChain.cancel}, or NONE: an endless one at
+    * its time limit, or any own job when an order comes. Each one is returned once. Ask right after {@link #tick} and
+    * {@link #ordered}. Its run is closed already (dropped, for an order), so the end that the cancel reports only
+    * reaches the log.
     */
    public synchronized AutonomyRun takeJobToCancel() {
       AutonomyRun run = jobToCancel;
@@ -748,7 +772,7 @@ public final class AutonomyPulse {
 
    private void record(AutonomyRun run, CommandNote note) {
       if (!AutonomyCommands.onlyGestures(run.commandLine())) {
-         log.record(run.id(), note, lastTick);
+         log.record(run.id(), note, lastTick, run.aim);
       }
    }
 
