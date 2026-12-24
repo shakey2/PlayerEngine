@@ -707,3 +707,104 @@ def companionWorkGateSelfTest = tasks.register('companionWorkGateSelfTest', Java
 tasks.named('check') {
     dependsOn companionWorkGateSelfTest
 }
+
+def retrievalConfidenceSelfTest = tasks.register('retrievalConfidenceSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic English retrieval confidence probes, including autonomous-mode intent wording.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.retrieval.RetrievalConfidenceSelfTest')
+    enableAssertions = true
+}
+
+def promptCompactionSelfTest = tasks.register('promptCompactionSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs compact prompt contract and legacy compatibility checks.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.PromptCompactionSelfTest')
+    enableAssertions = true
+}
+
+tasks.named('check') {
+    dependsOn retrievalConfidenceSelfTest
+    dependsOn promptCompactionSelfTest
+}
+
+def autonomySettingsSelfTest = tasks.register('autonomySettingsSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks autonomous mode settings and storage: the effective value, autonomy.json and orders.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass.set('com.player2.playerengine.autonomy.AutonomySettingsSelfTest')
+    enableAssertions = true
+}
+
+tasks.named('check') {
+    dependsOn autonomySettingsSelfTest
+}
+
+def autonomyPulseSelfTest = tasks.register('autonomyPulseSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks the autonomous mode pulse: transitions, waits, safety net, call limit and the cost table.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass.set('com.player2.playerengine.autonomy.AutonomyPulseSelfTest')
+    enableAssertions = true
+}
+
+tasks.named('check') {
+    dependsOn autonomyPulseSelfTest
+}
+
+def autonomyConversationSelfTest = tasks.register('autonomyConversationSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks autonomous conversation history, command exposure, request attribution and existing conversation contracts.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.AutonomyConversationSelfTest')
+    systemProperty 'playerengine.selftest.offline', 'true'
+    enableAssertions = true
+}
+
+tasks.named('check') {
+    dependsOn autonomyConversationSelfTest
+}
+
+def autonomyWaysInSelfTest = tasks.register('autonomyWaysInSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks autonomous mode entry through production conversation/controller hooks.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.AutonomyWaysInSelfTest')
+    systemProperty 'playerengine.selftest.offline', 'true'
+    enableAssertions = true
+}
+
+tasks.named('check') {
+    dependsOn autonomyWaysInSelfTest
+}
+
+def autonomyCommandsSelfTest = tasks.register('autonomyCommandsSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks how the commands of an autonomous companion start, end and report, on the production path.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.AutonomyCommandsSelfTest')
+    systemProperty 'playerengine.selftest.offline', 'true'
+    enableAssertions = true
+}
+
+def autonomyOrdersSelfTest = tasks.register('autonomyOrdersSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks what an order or a stop holds back and which job ends it, also for plans that arrive late.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.AutonomyOrdersSelfTest')
+    systemProperty 'playerengine.selftest.offline', 'true'
+    enableAssertions = true
+}
+
+tasks.named('check') {
+    dependsOn autonomyCommandsSelfTest, autonomyOrdersSelfTest
+}

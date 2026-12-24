@@ -1,5 +1,6 @@
 package com.player2.playerengine.commands.base;
 
+import com.player2.playerengine.autonomy.AutonomyRun;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.chains.UserTaskChain;
 import com.player2.playerengine.executor.StopReason;
@@ -83,6 +84,11 @@ public class CommandExecutor {
          // Work gate (staging-only feature) reserved this companion between parts: no further part runs.
          cancellation = StopReason.CANCELLED_OPERATOR;
       }
+      AutonomyRun run = AutonomyRun.current();
+      if (index > 0 && cancellation == null && run.dropped()) {
+         // A stop came after this line began.
+         cancellation = StopReason.CANCELLED_OPERATOR;
+      }
       if (index > 0 && cancellation != null) {
          // Stop the old command sequence before another part can run asynchronously. A fresh
          // command dispatched inside this callback captured this same context and remains valid.
@@ -129,13 +135,14 @@ public class CommandExecutor {
                // so a degraded-but-successful part never silently drops a later command.
                // A later part that runs when this one finishes (often on a later tick) stays in the telemetry dispatch
                // scope of the captured command this line belongs to (plan 3 F2, ZAR-669 S5); no-op otherwise.
+               // The autonomy run is carried the same way, so a job of a later part counts for the same request.
                TaskOutcomeTelemetry.Command telemetryCommand = TaskOutcomeTelemetry.currentDispatch();
-               command.run(
+               command.forRun(this.mod).run(
                   this.mod,
                   part,
-                   TaskOutcomeTelemetry.inDispatch(telemetryCommand, () -> this.executeRecursive(commands, parts,
-                         index + 1, dispatchContext, accumulatedNote, onFinish, onFinishWithNote, onDurablyReported,
-                         onCancelled, getException)),
+                   TaskOutcomeTelemetry.inDispatch(telemetryCommand, AutonomyRun.carry(() -> this.executeRecursive(
+                         commands, parts, index + 1, dispatchContext, accumulatedNote, onFinish, onFinishWithNote,
+                         onDurablyReported, onCancelled, getException))),
                   error -> {
                      StopReason cancelled = cancellationSince(dispatchContext);
                      if (cancelled != null) {
@@ -144,9 +151,10 @@ public class CommandExecutor {
                         getException.accept(error);
                      }
                   },
-                  (note) -> TaskOutcomeTelemetry.dispatch(telemetryCommand, () -> this.executeRecursive(
-                        commands, parts, index + 1, dispatchContext, joinNotes(accumulatedNote, note), onFinish,
-                        onFinishWithNote, onDurablyReported, onCancelled, getException)),
+                  (note) -> TaskOutcomeTelemetry.dispatch(telemetryCommand, () -> AutonomyRun.inScope(run,
+                        () -> this.executeRecursive(commands, parts, index + 1, dispatchContext,
+                              joinNotes(accumulatedNote, note), onFinish, onFinishWithNote, onDurablyReported,
+                              onCancelled, getException))),
                   onDurablyReported);
             }
          } catch (CommandException var9) {

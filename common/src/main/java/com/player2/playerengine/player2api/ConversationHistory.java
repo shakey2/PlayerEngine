@@ -160,7 +160,7 @@ public class ConversationHistory {
       List<JsonObject> candidate = new ArrayList<>(this.conversationHistory);
       candidate.add(Utils.deepCopy(text));
       boolean compactionEligible = false;
-      if (candidate.size() > MAX_HISTORY && doCutOff) {
+      if (ordinarySize(candidate) > MAX_HISTORY && doCutOff) {
          if (this.historyFile != null && (!this.recoveryReceiptMetadataHealthy
                || !this.isCurrentAuthority(this.historyFile.toAbsolutePath().normalize()))) {
             LOGGER.warn("Conversation-summary deferred reason=PERSISTENCE_AUTHORITY_UNAVAILABLE");
@@ -213,7 +213,7 @@ public class ConversationHistory {
    /** Called only under the history monitor, after raw admission has committed. No network work here. */
    private void scheduleCompaction(Player2APIService player2apiService) {
       if (pendingCompaction != null || player2apiService == null
-            || conversationHistory.size() <= MAX_HISTORY) return;
+            || ordinarySize(conversationHistory) <= MAX_HISTORY) return;
       if (!hasCompactionAuthority()) return;
       if (lastCompactionAttemptRevision == historyRevision && nextCompactionRetryNanos != 0L
             && System.nanoTime() - nextCompactionRetryNanos < 0L) return;
@@ -256,6 +256,7 @@ public class ConversationHistory {
          List<JsonObject> retained = new ArrayList<>();
          List<JsonObject> sources = new ArrayList<>();
          for (int i = 1; i < tailStart; i++) {
+            if (isAutonomyReply(snapshot.get(i))) continue;
             if (keep.contains(i)) retained.add(snapshot.get(i));
             else sources.add(snapshot.get(i));
          }
@@ -274,6 +275,7 @@ public class ConversationHistory {
             candidate.add(summary);
             candidate.addAll(retained);
             candidate.addAll(conversationHistory.subList(tailStart, conversationHistory.size()));
+            candidate.removeIf(ConversationHistory::isAutonomyReply);
             if (historyFile != null) {
                try {
                   writeSnapshot(candidate, recoveryFeedbackReceipts);
@@ -835,6 +837,96 @@ public class ConversationHistory {
       objectToAdd.addProperty("role", "assistant");
       objectToAdd.addProperty("content", LogEgressGuard.capForModel(messageText, "assistant"));
       this.addHistory(objectToAdd, true, player2apiService);
+   }
+
+   private static final String AUTONOMY_REPLY = "_playerengine_autonomy";
+
+   private static boolean isAutonomyReply(JsonObject entry) {
+      return entry.has(AUTONOMY_REPLY) && entry.get(AUTONOMY_REPLY).isJsonPrimitive()
+            && "true".equals(entry.get(AUTONOMY_REPLY).getAsString());
+   }
+
+   private static long ordinarySize(List<JsonObject> entries) {
+      return entries.stream().filter(entry -> !isAutonomyReply(entry)).count();
+   }
+
+   /** A spoken autonomous line never starts compaction and never displaces real chat. */
+   public synchronized void addAutonomyReply(String text) {
+      if (text == null || text.isBlank()) return;
+      if (historyFile != null && (!recoveryReceiptMetadataHealthy
+            || !isCurrentAuthority(historyFile.toAbsolutePath().normalize()))) return;
+      String bounded = LogEgressGuard.capForModel(text.substring(0, Math.min(300, text.length())), "assistant");
+      List<JsonObject> candidate = new ArrayList<>(conversationHistory);
+      if (candidate.size() > 1 && isAutonomyReply(candidate.get(candidate.size() - 1))) {
+         candidate.remove(candidate.size() - 1);
+      }
+      while (candidate.stream().filter(ConversationHistory::isAutonomyReply).count() >= 3
+            || candidate.size() >= MAX_PENDING_HISTORY) {
+         int oldest = -1;
+         for (int i = 1; i < candidate.size(); i++) {
+            if (isAutonomyReply(candidate.get(i))) { oldest = i; break; }
+         }
+         if (oldest < 0) return;
+         candidate.remove(oldest);
+      }
+      JsonObject reply = new JsonObject();
+      reply.addProperty("role", "assistant");
+      reply.addProperty("content", bounded);
+      reply.addProperty(AUTONOMY_REPLY, true);
+      candidate.add(reply);
+      if (historyFile != null) {
+         try { writeSnapshot(candidate, recoveryFeedbackReceipts); }
+         catch (IOException | RuntimeException unavailable) { return; }
+      }
+      conversationHistory.clear();
+      conversationHistory.addAll(candidate);
+   }
+
+   /** Saved prefix plus one ephemeral envelope. No writes, trimming or summary demand. */
+   synchronized ConversationHistory copyForAutonomy(JsonObject envelope) {
+      return copyForAutonomy(envelope, conversationHistory.get(0).get("content").getAsString());
+   }
+
+   /** The throwaway request can use the static prompt even when ordinary turns keep the full catalogue. */
+   synchronized ConversationHistory copyForAutonomy(JsonObject envelope, String systemPrompt) {
+      return copyForAutonomy(envelope, systemPrompt, null);
+   }
+
+   synchronized ConversationHistory copyForAutonomy(JsonObject envelope, String systemPrompt,
+         com.player2.playerengine.retrieval.RagPromptBuilder.FullCommandCatalog catalog) {
+      ConversationHistory copy = new ConversationHistory(systemPrompt);
+      copy.fullCommandCatalog = catalog;
+      for (int i = 1; i < conversationHistory.size(); i++) {
+         copy.conversationHistory.add(Utils.deepCopy(conversationHistory.get(i)));
+      }
+      JsonObject tail = new JsonObject();
+      tail.addProperty("role", "user");
+      JsonObject context = envelope.deepCopy();
+      JsonObject fixed = new JsonObject();
+      for (String field : List.of("userMessage", "autonomy")) {
+         if (context.has(field)) fixed.add(field, context.remove(field));
+      }
+      // Reserve the fixed identity/autonomy instructions as well as the indivisible command block.
+      String bounded = LogEgressGuard.cappedStatusEnvelope(context.toString(),
+            copy.conversationHistory.get(0).get("content").getAsString() + fixed + " ".repeat(64), catalog);
+      if (bounded == null) return null;
+      JsonObject result = com.google.gson.JsonParser.parseString(bounded).getAsJsonObject();
+      fixed.entrySet().forEach(entry -> result.add(entry.getKey(), entry.getValue()));
+      tail.addProperty("content", result.toString());
+      copy.conversationHistory.add(tail);
+      return copy;
+   }
+
+   /** Only used on the throwaway status copy. Peer hearing is never persisted. */
+   synchronized void addHeardNearby(List<String> lines) {
+      if (lines == null || lines.isEmpty() || conversationHistory.size() < 2) return;
+      JsonObject last = conversationHistory.get(conversationHistory.size() - 1);
+      if (!"user".equals(last.get("role").getAsString())) return;
+      JsonObject envelope = com.google.gson.JsonParser.parseString(last.get("content").getAsString()).getAsJsonObject();
+      envelope.addProperty("heardNearby", String.join("\n", lines));
+      String bounded = LogEgressGuard.cappedStatusEnvelope(envelope.toString(),
+            conversationHistory.get(0).get("content").getAsString(), fullCommandCatalog);
+      last.addProperty("content", bounded == null ? "{\"contextNotice\":\"Required command instructions did not fit the request limit.\"}" : bounded);
    }
 
    public synchronized List<JsonObject> getListJSON() {

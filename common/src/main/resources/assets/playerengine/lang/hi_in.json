@@ -327,5 +327,13 @@
   "command.playerengine.chunks.not_forced": "%3$s में चंक [%1$s, %2$s] फ़ोर्स लोड नहीं है।",
   "message.playerengine.farming.setup.cane.failed": "%s पर गन्ने की खाई बनाना विफल रहा: %s (%s जीवित गन्ने के आधार, %s खाली जगहें; इस बार %s लगाए गए)।",
   "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%s पर गन्ने की खाई बनाना विफल रहा: %s। जीवित गन्ने के आधारों और खाली जगहों की मौजूदा संख्या जाँची नहीं जा सकी; इस बार %s लगाए गए।",
+  "message.playerengine.autonomy.call_failed": "%s अभी खुद से काम नहीं कर पा रहा क्योंकि Player2 ने जवाब नहीं दिया। वह फिर कोशिश करेगा।",
+  "message.playerengine.autonomy.no_joules": "%s ने खुद से काम करना फिलहाल रोक दिया है: आपके Player2 खाते में Joules खत्म हो गए हैं।",
+  "message.playerengine.autonomy.call_limit": "%s “%s” पूरा नहीं कर सका: खुद से काम करने के लिए फिलहाल मिली सभी Player2 कॉल खत्म हो चुकी हैं।",
+  "message.playerengine.autonomy.order_idle": "%s यहीं रुकता है। किसी और काम के बाद, या जब आप जारी रखने को कहें, वह फिर खुद से काम करेगा।",
+  "message.playerengine.autonomy.order_hero": "%s इस जगह पर पहरा देता है। किसी और काम के बाद, या जब आप जारी रखने को कहें, वह फिर खुद से काम करेगा।",
+  "message.playerengine.autonomy.order_follow_owner": "%s आपके पीछे चलता है। किसी और काम के बाद, या जब आप जारी रखने को कहें, वह फिर खुद से काम करेगा।",
+  "message.playerengine.autonomy.order_waiting": "%s पहले अपना मौजूदा काम पूरा करता है, फिर आपका कहा करता है।",
+  "message.playerengine.autonomy.order_not_saved": "%s आपका कहा करता है, पर इसे सहेजा नहीं जा सका। आपके जाने या सर्वर बंद होने पर इसे भुला दिया जाएगा।",
   "message.playerengine.conversation.history_not_saved": "हाल की बातचीत सहेजी नहीं जा सकी।"
 }

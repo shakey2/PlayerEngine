@@ -431,6 +431,34 @@ public final class Player2NpcPersistencePaths {
     }
 
     // -------------------------------------------------------------------------
+    // Autonomous-mode paths
+    // -------------------------------------------------------------------------
+
+    /** Filename for a companion's own autonomy switch and order. */
+    public static final String AUTONOMY_FILE_NAME = "autonomy.json";
+    /** Filename of the per-world starting value of autonomous mode. */
+    public static final String AUTONOMY_START_FILE_NAME = "autonomy_start.json";
+
+    /** {@code .../persistentdata/owners/<ownerUuid>/<characterId>/autonomy.json}. */
+    public static Path autonomyFile(Path worldRoot, UUID ownerUuid, String characterId) {
+        return characterDirectory(worldRoot, ownerUuid, CompanionCharacterId.of(characterId))
+                .resolve(AUTONOMY_FILE_NAME);
+    }
+
+    public static Path autonomyFile(MinecraftServer server, UUID ownerUuid, String characterId) {
+        return autonomyFile(server.getWorldPath(LevelResource.ROOT), ownerUuid, characterId);
+    }
+
+    /** {@code .../persistentdata/autonomy_start.json}. */
+    public static Path autonomyStartFile(Path worldRoot) {
+        return persistentDataRoot(worldRoot).resolve(AUTONOMY_START_FILE_NAME);
+    }
+
+    public static Path autonomyStartFile(MinecraftServer server) {
+        return autonomyStartFile(server.getWorldPath(LevelResource.ROOT));
+    }
+
+    // -------------------------------------------------------------------------
     // Deferred-job store paths (WS7)
     // -------------------------------------------------------------------------
 

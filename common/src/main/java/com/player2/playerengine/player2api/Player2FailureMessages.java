@@ -5,10 +5,10 @@ import com.player2.playerengine.player2api.utils.HttpApiException;
 import com.player2.playerengine.player2api.utils.LlmJsonParseException;
 
 /**
- * Converts Player2 transport failures into bounded, code-owned conversation signals.
+ * Converts local budget denials and Player2 transport failures into bounded conversation signals.
  *
  * <p>Exception messages and HTTP response bodies are deliberately never inspected for user-facing
- * detail here. Only typed status/size information reaches the model or the player-reporting path.
+ * detail here. Only typed failure categories reach the model or the player-reporting path.
  */
 public final class Player2FailureMessages {
     static final String PREFIX = "PLAYER2_FAILURE:";
@@ -42,7 +42,7 @@ public final class Player2FailureMessages {
 
     /**
      * Returns a bounded internal signal. Known parse/shape signals retain their existing retry
-     * semantics; every other exception becomes a fixed status/size/request category.
+     * semantics. A local denial keeps its budget signal separate from remote failures.
      */
     public static String signalFor(Throwable failure) {
         if (failure instanceof LlmJsonParseException) {
@@ -51,6 +51,10 @@ public final class Player2FailureMessages {
         if (failure instanceof Player2APIService.InvalidTextResponseException shapeFailure) {
             return Player2APIService.InvalidTextResponseException.SENTINEL + ": "
                     + shapeFailure.failure().name();
+        }
+
+        if (failure instanceof Player2APIService.BudgetDeniedException) {
+            return Player2APIService.BudgetDeniedException.SIGNAL;
         }
 
         HttpApiException httpFailure = findCause(failure, HttpApiException.class);
@@ -64,10 +68,13 @@ public final class Player2FailureMessages {
     }
 
     static boolean isFailureSignal(String signal) {
-        return kindFor(signal) != null;
+        return Player2APIService.BudgetDeniedException.SIGNAL.equals(signal) || kindFor(signal) != null;
     }
 
     static String modelFeedback(String signal) {
+        if (Player2APIService.BudgetDeniedException.SIGNAL.equals(signal)) {
+            return "The local budget limit prevented sending the chat request. No model response was received. Do not claim success.";
+        }
         Kind kind = kindFor(signal);
         if (kind == null) {
             kind = Kind.REQUEST_FAILED;
@@ -78,6 +85,9 @@ public final class Player2FailureMessages {
     }
 
     static String kindCode(String signal) {
+        if (Player2APIService.BudgetDeniedException.SIGNAL.equals(signal)) {
+            return "budget_hard_limit";
+        }
         Kind kind = kindFor(signal);
         return kind == null ? Kind.REQUEST_FAILED.code : kind.code;
     }

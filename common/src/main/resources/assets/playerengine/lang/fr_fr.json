@@ -337,5 +337,13 @@
   "command.playerengine.chunks.not_forced": "Le chunk [%1$s, %2$s] dans %3$s n'est pas à chargement forcé.",
   "message.playerengine.farming.setup.cane.failed": "La préparation de la tranchée de canne à sucre en %s a échoué : %s (%s bases de canne vivantes, %s emplacements libres ; %s plantées cette fois-ci).",
   "message.playerengine.farming.setup.cane.failed_counts_unavailable": "La préparation de la tranchée de canne à sucre en %s a échoué : %s. Le nombre actuel de bases de canne vivantes et d’emplacements libres n’a pas pu être vérifié ; %s plantées cette fois-ci.",
+  "message.playerengine.autonomy.call_failed": "%s ne peut pas agir de sa propre initiative pour le moment, car Player2 n'a pas répondu. Un nouvel essai aura lieu.",
+  "message.playerengine.autonomy.no_joules": "%s n'agit plus de sa propre initiative pour l'instant : ton compte Player2 n'a plus de Joules.",
+  "message.playerengine.autonomy.call_limit": "%s n'a pas pu terminer « %s » : tous les appels Player2 permis pour agir de sa propre initiative sont épuisés pour le moment.",
+  "message.playerengine.autonomy.order_idle": "%s reste ici. Ton compagnon agira de nouveau de sa propre initiative après une autre tâche, ou quand tu lui diras de continuer.",
+  "message.playerengine.autonomy.order_hero": "%s garde cet endroit. Ton compagnon agira de nouveau de sa propre initiative après une autre tâche, ou quand tu lui diras de continuer.",
+  "message.playerengine.autonomy.order_follow_owner": "%s te suit. Ton compagnon agira de nouveau de sa propre initiative après une autre tâche, ou quand tu lui diras de continuer.",
+  "message.playerengine.autonomy.order_waiting": "%s termine d'abord sa tâche actuelle, puis fait ce que tu as dit.",
+  "message.playerengine.autonomy.order_not_saved": "%s fait ce que tu as dit, mais cela n'a pas pu être enregistré. Ce sera oublié quand tu partiras ou que le serveur s'arrêtera.",
   "message.playerengine.conversation.history_not_saved": "La conversation récente n'a pas pu être enregistrée."
 }

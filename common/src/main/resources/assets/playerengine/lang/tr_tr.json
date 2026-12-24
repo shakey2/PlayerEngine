@@ -365,5 +365,13 @@
   "command.playerengine.chunks.not_forced": "%3$s boyutundaki [%1$s, %2$s] yığını zorla yüklenmiyor.",
   "message.playerengine.farming.setup.cane.failed": "%s konumunda şeker kamışı hendeği kurulamadı: %s (canlı şeker kamışı kökü %s, boş konum %s; bu sefer ekilen %s).",
   "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%s konumunda şeker kamışı hendeği kurulamadı: %s. Canlı şeker kamışı köklerinin ve boş konumların güncel sayısı doğrulanamadı; bu sefer ekilen %s.",
+  "message.playerengine.autonomy.call_failed": "%s şu anda kendi başına hareket edemiyor çünkü Player2 yanıt vermedi. Tekrar deneyecek.",
+  "message.playerengine.autonomy.no_joules": "%s kendi başına hareket etmeye ara verdi: Player2 hesabınızda Joules kalmadı.",
+  "message.playerengine.autonomy.call_limit": "%s “%s” işini bitiremedi: kendi başına yapabileceği Player2 çağrılarının hepsini şimdilik kullandı.",
+  "message.playerengine.autonomy.order_idle": "%s burada kalıyor. Başka bir işten sonra ya da devam etmesini söylediğinizde yine kendi başına hareket eder.",
+  "message.playerengine.autonomy.order_hero": "%s burayı koruyor. Başka bir işten sonra ya da devam etmesini söylediğinizde yine kendi başına hareket eder.",
+  "message.playerengine.autonomy.order_follow_owner": "%s sizi takip ediyor. Başka bir işten sonra ya da devam etmesini söylediğinizde yine kendi başına hareket eder.",
+  "message.playerengine.autonomy.order_waiting": "%s önce şu anki işini bitirir, sonra dediğinizi yapar.",
+  "message.playerengine.autonomy.order_not_saved": "%s dediğinizi yapıyor ama bu kaydedilemedi. Siz ayrıldığınızda ya da sunucu durduğunda unutulacak.",
   "message.playerengine.conversation.history_not_saved": "Son sohbet kaydedilemedi."
 }

@@ -224,6 +224,20 @@ public final class SetDefaultStateCommandSelfTest {
                         && failed.isRetryDisposition(),
                 "only required/queued retries may defer command feedback");
 
+        AtomicReference<String> queuedNote = new AtomicReference<>();
+        AtomicInteger otherEnds = new AtomicInteger();
+        SetDefaultStateCommand.applyTransition(null, CompanionDefaultState.HERO, "selftest",
+                (desired, source, actionId) -> queued,
+                request -> {
+                    otherEnds.incrementAndGet();
+                    return true;
+                },
+                ignored -> otherEnds.incrementAndGet(),
+                note -> require(queuedNote.compareAndSet(null, note), "a queued retry must finish the command once"),
+                ignored -> otherEnds.incrementAndGet());
+        require("the change was queued".equals(queuedNote.get()) && otherEnds.get() == 0,
+                "a queued retry must finish the command with its note and leave the outcome to the retry owner");
+
         AtomicInteger invocations = new AtomicInteger();
         AtomicInteger playerLines = new AtomicInteger();
         AtomicInteger infos = new AtomicInteger();

@@ -1,54 +1,54 @@
 {
   "schemaVersion": 2,
   "normalizationVersion": 1,
-  "canonicalCommandSetHash": "491cd3b0ccd2a0bf6a8a5a97c442a255959dafd1ab7623bed809fdf959ef9903",
+  "canonicalCommandSetHash": "ae191c1e48ec4675dfc8dd016061088d157acebb575cf647603d69ed6e805c31",
   "packs": [
     {
       "locale": "fr_fr",
       "path": "locales/fr_fr.json",
-      "resourceVersion": "2.4.0",
-      "sha256": "8c1baeaa1ce6f6451556be7e04361cc04f2958ee6efe1d69cccb0efcb45c1e7b",
-      "reviewBundleId": "fr_fr/zar1072-20261213-review-bundle-r4.json",
+      "resourceVersion": "2.5.0",
+      "sha256": "8b81ea1eed369cfc02d14af2dcf6b7e9184a8cdcda654f2e40ae0f4f588b3efb",
+      "reviewBundleId": "fr_fr/autonomy-20261223-review-bundle.json",
       "normalizationProfileId": "fr_fr.v1"
     },
     {
       "locale": "es_es",
       "path": "locales/es_es.json",
-      "resourceVersion": "2.4.0",
-      "sha256": "91cf8285bd333edbf2215c00e790eacb7eddd0f7a5e0480ceaec90906bad7038",
-      "reviewBundleId": "es_es/zar1072-20261213-review-bundle-r4.json",
+      "resourceVersion": "2.5.0",
+      "sha256": "d219ff571e82ff10168db83ba308ce6dfdd589275598fde3c422f29f8f0184f9",
+      "reviewBundleId": "es_es/autonomy-20261223-review-bundle.json",
       "normalizationProfileId": "es_es.v1"
     },
     {
       "locale": "de_de",
       "path": "locales/de_de.json",
-      "resourceVersion": "2.4.0",
-      "sha256": "7ea400d8753ab6c87d5730844e15d65cdfc10ee22a4528ace8244aa6ceb9c008",
-      "reviewBundleId": "de_de/zar1072-20261213-review-bundle-r4.json",
+      "resourceVersion": "2.5.0",
+      "sha256": "ebdce8e7cd447d7aac56c1125eb32ecb08ff90c5b66ff64e1ff7bff0ea683f16",
+      "reviewBundleId": "de_de/autonomy-20261223-review-bundle.json",
       "normalizationProfileId": "de_de.v1"
     },
     {
       "locale": "ru_ru",
       "path": "locales/ru_ru.json",
-      "resourceVersion": "2.4.0",
-      "sha256": "6528573122d486cf11c1eec7e7a0a46d86a9a93128bfc576959be93a824a5ac7",
-      "reviewBundleId": "ru_ru/zar1072-20261213-review-bundle.json",
+      "resourceVersion": "2.5.0",
+      "sha256": "b7c5b9ac80ed5a4081c5d73f9fde7ae47b6eaf707aea4ae47c3e066f3bf68584",
+      "reviewBundleId": "ru_ru/autonomy-20261223-review-bundle.json",
       "normalizationProfileId": "ru_ru.v1"
     },
     {
       "locale": "zh_cn",
       "path": "locales/zh_cn.json",
-      "resourceVersion": "2.4.0",
-      "sha256": "12b589f1152c4c84dd3d9d8c1703187c031109834c213c339a3ffea4424af05e",
-      "reviewBundleId": "zh_cn/zar1072-20261213-review-bundle-r4.json",
+      "resourceVersion": "2.5.0",
+      "sha256": "d5319fdaeaef245e54cbfd09985d5378639da4576ec8d6a8ce1a1d2941cf9fd8",
+      "reviewBundleId": "zh_cn/autonomy-20261223-review-bundle.json",
       "normalizationProfileId": "zh_cn.v1"
     },
     {
       "locale": "ar_sa",
       "path": "locales/ar_sa.json",
-      "resourceVersion": "2.4.0",
-      "sha256": "2bb7811675865754059e02c0e1d9670c3241ee33fb71cce448d3aa6cb422bd33",
-      "reviewBundleId": "ar_sa/zar1072-20261213-review-bundle-r4.json",
+      "resourceVersion": "2.5.0",
+      "sha256": "7f994a07547f42aaa3d04852b817cfb80e0082bd8a44130ed1cce04fddd55315",
+      "reviewBundleId": "ar_sa/autonomy-20261223-review-bundle.json",
       "normalizationProfileId": "ar_sa.v1"
     }
   ]

@@ -47,13 +47,26 @@ public sealed interface Event // tagged union basically of the below events
      * diagnostic content. The one-argument constructor retains the legacy untagged behavior.
      * {@code commandRequester} (M1) is the player whose turn issued the command this feedback reports, kept
      * apart from the relay/billing origin; null when no player asked. Runtime-only, tagged messages only.
+     * {@code request} is the number of the player's request this message belongs to, 0 when nobody asked.
+     * Runtime-only; it is in no text for the model or the player.
      */
     public record InfoMessage(
             String message,
             boolean dispatchOriginTagged,
             @Nullable String dispatchOriginUsername,
             boolean controlledSummaryFailure,
-            @Nullable String commandRequester) implements Event {
+            @Nullable String commandRequester,
+            long request) implements Event {
+        public InfoMessage(
+                String message,
+                boolean dispatchOriginTagged,
+                @Nullable String dispatchOriginUsername,
+                boolean controlledSummaryFailure,
+                @Nullable String commandRequester) {
+            this(message, dispatchOriginTagged, dispatchOriginUsername, controlledSummaryFailure,
+                    commandRequester, 0L);
+        }
+
         public InfoMessage(String message) {
             this(message, false, null, false, null);
         }
@@ -132,8 +145,15 @@ public sealed interface Event // tagged union basically of the below events
     }
 
     public record CharacterMessage(String message, String command, AgentConversationData sendingCharacterData,
-            @Nullable String originatingUserName)
+            @Nullable String originatingUserName,
+            int autonomyHop)
             implements Event {
+        public CharacterMessage(String message, String command, AgentConversationData sendingCharacterData,
+                @Nullable String originatingUserName) {
+            // -1: from a player's conversation; an autonomy turn's line has hop 0.
+            this(message, command, sendingCharacterData, originatingUserName, -1);
+        }
+
         public CharacterMessage(String message, String command, AgentConversationData sendingCharacterData) {
             this(message, command, sendingCharacterData, null);
         }

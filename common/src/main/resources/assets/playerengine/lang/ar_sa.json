@@ -376,5 +376,13 @@
   "command.playerengine.chunks.not_forced": "القطعة [%1$s, %2$s] في %3$s ليست محمّلة بالقوة.",
   "message.playerengine.farming.setup.cane.failed": "فشل إعداد خندق قصب السكر عند %s: %s (%s قواعد قصب حية، %s مواضع مفتوحة؛ زُرع %s في هذه المرة).",
   "message.playerengine.farming.setup.cane.failed_counts_unavailable": "فشل إعداد خندق قصب السكر عند %s: %s. تعذّر التحقق من عدد قواعد قصب السكر الحية والمواضع المفتوحة؛ زُرع %s في هذه المرة.",
+  "message.playerengine.autonomy.call_failed": "%s لا يستطيع التصرف من تلقاء نفسه الآن لأن Player2 لم يرد. سيحاول مرة أخرى.",
+  "message.playerengine.autonomy.no_joules": "%s توقف مؤقتًا عن التصرف من تلقاء نفسه: نفد رصيد Joules في حسابك على Player2.",
+  "message.playerengine.autonomy.call_limit": "%s لم يتمكن من إكمال «%s»: استنفد حاليًا كل استدعاءات Player2 المسموح له بها عند التصرف من تلقاء نفسه.",
+  "message.playerengine.autonomy.order_idle": "%s يبقى هنا. سيعود للتصرف من تلقاء نفسه بعد عمل آخر، أو حين تطلب منه المتابعة.",
+  "message.playerengine.autonomy.order_hero": "%s يحرس هذا المكان. سيعود للتصرف من تلقاء نفسه بعد عمل آخر، أو حين تطلب منه المتابعة.",
+  "message.playerengine.autonomy.order_follow_owner": "%s يتبعك. سيعود للتصرف من تلقاء نفسه بعد عمل آخر، أو حين تطلب منه المتابعة.",
+  "message.playerengine.autonomy.order_waiting": "%s ينهي عمله الحالي أولًا ثم ينفذ ما قلته.",
+  "message.playerengine.autonomy.order_not_saved": "%s ينفذ ما قلته، لكن تعذر حفظ ذلك. سيُنسى عند مغادرتك أو توقف الخادم.",
   "message.playerengine.conversation.history_not_saved": "تعذّر حفظ المحادثة الأخيرة."
 }

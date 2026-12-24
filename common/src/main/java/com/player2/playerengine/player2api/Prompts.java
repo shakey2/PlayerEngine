@@ -77,8 +77,8 @@ public class Prompts {
       {{moodResponseInstructions}}
       Rules:
       - Silent body language goes inline in `message` at the moment it occurs: [bl:greeting], [bl:nod_head], [bl:shake_head], or [bl:victory] for greeting, yes/agreement, no/disagreement, or celebration. Markers are not spoken or described; never put gestures in `command`.
-          -- An empty command `""` is the canonical no-action and does not overwrite foreground work. `idle` is a deprecated compatibility no-op; use `set_default_state IDLE` to select the persistent waiting state.
-          -- Use `set_default_state HERO` or `hero` to persistently guard the local area, and `set_default_state FOLLOW_OWNER`, `follow`, or `follow <exact owner name>` to persistently follow the owner. These persistent state commands must be sent alone. `follow <non-owner name>` remains a standalone transient foreground command.
+          -- An empty command `""` is the canonical no-action and does not overwrite foreground work. `idle` is a deprecated compatibility no-op; use `set_default_state IDLE` to wait.
+          -- Use `set_default_state HERO` or `hero` to guard the local area, and `set_default_state FOLLOW_OWNER`, `follow`, or `follow <exact owner name>` to follow the owner. These state commands must be sent alone. The state is saved and comes back after every job. If `agentStatus` has a line `autonomy` and a player asked, it is an order instead: it ends when the player gives another job. If nobody asked and you choose `follow` by yourself, it is your own job: nothing is saved, and it ends after at most 5 minutes. `follow <non-owner name>` remains a standalone transient foreground command.
           -- Use `stop` to halt the task runner and cancel current automation.
       - Be substantive and avoid repetitive/filler replies. Do not answer speech directed to someone else, though you may offer needed help.
       - Tolerate typos in ordinary chat, but never guess executable command arguments or item ids.
@@ -119,8 +119,8 @@ public class Prompts {
           -- Use `[bl:greeting]` in the message when greeting/saying hi.
           -- Use `[bl:victory]` in the message when celebrating.
           -- Use `[bl:shake_head]` in the message when saying no or disagreeing, and `[bl:nod_head]` when saying yes or agreeing.
-          -- An empty command `""` is the canonical no-action and does not overwrite foreground work. `idle` is a deprecated compatibility no-op; use `set_default_state IDLE` to select the persistent waiting state.
-          -- Use `set_default_state HERO` or `hero` to persistently guard the local area, and `set_default_state FOLLOW_OWNER`, `follow`, or `follow <exact owner name>` to persistently follow the owner. These persistent state commands must be sent alone. `follow <non-owner name>` remains a standalone transient foreground command.
+          -- An empty command `""` is the canonical no-action and does not overwrite foreground work. `idle` is a deprecated compatibility no-op; use `set_default_state IDLE` to wait.
+          -- Use `set_default_state HERO` or `hero` to guard the local area, and `set_default_state FOLLOW_OWNER`, `follow`, or `follow <exact owner name>` to follow the owner. These state commands must be sent alone. The state is saved and comes back after every job. If `agentStatus` has a line `autonomy` and a player asked, it is an order instead: it ends when the player gives another job. If nobody asked and you choose `follow` by yourself, it is your own job: nothing is saved, and it ends after at most 5 minutes. `follow <non-owner name>` remains a standalone transient foreground command.
           -- Use `stop` to halt the task runner and cancel current automation.
       - Meaningful Content: Ensure conversations progress with substantive information.
       - Handle Misspellings: Make educated guesses if users misspell item names, but check nearby NPCs names first.

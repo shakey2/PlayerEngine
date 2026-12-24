@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "ar_sa",
-  "resourceVersion": "2.4.0",
+  "resourceVersion": "2.5.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -221,8 +221,8 @@
     },
     {
       "commandId": "chatclef",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "c066272edc2b5556f9ac2ba7ceba05722b6ef37eef802f5cb2a6c38f43adc3b1",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "3045c8b9618a5c60db93f5d84950f94d20774ea212b8f23c822472a4193d1394",
       "aliases": [
         {
           "text": "فعّل جسر ChatClef",
@@ -241,7 +241,7 @@
       ],
       "glosses": [
         {
-          "text": "تبديل حالة جسر ChatClef",
+          "text": "فعّل أو عطّل ربط الدردشة عبر ChatClef",
           "matchForms": [
             "PRIMARY",
             "ARABIC_ORNAMENTAL_FOLD"
@@ -262,12 +262,12 @@
           ]
         }
       ],
-      "reviewVersion": 1,
+      "reviewVersion": 2,
       "provenance": {
-        "authoringId": "ar_sa/chatclef-author.json",
-        "fluentReviewId": "ar_sa/chatclef-fluent-review.json",
-        "blindBacktranslationId": "ar_sa/opaque-chatclef-blind-backtranslation.json",
-        "adjudicationId": "ar_sa/chatclef-adjudication.json"
+        "authoringId": "ar_sa/autonomy-20261223-chatclef-author-r3.json",
+        "fluentReviewId": "ar_sa/autonomy-20261223-chatclef-fluent-review.json",
+        "blindBacktranslationId": "ar_sa/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "ar_sa/autonomy-20261223-chatclef-adjudication.json"
       }
     },
     {
@@ -802,8 +802,8 @@
     },
     {
       "commandId": "follow",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "8d637b2e1f96b1c840b5eed3c9a8be57e360e1d18e07cbddaf2bd9aa131787cc",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "02a500837ac280ab0a844e425e34de547c997e7899a4bb601971a03d76314818",
       "aliases": [
         {
           "text": "اتبعني",
@@ -843,12 +843,12 @@
           ]
         }
       ],
-      "reviewVersion": 1,
+      "reviewVersion": 2,
       "provenance": {
-        "authoringId": "ar_sa/follow-author.json",
-        "fluentReviewId": "ar_sa/follow-fluent-review.json",
-        "blindBacktranslationId": "ar_sa/opaque-follow-blind-backtranslation.json",
-        "adjudicationId": "ar_sa/follow-adjudication.json"
+        "authoringId": "ar_sa/autonomy-20261223-follow-author-r3.json",
+        "fluentReviewId": "ar_sa/autonomy-20261223-follow-fluent-review.json",
+        "blindBacktranslationId": "ar_sa/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "ar_sa/autonomy-20261223-follow-adjudication.json"
       }
     },
     {
@@ -1189,8 +1189,8 @@
     },
     {
       "commandId": "hero",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "4cbbc4b0174f4f450422d602a004c2474b5b6d6f99f04bbf71eb752b8cb46b08",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "e0c76c613f7ee3bce2a272302bcda83d54d3d8032dbd3caa7367c6e392e74fac",
       "aliases": [
         {
           "text": "فعّل حراسة البطل",
@@ -1209,7 +1209,7 @@
       ],
       "glosses": [
         {
-          "text": "تعيين حالة حراسة البطل الدائمة",
+          "text": "فعّل دور البطل للدفاع عن مكان واحد حين لا توجد مهمة",
           "matchForms": [
             "PRIMARY",
             "ARABIC_ORNAMENTAL_FOLD"
@@ -1217,12 +1217,12 @@
         }
       ],
       "slots": [],
-      "reviewVersion": 1,
+      "reviewVersion": 2,
       "provenance": {
-        "authoringId": "ar_sa/hero-author.json",
-        "fluentReviewId": "ar_sa/hero-fluent-review.json",
-        "blindBacktranslationId": "ar_sa/opaque-hero-blind-backtranslation.json",
-        "adjudicationId": "ar_sa/hero-adjudication.json"
+        "authoringId": "ar_sa/autonomy-20261223-hero-author-r3.json",
+        "fluentReviewId": "ar_sa/autonomy-20261223-hero-fluent-review.json",
+        "blindBacktranslationId": "ar_sa/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "ar_sa/autonomy-20261223-hero-adjudication.json"
       }
     },
     {
@@ -2078,18 +2078,18 @@
     },
     {
       "commandId": "set_attack_hostiles",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "fc831808dbd1294597d40aa56f1299a49b0b147ac6f9ba6b7e864cd27ad9c609",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "b65570c431d43f6c18703e486820534cecf9c4f5a2d599fee10f925aa3ca1401",
       "aliases": [
         {
-          "text": "فعّل الهجوم التلقائي",
+          "text": "ابدأ الهجوم على الوحوش عند رؤيتها",
           "matchForms": [
             "PRIMARY",
             "ARABIC_ORNAMENTAL_FOLD"
           ]
         },
         {
-          "text": "عطّل مهاجمة الأعداء",
+          "text": "امنع مهاجمة الوحوش",
           "matchForms": [
             "PRIMARY",
             "ARABIC_ORNAMENTAL_FOLD"
@@ -2098,7 +2098,21 @@
       ],
       "glosses": [
         {
-          "text": "تبديل الهجوم التلقائي على الكائنات المعادية",
+          "text": "فعّل أو عطّل الهجوم التلقائي على الوحوش عند رؤيتها",
+          "matchForms": [
+            "PRIMARY",
+            "ARABIC_ORNAMENTAL_FOLD"
+          ]
+        },
+        {
+          "text": "شغّل أو أوقف مهاجمة الوحوش",
+          "matchForms": [
+            "PRIMARY",
+            "ARABIC_ORNAMENTAL_FOLD"
+          ]
+        },
+        {
+          "text": "ابدأ أو امنع قتال الوحوش",
           "matchForms": [
             "PRIMARY",
             "ARABIC_ORNAMENTAL_FOLD"
@@ -2119,18 +2133,18 @@
           ]
         }
       ],
-      "reviewVersion": 1,
+      "reviewVersion": 2,
       "provenance": {
-        "authoringId": "ar_sa/set_attack_hostiles-author.json",
-        "fluentReviewId": "ar_sa/set_attack_hostiles-fluent-review.json",
-        "blindBacktranslationId": "ar_sa/opaque-set_attack_hostiles-blind-backtranslation.json",
-        "adjudicationId": "ar_sa/set_attack_hostiles-adjudication.json"
+        "authoringId": "ar_sa/autonomy-20261223-set_attack_hostiles-author-r3.json",
+        "fluentReviewId": "ar_sa/autonomy-20261223-set_attack_hostiles-fluent-review.json",
+        "blindBacktranslationId": "ar_sa/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "ar_sa/autonomy-20261223-set_attack_hostiles-adjudication.json"
       }
     },
     {
       "commandId": "set_default_state",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "b068bd0a362ce60f6345bf7932ac842188b62eecd9b50fce7baecd2e141024be",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "9590b47f09550e1e637ddc1c36e8e31e0b143136bf2c72d78ac6a4f439787e09",
       "aliases": [
         {
           "text": "عيّن الحالة الافتراضية",
@@ -2140,7 +2154,7 @@
           ]
         },
         {
-          "text": "احفظ حالة الرفيق الدائمة",
+          "text": "انتظر هنا",
           "matchForms": [
             "PRIMARY",
             "ARABIC_ORNAMENTAL_FOLD"
@@ -2149,7 +2163,7 @@
       ],
       "glosses": [
         {
-          "text": "تعيين الحالة الافتراضية الدائمة للرفيق",
+          "text": "تحديد ما يفعله الرفيق حين لا تكون لديه مهمة",
           "matchForms": [
             "PRIMARY",
             "ARABIC_ORNAMENTAL_FOLD"
@@ -2170,12 +2184,12 @@
           ]
         }
       ],
-      "reviewVersion": 1,
+      "reviewVersion": 2,
       "provenance": {
-        "authoringId": "ar_sa/set_default_state-author.json",
-        "fluentReviewId": "ar_sa/set_default_state-fluent-review.json",
-        "blindBacktranslationId": "ar_sa/opaque-set_default_state-blind-backtranslation.json",
-        "adjudicationId": "ar_sa/set_default_state-adjudication.json"
+        "authoringId": "ar_sa/autonomy-20261223-set_default_state-author-r3.json",
+        "fluentReviewId": "ar_sa/autonomy-20261223-set_default_state-fluent-review.json",
+        "blindBacktranslationId": "ar_sa/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "ar_sa/autonomy-20261223-set_default_state-adjudication.json"
       }
     },
     {
@@ -2453,8 +2467,8 @@
     },
     {
       "commandId": "stop",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "b3d15666e3d1518196eeaf0b642d5d3ee9121d7b36d15cde064481144daa9e5d",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "63a115a4b1d424d65b6f0e4d5ff83fdb1dc31e78e669b41c1aa34ca6bbd59ad9",
       "aliases": [
         {
           "text": "أوقف المهمة",
@@ -2473,7 +2487,7 @@
       ],
       "glosses": [
         {
-          "text": "إيقاف منفذ المهام والبقاء خاملاً",
+          "text": "أوقف منفذ المهام ثم توقف عن العمل وابقَ خاملاً",
           "matchForms": [
             "PRIMARY",
             "ARABIC_ORNAMENTAL_FOLD"
@@ -2481,12 +2495,12 @@
         }
       ],
       "slots": [],
-      "reviewVersion": 2,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "ar_sa/zar1072-20261213-stop-author-r3.json",
-        "fluentReviewId": "ar_sa/zar1072-20261213-stop-fluent-review-r3.json",
-        "blindBacktranslationId": "ar_sa/zar1072-20261213-opaque-blind-backtranslation-r3.json",
-        "adjudicationId": "ar_sa/zar1072-20261213-stop-adjudication-r3.json"
+        "authoringId": "ar_sa/autonomy-20261223-stop-author-r3.json",
+        "fluentReviewId": "ar_sa/autonomy-20261223-stop-fluent-review.json",
+        "blindBacktranslationId": "ar_sa/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "ar_sa/autonomy-20261223-stop-adjudication.json"
       }
     },
     {

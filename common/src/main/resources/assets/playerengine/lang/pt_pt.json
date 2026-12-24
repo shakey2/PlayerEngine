@@ -366,5 +366,13 @@
   "command.playerengine.chunks.not_forced": "O chunk [%1$s, %2$s] em %3$s não tem carregamento forçado.",
   "message.playerengine.farming.setup.cane.failed": "A preparação da vala de cana-de-açúcar em %s falhou: %s (%s bases de cana vivas, %s posições livres; %s plantadas desta vez).",
   "message.playerengine.farming.setup.cane.failed_counts_unavailable": "A preparação da vala de cana-de-açúcar em %s falhou: %s. Não foi possível verificar a quantidade atual de bases de cana vivas e posições livres; %s plantadas desta vez.",
+  "message.playerengine.autonomy.call_failed": "%s não consegue agir por iniciativa própria neste momento porque o Player2 não respondeu. Vai tentar novamente.",
+  "message.playerengine.autonomy.no_joules": "%s deixou de agir por iniciativa própria por agora: a tua conta Player2 ficou sem Joules.",
+  "message.playerengine.autonomy.call_limit": "%s não conseguiu terminar «%s»: já usou todas as chamadas do Player2 que pode fazer por iniciativa própria por agora.",
+  "message.playerengine.autonomy.order_idle": "%s fica aqui. Volta a agir por iniciativa própria depois de outro trabalho ou quando lhe disseres para continuar.",
+  "message.playerengine.autonomy.order_hero": "%s vigia este local. Volta a agir por iniciativa própria depois de outro trabalho ou quando lhe disseres para continuar.",
+  "message.playerengine.autonomy.order_follow_owner": "%s segue-te. Volta a agir por iniciativa própria depois de outro trabalho ou quando lhe disseres para continuar.",
+  "message.playerengine.autonomy.order_waiting": "%s termina primeiro o trabalho atual e depois faz o que disseste.",
+  "message.playerengine.autonomy.order_not_saved": "%s faz o que disseste, mas não foi possível guardar isto. Será esquecido quando saíres ou o servidor parar.",
   "message.playerengine.conversation.history_not_saved": "Não foi possível guardar a conversa recente."
 }

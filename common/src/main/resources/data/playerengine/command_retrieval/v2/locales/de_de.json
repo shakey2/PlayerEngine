@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "de_de",
-  "resourceVersion": "2.4.0",
+  "resourceVersion": "2.5.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -385,11 +385,11 @@
     },
     {
       "commandId": "chatclef",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "c066272edc2b5556f9ac2ba7ceba05722b6ef37eef802f5cb2a6c38f43adc3b1",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "3045c8b9618a5c60db93f5d84950f94d20774ea212b8f23c822472a4193d1394",
       "aliases": [
         {
-          "text": "aktiviere die ChatClef-Brücke",
+          "text": "verbinde die ChatClef-Gesprächsbrücke",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -397,7 +397,7 @@
           ]
         },
         {
-          "text": "deaktiviere ChatClef",
+          "text": "trenne die ChatClef-Gesprächsbrücke",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -407,7 +407,7 @@
       ],
       "glosses": [
         {
-          "text": "den Zustand der ChatClef-Brücke umschalten",
+          "text": "ChatClef-Brücke einstellen: Trennen bricht den Auftrag ab und stoppt den Planer; Verbinden startet nur den Planer wieder, wenn möglich",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -420,7 +420,7 @@
           "slotId": "state",
           "terms": [
             {
-              "text": "Zustand der ChatClef-Brücke",
+              "text": "Zustand der ChatClef-Gesprächsbrücke",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -430,12 +430,12 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "de_de/chatclef-author.json",
-        "fluentReviewId": "de_de/chatclef-fluent-review.json",
-        "blindBacktranslationId": "de_de/opaque-chatclef-blind-backtranslation.json",
-        "adjudicationId": "de_de/chatclef-adjudication.json"
+        "authoringId": "de_de/autonomy-20261223-chatclef-author-r5.json",
+        "fluentReviewId": "de_de/autonomy-20261223-chatclef-fluent-review.json",
+        "blindBacktranslationId": "de_de/autonomy-20261223-opaque-blind-backtranslation-r5.json",
+        "adjudicationId": "de_de/autonomy-20261223-chatclef-adjudication.json"
       }
     },
     {
@@ -1053,8 +1053,8 @@
     },
     {
       "commandId": "follow",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "8d637b2e1f96b1c840b5eed3c9a8be57e360e1d18e07cbddaf2bd9aa131787cc",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "02a500837ac280ab0a844e425e34de547c997e7899a4bb601971a03d76314818",
       "aliases": [
         {
           "text": "folge mir",
@@ -1075,7 +1075,7 @@
       ],
       "glosses": [
         {
-          "text": "dem Besitzer oder einem genannten Spieler folgen",
+          "text": "dem Besitzer zwischen Aufträgen folgen oder einem genannten Spieler für einen Einzelauftrag folgen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1098,12 +1098,12 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "de_de/follow-author.json",
-        "fluentReviewId": "de_de/follow-fluent-review.json",
-        "blindBacktranslationId": "de_de/opaque-follow-blind-backtranslation.json",
-        "adjudicationId": "de_de/follow-adjudication.json"
+        "authoringId": "de_de/autonomy-20261223-follow-author-r5.json",
+        "fluentReviewId": "de_de/autonomy-20261223-follow-fluent-review.json",
+        "blindBacktranslationId": "de_de/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "de_de/autonomy-20261223-follow-adjudication.json"
       }
     },
     {
@@ -1488,11 +1488,11 @@
     },
     {
       "commandId": "hero",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "4cbbc4b0174f4f450422d602a004c2474b5b6d6f99f04bbf71eb752b8cb46b08",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "e0c76c613f7ee3bce2a272302bcda83d54d3d8032dbd3caa7367c6e392e74fac",
       "aliases": [
         {
-          "text": "aktiviere den Heldenmodus",
+          "text": "bewache diese Gegend als Held",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1500,7 +1500,7 @@
           ]
         },
         {
-          "text": "beschütze mich als Held",
+          "text": "halte in dieser Gegend als Held Wache",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1510,7 +1510,7 @@
       ],
       "glosses": [
         {
-          "text": "den dauerhaften Heldenwächterzustand setzen",
+          "text": "einen festen Bereich zwischen Aufträgen gegen feindliche Kreaturen bewachen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1519,12 +1519,12 @@
         }
       ],
       "slots": [],
-      "reviewVersion": 2,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "de_de/hero-author.json",
-        "fluentReviewId": "de_de/hero-fluent-review.json",
-        "blindBacktranslationId": "de_de/opaque-hero-blind-backtranslation.json",
-        "adjudicationId": "de_de/hero-adjudication.json"
+        "authoringId": "de_de/autonomy-20261223-hero-author-r5.json",
+        "fluentReviewId": "de_de/autonomy-20261223-hero-fluent-review.json",
+        "blindBacktranslationId": "de_de/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "de_de/autonomy-20261223-hero-adjudication.json"
       }
     },
     {
@@ -2562,11 +2562,11 @@
     },
     {
       "commandId": "set_attack_hostiles",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "fc831808dbd1294597d40aa56f1299a49b0b147ac6f9ba6b7e864cd27ad9c609",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "b65570c431d43f6c18703e486820534cecf9c4f5a2d599fee10f925aa3ca1401",
       "aliases": [
         {
-          "text": "aktiviere den automatischen Angriff",
+          "text": "erlaube den automatischen Angriff auf feindliche Kreaturen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2574,7 +2574,7 @@
           ]
         },
         {
-          "text": "deaktiviere den Angriff auf Feinde",
+          "text": "unterbinde automatische Angriffe auf feindliche Kreaturen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2584,7 +2584,7 @@
       ],
       "glosses": [
         {
-          "text": "automatischen Angriff auf feindliche Mobs umschalten",
+          "text": "automatischer Angriff auf feindliche Kreaturen; Abschalten trennt auch die Gesprächsbrücke und hält den Planer an",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2597,7 +2597,7 @@
           "slotId": "state",
           "terms": [
             {
-              "text": "Zustand des automatischen Angriffs",
+              "text": "Zustand des automatischen Angriffs auf feindliche Kreaturen",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -2607,18 +2607,18 @@
           ]
         }
       ],
-      "reviewVersion": 1,
+      "reviewVersion": 2,
       "provenance": {
-        "authoringId": "de_de/set_attack_hostiles-author.json",
-        "fluentReviewId": "de_de/set_attack_hostiles-fluent-review.json",
-        "blindBacktranslationId": "de_de/opaque-set_attack_hostiles-blind-backtranslation.json",
-        "adjudicationId": "de_de/set_attack_hostiles-adjudication.json"
+        "authoringId": "de_de/autonomy-20261223-set_attack_hostiles-author-r5.json",
+        "fluentReviewId": "de_de/autonomy-20261223-set_attack_hostiles-fluent-review.json",
+        "blindBacktranslationId": "de_de/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "de_de/autonomy-20261223-set_attack_hostiles-adjudication.json"
       }
     },
     {
       "commandId": "set_default_state",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "b068bd0a362ce60f6345bf7932ac842188b62eecd9b50fce7baecd2e141024be",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "9590b47f09550e1e637ddc1c36e8e31e0b143136bf2c72d78ac6a4f439787e09",
       "aliases": [
         {
           "text": "setze den Standardzustand",
@@ -2629,7 +2629,7 @@
           ]
         },
         {
-          "text": "stelle den dauerhaften Zustand ein",
+          "text": "bleib hier und warte",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2639,7 +2639,7 @@
       ],
       "glosses": [
         {
-          "text": "den dauerhaften Standardzustand des Begleiters setzen",
+          "text": "Zustand zwischen Aufträgen festlegen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2652,7 +2652,7 @@
           "slotId": "state",
           "terms": [
             {
-              "text": "Standardzustand des Begleiters",
+              "text": "Zustand des Begleiters zwischen Aufträgen",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -2662,12 +2662,12 @@
           ]
         }
       ],
-      "reviewVersion": 1,
+      "reviewVersion": 2,
       "provenance": {
-        "authoringId": "de_de/set_default_state-author.json",
-        "fluentReviewId": "de_de/set_default_state-fluent-review.json",
-        "blindBacktranslationId": "de_de/opaque-set_default_state-blind-backtranslation.json",
-        "adjudicationId": "de_de/set_default_state-adjudication.json"
+        "authoringId": "de_de/autonomy-20261223-set_default_state-author-r5.json",
+        "fluentReviewId": "de_de/autonomy-20261223-set_default_state-fluent-review.json",
+        "blindBacktranslationId": "de_de/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "de_de/autonomy-20261223-set_default_state-adjudication.json"
       }
     },
     {
@@ -3032,8 +3032,8 @@
     },
     {
       "commandId": "stop",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "b3d15666e3d1518196eeaf0b642d5d3ee9121d7b36d15cde064481144daa9e5d",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "63a115a4b1d424d65b6f0e4d5ff83fdb1dc31e78e669b41c1aa34ca6bbd59ad9",
       "aliases": [
         {
           "text": "stoppe die Aufgabe",
@@ -3054,7 +3054,7 @@
       ],
       "glosses": [
         {
-          "text": "den Aufgabenläufer stoppen und untätig bleiben",
+          "text": "Planer und Automatisierung anhalten; den Ruheauftrag bis zu einem neuen Auftrag oder zur Wiederaufnahme durch den Spieler beibehalten",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -3063,12 +3063,12 @@
         }
       ],
       "slots": [],
-      "reviewVersion": 2,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "de_de/stop-author.json",
-        "fluentReviewId": "de_de/stop-fluent-review.json",
-        "blindBacktranslationId": "de_de/opaque-stop-blind-backtranslation.json",
-        "adjudicationId": "de_de/stop-adjudication.json"
+        "authoringId": "de_de/autonomy-20261223-stop-author-r5.json",
+        "fluentReviewId": "de_de/autonomy-20261223-stop-fluent-review.json",
+        "blindBacktranslationId": "de_de/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "de_de/autonomy-20261223-stop-adjudication.json"
       }
     },
     {

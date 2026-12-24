@@ -156,10 +156,22 @@ public final class RagPromptBuilder {
 
     public static FullCommandCatalog renderFullCommandCatalog(
             CommandExecutor executor, Guidance guidance, boolean allowDeepSearch) {
+        return renderFullCommandCatalog(executor, guidance, allowDeepSearch, Set.of(), false);
+    }
+
+    /** Full live syntax for an autonomy turn that cannot look commands up. */
+    public static FullCommandCatalog renderAutonomyFullCommandCatalog(CommandExecutor executor, Set<String> hiddenIds) {
+        return renderFullCommandCatalog(executor, Guidance.NONE, false,
+                hiddenIds == null ? Set.of() : hiddenIds, true);
+    }
+
+    private static FullCommandCatalog renderFullCommandCatalog(CommandExecutor executor, Guidance guidance,
+            boolean allowDeepSearch, Set<String> hiddenIds, boolean autonomy) {
         if (executor == null) return null;
         StringBuilder out = new StringBuilder();
         Set<String> ids = new LinkedHashSet<>();
-        executor.allCommands().stream().sorted(Comparator.comparing(Command::getName)).forEach(command -> {
+        executor.allCommands().stream().filter(command -> !hiddenIds.contains(command.getName()))
+                .sorted(Comparator.comparing(Command::getName)).forEach(command -> {
             appendLegacyLine(out, command);
             out.append("  syntax: ").append(command.getHelpRepresentation()).append('\n');
             appendPromptDetails(out, command);
@@ -170,8 +182,9 @@ public final class RagPromptBuilder {
         if (allowDeepSearch && Player2ServerConfigHolder.get().isEnableDeepCheckRephrase()) {
             RagDeepSearchCommands.appendPromptFooter(out);
         }
-        out.append("This is the full registered command list. Use only these commands. If none fits, "
-                + "ask for clarification; do not invent a command or claim completion.\n");
+        if (autonomy) out.append("Choose one listed command, or do nothing.\n");
+        else out.append("This is the full registered command list. Use only these commands. If none fits, "
+                    + "ask for clarification; do not invent a command or claim completion.\n");
         JsonObject field = new JsonObject();
         field.addProperty("validCommands", out.toString());
         if (field.toString().length() > MAX_FULL_CATALOG_JSON_CHARS) return null;
@@ -232,6 +245,12 @@ public final class RagPromptBuilder {
         return render(registry, hits, executor, ALWAYS_INCLUDE_IDS, decisionHint, guidance);
     }
 
+    public static RenderedPrompt renderAutonomyCommands(ToolMetadataRegistry registry, List<RetrievalHit> hits,
+            CommandExecutor executor, Set<String> hiddenIds) {
+        return render(registry, hits, executor, Set.of("idle", "bodylang", "follow"), null,
+                Guidance.NONE, hiddenIds == null ? Set.of() : hiddenIds, true);
+    }
+
     private static RenderedPrompt render(
             ToolMetadataRegistry registry,
             List<RetrievalHit> hits,
@@ -239,6 +258,12 @@ public final class RagPromptBuilder {
             Set<String> alwaysIncludeIds,
             String decisionHint,
             Guidance guidance) {
+        return render(registry, hits, executor, alwaysIncludeIds, decisionHint, guidance, Set.of(), false);
+    }
+
+    private static RenderedPrompt render(ToolMetadataRegistry registry, List<RetrievalHit> hits,
+            CommandExecutor executor, Set<String> alwaysIncludeIds, String decisionHint, Guidance guidance,
+            Set<String> hiddenIds, boolean autonomy) {
 
         boolean decision = decisionHint != null;
         LinkedHashSet<String> orderedIds = new LinkedHashSet<>();
@@ -264,17 +289,19 @@ public final class RagPromptBuilder {
         }
 
         if (decision) guidance.addDetails(orderedIds);
+        orderedIds.removeAll(hiddenIds);
         StringBuilder footer = new StringBuilder();
-        boolean includeDeepSearch = !decision && Player2ServerConfigHolder.get().isEnableDeepCheckRephrase();
+        boolean includeDeepSearch = !autonomy && !decision && Player2ServerConfigHolder.get().isEnableDeepCheckRephrase();
         if (includeDeepSearch) {
             RagDeepSearchCommands.appendPromptFooter(footer);
         }
         int worldCommandLimit = MAX_INJECTED_COMMANDS - (includeDeepSearch ? 1 : 0);
-        footer.append(decision ? DECISION_NOTICE : RECOVERY_NOTICE);
+        footer.append(autonomy ? "Choose one listed command, or do nothing.\n" : decision ? DECISION_NOTICE : RECOVERY_NOTICE);
         int ceiling = decision ? decisionCeiling(executor) : MAX_VALID_COMMANDS_CHARS;
         int remaining = ceiling - footer.length() - guidance.note(orderedIds).length()
                 - BUDGET_NOTICE.length() - CORE_ONLY_NOTICE.length();
         String hintLine = "";
+        if (autonomy) remaining -= nameIndexLine(liveIds(executor, hiddenIds)).length();
         if (decision) {
             // Reserve the index for every live command (an upper bound: a ranked command dropped for budget joins it).
             String bounded = decisionHint.isBlank() || decisionHint.length() > MAX_DECISION_HINT_CHARS
@@ -321,6 +348,11 @@ public final class RagPromptBuilder {
         if (decision) {
             out.append(nameIndexLine(liveIds(executor, essentialBlocks.keySet())));
             out.append(hintLine);
+        }
+        if (autonomy) {
+            Set<String> excluded = new LinkedHashSet<>(hiddenIds);
+            excluded.addAll(essentialBlocks.keySet());
+            out.append(nameIndexLine(liveIds(executor, excluded)));
         }
         if (essentialBlocks.keySet().stream().allMatch(ALWAYS_INCLUDE_IDS::contains)) {
             out.append(CORE_ONLY_NOTICE);

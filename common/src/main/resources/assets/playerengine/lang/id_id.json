@@ -366,5 +366,13 @@
   "command.playerengine.chunks.not_forced": "Bingkah [%1$s, %2$s] di %3$s tidak dimuat paksa.",
   "message.playerengine.farming.setup.cane.failed": "Pembuatan parit tebu di %s gagal: %s (%s pangkal tebu hidup, %s posisi kosong; %s ditanam kali ini).",
   "message.playerengine.farming.setup.cane.failed_counts_unavailable": "Pembuatan parit tebu di %s gagal: %s. Jumlah pangkal tebu hidup dan posisi kosong saat ini tidak dapat diperiksa; %s ditanam kali ini.",
+  "message.playerengine.autonomy.call_failed": "%s belum bisa bertindak sendiri karena Player2 tidak menjawab. Akan dicoba lagi.",
+  "message.playerengine.autonomy.no_joules": "%s berhenti dulu bertindak sendiri: akun Player2-mu kehabisan Joules.",
+  "message.playerengine.autonomy.call_limit": "%s tidak bisa menyelesaikan “%s”: semua panggilan Player2 yang boleh dipakai untuk bertindak sendiri sudah habis untuk saat ini.",
+  "message.playerengine.autonomy.order_idle": "%s tetap di sini. Ia akan bertindak sendiri lagi setelah pekerjaan lain, atau saat kamu menyuruhnya lanjut.",
+  "message.playerengine.autonomy.order_hero": "%s menjaga tempat ini. Ia akan bertindak sendiri lagi setelah pekerjaan lain, atau saat kamu menyuruhnya lanjut.",
+  "message.playerengine.autonomy.order_follow_owner": "%s mengikutimu. Ia akan bertindak sendiri lagi setelah pekerjaan lain, atau saat kamu menyuruhnya lanjut.",
+  "message.playerengine.autonomy.order_waiting": "%s menyelesaikan pekerjaannya sekarang dulu, lalu melakukan yang kamu katakan.",
+  "message.playerengine.autonomy.order_not_saved": "%s melakukan yang kamu katakan, tetapi ini tidak bisa disimpan. Ini akan terlupa saat kamu keluar atau server berhenti.",
   "message.playerengine.conversation.history_not_saved": "Percakapan terbaru tidak dapat disimpan."
 }
