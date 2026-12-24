@@ -275,7 +275,8 @@ public final class WaypointIngestionService {
             return false;
         }
 
-        Player2APIService api = mod.getPlayer2APIService();
+        final var autonomyRun = mod.currentAutonomyRun();
+        Player2APIService api = mod.getPlayer2APIService(autonomyRun);
         if (api == null) {
             PlayerEngine.LOGGER.debug("EllieGPS ingestion: skipping description polish (API service not available)");
             return false;
@@ -288,6 +289,11 @@ public final class WaypointIngestionService {
         final List<String> kwSnapshot  = List.copyOf(keywords);
 
         INGESTION_EXECUTOR.submit(() -> {
+            if (!autonomyRun.tryPaidCall()) {
+                PlayerEngine.LOGGER.debug("EllieGPS ingestion: call limit of the companion reached; id={} keeps its"
+                        + " plain description", recordId);
+                return;
+            }
             String polished = null;
             try {
                 ConversationHistory history = new ConversationHistory(WaypointIngestionPrompt.systemPrompt());

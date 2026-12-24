@@ -1349,7 +1349,10 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
             return persistDelivery(ticket, attempting, next).thenApply(ignored -> null);
         }
         SchematicBuildTruth truth = ticket.completion().outbox().truth();
-        if (playerOutboxDelivered.add(attempting.receiptId())) {
+        // The player who said stop has the answer to that already; the model still gets its line in the history.
+        Session stopped = sessions.get(operationId);
+        boolean droppedByStop = stopped != null && stopped.context.runState().autonomyRun().dropped();
+        if (!droppedByStop && playerOutboxDelivered.add(attempting.receiptId())) {
             String reason = ticket.completion().outbox().playerReasonToken();
             target.controller.reportAgenticProgress(
                     truth == null ? playerTerminalComponent(reason)

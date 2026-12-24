@@ -188,7 +188,14 @@ public class PlaceSignCommand extends Command {
                             AiConversationFeedback.enqueueInfo(mod, o.toString());
                             this.finish();
                         }),
-                () -> {});
+                // The task reports its own ends above, so this only counts when it was cancelled or replaced.
+                this::finish);
+    }
+
+    /** Always: the end of a replaced run must not count as the end of the run that replaced it. */
+    @Override
+    protected boolean hasOwnRuns(PlayerEngineController mod) {
+        return true;
     }
 
     private static String escape(String s) {

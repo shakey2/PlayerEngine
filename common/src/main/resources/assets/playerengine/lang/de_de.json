@@ -334,5 +334,13 @@
   "command.playerengine.chunks.not_forced": "Chunk [%1$s, %2$s] in %3$s wird nicht dauerhaft geladen.",
   "message.playerengine.farming.setup.cane.failed": "Der Aufbau des Zuckerrohrgrabens bei %s ist fehlgeschlagen: %s (%s lebende Zuckerrohrbasen, %s freie Plätze; diesmal %s gepflanzt).",
   "message.playerengine.farming.setup.cane.failed_counts_unavailable": "Der Aufbau des Zuckerrohrgrabens bei %s ist fehlgeschlagen: %s. Die Zahl der lebenden Zuckerrohrbasen und freien Plätze konnte nicht überprüft werden; diesmal wurden %s gepflanzt.",
+  "message.playerengine.autonomy.call_failed": "%s kann gerade nicht selbstständig handeln, weil Player2 nicht geantwortet hat. Es wird erneut versucht.",
+  "message.playerengine.autonomy.no_joules": "%s handelt vorerst nicht mehr selbstständig: Dein Player2-Konto hat keine Joules mehr.",
+  "message.playerengine.autonomy.call_limit": "%s konnte „%s“ nicht abschließen: Alle Player2-Aufrufe, die für eigenständiges Handeln vorerst erlaubt sind, wurden verbraucht.",
+  "message.playerengine.autonomy.order_idle": "%s bleibt hier. Nach einem anderen Auftrag oder auf deine Bitte zum Weitermachen handelt dein Begleiter wieder selbstständig.",
+  "message.playerengine.autonomy.order_hero": "%s bewacht diesen Ort. Nach einem anderen Auftrag oder auf deine Bitte zum Weitermachen handelt dein Begleiter wieder selbstständig.",
+  "message.playerengine.autonomy.order_follow_owner": "%s folgt dir. Nach einem anderen Auftrag oder auf deine Bitte zum Weitermachen handelt dein Begleiter wieder selbstständig.",
+  "message.playerengine.autonomy.order_waiting": "%s beendet erst die aktuelle Aufgabe und tut dann, was du gesagt hast.",
+  "message.playerengine.autonomy.order_not_saved": "%s tut, was du gesagt hast, aber das konnte nicht gespeichert werden. Es wird vergessen, wenn du gehst oder der Server stoppt.",
   "message.playerengine.conversation.history_not_saved": "Die letzte Unterhaltung konnte nicht gespeichert werden."
 }

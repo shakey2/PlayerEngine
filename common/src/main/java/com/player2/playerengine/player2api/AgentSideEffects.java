@@ -6,6 +6,11 @@ import java.util.function.Consumer;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.executor.StopReason;
 import com.player2.playerengine.agentic.AgenticSchemas;
+import com.player2.playerengine.autonomy.AutonomyCommands;
+import com.player2.playerengine.autonomy.AutonomyPulse;
+import com.player2.playerengine.autonomy.AutonomyRun;
+import com.player2.playerengine.autonomy.AutonomyService;
+import com.player2.playerengine.autonomy.CommandNote;
 import com.player2.playerengine.commands.base.CommandExecutor;
 import com.player2.playerengine.commands.base.CommandFailureCode;
 import com.player2.playerengine.commands.base.UnknownCommandException;
@@ -35,6 +40,7 @@ public class AgentSideEffects {
             "persistent or indefinite state commands must be sent alone";
     static final String PROTECTED_RECOVERY_MINE_MODEL_ERROR =
             "automatic command follow-up will not mine placed chests or brick blocks; wait for an explicit user request";
+    static final String PLAYER_ONLY_MODEL_ERROR = "only a player can ask for this";
     static final String HERO_GESTURE_MODEL_NOTE =
             "gesture animation was skipped because the HERO default state was actually running";
     static final String ACTIVE_TASK_GESTURE_MODEL_NOTE =
@@ -186,7 +192,7 @@ public class AgentSideEffects {
 
     public static void onCommandListGenerated(PlayerEngineController mod, String command,
                                                Consumer<CommandExecutionStopReason> onStop) {
-        onCommandListGeneratedInternal(mod, command, onStop, null, null);
+        onCommandListGeneratedInternal(mod, command, onStop, null, null, AutonomyRun.NONE);
     }
 
     /**
@@ -211,45 +217,67 @@ public class AgentSideEffects {
         // response. The callback is atomic one-shot; it never rereads mutable chain initiator state.
         // M1: the requester comes from the same frozen origin as the callback, never from the relay initiator.
         AgentConversationData.ModelCommandDispatch dispatch = conversationData.captureModelCommandDispatch();
-        onCommandListGeneratedInternal(mod, command, dispatch.callback(), conversationData, dispatch.requester());
+        onCommandListGeneratedInternal(mod, command, dispatch.callback(), conversationData, dispatch.requester(),
+                dispatch.run());
     }
 
     private static void onCommandListGeneratedInternal(
             PlayerEngineController mod,
             String command,
-            Consumer<CommandExecutionStopReason> onStop,
+            Consumer<CommandExecutionStopReason> terminal,
             AgentConversationData modelConversationData,
-            String commandRequester) {
+            String commandRequester,
+            AutonomyRun run) {
+        // A stop dropped the run: however its command ends, that is one cancel and nothing else.
+        Consumer<CommandExecutionStopReason> onStop = run == AutonomyRun.NONE ? terminal
+                : reason -> terminal.accept(run.dropped() && !(reason instanceof CommandExecutionStopReason.Cancelled)
+                        ? new CommandExecutionStopReason.Cancelled(reason.commandName()) : reason);
+        AutonomyPulse pulse = run == AutonomyRun.NONE ? null : modelConversationData.autonomyPulse();
         CommandExecutor cmdExecutor = mod.getCommandExecutor();
         String dispatchCommand = modelConversationData == null ? command : command.trim();
         String commandWithPrefix = cmdExecutor.isClientCommand(dispatchCommand) ? dispatchCommand
                 : (cmdExecutor.getCommandPrefix() + dispatchCommand);
-        tagTelemetryCommand(commandWithPrefix, cmdExecutor, onStop);
+        tagTelemetryCommand(commandWithPrefix, cmdExecutor, terminal);
+        if (run.ownChoice() && containsPlayerOnlyCommand(commandWithPrefix, cmdExecutor.getCommandPrefix())) {
+            onServerThread(mod, run, () -> {
+                refuse(run, pulse, PLAYER_ONLY_MODEL_ERROR);
+                onStop.accept(new CommandExecutionStopReason.Error(
+                        com.player2.playerengine.commands.base.Command.boundFeedbackLabel(commandWithPrefix),
+                        PLAYER_ONLY_MODEL_ERROR, CommandFailureCode.REJECTED));
+            });
+            return;
+        }
         StateCommandShape stateCommandShape = classifyStateCommandLine(
                 commandWithPrefix, cmdExecutor.getCommandPrefix());
         if (stateCommandShape == StateCommandShape.MIXED_RESTRICTED_COMMAND) {
-            rejectMixedStateCommand(mod, onStop);
+            onServerThread(mod, run, () -> {
+                refuse(run, pulse, MIXED_STATE_COMMAND_MODEL_ERROR);
+                rejectMixedStateCommand(mod, tellPlayer(run, modelConversationData, "mixed state commands"), onStop);
+            });
             return;
         }
         boolean modelRoute = modelConversationData != null;
         boolean automaticRecovery = modelRoute && modelConversationData.activeTurnIsAutomaticRecovery();
         if (shouldRejectProtectedRecoveryMine(
                 modelRoute, automaticRecovery, commandWithPrefix, cmdExecutor.getCommandPrefix())) {
-            rejectProtectedRecoveryMine(mod, onStop);
+            onServerThread(mod, run, () -> {
+                refuse(run, pulse, PROTECTED_RECOVERY_MINE_MODEL_ERROR);
+                rejectProtectedRecoveryMine(mod, tellPlayer(run, modelConversationData, "protected mining"), onStop);
+            });
             return;
         }
         if (!CompanionWorkGate.allowsInFlightWork(mod)) {
             // Work gate (staging-only feature) reserves this companion: the command is not run; its callback resolves once.
             LOGGER.info("Command not run: companion held by the work gate");
-            onStop.accept(new CommandExecutionStopReason.Cancelled(
+            onServerThread(mod, run, () -> onStop.accept(new CommandExecutionStopReason.Cancelled(
                     com.player2.playerengine.commands.base.Command.boundFeedbackLabel(commandWithPrefix),
-                    StopReason.CANCELLED_OPERATOR));
+                    StopReason.CANCELLED_OPERATOR)));
             return;
         }
-        if (commandWithPrefix.equals("@stop")) {
-            mod.isStopping = true;
-        } else {
-            mod.isStopping = false;
+        // While autonomous mode is on the command may still be dropped, so this waits until it really starts.
+        boolean mayBeDropped = run != AutonomyRun.NONE && mod.isAutonomyOn();
+        if (!mayBeDropped) {
+            mod.isStopping = commandWithPrefix.equals("@stop");
         }
 
         // add quotes to build_structure so it gets proccessed as one arg:
@@ -269,6 +297,8 @@ public class AgentSideEffects {
                 : acceptedCommand.feedbackLabel(commandWithPrefix);
         if (RagDeepSearchCommands.isMetaCommandId(acceptedCommandId)) {
             LOGGER.debug("[B5] ignoring virtual command rag_deepsearch in AgentSideEffects");
+            // It has no callback, so its run is closed here.
+            if (pulse != null) pulse.refused(run, "this is not a command");
             return;
         }
 
@@ -308,11 +338,24 @@ public class AgentSideEffects {
                             onStop.accept(new CommandExecutionStopReason.Finished(feedbackLabel, note));
                         } else {
                             LOGGER.info("Ignore onStop for bodylang greeting");
+                            if (run != AutonomyRun.NONE) {
+                                AutonomyService.ended(run, new CommandNote(run.commandLine(), run.requester(), 0L,
+                                        CommandNote.Result.DONE, null));
+                            }
                         }
                     }
         };
 
         Runnable runExecute = () -> {
+            // First of all: between the accepted reply and now a stop, a switch-off or an order may have come.
+            if (run.dropped() || pulse != null && !pulse.start(run)) {
+                LOGGER.info("Command cancelled before it started: {}", feedbackLabel);
+                onStop.accept(new CommandExecutionStopReason.Cancelled(feedbackLabel));
+                return;
+            }
+            if (mayBeDropped) {
+                mod.isStopping = commandWithPrefix.equals("@stop");
+            }
             Object activeWorkBeforeDispatch = null;
             if (modelRoute && !modelStopBypass) {
                 java.util.Optional<com.player2.playerengine.executor.StepExecution> activeStep =
@@ -326,6 +369,8 @@ public class AgentSideEffects {
                 if (claim == null) {
                     LOGGER.info("Suppressing duplicate model command bot={} commandId={}", botUuid,
                             acceptedCommandId);
+                    // The first one still reports its end; this one has no callback, so its run is closed here.
+                    if (pulse != null) pulse.refused(run, "the same command is already running");
                     return;
                 }
                 modelClaimRef.set(claim);
@@ -364,6 +409,11 @@ public class AgentSideEffects {
                                  (err) -> {
                                      clearStagedAgenticSnapshot.run();
                                      releaseModelClaim.run();
+                                    if (run.dropped()) {
+                                        // Before the alias learning and the player line: a stop is no failure.
+                                        onStop.accept(new CommandExecutionStopReason.Cancelled(feedbackLabel));
+                                        return;
+                                    }
                                     boolean unknownCommand = err instanceof UnknownCommandException;
                                     // Keep the RAG-learning audit honest: an UnknownCommandException means the
                                     // emitted name resolved to a command that is NOT registered (not a real
@@ -386,7 +436,8 @@ public class AgentSideEffects {
                                     // error route -> onCommandFinish InfoMessage, so both audiences are served
                                     // with audience-tailored wording (DESIGN.md §3): the model sees the raw
                                     // enriched "... Did you mean ...?" string; the player gets a short, plain line.
-                                    if (unknownCommand && server != null && ownerUuid != null) {
+                                    if (unknownCommand && server != null && ownerUuid != null
+                                            && tellPlayer(run, modelConversationData, "unknown command")) {
                                         ServerPlayer ownerPlayer = server.getPlayerList().getPlayer(ownerUuid);
                                         if (ownerPlayer != null) {
                                             broadcastChatToPlayer(server,
@@ -394,6 +445,11 @@ public class AgentSideEffects {
                                                             err.getMessage()),
                                                     ownerPlayer);
                                         }
+                                    }
+                                    if (unknownCommand) {
+                                        // Not one part of the line ran, so this is a refusal and not a failure.
+                                        refuse(run, pulse,
+                                                RepeatedCommandFailureGuard.boundedFailureReason(err.getMessage()));
                                     }
                                      onStop.accept(
                                              new CommandExecutionStopReason.Error(feedbackLabel, err.getMessage(),
@@ -417,11 +473,38 @@ public class AgentSideEffects {
 
         // a captured model command executes, wherever this lands, in its own telemetry dispatch scope, so a run it
         // starts belongs to it and to no other command (plan 3 F2, ZAR-669 S5); other callers run unchanged
-        Runnable dispatched = TaskOutcomeTelemetry.inDispatch(TaskOutcomeTelemetry.commandOf(onStop), runExecute);
+        // the run is carried beside it: telemetry must not decide which job ends an order or a stop
+        Runnable dispatched = TaskOutcomeTelemetry.inDispatch(TaskOutcomeTelemetry.commandOf(terminal),
+                modelRoute ? () -> AutonomyRun.inScope(run, runExecute) : runExecute);
         if (server != null && !server.isSameThread()) {
             server.execute(dispatched);
         } else {
             dispatched.run();
+        }
+    }
+
+    /**
+     * Closes a run whose line is refused, so no FAILED prompt follows: the next autonomy message says why. While
+     * nothing is armed a player's line keeps today's error route, or nobody would tell the model.
+     */
+    private static void refuse(AutonomyRun run, AutonomyPulse pulse, String reason) {
+        if (pulse != null && (run.ownChoice() || pulse.armed())) {
+            pulse.refused(run, reason);
+        }
+    }
+
+    /** What the companion tries by itself is told to the player once, until the player speaks. */
+    private static boolean tellPlayer(AutonomyRun run, AgentConversationData conversation, String about) {
+        return !run.dropped() && (!run.ownChoice() || conversation.claimAutonomyNotice(about));
+    }
+
+    /** The end of a run belongs on the server thread; a line without a run stays on the thread of its caller. */
+    private static void onServerThread(PlayerEngineController mod, AutonomyRun run, Runnable body) {
+        MinecraftServer server = mod.getWorld() == null ? null : mod.getWorld().getServer();
+        if (run != AutonomyRun.NONE && server != null && !server.isSameThread()) {
+            server.execute(body);
+        } else {
+            body.run();
         }
     }
 
@@ -498,18 +581,27 @@ public class AgentSideEffects {
         if (commandWithPrefix == null || commandWithPrefix.isBlank()) {
             return StateCommandShape.NO_RESTRICTED_COMMAND;
         }
+        boolean hasSemicolon = commandWithPrefix.indexOf(';') >= 0;
+        boolean containsRestricted = commandIds(commandWithPrefix, commandPrefix).stream()
+                .anyMatch(AgentSideEffects::isStandaloneStateCommandId);
+        if (!containsRestricted) {
+            return StateCommandShape.NO_RESTRICTED_COMMAND;
+        }
+        return hasSemicolon
+                ? StateCommandShape.MIXED_RESTRICTED_COMMAND
+                : StateCommandShape.SOLE_RESTRICTED_COMMAND;
+    }
+
+    /** The registered ids of all commands of a line, without prefixes and with silent synonyms resolved. */
+    private static java.util.List<String> commandIds(String commandWithPrefix, String commandPrefix) {
         String prefix = commandPrefix == null ? "" : commandPrefix;
         String line = commandWithPrefix;
         if (!prefix.isEmpty() && line.startsWith(prefix)) {
             line = line.substring(prefix.length());
         }
-        boolean hasSemicolon = line.indexOf(';') >= 0;
-        boolean containsRestricted = false;
+        java.util.List<String> ids = new java.util.ArrayList<>();
         for (String rawPart : line.split(";", -1)) {
             String part = rawPart.trim();
-            if (part.isEmpty()) {
-                continue;
-            }
             if (!prefix.isEmpty() && part.startsWith(prefix)) {
                 part = part.substring(prefix.length()).trim();
             }
@@ -517,16 +609,14 @@ public class AgentSideEffects {
                 continue;
             }
             int space = part.indexOf(' ');
-            String rawName = space < 0 ? part : part.substring(0, space);
-            String commandId = CommandExecutor.resolveName(rawName.toLowerCase(Locale.ROOT));
-            containsRestricted |= isStandaloneStateCommandId(commandId);
+            ids.add(CommandExecutor.resolveName(
+                    (space < 0 ? part : part.substring(0, space)).toLowerCase(Locale.ROOT)));
         }
-        if (!containsRestricted) {
-            return StateCommandShape.NO_RESTRICTED_COMMAND;
-        }
-        return hasSemicolon
-                ? StateCommandShape.MIXED_RESTRICTED_COMMAND
-                : StateCommandShape.SOLE_RESTRICTED_COMMAND;
+        return ids;
+    }
+
+    static boolean containsPlayerOnlyCommand(String commandWithPrefix, String commandPrefix) {
+        return commandIds(commandWithPrefix, commandPrefix).stream().anyMatch(AutonomyCommands.PLAYER_ONLY::contains);
     }
 
     static boolean isStandaloneStateCommandId(String commandId) {
@@ -537,9 +627,10 @@ public class AgentSideEffects {
 
     private static void rejectMixedStateCommand(
             PlayerEngineController mod,
+            boolean tellPlayer,
             Consumer<CommandExecutionStopReason> onStop) {
         MinecraftServer server = mod.getWorld() == null ? null : mod.getWorld().getServer();
-        if (server != null && mod.getOwner() instanceof ServerPlayer owner) {
+        if (tellPlayer && server != null && mod.getOwner() instanceof ServerPlayer owner) {
             broadcastChatToPlayer(server,
                     Component.translatable("message.playerengine.agent.mixed_state_commands"), owner);
         }
@@ -614,10 +705,11 @@ public class AgentSideEffects {
 
     private static void rejectProtectedRecoveryMine(
             PlayerEngineController mod,
+            boolean tellPlayer,
             Consumer<CommandExecutionStopReason> onStop) {
         MinecraftServer server = mod.getWorld() == null ? null : mod.getWorld().getServer();
         Runnable reject = () -> {
-            if (server != null && mod.getOwner() instanceof ServerPlayer owner) {
+            if (tellPlayer && server != null && mod.getOwner() instanceof ServerPlayer owner) {
                 broadcastChatToPlayer(server,
                         Component.translatable("message.playerengine.agent.protected_recovery_mine"), owner);
             }

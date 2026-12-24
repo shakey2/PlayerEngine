@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "zh_cn",
-  "resourceVersion": "2.4.0",
+  "resourceVersion": "2.5.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -349,8 +349,8 @@
     },
     {
       "commandId": "chatclef",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "c066272edc2b5556f9ac2ba7ceba05722b6ef37eef802f5cb2a6c38f43adc3b1",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "3045c8b9618a5c60db93f5d84950f94d20774ea212b8f23c822472a4193d1394",
       "aliases": [
         {
           "text": "切换ChatClef桥接",
@@ -386,12 +386,12 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "zh_cn/chatclef-author.json",
-        "fluentReviewId": "zh_cn/chatclef-fluent-review.json",
-        "blindBacktranslationId": "zh_cn/opaque-chatclef-blind-backtranslation.json",
-        "adjudicationId": "zh_cn/chatclef-adjudication.json"
+        "authoringId": "zh_cn/autonomy-20261223-chatclef-author-r2.json",
+        "fluentReviewId": "zh_cn/autonomy-20261223-chatclef-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/autonomy-20261223-chatclef-adjudication.json"
       }
     },
     {
@@ -878,8 +878,8 @@
     },
     {
       "commandId": "follow",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "8d637b2e1f96b1c840b5eed3c9a8be57e360e1d18e07cbddaf2bd9aa131787cc",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "02a500837ac280ab0a844e425e34de547c997e7899a4bb601971a03d76314818",
       "aliases": [
         {
           "text": "跟着我走",
@@ -915,12 +915,12 @@
           ]
         }
       ],
-      "reviewVersion": 1,
+      "reviewVersion": 2,
       "provenance": {
-        "authoringId": "zh_cn/follow-author.json",
-        "fluentReviewId": "zh_cn/follow-fluent-review.json",
-        "blindBacktranslationId": "zh_cn/opaque-follow-blind-backtranslation.json",
-        "adjudicationId": "zh_cn/follow-adjudication.json"
+        "authoringId": "zh_cn/autonomy-20261223-follow-author-r2.json",
+        "fluentReviewId": "zh_cn/autonomy-20261223-follow-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/autonomy-20261223-follow-adjudication.json"
       }
     },
     {
@@ -1245,8 +1245,8 @@
     },
     {
       "commandId": "hero",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "4cbbc4b0174f4f450422d602a004c2474b5b6d6f99f04bbf71eb752b8cb46b08",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "e0c76c613f7ee3bce2a272302bcda83d54d3d8032dbd3caa7367c6e392e74fac",
       "aliases": [
         {
           "text": "开启英雄守卫",
@@ -1255,7 +1255,7 @@
           ]
         },
         {
-          "text": "设置英雄守卫状态",
+          "text": "设置英雄守卫",
           "matchForms": [
             "PRIMARY"
           ]
@@ -1263,19 +1263,19 @@
       ],
       "glosses": [
         {
-          "text": "设置持久的英雄守卫状态",
+          "text": "开启后，无事可做时以英雄身份守卫一处地点",
           "matchForms": [
             "PRIMARY"
           ]
         }
       ],
       "slots": [],
-      "reviewVersion": 1,
+      "reviewVersion": 2,
       "provenance": {
-        "authoringId": "zh_cn/hero-author.json",
-        "fluentReviewId": "zh_cn/hero-fluent-review.json",
-        "blindBacktranslationId": "zh_cn/opaque-hero-blind-backtranslation.json",
-        "adjudicationId": "zh_cn/hero-adjudication.json"
+        "authoringId": "zh_cn/autonomy-20261223-hero-author-r2.json",
+        "fluentReviewId": "zh_cn/autonomy-20261223-hero-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/autonomy-20261223-hero-adjudication.json"
       }
     },
     {
@@ -2131,17 +2131,17 @@
     },
     {
       "commandId": "set_attack_hostiles",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "fc831808dbd1294597d40aa56f1299a49b0b147ac6f9ba6b7e864cd27ad9c609",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "b65570c431d43f6c18703e486820534cecf9c4f5a2d599fee10f925aa3ca1401",
       "aliases": [
         {
-          "text": "切换自动攻击敌对生物的状态",
+          "text": "看到敌对生物就攻击",
           "matchForms": [
             "PRIMARY"
           ]
         },
         {
-          "text": "设置是否自动攻击敌对生物",
+          "text": "自动攻击",
           "matchForms": [
             "PRIMARY"
           ]
@@ -2149,7 +2149,7 @@
       ],
       "glosses": [
         {
-          "text": "开启或关闭自动攻击敌对生物",
+          "text": "遇敌时是否自动攻击",
           "matchForms": [
             "PRIMARY"
           ]
@@ -2168,18 +2168,18 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "zh_cn/set_attack_hostiles-author.json",
-        "fluentReviewId": "zh_cn/set_attack_hostiles-fluent-review.json",
-        "blindBacktranslationId": "zh_cn/opaque-set_attack_hostiles-blind-backtranslation.json",
-        "adjudicationId": "zh_cn/set_attack_hostiles-adjudication.json"
+        "authoringId": "zh_cn/autonomy-20261223-set_attack_hostiles-author-r2.json",
+        "fluentReviewId": "zh_cn/autonomy-20261223-set_attack_hostiles-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/autonomy-20261223-set_attack_hostiles-adjudication.json"
       }
     },
     {
       "commandId": "set_default_state",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "b068bd0a362ce60f6345bf7932ac842188b62eecd9b50fce7baecd2e141024be",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "9590b47f09550e1e637ddc1c36e8e31e0b143136bf2c72d78ac6a4f439787e09",
       "aliases": [
         {
           "text": "设置默认状态",
@@ -2188,7 +2188,7 @@
           ]
         },
         {
-          "text": "保存伙伴默认状态",
+          "text": "在这里等着",
           "matchForms": [
             "PRIMARY"
           ]
@@ -2196,7 +2196,7 @@
       ],
       "glosses": [
         {
-          "text": "设置伙伴的持久默认状态",
+          "text": "设置伙伴无事可做时做什么",
           "matchForms": [
             "PRIMARY"
           ]
@@ -2215,12 +2215,12 @@
           ]
         }
       ],
-      "reviewVersion": 1,
+      "reviewVersion": 2,
       "provenance": {
-        "authoringId": "zh_cn/set_default_state-author.json",
-        "fluentReviewId": "zh_cn/set_default_state-fluent-review.json",
-        "blindBacktranslationId": "zh_cn/opaque-set_default_state-blind-backtranslation.json",
-        "adjudicationId": "zh_cn/set_default_state-adjudication.json"
+        "authoringId": "zh_cn/autonomy-20261223-set_default_state-author-r2.json",
+        "fluentReviewId": "zh_cn/autonomy-20261223-set_default_state-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/autonomy-20261223-set_default_state-adjudication.json"
       }
     },
     {
@@ -2487,17 +2487,17 @@
     },
     {
       "commandId": "stop",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "b3d15666e3d1518196eeaf0b642d5d3ee9121d7b36d15cde064481144daa9e5d",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "63a115a4b1d424d65b6f0e4d5ff83fdb1dc31e78e669b41c1aa34ca6bbd59ad9",
       "aliases": [
         {
-          "text": "停止任务执行",
+          "text": "停止任务",
           "matchForms": [
             "PRIMARY"
           ]
         },
         {
-          "text": "让机器人回到待机",
+          "text": "回到待机",
           "matchForms": [
             "PRIMARY"
           ]
@@ -2505,19 +2505,19 @@
       ],
       "glosses": [
         {
-          "text": "停止任务执行器并待机",
+          "text": "停止全部任务并待机",
           "matchForms": [
             "PRIMARY"
           ]
         }
       ],
       "slots": [],
-      "reviewVersion": 1,
+      "reviewVersion": 2,
       "provenance": {
-        "authoringId": "zh_cn/stop-author.json",
-        "fluentReviewId": "zh_cn/stop-fluent-review.json",
-        "blindBacktranslationId": "zh_cn/opaque-stop-blind-backtranslation.json",
-        "adjudicationId": "zh_cn/stop-adjudication.json"
+        "authoringId": "zh_cn/autonomy-20261223-stop-author-r2.json",
+        "fluentReviewId": "zh_cn/autonomy-20261223-stop-fluent-review.json",
+        "blindBacktranslationId": "zh_cn/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "zh_cn/autonomy-20261223-stop-adjudication.json"
       }
     },
     {

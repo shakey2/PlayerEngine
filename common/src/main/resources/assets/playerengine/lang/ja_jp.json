@@ -364,5 +364,13 @@
   "command.playerengine.chunks.not_forced": "%3$sのチャンク [%1$s, %2$s] は強制読み込みになっていません。",
   "message.playerengine.farming.setup.cane.failed": "%sでサトウキビの溝を作れませんでした：%s（生育中のサトウキビの基部%s個、空き位置%sか所；今回植えた数%s個）。",
   "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%sでサトウキビの溝を作れませんでした：%s。生育中のサトウキビの基部と空き位置の現在数を確認できませんでした；今回植えた数%s個。",
+  "message.playerengine.autonomy.call_failed": "Player2が応答しなかったため、%sは今は自分で行動できません。あとで再試行します。",
+  "message.playerengine.autonomy.no_joules": "%sは自分での行動を一時停止しました。Player2アカウントのJoulesがなくなりました。",
+  "message.playerengine.autonomy.call_limit": "%sは「%s」を完了できませんでした。自分の判断で使えるPlayer2の呼び出しを、今のところ使い切りました。",
+  "message.playerengine.autonomy.order_idle": "%sはここで待機します。別の仕事をした後か、続けるように伝えると、また自分で行動します。",
+  "message.playerengine.autonomy.order_hero": "%sはこの場所を守ります。別の仕事をした後か、続けるように伝えると、また自分で行動します。",
+  "message.playerengine.autonomy.order_follow_owner": "%sはあなたについて行きます。別の仕事をした後か、続けるように伝えると、また自分で行動します。",
+  "message.playerengine.autonomy.order_waiting": "%sはまず今の仕事を終えてから、言われたことをします。",
+  "message.playerengine.autonomy.order_not_saved": "%sは言われたとおりにしますが、これは保存できませんでした。あなたが退出するかサーバーが停止すると忘れられます。",
   "message.playerengine.conversation.history_not_saved": "最近の会話を保存できませんでした。"
 }

@@ -38,14 +38,14 @@ public final class RagDeepSearchCommands {
                     + "action is needed. Only if explicitly listed for this turn and no world command fits, "
                     + "use virtual `rag_deepsearch` to refresh instead of "
                     + "guessing; after refresh pick a listed world command. `idle` is compatibility-only; "
-                    + "use `set_default_state IDLE` to wait persistently. Run one command at a time. "
+                    + "use `set_default_state IDLE` to wait. Run one command at a time. "
                     + SAME_RUNNING_COMMAND_INSTRUCTION + "\",";
         }
         return ("""
                 "command": "Pick the best listed world command id to achieve the goal, or use an empty string when no action is needed. \
                 Only if explicitly listed for this turn and no world command fits, you may use the virtual command \
                 `rag_deepsearch` (see below) to refresh the list — do not guess a poor fit. `idle` is compatibility-only; \
-                use `set_default_state IDLE` to persistently wait. You can only run one command at a time.",
+                use `set_default_state IDLE` to wait. You can only run one command at a time.",
                 """).replace(
                 "You can only run one command at a time.",
                 "You can only run one command at a time. " + SAME_RUNNING_COMMAND_INSTRUCTION);
@@ -55,7 +55,7 @@ public final class RagDeepSearchCommands {
         return ("""
                 "command": "Decide the best way to achieve the goals using the valid commands listed below. \
                 Use an empty string when no command is needed. `idle` is a deprecated compatibility no-op; use \
-                `set_default_state IDLE` to persistently wait. You can only run one command at a time! \
+                `set_default_state IDLE` to wait. You can only run one command at a time! \
                 To replace the current foreground command, write the new one.",
                 """).replace(
                 "To replace the current foreground command, write the new one.",

@@ -2,6 +2,11 @@ package com.player2.playerengine.state;
 
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.PlayerEngineSettings;
+import com.player2.playerengine.autonomy.AutonomyHold;
+import com.player2.playerengine.autonomy.AutonomyOrder;
+import com.player2.playerengine.autonomy.AutonomyPulse;
+import com.player2.playerengine.autonomy.AutonomyRun;
+import com.player2.playerengine.autonomy.AutonomyService;
 import com.player2.playerengine.automaton.api.IBaritone;
 import com.player2.playerengine.automaton.api.behavior.IPathingBehavior;
 import com.player2.playerengine.automaton.api.utils.IEntityContext;
@@ -22,10 +27,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 /** Real controller/runner/chain/service lifecycle, with only game and executor effects substituted. */
@@ -41,6 +48,199 @@ public final class CompanionStopLifecycleSelfTest {
         queuedTransitionsCannotCrossAStop();
         pendingInitialBindingCannotRestartStoppedAutomation();
         retainedDurableCancellationCannotDowngradeTerminalAuthority();
+        autonomyChangesTheBodyAndNotTheSavedState();
+        aPendingGuardPlaceWaitsUntilAutonomyIsOff();
+        ordersThatCannotBeKeptAreRefused();
+        switchingStartsAStoppedBodyAndSoDoesTheChatBridge();
+        aStopCommandHoldsThePulseAndTheRunner();
+        aStopCommandEndsTheOrder();
+        aNewPulseReplacesTheAttachedOne();
+    }
+
+    private static void aStopCommandEndsTheOrder() throws Exception {
+        try (Fixture f = new Fixture()) {
+            AutonomyPulse pulse = new AutonomyPulse();
+            f.pulse = pulse;
+            f.transition(CompanionDefaultState.FOLLOW_OWNER);
+            byte[] before = f.persistedBytes();
+            f.switchAutonomy(true);
+            pulse.tick(1L, true, AutonomyHold.NONE, true, true);
+            f.controller.giveAutonomyOrder(CompanionDefaultState.FOLLOW_OWNER);
+            f.assertBody(CompanionDefaultState.FOLLOW_OWNER, CompanionDefaultState.FOLLOW_OWNER,
+                    f.chain.desiredRevision());
+
+            f.controller.stop();
+            require(f.order != null, "a stop without a run ended the order");
+            f.runner.enable();
+            f.assertBody(CompanionDefaultState.FOLLOW_OWNER, CompanionDefaultState.FOLLOW_OWNER,
+                    f.chain.desiredRevision());
+
+            AutonomyRun run = pulse.accept("stop", f.owner, "Owner", "Owner", pulse.newRequest(),
+                    AutonomyPulse.TurnKind.PLAYER);
+            AutonomyRun.inScope(run, f.controller::stop);
+            require(f.order == null, "the stop command left the order");
+            require(f.orderEndedUnderStop, "the order ended before the stop hold began");
+            require(pulse.hold() == AutonomyHold.STOPPED, "the stop command did not hold the pulse");
+            require(f.lastExecutor().state == CompanionDefaultState.IDLE, "the body kept the ended order");
+            require(!f.runner.isActive(), "ending the order started the stopped runner");
+            require(Arrays.equals(before, f.persistedBytes()), "a stop under autonomy rewrote behavior.json");
+        }
+    }
+
+    private static void aNewPulseReplacesTheAttachedOne() throws Exception {
+        try (Fixture f = new Fixture()) {
+            AutonomyPulse removed = new AutonomyPulse();
+            f.pulse = removed;
+            f.switchAutonomy(true);
+            removed.tick(1L, true, AutonomyHold.NONE, true, true);
+            require(removed.hold() == AutonomyHold.NONE, "the first pulse has no body");
+            removed.stopped(AutonomyRun.NONE);
+
+            AutonomyPulse given = new AutonomyPulse();
+            f.pulse = given;
+            f.controller.refreshAutonomyForSelfTest();
+            given.tick(2L, true, AutonomyHold.NONE, true, true);
+            require(given.hold() == AutonomyHold.NONE && !given.stopHeld(),
+                    "the new pulse has no body or took over the old stop");
+            removed.resumed();
+            require(removed.hold() == AutonomyHold.INACTIVE, "the removed pulse kept the body");
+            AutonomyRun run = given.accept("stop", f.owner, "Owner", "Owner", given.newRequest(),
+                    AutonomyPulse.TurnKind.PLAYER);
+            AutonomyRun.inScope(run, f.controller::stop);
+            require(given.stopHeld() && !removed.stopHeld(), "a stop did not reach the new pulse");
+        }
+    }
+
+    private static void aStopCommandHoldsThePulseAndTheRunner() throws Exception {
+        try (Fixture f = new Fixture(false)) {
+            AutonomyPulse pulse = new AutonomyPulse();
+            f.pulse = pulse;
+            f.autonomyOn.set(true);
+            require(f.controller.authorizeCompanionDefaultStateBinding(f.owner, "Owner"), "fixture did not bind");
+            f.runner.tick();
+            pulse.tick(1L, true, AutonomyHold.NONE, true, true);
+            f.controller.stop();
+            require(!pulse.stopHeld(), "a stop without a run set a hold");
+
+            AutonomyRun run = pulse.accept("stop", f.owner, "Owner", "Owner", pulse.newRequest(),
+                    AutonomyPulse.TurnKind.PLAYER);
+            AutonomyRun.inScope(run, f.controller::stop);
+            require(pulse.stopHeld(), "the stop command did not reach the pulse");
+            f.controller.applyChatClefToAutonomyForSelfTest(true);
+            require(!f.runner.isActive(), "chatclef on started the runner under a player's stop");
+            pulse.resumed();
+            f.controller.applyChatClefToAutonomyForSelfTest(true);
+            require(f.runner.isActive(), "chatclef on did not start the runner after the stop had ended");
+        }
+    }
+
+    private static void autonomyChangesTheBodyAndNotTheSavedState() throws Exception {
+        for (CompanionDefaultState saved : List.of(CompanionDefaultState.FOLLOW_OWNER, CompanionDefaultState.HERO)) {
+            try (Fixture f = new Fixture()) {
+                f.anchor.set(f.resolvedAnchor(1.0D));
+                require(f.transition(saved).outcome() != CompanionDefaultStateTransitionResult.Outcome.REJECTED,
+                        "fixture could not save " + saved);
+                f.runner.tick();
+                byte[] before = f.persistedBytes();
+                long revision = f.chain.desiredRevision();
+
+                f.switchAutonomy(true);
+                f.assertBody(CompanionDefaultState.IDLE, saved, revision);
+                require(f.transition(CompanionDefaultState.IDLE).controlledReasonToken()
+                                .equals(Optional.of("AUTONOMOUS_MODE_ON"))
+                                && f.controller.transitionDefaultState(saved, "selftest", UUID.randomUUID())
+                                .controlledReasonToken().equals(Optional.of("AUTONOMOUS_MODE_ON")),
+                        "the bound body accepted a state change while autonomy is on");
+
+                CompanionDefaultState ordered = saved == CompanionDefaultState.HERO
+                        ? CompanionDefaultState.FOLLOW_OWNER : CompanionDefaultState.HERO;
+                f.anchor.set(f.resolvedAnchor(30.0D));
+                CompanionDefaultStateTransitionResult given = f.controller.giveAutonomyOrder(ordered);
+                require(given.outcome() != CompanionDefaultStateTransitionResult.Outcome.REJECTED
+                                && given.controlledReasonToken().isEmpty() && given.newRevision() == revision,
+                        "order was not taken: " + given.controlledReasonToken().orElse("no_reason"));
+                f.assertBody(ordered, saved, revision);
+                AutonomyOrder first = f.order;
+                f.anchor.set(f.resolvedAnchor(60.0D));
+                require(f.controller.giveAutonomyOrder(ordered).outcome()
+                                == CompanionDefaultStateTransitionResult.Outcome.UNCHANGED
+                                && first.anchor() == f.order.anchor(),
+                        "the same order again moved its guard place");
+
+                f.switchAutonomy(false);
+                f.assertBody(saved, saved, revision);
+                require(Arrays.equals(before, f.persistedBytes()), "autonomy rewrote behavior.json");
+            }
+        }
+    }
+
+    private static void aPendingGuardPlaceWaitsUntilAutonomyIsOff() throws Exception {
+        try (Fixture f = new Fixture(false)) {
+            f.service.transitionExpectingNoBinding(f.request(CompanionDefaultState.HERO));
+            byte[] before = f.persistedBytes();
+            f.autonomyOn.set(true);
+            f.anchor.set(f.resolvedAnchor(5.0D));
+            require(f.controller.authorizeCompanionDefaultStateBinding(f.owner, "Owner"), "fixture did not bind");
+            f.runner.tick();
+            f.service.reconcileBoundController(f.controller, 100L);
+            f.assertBody(CompanionDefaultState.IDLE, CompanionDefaultState.HERO, 1L);
+            require(Arrays.equals(before, f.persistedBytes()), "the pending place was resolved under autonomy");
+
+            f.switchAutonomy(false);
+            f.service.reconcileBoundController(f.controller, 101L);
+            f.runner.tick();
+            require(f.chain.desiredRevision() == 2L && f.lastExecutor().state == CompanionDefaultState.HERO
+                            && f.chain.currentPolicy().heroGuard().orElseThrow().anchorState()
+                            == HeroGuardTether.AnchorState.RESOLVED,
+                    "the pending place was not resolved after switching off");
+        }
+    }
+
+    private static void ordersThatCannotBeKeptAreRefused() throws Exception {
+        try (Fixture f = new Fixture()) {
+            require(f.controller.giveAutonomyOrder(CompanionDefaultState.HERO).controlledReasonToken()
+                    .equals(Optional.of("AUTONOMOUS_MODE_OFF")), "an order was taken with autonomy off");
+            f.switchAutonomy(true);
+            byte[] before = f.persistedBytes();
+            require(f.controller.giveAutonomyOrder(CompanionDefaultState.HERO).controlledReasonToken()
+                            .equals(Optional.of("HERO_ANCHOR_INVALID")) && f.order == null,
+                    "a guard order without a valid place was taken");
+            f.orderResult = AutonomyService.UpdateResult.SAVE_FAILED;
+            CompanionDefaultStateTransitionResult lost = f.controller.giveAutonomyOrder(
+                    CompanionDefaultState.FOLLOW_OWNER);
+            require(lost.outcome() == CompanionDefaultStateTransitionResult.Outcome.REJECTED
+                            && lost.controlledReasonToken().equals(Optional.of("SAVE_FAILED")),
+                    "an order that does not hold was reported as taken");
+            f.keepUnsavedOrders = true;
+            CompanionDefaultStateTransitionResult held = f.controller.giveAutonomyOrder(
+                    CompanionDefaultState.FOLLOW_OWNER);
+            require(held.outcome() != CompanionDefaultStateTransitionResult.Outcome.REJECTED
+                            && held.controlledReasonToken().equals(Optional.of("SAVE_FAILED")),
+                    "an unsaved order that holds did not say so");
+            f.assertBody(CompanionDefaultState.FOLLOW_OWNER, CompanionDefaultState.IDLE,
+                    f.chain.desiredRevision());
+            require(Arrays.equals(before, f.persistedBytes()), "an order rewrote behavior.json");
+        }
+    }
+
+    private static void switchingStartsAStoppedBodyAndSoDoesTheChatBridge() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.transition(CompanionDefaultState.FOLLOW_OWNER);
+            f.assertFollowing();
+            f.controller.stop();
+            f.controller.applyChatClefToAutonomyForSelfTest(true);
+            f.assertStoppedAndBound();
+
+            f.switchAutonomy(true);
+            require(f.runner.isActive(), "switching on did not start the runner");
+            f.controller.stop();
+            f.controller.applyChatClefToAutonomyForSelfTest(true);
+            require(f.runner.isActive(), "chatclef on did not start the runner while autonomy is on");
+
+            f.controller.stop();
+            f.switchAutonomy(false);
+            f.assertFollowing();
+        }
     }
 
     private static void operatorStopRetainsIdentityAndExplicitFollowRestarts() throws Exception {
@@ -70,9 +270,10 @@ public final class CompanionStopLifecycleSelfTest {
             require(f.service.bindController(f.owner, f.character, "", "Owner", duplicate, duplicateChain)
                             .executionStatus() == CompanionDefaultExecutionStatus.IDENTITY_CONFLICT,
                     "operator stop allowed a second body to steal the live binding");
-            require(!f.service.isBoundController(f.owner, f.character, duplicate),
+            require(!f.service.isBoundController(f.owner, f.character, duplicate)
+                            && !f.service.isBoundInMemory(duplicate),
                     "duplicate body acquired canonical authority");
-            require(f.controller.hasCanonicalDefaultStateBinding(),
+            require(f.controller.hasCanonicalDefaultStateBinding() && f.controller.isDefaultStateBoundInMemory(),
                     "rejecting a duplicate body revoked the original binding");
             CompanionDefaultStateTransitionResult follow = f.transition(CompanionDefaultState.FOLLOW_OWNER);
             require(follow.outcome() != CompanionDefaultStateTransitionResult.Outcome.REJECTED,
@@ -173,7 +374,8 @@ public final class CompanionStopLifecycleSelfTest {
                         "terminal stop retained or revived body authority");
                 f.runner.enable();
                 f.runner.tick();
-                require(!f.chain.isActive() && !f.controller.hasCanonicalDefaultStateBinding(),
+                require(!f.chain.isActive() && !f.controller.hasCanonicalDefaultStateBinding()
+                                && !f.controller.isDefaultStateBoundInMemory(),
                         "runner enable rebound a terminally detached body");
                 require(f.transition(CompanionDefaultState.FOLLOW_OWNER).outcome()
                                 == CompanionDefaultStateTransitionResult.Outcome.REJECTED,
@@ -303,8 +505,31 @@ public final class CompanionStopLifecycleSelfTest {
         DefaultStateSchedulingGuard scheduling;
         Function<String, Boolean> durableCancellation;
         List<DefaultStateRuntimeEvent> events;
+        Fixture autonomy;
 
         private FixtureController() { super(null, null, null); }
+
+        void refreshAutonomyForSelfTest() { refreshAutonomy(); }
+        void applyChatClefToAutonomyForSelfTest(boolean enabled) { applyChatClefToAutonomy(enabled); }
+
+        // Only the calls into AutonomyService are answered here.
+        @Override protected void reloadAutonomy() { }
+        @Override protected boolean readAutonomyEffective() { return autonomy.autonomyOn.get(); }
+        @Override protected Optional<AutonomyOrder> readAutonomyOrder() {
+            return autonomy.autonomyOn.get() ? Optional.ofNullable(autonomy.order) : Optional.empty();
+        }
+        @Override protected AutonomyService.UpdateResult saveAutonomyOrder(CompanionDefaultState state,
+                HeroGuardTether anchor, AutonomyRun by) {
+            if (autonomy.orderResult == AutonomyService.UpdateResult.OK || autonomy.keepUnsavedOrders) {
+                autonomy.order = new AutonomyOrder(state, "selftest", anchor);
+            }
+            return autonomy.orderResult;
+        }
+        @Override protected void endAutonomyOrder() {
+            autonomy.orderEndedUnderStop = autonomy.pulse.stopHeld();
+            autonomy.order = null;
+        }
+        @Override protected AutonomyPulse resolveAutonomyPulse() { return autonomy.pulse; }
 
         @Override protected DefaultStateSchedulingGuard defaultStateScheduling() { return scheduling; }
         @Override protected boolean requestDurableStop(String reason) {
@@ -327,6 +552,14 @@ public final class CompanionStopLifecycleSelfTest {
         final UserTaskChain user = new UserTaskChain(runner);
         final DefaultStateChain chain;
         final CompanionDefaultStateService service;
+        final AtomicBoolean autonomyOn = new AtomicBoolean();
+        final AtomicReference<CompanionDefaultStateService.CaptureResult> anchor =
+                new AtomicReference<>(CompanionDefaultStateService.CaptureResult.invalid());
+        AutonomyOrder order;
+        AutonomyService.UpdateResult orderResult = AutonomyService.UpdateResult.OK;
+        boolean keepUnsavedOrders;
+        boolean orderEndedUnderStop;
+        AutonomyPulse pulse;
 
         Fixture() throws Exception { this(true); }
 
@@ -365,7 +598,9 @@ public final class CompanionStopLifecycleSelfTest {
             set(controller, "defaultStateChain", chain);
             service = new CompanionDefaultStateService(root,
                     (source, target) -> Files.move(source, target, StandardCopyOption.REPLACE_EXISTING),
-                    ignored -> CompanionDefaultStateService.CaptureResult.invalid(), ignored -> serverThread.get());
+                    ignored -> anchor.get(), ignored -> serverThread.get(),
+                    (askedOwner, askedCharacter) -> autonomyOn.get());
+            controller.autonomy = this;
             controller.scheduling = new PlayerEngineController.DefaultStateSchedulingGuard(
                     () -> false, serverThread::get, queue::addLast, () -> service);
             controller.events = new ArrayList<>();
@@ -374,6 +609,31 @@ public final class CompanionStopLifecycleSelfTest {
                         "fixture did not bind through production authorization");
                 runner.tick();
             }
+        }
+
+        CompanionDefaultStateService.CaptureResult resolvedAnchor(double x) {
+            return CompanionDefaultStateService.CaptureResult.resolved("minecraft:overworld",
+                    new HeroGuardTether.AnchorPosition(x, 64.0D, 0.0D));
+        }
+
+        /** What a tick of the controller does after the value changed. */
+        void switchAutonomy(boolean on) {
+            autonomyOn.set(on);
+            if (!on) order = null;
+            controller.refreshAutonomyForSelfTest();
+            runner.tick();
+        }
+
+        Executor lastExecutor() {
+            return executors.get(executors.size() - 1);
+        }
+
+        void assertBody(CompanionDefaultState body, CompanionDefaultState saved, long revision) {
+            controller.refreshAutonomyForSelfTest();
+            runner.tick();
+            require(runner.isActive() && lastExecutor().state == body && chain.desiredRevision() == revision
+                            && controller.getCompanionDefaultStateView().desiredState() == saved,
+                    "expected body " + body + " over saved " + saved + ", got " + lastExecutor().state);
         }
 
         void drainQueue() {

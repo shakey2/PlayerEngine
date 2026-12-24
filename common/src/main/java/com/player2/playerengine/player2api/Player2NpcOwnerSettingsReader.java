@@ -3,6 +3,8 @@ package com.player2.playerengine.player2api;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.player2.playerengine.autonomy.AutonomyPolicy;
+import com.player2.playerengine.autonomy.OwnerOverride;
 import com.player2.playerengine.player2api.routing.SuggestionContext;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
 import com.player2.playerengine.player2api.decision.DecisionEligibility;
@@ -37,6 +39,10 @@ public final class Player2NpcOwnerSettingsReader {
     public static final String KEY_SUGGESTION_PRESET = SuggestionContext.KEY_SUGGESTION_PRESET;
     /** Plain key: the player's "avoid DeepSeek surge pricing" switch (boolean, default on). */
     public static final String KEY_SURGE_ROUTING = SuggestionContext.KEY_SURGE_ROUTING;
+    /** The owner's autonomous-mode override (boolean). Written by Player2NPC together with the flip id. */
+    public static final String KEY_AUTONOMOUS_MODE_OVERRIDE = "autonomousModeOverride";
+    /** A new random id with every flip of the override; values and orders of older flips no longer count. */
+    public static final String KEY_AUTONOMOUS_MODE_FLIP_ID = "autonomousModeFlipId";
     /** A routing-settings file larger than this is treated as unreadable. */
     private static final int MAX_ROUTING_SETTINGS_BYTES = 1 << 20;
 
@@ -161,6 +167,40 @@ public final class Player2NpcOwnerSettingsReader {
     /** Server wrapper: only takes the world path and delegates to {@link #routingSettings(Path, UUID)}. */
     public static SuggestionContext.RoutingSettings routingSettings(MinecraftServer server, UUID ownerUuid) {
         return routingSettings(server.getWorldPath(LevelResource.ROOT), ownerUuid);
+    }
+
+    /**
+     * The autonomous-mode override, read on its own: a bad value of another key does not touch it. No file means never
+     * saved. A file that isn't a readable JSON object (the case in which Player2NPC replaces it) or an override that
+     * isn't a boolean is {@code unreadable}. A flip id that is missing or not a text reads as {@code initial}.
+     */
+    public static OwnerOverride autonomyOverride(Path worldRoot, UUID ownerUuid) {
+        Path path = Player2NpcPersistencePaths.userSettingsFile(worldRoot, ownerUuid);
+        if (Files.notExists(path)) {
+            return new OwnerOverride(null, AutonomyPolicy.INITIAL_FLIP_ID, false);
+        }
+        try {
+            if (Files.isRegularFile(path)) {
+                JsonObject root = JsonParser.parseString(Files.readString(path, StandardCharsets.UTF_8))
+                        .getAsJsonObject();
+                String flipId = AutonomyPolicy.INITIAL_FLIP_ID;
+                JsonElement id = root.get(KEY_AUTONOMOUS_MODE_FLIP_ID);
+                if (id != null && id.isJsonPrimitive() && id.getAsJsonPrimitive().isString()) {
+                    flipId = id.getAsString();
+                }
+                JsonElement value = root.get(KEY_AUTONOMOUS_MODE_OVERRIDE);
+                if (value == null) {
+                    return new OwnerOverride(null, flipId, false);
+                }
+                if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean()) {
+                    return new OwnerOverride(value.getAsBoolean(), flipId, false);
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            // Falls through: unsure means off. The message below carries no file content.
+        }
+        LOGGER.warn("Autonomous-mode override at {} is unreadable; autonomous mode is off.", path);
+        return new OwnerOverride(null, AutonomyPolicy.INITIAL_FLIP_ID, true);
     }
 
     private static final class Settings {
