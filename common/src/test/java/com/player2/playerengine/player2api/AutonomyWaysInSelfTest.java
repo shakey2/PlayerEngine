@@ -1,0 +1,468 @@
+package com.player2.playerengine.player2api;
+
+import static com.player2.playerengine.player2api.AutonomyFixture.require;
+import com.player2.playerengine.autonomy.AutonomyService;
+
+/** Production ingress checks; command-installation cases belong to workstream 5. */
+public final class AutonomyWaysInSelfTest {
+    private static int executedCases;
+    public static void main(String[] args) throws Exception {
+        net.minecraft.SharedConstants.tryDetectVersion();
+        net.minecraft.server.Bootstrap.bootStrap();
+        try {
+            runAll();
+        } finally {
+            com.player2.playerengine.PlayerEngine.shutdownBackgroundExecutors();
+        }
+    }
+
+    private static void runAll() throws Exception {
+        AssertionError failures = new AssertionError("Autonomy ways-in checks failed");
+        // Fixture/switch is a prerequisite; do not repeat a broken environment in every independent case.
+        switchOn();
+        run(failures, "1k", AutonomyWaysInSelfTest::setupHoldEnds);
+        run(failures, "1m", AutonomyWaysInSelfTest::runnerRecovered);
+        run(failures, "1c", AutonomyWaysInSelfTest::playerTurnEnds);
+        run(failures, "1b", AutonomyWaysInSelfTest::unattributedJobEnds);
+        run(failures, "1h/1i", AutonomyWaysInSelfTest::conversationCommandsEnableRunner);
+        run(failures, "1d/1f", AutonomyWaysInSelfTest::greetingsAroundBinding);
+        run(failures, "1g", AutonomyWaysInSelfTest::dimensionChange);
+        run(failures, "1e", AutonomyWaysInSelfTest::ownerReturns);
+        run(failures, "2b", AutonomyWaysInSelfTest::sameDimensionReloadPreservesLoadedWait);
+        run(failures, "1l flip", AutonomyWaysInSelfTest::ownerFlip);
+        run(failures, "1j/1k resume", AutonomyWaysInSelfTest::resumeReplyEndsHolds);
+        run(failures, "r2 resume commit", AutonomyWaysInSelfTest::resumeHasServerOwnedCurrentPlayerAuthority);
+        run(failures, "1j switch", AutonomyWaysInSelfTest::switchEndsOrder);
+        run(failures, "2c menu", AutonomyWaysInSelfTest::menuStateChangeIsNotAnEntry);
+        run(failures, "2a gate", AutonomyWaysInSelfTest::workGatePausesExistingWait);
+        run(failures, "2a safety", AutonomyWaysInSelfTest::safetyPausesExistingWait);
+        run(failures, "2a gesture", AutonomyWaysInSelfTest::gesturesPauseExistingWait);
+        run(failures, "2a overlay", AutonomyWaysInSelfTest::gestureOverlayRetainsRealJobOwnership);
+        run(failures, "serverTick refresh", AutonomyWaysInSelfTest::serverTickRefreshesBodyWithoutRewritingPolicy);
+        if (failures.getSuppressed().length != 0) throw failures;
+        require(!AutonomyFixture.hasCaseSelector() || executedCases > 0, "case selector matched no ways-in case");
+        System.out.println("AutonomyWaysInSelfTest: " + (AutonomyFixture.hasCaseSelector() ? "selected" : "all") + " checks passed");
+    }
+
+    private static void gestureOverlayRetainsRealJobOwnership() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            int before = f.chats().size();
+            var task = new com.player2.playerengine.tasks.movement.FollowPlayerTask("Owner");
+            var completions = new java.util.concurrent.atomic.AtomicInteger();
+            f.controller.getUserTaskChain().runTask(f.controller, task, completions::incrementAndGet);
+            f.ticks(1);
+            f.controller.getUserTaskChain().runTask(f.controller,
+                    new com.player2.playerengine.tasks.movement.BodyLanguageTask(
+                            com.player2.playerengine.tasks.movement.BodyLanguageTask.Type.GREETING), () -> { });
+            f.ticks(100);
+            require(f.controller.getUserTaskChain().getCurrentTask() == task && task.isActive(),
+                    "2a: production user chain resumed the real foreground root");
+            require(f.chats().size() == before && completions.get() == 0, "2a: overlay did not end the real job");
+            f.controller.getUserTaskChain().cancel(f.controller,
+                    com.player2.playerengine.executor.StopReason.CANCELLED_SUPERSEDED);
+            require(completions.get() == 1, "2a: real foreground terminal callback once");
+            f.expectEntry("2a actual job after overlay", 0);
+        }
+    }
+
+    private static void serverTickRefreshesBodyWithoutRewritingPolicy() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            AutonomyService.setOwn(f.server, f.owner.id, f.character.id(), false);
+            f.ticks(1);
+            var transition = f.controller.transitionDefaultState(com.player2.playerengine.state.CompanionDefaultState.FOLLOW_OWNER,
+                    "selftest", java.util.UUID.randomUUID());
+            require(transition.controlledReasonToken().isEmpty(), "saved follow policy applied");
+            f.controller.serverTick();
+            require(f.controller.getDefaultStateChain().currentView().executionStatus()
+                    == com.player2.playerengine.state.CompanionDefaultExecutionStatus.ACTIVE_FOLLOW_OWNER, "saved follow body before switch");
+            java.nio.file.Path behavior = f.root.resolve("player2npc/persistentdata/owners").resolve(f.owner.id.toString())
+                    .resolve(f.character.id()).resolve("behavior.json");
+            byte[] saved = java.nio.file.Files.readAllBytes(behavior);
+            AutonomyService.setOwn(f.server, f.owner.id, f.character.id(), true);
+            f.controller.serverTick();
+            require(f.controller.getDefaultStateChain().currentView().executionStatus()
+                    == com.player2.playerengine.state.CompanionDefaultExecutionStatus.ACTIVE_IDLE, "serverTick refreshed autonomy body");
+            AutonomyService.setOwn(f.server, f.owner.id, f.character.id(), false);
+            f.controller.serverTick();
+            require(f.controller.getDefaultStateChain().currentView().executionStatus()
+                    == com.player2.playerengine.state.CompanionDefaultExecutionStatus.ACTIVE_FOLLOW_OWNER, "serverTick restored saved follow body");
+            require(java.util.Arrays.equals(saved, java.nio.file.Files.readAllBytes(behavior)), "serverTick did not rewrite behavior.json");
+        }
+    }
+
+    private static void safetyPausesExistingWait() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            AutonomyService.setSetupHold(f.server, f.owner.id, true);
+            f.ticks(1);
+            AutonomyService.setSetupHold(f.server, f.owner.id, false);
+            f.ticks(20);
+            int before = f.chats().size();
+            f.body.burning = true;
+            f.world.fireCell = f.body.blockPosition();
+            f.ticks(100);
+            require(f.chats().size() == before, "2a: real fire-safety chain pauses wait");
+            require(f.controller.getTaskRunner().getCurrentTaskChain() instanceof com.player2.playerengine.chains.WorldSurvivalChain,
+                    "2a: production safety chain owns the body");
+            f.body.burning = false;
+            f.world.fireCell = null;
+            var reply = f.hold();
+            f.ticks(19);
+            require(f.chats().size() == before, "2a: safety did not restart wait");
+            f.ticks(1);
+            reply.awaitCaptured();
+            require(f.pulse().lastMessage().n() == 3, "2a: safety preserves n");
+        }
+    }
+
+    private static void gesturesPauseExistingWait() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            AutonomyService.setSetupHold(f.server, f.owner.id, true);
+            f.ticks(1);
+            AutonomyService.setSetupHold(f.server, f.owner.id, false);
+            f.ticks(20);
+            int before = f.chats().size();
+            int stopAt = f.server.ticks + 100;
+            Runnable[] repeat = new Runnable[1];
+            repeat[0] = () -> f.controller.getUserTaskChain().runTask(f.controller,
+                    new com.player2.playerengine.tasks.movement.BodyLanguageTask(
+                            com.player2.playerengine.tasks.movement.BodyLanguageTask.Type.GREETING),
+                    () -> { if (f.server.ticks < stopAt) repeat[0].run(); });
+            repeat[0].run();
+            f.ticks(100);
+            require(f.chats().size() == before, "2a: production gestures pause wait");
+            f.controller.getUserTaskChain().cancel(f.controller);
+            var reply = f.hold();
+            f.ticks(19);
+            require(f.chats().size() == before, "2a: gesture did not create job-ended entry");
+            f.ticks(1);
+            reply.awaitCaptured();
+            require(f.pulse().lastMessage().n() == 3, "2a: gesture preserves n");
+        }
+    }
+
+    private static void menuStateChangeIsNotAnEntry() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            var result = f.controller.transitionDefaultState(com.player2.playerengine.state.CompanionDefaultState.HERO,
+                    "selftest", java.util.UUID.randomUUID());
+            require(result.controlledReasonToken().orElse("").equals("AUTONOMOUS_MODE_ON"), "2c: menu refuses state change");
+            int before = f.chats().size();
+            var reply = f.hold();
+            f.ticks(2399);
+            require(f.chats().size() == before, "2c: refused menu does not restart wait");
+            f.ticks(1);
+            reply.awaitCaptured();
+            require(f.pulse().lastMessage().n() == 3, "2c: menu preserves n");
+        }
+    }
+
+    private static void workGatePausesExistingWait() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            AutonomyService.setSetupHold(f.server, f.owner.id, true);
+            f.ticks(1);
+            AutonomyService.setSetupHold(f.server, f.owner.id, false);
+            f.ticks(20);
+            int before = f.chats().size();
+            com.player2.playerengine.gate.CompanionWorkGate.install(new com.player2.playerengine.gate.CompanionWorkGate.Hooks() {
+                @Override public boolean allowsOrdinaryWork(AgentConversationData ignored) { return false; }
+                @Override public boolean allowsOrdinaryWork(com.player2.playerengine.PlayerEngineController ignored) { return false; }
+                @Override public boolean allowsInFlightWork(AgentConversationData ignored) { return false; }
+                @Override public boolean allowsInFlightWork(com.player2.playerengine.PlayerEngineController ignored) { return false; }
+            });
+            f.ticks(100);
+            require(f.chats().size() == before, "2a: closed gate pauses wait");
+            com.player2.playerengine.gate.CompanionWorkGate.install(null);
+            var reply = f.hold();
+            f.ticks(19);
+            require(f.chats().size() == before, "2a: 19 more quiet ticks");
+            f.ticks(1);
+            reply.awaitCaptured();
+            require(f.chats().size() == before + 1 && f.pulse().lastMessage().n() == 3, "2a: original remaining 20 ticks");
+        } finally {
+            com.player2.playerengine.gate.CompanionWorkGate.install(null);
+        }
+    }
+
+    private static void ownerFlip() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            java.nio.file.Path settings = f.root.resolve("player2npc/persistentdata/owners")
+                    .resolve(f.owner.id.toString()).resolve("user-settings.json");
+            java.nio.file.Files.createDirectories(settings.getParent());
+            java.nio.file.Files.writeString(settings, "{\"autonomousModeOverride\":false,\"autonomousModeFlipId\":\"flip-off\"}");
+            AutonomyService.ownerChanged(f.server, f.owner.id);
+            f.ticks(1);
+            java.nio.file.Files.writeString(settings, "{\"autonomousModeOverride\":true,\"autonomousModeFlipId\":\"flip-on\"}");
+            AutonomyService.ownerChanged(f.server, f.owner.id);
+            f.expectEntry("1l owner flip", 3);
+        }
+    }
+
+    private static void resumeReplyEndsHolds() throws Exception {
+        for (boolean stop : new boolean[]{false, true}) {
+            try (var f = new AutonomyFixture()) {
+                f.backedOff();
+                if (stop) f.conversation.stopAutonomyByOwner();
+                else require(AutonomyService.giveOrder(f.server, f.owner.id, f.character.id(),
+                        com.player2.playerengine.state.CompanionDefaultState.IDLE, null,
+                        com.player2.playerengine.autonomy.AutonomyRun.NONE) == AutonomyService.UpdateResult.OK, "order fixture persisted");
+                int before = f.chats().size();
+                f.ticks(10_000);
+                require(f.chats().size() == before, "1j/1k: hold prevents autonomy");
+                if (stop) {
+                    f.replaceBody(net.minecraft.world.level.Level.OVERWORLD, true);
+                    require(f.pulse().stopHeld(), "11: stop hold survives a new body");
+                    require(com.player2.playerengine.player2api.status.AgentStatus.fromMod(f.controller).toString()
+                            .contains("stopped by the player"), "19: status reads the pulse stop hold");
+                    f.ticks(100);
+                    require(f.chats().size() == before, "11: new body sends no autonomy while stopped");
+                }
+                f.transport.script(AutonomyFixture.EMPTY, false);
+                f.conversation.onEvent(new Event.UserMessage("Hello while waiting", "Owner", false, f.owner.id));
+                f.ticks(1);
+                f.settle();
+                require(stop ? f.pulse().stopHeld() : AutonomyService.order(f.server, f.owner.id, f.character.id()).isPresent(),
+                        "11: ordinary chat does not end stop/order hold");
+                f.ticks(40);
+                require(f.chats().size() == before + 1, "11: no autonomy after ordinary chat while held");
+                f.transport.script("{\"autonomy\":\"resume\",\"message\":\"\",\"command\":\"\"}", false);
+                f.conversation.onEvent(new Event.UserMessage("Carry on deciding for yourself", "Owner", false, f.owner.id));
+                f.ticks(1);
+                f.settle();
+                require(!f.pulse().stopHeld() && AutonomyService.order(f.server, f.owner.id, f.character.id()).isEmpty(), "1j/1k: reply field ended hold");
+                f.expectEntry(stop ? "1k stopped resume" : "1j ordered resume", 0);
+            }
+        }
+    }
+
+    private static void resumeHasServerOwnedCurrentPlayerAuthority() throws Exception {
+        for (String mode : java.util.List.of("resume", "stop", "order", "finish")) {
+            try (var f = new AutonomyFixture()) {
+                AutonomyCommandsSelfTest.meet(f);
+                AutonomyCommandsSelfTest.Probe.register(f);
+                if (mode.equals("finish")) AutonomyCommandsSelfTest.say(f, "please",
+                        AutonomyCommandsSelfTest.command("probe later"));
+                require(AutonomyService.giveOrder(f.server, f.owner.id, f.character.id(),
+                        com.player2.playerengine.state.CompanionDefaultState.IDLE, null,
+                        com.player2.playerengine.autonomy.AutonomyRun.NONE) == AutonomyService.UpdateResult.OK,
+                        "r2: persisted order");
+                f.ticks(1);
+                java.nio.file.Path path = AutonomyCommandsSelfTest.file(f, "autonomy.json");
+                byte[] before = java.nio.file.Files.readAllBytes(path);
+                f.transport.script("{\"autonomy\":\"resume\",\"message\":\"\",\"command\":\"\"}", false);
+                int requests = f.chats().size();
+                f.server.pauseDrain = true;
+                if (mode.equals("finish")) AutonomyCommandsSelfTest.Probe.kept.run();
+                else f.conversation.onEvent(new Event.UserMessage("Carry on deciding", "Owner", false, f.owner.id));
+                f.ticks(1);
+                AutonomyFixture.await(() -> f.chats().size() == requests + 1, "r2: resume response request");
+                if (mode.equals("finish")) {
+                    AutonomyFixture.await(() -> !f.conversation.isProcessingForSelfTest(), "r2: finish reply committed");
+                    require(AutonomyService.order(f.server, f.owner.id, f.character.id()).isPresent()
+                            && java.util.Arrays.equals(before, java.nio.file.Files.readAllBytes(path)),
+                            "r2: finish callback cannot resume or write the order");
+                } else {
+                    AutonomyFixture.await(() -> !f.server.queue.isEmpty(), "r2: resume waits for server");
+                    require(f.conversation.isProcessingForSelfTest(), "r2: resume stays processing until commit");
+                    require(java.util.Arrays.equals(before, java.nio.file.Files.readAllBytes(path)),
+                            "r2: worker performed no persistence write");
+                    if (mode.equals("stop")) f.conversation.stopAutonomyByOwner();
+                    if (mode.equals("order")) require(AutonomyService.giveOrder(f.server, f.owner.id, f.character.id(),
+                            com.player2.playerengine.state.CompanionDefaultState.FOLLOW_OWNER, null,
+                            com.player2.playerengine.autonomy.AutonomyRun.NONE) == AutonomyService.UpdateResult.OK,
+                            "r2: newer order persisted");
+                    f.server.pauseDrain = false;
+                    require(f.server.isSameThread(), "r2: persistence commit owned by server thread");
+                    f.server.drain(); // synchronous production endOrder writes here; the worker awaits this commit
+                    require(!f.conversation.isProcessingForSelfTest(), "r2: resume commit released turn");
+                    if (mode.equals("resume")) {
+                        require(AutonomyService.order(f.server, f.owner.id, f.character.id()).isEmpty()
+                                && !java.util.Arrays.equals(before, java.nio.file.Files.readAllBytes(path)),
+                                "r2: server commit removed order in memory and on disk");
+                    } else if (mode.equals("stop")) require(f.pulse().stopHeld(), "r2: newer stop wins");
+                    else require(AutonomyService.order(f.server, f.owner.id, f.character.id()).orElseThrow().state()
+                            == com.player2.playerengine.state.CompanionDefaultState.FOLLOW_OWNER, "r2: newer order wins");
+                }
+            }
+        }
+    }
+
+    private static void switchEndsOrder() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            require(AutonomyService.giveOrder(f.server, f.owner.id, f.character.id(),
+                    com.player2.playerengine.state.CompanionDefaultState.IDLE, null,
+                    com.player2.playerengine.autonomy.AutonomyRun.NONE) == AutonomyService.UpdateResult.OK, "order setup");
+            f.ticks(1);
+            AutonomyService.setOwn(f.server, f.owner.id, f.character.id(), false);
+            f.ticks(1);
+            require(AutonomyService.order(f.server, f.owner.id, f.character.id()).isEmpty(), "1j: switch cleared order");
+            AutonomyService.setOwn(f.server, f.owner.id, f.character.id(), true);
+            f.expectEntry("1j switch ends order", 3);
+        }
+    }
+
+    private static void greetingsAroundBinding() throws Exception {
+        for (boolean revival : new boolean[]{false, true}) for (boolean beforeBinding : new boolean[]{false, true}) {
+            try (var f = new AutonomyFixture()) {
+                f.backedOff();
+                f.replaceBody(net.minecraft.world.level.Level.OVERWORLD, !beforeBinding);
+                f.transport.script(AutonomyFixture.EMPTY, false);
+                int before = f.chats().size();
+                if (revival) com.player2.playerengine.player2api.manager.ConversationManager.sendDeathRevival(f.controller, f.character, "a fall");
+                else com.player2.playerengine.player2api.manager.ConversationManager.sendReturnMessage(f.controller, f.character, "Owner");
+                if (beforeBinding) f.bind();
+                f.ticks(1);
+                f.settle();
+                require(f.chats().size() == before + 1 && !f.isAutonomy(before), "1d/1f: greeting first");
+                f.expectEntry(revival ? "1f revival" : "1d return", 3);
+            }
+        }
+    }
+
+    private static void dimensionChange() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            var prior = f.pulse();
+            f.replaceBody(net.minecraft.world.level.Level.NETHER, true);
+            require(f.pulse() == prior, "1g: same character pulse reattached");
+            f.expectEntry("1g dimension", 3);
+        }
+    }
+
+    private static void ownerReturns() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            var prior = f.pulse();
+            AutonomyService.ownerLeft(f.server, f.owner.id);
+            f.replaceBody(net.minecraft.world.level.Level.OVERWORLD, false);
+            f.transport.script(AutonomyFixture.EMPTY, false);
+            int before = f.chats().size();
+            com.player2.playerengine.player2api.manager.ConversationManager.sendReturnMessage(f.controller, f.character, "Owner");
+            f.bind();
+            require(f.pulse() != prior, "1e: owner departure removed the pulse");
+            f.ticks(1);
+            f.settle();
+            require(f.chats().size() == before + 1, "1e: greeting request first");
+            f.expectEntry("1e owner return", 0);
+        }
+    }
+
+    private static void sameDimensionReloadPreservesLoadedWait() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            f.ticks(400);
+            int before = f.chats().size();
+            var prior = f.pulse();
+            for (int i = 0; i < 20; i++) {
+                f.replaceBody(net.minecraft.world.level.Level.OVERWORLD, false);
+                f.ticks(101); // server time while no canonical body is attached does not count
+                f.bind();
+                require(f.pulse() == prior, "2b: pulse survives same-dimension unload");
+                f.ticks(99);
+                require(f.chats().size() == before, "2b: no request before 100 loaded seconds, reload " + i);
+            }
+            var reply = f.hold();
+            f.ticks(19);
+            require(f.chats().size() == before, "2b: 99.95 loaded seconds");
+            f.ticks(1);
+            reply.awaitCaptured();
+            require(f.chats().size() == before + 1, "2b: exactly 100 loaded seconds");
+        }
+    }
+
+    interface Check { void run() throws Exception; }
+    private static void run(AssertionError failures, String id, Check check) {
+        if (!AutonomyFixture.selectedCase(id)) return;
+        executedCases++;
+        try { check.run(); System.out.println("PASS " + id); }
+        catch (Exception | AssertionError problem) {
+            System.out.println("FAIL " + id + ": " + problem.getClass().getSimpleName() + " " + String.valueOf(problem.getMessage()).substring(0, Math.min(200, String.valueOf(problem.getMessage()).length())));
+            failures.addSuppressed(new AssertionError(id, problem));
+        }
+    }
+
+    private static void switchOn() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            AutonomyService.setOwn(f.server, f.owner.id, f.character.id(), false);
+            f.ticks(1);
+            AutonomyService.setOwn(f.server, f.owner.id, f.character.id(), true);
+            f.expectEntry("1l own switch", 3);
+        }
+    }
+
+    private static void setupHoldEnds() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            AutonomyService.setSetupHold(f.server, f.owner.id, true);
+            int before = f.chats().size();
+            f.ticks(100);
+            require(f.chats().size() == before, "1k: setup hold sends nothing");
+            AutonomyService.setSetupHold(f.server, f.owner.id, false);
+            f.expectEntry("1k setup hold", 3);
+        }
+    }
+
+    private static void runnerRecovered() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            f.controller.getTaskRunner().disable();
+            com.player2.playerengine.player2api.manager.ConversationManager.injectOnTick(f.server);
+            f.expectEntry("1m runner recovery", 3);
+            require(f.controller.getTaskRunner().isActive(), "1m: runner enabled");
+        }
+    }
+
+    private static void unattributedJobEnds() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            var task = new com.player2.playerengine.tasks.base.Task() {
+                boolean done;
+                @Override protected void onStart() { }
+                @Override protected com.player2.playerengine.tasks.base.Task onTick() { done = true; return null; }
+                @Override protected void onStop(com.player2.playerengine.tasks.base.Task next) { }
+                @Override protected boolean isEqual(com.player2.playerengine.tasks.base.Task other) { return other == this; }
+                @Override protected String toDebugString() { return "autonomy ways-in one-tick foreground"; }
+                @Override public boolean isFinished() { return done; }
+            };
+            f.controller.getUserTaskChain().runTask(f.controller, task, () -> { });
+            // Observe the installed job before the controller runs it; the real chain owns completion.
+            com.player2.playerengine.player2api.manager.ConversationManager.injectOnTick(f.server);
+            f.ticks(1);
+            f.expectEntry("1b unowned job end", 0);
+        }
+    }
+
+    private static void conversationCommandsEnableRunner() throws Exception {
+        for (String command : new String[]{"chatclef", "set_attack_hostiles"}) {
+            try (var f = new AutonomyFixture()) {
+                f.backedOff();
+                f.controller.getCommandExecutor().execute("@" + command + " off", failure -> { throw new AssertionError(failure); });
+                f.ticks(1);
+                f.controller.getCommandExecutor().execute("@" + command + " on", failure -> { throw new AssertionError(failure); });
+                f.expectEntry(command.equals("chatclef") ? "1h chatclef" : "1i hostile attack", 3);
+                require(f.controller.getTaskRunner().isActive(), "runner enabled by " + command);
+            }
+        }
+    }
+
+    private static void playerTurnEnds() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            int before = f.chats().size();
+            f.transport.script(AutonomyFixture.EMPTY, false);
+            f.conversation.onEvent(new Event.UserMessage("Hello, Ada", "Owner", false, f.owner.id));
+            f.ticks(1);
+            f.settle();
+            require(f.chats().size() == before + 1, "1c: player's turn goes first; captured=" + f.chats().size()
+                    + " before=" + before + " queued=" + f.conversation.queuedEventCountForSelfTest()
+                    + " priority=" + f.conversation.getPriority() + " processing=" + f.conversation.isProcessingForSelfTest());
+            f.expectEntry("1c player turn ended", 0);
+        }
+    }
+}

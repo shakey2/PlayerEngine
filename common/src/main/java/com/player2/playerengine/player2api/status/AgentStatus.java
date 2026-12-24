@@ -50,8 +50,32 @@ public class AgentStatus extends ObjectStatus {
             .add("experienceLevel", projectEnchantingExperienceLevel(mod.enchantingStatePort()));
       projectActiveEffects(effectViews(player)).ifPresent(v -> status.add(ACTIVE_EFFECTS_KEY, v));
       HeroGuardStatusProjection.project(defaultStateView).forEach(status::add);
+      autonomyStatus(mod).ifPresent(value -> status.add("autonomy", value));
       return status;
       // .add("taskTree", StatusUtils.getTaskTree(mod));
+   }
+
+   static Optional<String> autonomyStatus(PlayerEngineController mod) {
+      var owner = mod.getCompanionOwnerUuid();
+      var character = mod.getCompanionCharacterId();
+      var server = mod.getPlayer() == null ? null : mod.getPlayer().getServer();
+      if (owner == null || character == null || server == null
+            || !com.player2.playerengine.autonomy.AutonomyService.effective(server, owner, character.value())) {
+         return Optional.empty();
+      }
+      var pulse = com.player2.playerengine.autonomy.AutonomyService.pulse(server, owner, character.value());
+      if (pulse.stopHeld()) return Optional.of("on, stopped by the player");
+      var order = com.player2.playerengine.autonomy.AutonomyService.order(server, owner, character.value());
+      if (order.isEmpty()) return Optional.of("on");
+      var value = order.get();
+      String state = switch (value.state()) {
+         case IDLE -> "stay";
+         case FOLLOW_OWNER -> "follow";
+         case HERO -> value.anchor() == null ? "guard" : value.anchor().position()
+               .map(pos -> "guard at " + (int) Math.floor(pos.x()) + " " + (int) Math.floor(pos.y()) + " " + (int) Math.floor(pos.z()))
+               .orElse("guard");
+      };
+      return Optional.of("on, waiting because the player ordered: " + state);
    }
 
    static final String ACTIVE_EFFECTS_KEY = "activeEffects";

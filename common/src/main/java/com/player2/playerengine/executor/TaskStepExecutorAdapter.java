@@ -2,6 +2,7 @@ package com.player2.playerengine.executor;
 
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildKeyedStepExecutor;
+import com.player2.playerengine.autonomy.AutonomyRun;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TrackedTaskOutcomeProvider;
 import com.player2.playerengine.util.Debug;
@@ -214,6 +215,10 @@ public class TaskStepExecutorAdapter implements IStepExecutorAdapter {
             }
             String pending = pendingFinishReason;
             pendingFinishReason = null;
+            if (pending == null && AutonomyRun.current().dropped()) {
+                // The chain refused the task because a stop came first; that is a cancel and no unexpected stop.
+                pending = StopReason.CANCELLED_OPERATOR.name();
+            }
             if (pending != null) {
                 exec.transitionTo(StepState.FAILED, pending);
             } else {

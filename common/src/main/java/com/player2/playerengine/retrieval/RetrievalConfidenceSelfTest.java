@@ -12,6 +12,12 @@ public final class RetrievalConfidenceSelfTest {
 
     private RetrievalConfidenceSelfTest() {}
 
+    public static void main(String[] args) {
+        if (!runAll()) {
+            throw new AssertionError("RetrievalConfidenceSelfTest failed");
+        }
+    }
+
     public static boolean runAll() {
         ToolMetadataRegistry registry =
                 ToolMetadataRegistry.create(ToolOverlayMerger.merge(SeedToolMetadata.retrievable(), List.of()));
@@ -21,6 +27,36 @@ public final class RetrievalConfidenceSelfTest {
         }
         ToolRetriever retriever = ToolRetriever.buildInMemory(registry);
         RetrievalConfidenceThresholds thresholds = RetrievalConfidenceThresholds.defaults();
+
+        boolean autonomyProbeMismatch = false;
+        for (String probe : List.of("guard this place", "wait here", "come here", "follow me", "stop")) {
+            RetrievalResult result = retriever.retrieveWithConfidence(probe, 5, null, thresholds);
+            String first = result.hits().isEmpty() ? "<none>" : result.hits().get(0).toolId();
+            System.out.println("AutonomyEnglishProbe query=" + probe + " first=" + first);
+            String expected = switch (probe) {
+                case "guard this place" -> "set_default_state";
+                case "wait here" -> "set_default_state";
+                case "come here" -> "goto";
+                case "follow me" -> "follow";
+                case "stop" -> "stop";
+                default -> throw new AssertionError("Unexpected probe: " + probe);
+            };
+            autonomyProbeMismatch |= !expected.equals(first);
+        }
+        RetrievalResult autonomyOff = retriever.retrieveWithConfidence("turn off autonomous mode", 5, null, thresholds);
+        System.out.println("AutonomyEnglishProbe query=turn off autonomous mode hits="
+                + autonomyOff.hits().stream().limit(3).map(hit -> hit.toolId() + ":" + hit.score()).toList()
+                + " weak=" + autonomyOff.confidence().weak());
+        // This hit was already strong before the English contract change; preserve the baseline and its warning.
+        ToolDocument chatclef = registry.getDocument("chatclef");
+        if (autonomyOff.hits().isEmpty()
+                || !"chatclef".equals(autonomyOff.hits().get(0).toolId())
+                || chatclef == null
+                || !chatclef.whenToUse().contains(
+                        "This is not the switch for autonomous mode; that switch is on the companion's card.")) {
+            return false;
+        }
+        if (autonomyProbeMismatch) return false;
 
         RetrievalResult empty = retriever.retrieveWithConfidence("xyzzy_nonexistent_q", 5, null, thresholds);
         if (!empty.confidence().empty() || !empty.confidence().weak()) {

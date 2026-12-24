@@ -1,5 +1,9 @@
 package com.player2.playerengine.chains;
 
+import com.player2.playerengine.autonomy.AutonomyHold;
+import com.player2.playerengine.autonomy.AutonomyPulse;
+import com.player2.playerengine.autonomy.AutonomyRun;
+import com.player2.playerengine.autonomy.AutonomyService;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.agentic.resume.ChainTicketState;
 import com.player2.playerengine.agentic.resume.OperationGatedTask;
@@ -614,6 +618,20 @@ public class UserTaskChain extends SingleTaskChain {
    }
 
 
+   private static void reportJobInstalled(PlayerEngineController mod) {
+      try {
+         AutonomyRun run = AutonomyRun.current();
+         AutonomyService.jobInstalled(run);
+         AutonomyPulse pulse = run == AutonomyRun.NONE ? mod.currentAutonomyPulse() : null;
+         AutonomyHold hold = pulse == null ? AutonomyHold.NONE : pulse.hold();
+         if (hold == AutonomyHold.ORDER || hold == AutonomyHold.STOPPED) {
+            LOGGER.info("[Autonomy] A job without a run was installed; the hold {} stays", hold);
+         }
+      } catch (RuntimeException failure) {
+         LOGGER.warn("[Autonomy] The installed job could not be reported: {}", failure.getClass().getSimpleName());
+      }
+   }
+
    private void runTaskInternal(
          PlayerEngineController mod,
          Task task,
@@ -635,7 +653,9 @@ public class UserTaskChain extends SingleTaskChain {
       }
       // Work gate (staging-only feature) reserved this companion after quiescence was proven: no task starts. The task is
       // terminalized and its callback resolves once as an operator cancellation, never as a success.
-      if (!CompanionWorkGate.allowsInFlightWork(mod)) {
+      // The same for the task of a run that a stop dropped, for example of a plan or a saved ticket that comes late.
+      if (!CompanionWorkGate.allowsInFlightWork(mod)
+            || (!this.resumingSuspended && AutonomyRun.current().dropped())) {
          task.controller = mod;
          task.reset();
          task.stop(null);
@@ -818,6 +838,10 @@ public class UserTaskChain extends SingleTaskChain {
             Debug.logWarning("Settings file failed to load at some point. Check logs for more info, or delete the file to re-load working settings.");
          }
       }
+      if (!this.resumingSuspended && !incomingIsGesture) {
+         // The one place that ends an order or a stop, before a replaced task reports its end.
+         reportJobInstalled(mod);
+      }
 
       // SUSPEND-DROP-FINISH, also fired LAST: the incoming task is fully installed before a dropped
       // suspended terminal can synchronously submit another task. The shared guard prevents that
@@ -972,5 +996,11 @@ public class UserTaskChain extends SingleTaskChain {
    public boolean hasActiveForegroundTask() {
       return (this.isActive() && this.mainTask != null)
             || this.pendingGestureResumeOwnership || this.suspendedTask != null;
+   }
+
+   /** Like {@link #hasActiveForegroundTask}, but a gesture with no job behind it does not count. */
+   public boolean hasActiveJob() {
+      return hasActiveForegroundTask() && !(this.mainTask instanceof BodyLanguageTask
+            && this.suspendedTask == null && !this.pendingGestureResumeOwnership);
    }
 }

@@ -5,6 +5,7 @@ import com.player2.playerengine.agentic.AgenticExecutionContext;
 import com.player2.playerengine.agentic.AgenticStorageTarget;
 import com.player2.playerengine.agentic.steps.LabelChestParams;
 import com.player2.playerengine.agentic.steps.SignLabelText;
+import com.player2.playerengine.autonomy.AutonomyRun;
 import com.player2.playerengine.player2api.AiTaskClass;
 import com.player2.playerengine.player2api.routing.Player2Feature;
 import com.player2.playerengine.player2api.ConversationHistory;
@@ -454,7 +455,12 @@ public final class LabelChestTask extends Task implements DescribesProgress {
      */
     private String[] tryModelLabel(String[] fallbackTemplate) {
         try {
-            Player2APIService api = this.controller.getPlayer2APIService();
+            AutonomyRun run = this.controller.currentAutonomyRun();
+            if (!run.tryPaidCall()) {
+                this.controller.log("[Agentic] label_chest: call limit of the companion reached, using template");
+                return null;
+            }
+            Player2APIService api = this.controller.getPlayer2APIService(run);
             ConversationHistory history = new ConversationHistory(
                     "You write very short Minecraft storage-chest sign labels. "
                             + "Reply with at most four short lines (max "

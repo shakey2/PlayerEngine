@@ -1,5 +1,6 @@
 package com.player2.playerengine.agentic;
 
+import com.player2.playerengine.autonomy.AutonomyRun;
 import com.player2.playerengine.automaton.api.experience.CompanionExperienceRewardFeedback;
 import com.player2.playerengine.telemetry.record.TaskOutcomeTelemetry;
 import java.util.EnumSet;
@@ -53,6 +54,8 @@ public final class AgenticRunRegistry {
         private final String runId;
         private final String goalSummary;
         private final String planningSource;
+        /** The run of the command that began this, for a step that a recovery ticket installs later. Never saved. */
+        private final AutonomyRun autonomyRun = AutonomyRun.current();
         private int activeStepIndex = -1;
         private String activeStepKind = "";
         private String state = "planning";
@@ -99,6 +102,10 @@ public final class AgenticRunRegistry {
             this.runId = runId;
             this.goalSummary = goalSummary;
             this.planningSource = planningSource;
+        }
+
+        public AutonomyRun autonomyRun() {
+            return autonomyRun;
         }
 
         public void setActiveStep(int index, String kind) {

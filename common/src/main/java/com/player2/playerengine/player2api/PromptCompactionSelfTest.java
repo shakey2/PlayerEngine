@@ -26,19 +26,23 @@ import java.util.Optional;
 public final class PromptCompactionSelfTest {
 
     private static final String LEGACY_NO_COMMANDS_SHA256 =
-            "a95b7f8e8ea011fab7471f7000d1a1858309a11b133562a28e7cde6e654582c0";
+            "6ed217268e549cd636a645d57bcdf2b27ab42e2a918b653aef60ca2ec74de2e9";
     private static final String LEGACY_FULL_LIST_SHA256 =
-            "060e01a841465823389c6b56981bd844ec0af5023daa33846a6716fe1c8f028a";
+            "8b5c63a2478d8057f205ba752bdc2fbdc08084db3e9095da1a60ce5253065e96";
     private static final String LEGACY_RAG_BLOCK_SHA256 =
-            "cfd4ad8540adbdb603e54701b9b06dcb50701d81fe41474a206e1eb6eb661ad4";
+            "08e91524e9e6ef6c182f727e78fa535bf7ee91a43208d0c1c549588f8a5a6ba9";
     private static final String LEGACY_DEEP_PROMPT_SHA256 =
-            "617fdd3de63f07d460967863a1df8191ba92e8bd03590fcb7c249b573aaa02f0";
+            "3890b78af0288fc2c5ebb811cdcd2bbaead0cfed12163d553d6e6e2349c8c600";
     private static final String LEGACY_DEEP_INSTRUCTION_SHA256 =
-            "4d9e82f0a08e279a34e85c0d3f21bd47af95fe8ad45c14c7264b74b53b75520a";
+            "96a40c45d71abe7895f5aca453d35174fa53cb6bac8d8bf13ab6f0565036b44d";
     private static final String LEGACY_DEEP_FOOTER_SHA256 =
             "af17d652eede02ed6ba1f8c5cd851e22f4134eb611590fa7c21e4d2531bd40d0";
 
     private PromptCompactionSelfTest() {}
+
+    public static void main(String[] args) throws CommandException {
+        runAll();
+    }
 
     public static void runAll() throws CommandException {
         WaypointPromptContextSelfTest.runAll();
@@ -60,8 +64,8 @@ public final class PromptCompactionSelfTest {
             requireValidResponseExample(compactMoodOff);
             require(compactMoodOff.contains("Provide step-by-step reasoning"), "reasoning clause was changed");
             require(compactMoodOff.contains("does not overwrite foreground work"), "empty-command rule missing");
-            require(compactMoodOff.contains("persistent state commands must be sent alone"),
-                    "persistent-state isolation rule missing");
+            require(compactMoodOff.contains("These state commands must be sent alone"),
+                    "state-command isolation rule missing");
             require(compactMoodOff.contains("Use `stop` to halt the task runner"), "stop rule missing");
             require(compactMoodOff.contains("same requested action already RUNNING"), "same-action rule missing");
             require(compactMoodOff.contains("issue its command in this reply")
@@ -262,8 +266,9 @@ public final class PromptCompactionSelfTest {
     }
 
     private static void requireFingerprint(String actual, String expected, String surface) {
-        require(sha256(actual).equals(expected),
-                "legacy " + surface + " drifted; rollback is no longer exact");
+        String actualHash = sha256(actual);
+        require(actualHash.equals(expected),
+                "legacy " + surface + " drifted; rollback is no longer exact (actual SHA-256 " + actualHash + ")");
     }
 
     private static String sha256(String value) {

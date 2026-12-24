@@ -44,6 +44,8 @@ public class AIPersistantData {
     /** The companion's own chunk-loading values; read by the holds from memory, never per tick from disk. */
     private volatile CompanionChunkSettings chunkSettings = CompanionChunkSettings.UNSET;
     private Path chunkSettingsFile;
+    /** Only tracked for the owner rebind's copy; AutonomyService reads and writes the file. */
+    private Path autonomyFile;
 
     public AIPersistantData(PlayerEngineController mod, Character character) {
         this.character = character;
@@ -69,6 +71,7 @@ public class AIPersistantData {
         loadAdditionalPromptFromDiskTolerant();
         this.chunkSettingsFile = getChunkSettingsFileOrNull(mod, worldRoot, this.characterId);
         loadChunkSettingsFromDisk();
+        this.autonomyFile = getAutonomyFileOrNull(mod, worldRoot, this.characterId);
     }
 
     /**
@@ -121,6 +124,12 @@ public class AIPersistantData {
             copyFileIfTargetMissing(this.chunkSettingsFile, targetChunkSettingsFile);
             this.chunkSettingsFile = targetChunkSettingsFile;
             loadChunkSettingsFromDisk();
+        }
+
+        Path targetAutonomyFile = getAutonomyFileOrNull(mod, worldRoot, this.characterId);
+        if (targetAutonomyFile != null && !Objects.equals(this.autonomyFile, targetAutonomyFile)) {
+            copyFileIfTargetMissing(this.autonomyFile, targetAutonomyFile);
+            this.autonomyFile = targetAutonomyFile;
         }
         return oldHistorySave;
     }
@@ -399,6 +408,25 @@ public class AIPersistantData {
         this.conversationHistory.addAssistantMessage(llmMessage, player2apiService);
     }
 
+    synchronized void addAutonomyReply(String message) {
+        if (!isHistoryClosed()) this.conversationHistory.addAutonomyReply(message);
+    }
+
+    synchronized ConversationHistory copyForAutonomy(com.google.gson.JsonObject envelope) {
+        return copyForAutonomy(envelope, null);
+    }
+
+    synchronized ConversationHistory copyForAutonomy(com.google.gson.JsonObject envelope,
+            com.player2.playerengine.retrieval.RagPromptBuilder.FullCommandCatalog catalog) {
+        // Autonomy always carries its bounded, filtered command set in the envelope. A full legacy
+        // catalogue here would expose player-only commands and leave no room for that envelope when
+        // RAG is off. Change only the throwaway copy, preserving the durable/ordinary-turn prefix.
+        if (mod == null || character == null) return this.conversationHistory.copyForAutonomy(envelope,
+                this.conversationHistory.getListJSON().get(0).get("content").getAsString(), catalog);
+        String systemPrompt = Prompts.getAINPCSystemPromptNoCommandsBlock(character, mod.getOwnerUsername());
+        return this.conversationHistory.copyForAutonomy(envelope, withRelationshipSuffix(systemPrompt), catalog);
+    }
+
     public Optional<String> getLastAssistantContent() {
         return this.conversationHistory.getLastAssistantContent();
     }
@@ -530,7 +558,7 @@ public class AIPersistantData {
         writeAdditionalPromptFile(Player2NpcPersistencePaths.additionalPromptFile(server, ownerUuid, characterId), prompt);
     }
 
-    private Optional<String> additionalPromptBlock() {
+    Optional<String> additionalPromptBlock() {
         String prompt = cleanAdditionalPrompt(this.additionalPrompt);
         return prompt.isBlank() ? Optional.empty() : Optional.of(prompt);
     }
@@ -594,6 +622,13 @@ public class AIPersistantData {
         Path promptFile = getAdditionalPromptFileOrNull(mod, worldRoot, characterId);
         return promptFile == null ? null
                 : promptFile.resolveSibling(Player2NpcPersistencePaths.CHUNK_LOADING_FILE_NAME);
+    }
+
+    /** Beside {@code chunk_loading.json}, in the same folder. */
+    private static Path getAutonomyFileOrNull(PlayerEngineController mod, Path worldRoot, String characterId) {
+        Path promptFile = getAdditionalPromptFileOrNull(mod, worldRoot, characterId);
+        return promptFile == null ? null
+                : promptFile.resolveSibling(Player2NpcPersistencePaths.AUTONOMY_FILE_NAME);
     }
 
     // -------------------------------------------------------------------------

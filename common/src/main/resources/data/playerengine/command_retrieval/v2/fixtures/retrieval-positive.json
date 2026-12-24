@@ -338,6 +338,198 @@
       "query": "اجمع الجزء العلوي الناضج من قصب السكر في المزرعة واترك قاعدته",
       "expectedCommandId": "harvest_farm",
       "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "attends ici",
+      "expectedCommandId": "set_default_state",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "surveille cette zone en héros",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "monte la garde ici en héros",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "relie le pont de conversation ChatClef",
+      "expectedCommandId": "chatclef",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "coupe la liaison du pont ChatClef",
+      "expectedCommandId": "chatclef",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "active l'attaque automatique",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "désactive l'attaque automatique",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "espera aquí",
+      "expectedCommandId": "set_default_state",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "protege esta zona como héroe",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "monta guardia aquí como héroe",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "deja conectado el puente de ChatClef",
+      "expectedCommandId": "chatclef",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "desconecta la conexión del puente ChatClef",
+      "expectedCommandId": "chatclef",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "activa el ataque automático",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "desactiva el ataque automático",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "warte hier",
+      "expectedCommandId": "set_default_state",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "pass als Held auf diese Gegend auf",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "steh hier als Held Wache",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "stell die ChatClef-Gesprächsbrücke wieder her",
+      "expectedCommandId": "chatclef",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "unterbrich die Verbindung zur ChatClef-Gesprächsbrücke",
+      "expectedCommandId": "chatclef",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "aktiviere den automatischen Angriff",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "deaktiviere den automatischen Angriff",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "подожди здесь",
+      "expectedCommandId": "set_default_state",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "будь героем и стереги это место",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "你在原地等着",
+      "expectedCommandId": "set_default_state",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "把英雄守卫设置好",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "把任务停掉",
+      "expectedCommandId": "stop",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "回去待机吧",
+      "expectedCommandId": "stop",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "遇到敌对生物就动手攻击",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "让他自动攻击",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "ابق هنا",
+      "expectedCommandId": "set_default_state",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "شغّل مهاجمة الوحوش",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "أوقف مهاجمة الوحوش",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
     }
   ]
 }

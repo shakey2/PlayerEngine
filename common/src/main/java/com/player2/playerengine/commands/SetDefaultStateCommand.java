@@ -1,6 +1,8 @@
 package com.player2.playerengine.commands;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.autonomy.AutonomyPulse;
+import com.player2.playerengine.autonomy.AutonomyRun;
 import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
@@ -23,6 +25,7 @@ import net.minecraft.server.level.ServerPlayer;
 /** Model command for a durable, non-foreground companion baseline transition. */
 public final class SetDefaultStateCommand extends Command {
     static final int MAX_MODEL_FEEDBACK_CHARS = 128;
+    static final String RETRY_QUEUED_MODEL_NOTE = "the change was queued";
 
     enum TerminalKind {
         INFO,
@@ -60,7 +63,7 @@ public final class SetDefaultStateCommand extends Command {
 
     public SetDefaultStateCommand() throws CommandException {
         super("set_default_state",
-                "Persist the baseline state as IDLE, HERO, or FOLLOW_OWNER without replacing foreground work",
+                "Set the state between jobs: IDLE, HERO, or FOLLOW_OWNER, without stopping a job a player asked for",
                 new Arg<>(String.class, "state", null, 0));
     }
 
@@ -95,10 +98,57 @@ public final class SetDefaultStateCommand extends Command {
             Consumer<String> finishWithInfo,
             Consumer<String> finishWithNote,
             Consumer<String> finishWithError) {
+        if (mod.isAutonomyOn()) {
+            applyOrder(mod, desired, finishWithInfo, finishWithNote, finishWithError);
+            return;
+        }
         applyTransition(mod, desired, sourceToken, mod::transitionDefaultState,
                 request -> mod.queuePlayerFeedbackOnServerThread(
                         request.translationKey(), request.args()),
                 finishWithInfo, finishWithNote, finishWithError);
+    }
+
+    /**
+     * With autonomous mode on, the state is an order: it is not saved as the default state, and it ends with the
+     * player's next job. A running job is finished first, except the companion's own endless one.
+     */
+    private static void applyOrder(
+            PlayerEngineController mod,
+            CompanionDefaultState desired,
+            Consumer<String> finishWithInfo,
+            Consumer<String> finishWithNote,
+            Consumer<String> finishWithError) {
+        CompanionDefaultStateTransitionResult result = mod.giveAutonomyOrder(desired);
+        if (result.outcome() == CompanionDefaultStateTransitionResult.Outcome.REJECTED) {
+            TransitionFeedback feedback = feedbackFor(result.outcome(), desired, result.executionStatus(),
+                    result.controlledReasonToken());
+            broadcast(mod, feedback.playerKey(), desired.name());
+            finishWithError.accept(feedback.modelText());
+            return;
+        }
+        // Not inside giveAutonomyOrder: the callback of the cancelled job takes the lock of the conversation.
+        AutonomyPulse pulse = mod.currentAutonomyPulse();
+        AutonomyRun own = pulse == null ? AutonomyRun.NONE : pulse.takeJobToCancel();
+        if (own != AutonomyRun.NONE) {
+            AutonomyRun.inScope(own, () -> mod.getUserTaskChain().cancel(mod));
+        }
+        boolean waits = mod.getUserTaskChain().hasActiveJob();
+        boolean unsaved = result.controlledReasonToken().filter("SAVE_FAILED"::equals).isPresent();
+        String name = mod.getAIPersistantData().getCharacter().shortName();
+        broadcast(mod, waits ? "message.playerengine.autonomy.order_waiting" : switch (desired) {
+            case IDLE -> "message.playerengine.autonomy.order_idle";
+            case HERO -> "message.playerengine.autonomy.order_hero";
+            case FOLLOW_OWNER -> "message.playerengine.autonomy.order_follow_owner";
+        }, name);
+        if (unsaved) {
+            broadcast(mod, "message.playerengine.autonomy.order_not_saved", name);
+        }
+        String note = waits ? "order " + desired.name() + " is set; the running job is finished first"
+                : "order " + desired.name() + " is active";
+        if (unsaved) {
+            note += "; it could not be saved, so it ends when the owner leaves or the server stops";
+        }
+        (waits || unsaved ? finishWithNote : finishWithInfo).accept(note);
     }
 
     /** Package-visible seam keeps retry ownership production-identical while tests count each sink. */
@@ -128,10 +178,13 @@ public final class SetDefaultStateCommand extends Command {
             finishWithError.accept("default state transition was rejected");
             return;
         }
-        // REQUIRED/QUEUED results are data-only on this caller; the controller-owned retry closure
-        // owns both audiences. A terminal retry failure is delivered once through the bounded
+        // REQUIRED/QUEUED results only end the command here; the controller-owned retry closure
+        // reports the outcome to both audiences. A terminal retry failure is delivered once through the bounded
         // server-thread player boundary below and its exact model note.
-        if (result.isDeferredRetryDisposition()) return;
+        if (result.isDeferredRetryDisposition()) {
+            finishWithNote.accept(RETRY_QUEUED_MODEL_NOTE);
+            return;
+        }
 
         TransitionFeedback feedback = feedbackFor(
                 result.outcome(), desired, result.executionStatus(),

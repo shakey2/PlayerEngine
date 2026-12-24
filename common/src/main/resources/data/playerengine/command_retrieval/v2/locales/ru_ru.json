@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "ru_ru",
-  "resourceVersion": "2.4.0",
+  "resourceVersion": "2.5.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -221,8 +221,8 @@
     },
     {
       "commandId": "chatclef",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "c066272edc2b5556f9ac2ba7ceba05722b6ef37eef802f5cb2a6c38f43adc3b1",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "3045c8b9618a5c60db93f5d84950f94d20774ea212b8f23c822472a4193d1394",
       "aliases": [
         {
           "text": "включи мост ChatClef",
@@ -241,7 +241,7 @@
       ],
       "glosses": [
         {
-          "text": "изменить состояние моста ChatClef",
+          "text": "включи или выключи связь ChatClef с чатом",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -262,12 +262,12 @@
           ]
         }
       ],
-      "reviewVersion": 1,
+      "reviewVersion": 2,
       "provenance": {
-        "authoringId": "ru_ru/chatclef-author.json",
-        "fluentReviewId": "ru_ru/chatclef-fluent-review.json",
-        "blindBacktranslationId": "ru_ru/opaque-chatclef-blind-backtranslation.json",
-        "adjudicationId": "ru_ru/chatclef-adjudication.json"
+        "authoringId": "ru_ru/autonomy-20261223-chatclef-author-r2.json",
+        "fluentReviewId": "ru_ru/autonomy-20261223-chatclef-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/autonomy-20261223-chatclef-adjudication.json"
       }
     },
     {
@@ -802,8 +802,8 @@
     },
     {
       "commandId": "follow",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "8d637b2e1f96b1c840b5eed3c9a8be57e360e1d18e07cbddaf2bd9aa131787cc",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "02a500837ac280ab0a844e425e34de547c997e7899a4bb601971a03d76314818",
       "aliases": [
         {
           "text": "следуй за мной",
@@ -843,12 +843,12 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "ru_ru/follow-author.json",
-        "fluentReviewId": "ru_ru/follow-fluent-review.json",
-        "blindBacktranslationId": "ru_ru/opaque-follow-blind-backtranslation.json",
-        "adjudicationId": "ru_ru/follow-adjudication.json"
+        "authoringId": "ru_ru/autonomy-20261223-follow-author-r2.json",
+        "fluentReviewId": "ru_ru/autonomy-20261223-follow-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/autonomy-20261223-follow-adjudication.json"
       }
     },
     {
@@ -1217,8 +1217,8 @@
     },
     {
       "commandId": "hero",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "4cbbc4b0174f4f450422d602a004c2474b5b6d6f99f04bbf71eb752b8cb46b08",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "e0c76c613f7ee3bce2a272302bcda83d54d3d8032dbd3caa7367c6e392e74fac",
       "aliases": [
         {
           "text": "включи режим героя",
@@ -1228,7 +1228,7 @@
           ]
         },
         {
-          "text": "охраняй меня как герой",
+          "text": "охраняй это место как герой",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1237,7 +1237,7 @@
       ],
       "glosses": [
         {
-          "text": "установить постоянную героическую охрану",
+          "text": "включи героический режим и охраняй одно место, пока нет заданий",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -1245,12 +1245,12 @@
         }
       ],
       "slots": [],
-      "reviewVersion": 1,
+      "reviewVersion": 2,
       "provenance": {
-        "authoringId": "ru_ru/hero-author.json",
-        "fluentReviewId": "ru_ru/hero-fluent-review.json",
-        "blindBacktranslationId": "ru_ru/opaque-hero-blind-backtranslation.json",
-        "adjudicationId": "ru_ru/hero-adjudication.json"
+        "authoringId": "ru_ru/autonomy-20261223-hero-author-r2.json",
+        "fluentReviewId": "ru_ru/autonomy-20261223-hero-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/autonomy-20261223-hero-adjudication.json"
       }
     },
     {
@@ -2099,8 +2099,8 @@
     },
     {
       "commandId": "set_attack_hostiles",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "fc831808dbd1294597d40aa56f1299a49b0b147ac6f9ba6b7e864cd27ad9c609",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "b65570c431d43f6c18703e486820534cecf9c4f5a2d599fee10f925aa3ca1401",
       "aliases": [
         {
           "text": "включи автоматическую атаку на враждебных мобов",
@@ -2119,7 +2119,7 @@
       ],
       "glosses": [
         {
-          "text": "переключить автоматическую атаку на враждебных мобов",
+          "text": "включи или выключи нападения на враждебных мобов без приказа",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2140,18 +2140,18 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "ru_ru/set_attack_hostiles-author.json",
-        "fluentReviewId": "ru_ru/set_attack_hostiles-fluent-review.json",
-        "blindBacktranslationId": "ru_ru/opaque-set_attack_hostiles-blind-backtranslation.json",
-        "adjudicationId": "ru_ru/set_attack_hostiles-adjudication.json"
+        "authoringId": "ru_ru/autonomy-20261223-set_attack_hostiles-author-r2.json",
+        "fluentReviewId": "ru_ru/autonomy-20261223-set_attack_hostiles-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/autonomy-20261223-set_attack_hostiles-adjudication.json"
       }
     },
     {
       "commandId": "set_default_state",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "b068bd0a362ce60f6345bf7932ac842188b62eecd9b50fce7baecd2e141024be",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "9590b47f09550e1e637ddc1c36e8e31e0b143136bf2c72d78ac6a4f439787e09",
       "aliases": [
         {
           "text": "задай состояние по умолчанию",
@@ -2161,7 +2161,7 @@
           ]
         },
         {
-          "text": "установи постоянное состояние по умолчанию",
+          "text": "жди здесь",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2170,7 +2170,7 @@
       ],
       "glosses": [
         {
-          "text": "задать постоянное состояние компаньона по умолчанию",
+          "text": "задать, чем компаньон занят, пока у него нет задания",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2191,12 +2191,12 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "ru_ru/set_default_state-author.json",
-        "fluentReviewId": "ru_ru/set_default_state-fluent-review.json",
-        "blindBacktranslationId": "ru_ru/opaque-set_default_state-blind-backtranslation.json",
-        "adjudicationId": "ru_ru/set_default_state-adjudication.json"
+        "authoringId": "ru_ru/autonomy-20261223-set_default_state-author-r2.json",
+        "fluentReviewId": "ru_ru/autonomy-20261223-set_default_state-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/autonomy-20261223-set_default_state-adjudication.json"
       }
     },
     {
@@ -2502,8 +2502,8 @@
     },
     {
       "commandId": "stop",
-      "sourceIntentRevision": 1,
-      "canonicalContractHash": "b3d15666e3d1518196eeaf0b642d5d3ee9121d7b36d15cde064481144daa9e5d",
+      "sourceIntentRevision": 2,
+      "canonicalContractHash": "63a115a4b1d424d65b6f0e4d5ff83fdb1dc31e78e669b41c1aa34ca6bbd59ad9",
       "aliases": [
         {
           "text": "останови задачу",
@@ -2522,7 +2522,7 @@
       ],
       "glosses": [
         {
-          "text": "остановить исполнитель задач и бездействовать",
+          "text": "останови все задачи и бездействуй",
           "matchForms": [
             "PRIMARY",
             "RU_YO_EQUIVALENT"
@@ -2530,12 +2530,12 @@
         }
       ],
       "slots": [],
-      "reviewVersion": 1,
+      "reviewVersion": 2,
       "provenance": {
-        "authoringId": "ru_ru/stop-author.json",
-        "fluentReviewId": "ru_ru/stop-fluent-review.json",
-        "blindBacktranslationId": "ru_ru/opaque-stop-blind-backtranslation.json",
-        "adjudicationId": "ru_ru/stop-adjudication.json"
+        "authoringId": "ru_ru/autonomy-20261223-stop-author-r2.json",
+        "fluentReviewId": "ru_ru/autonomy-20261223-stop-fluent-review.json",
+        "blindBacktranslationId": "ru_ru/autonomy-20261223-opaque-blind-backtranslation.json",
+        "adjudicationId": "ru_ru/autonomy-20261223-stop-adjudication.json"
       }
     },
     {

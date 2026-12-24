@@ -325,5 +325,13 @@
   "command.playerengine.chunks.not_forced": "%3$s 內的區塊 [%1$s, %2$s] 並非強制載入。",
   "message.playerengine.farming.setup.cane.failed": "%s處的蔗溝設置失敗：%s（存活的蔗根莖%s個，空位%s處；本次種植%s個）。",
   "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%s處的蔗溝設置失敗：%s。無法核實目前存活的蔗根莖數和空位數；本次種植%s個。",
+  "message.playerengine.autonomy.call_failed": "Player2 沒有回應，%s暫時無法自主行動。稍後會再試。",
+  "message.playerengine.autonomy.no_joules": "%s已暫停自主行動：你的 Player2 帳戶已用盡 Joules。",
+  "message.playerengine.autonomy.call_limit": "%s無法完成「%s」：現時可供自主行動使用的 Player2 呼叫已全部用完。",
+  "message.playerengine.autonomy.order_idle": "%s會留在這裡。做完其他事之後，或你叫它繼續時，它會重新自主行動。",
+  "message.playerengine.autonomy.order_hero": "%s會守衛這裡。做完其他事之後，或你叫它繼續時，它會重新自主行動。",
+  "message.playerengine.autonomy.order_follow_owner": "%s會跟隨你。做完其他事之後，或你叫它繼續時，它會重新自主行動。",
+  "message.playerengine.autonomy.order_waiting": "%s會先做完手頭上的事，然後照你說的做。",
+  "message.playerengine.autonomy.order_not_saved": "%s會照你說的做，但此項未能儲存。你離開或伺服器停止後就會忘記。",
   "message.playerengine.conversation.history_not_saved": "無法儲存最近的對話。"
 }

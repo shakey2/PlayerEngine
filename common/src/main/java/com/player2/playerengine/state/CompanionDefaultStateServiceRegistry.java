@@ -1,5 +1,6 @@
 package com.player2.playerengine.state;
 
+import com.player2.playerengine.autonomy.AutonomyService;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -18,7 +19,8 @@ public final class CompanionDefaultStateServiceRegistry {
         CompanionDefaultStateService existing = SERVICES.get(server);
         if (existing != null && !existing.isClosed()) return existing;
         CompanionDefaultStateService created = new CompanionDefaultStateService(
-                server.getWorldPath(LevelResource.ROOT));
+                server.getWorldPath(LevelResource.ROOT),
+                (ownerUuid, characterId) -> AutonomyService.effective(server, ownerUuid, characterId.value()));
         SERVICES.put(server, created);
         return created;
     }

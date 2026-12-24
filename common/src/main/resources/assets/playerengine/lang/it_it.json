@@ -365,5 +365,13 @@
   "command.playerengine.chunks.not_forced": "Il chunk [%1$s, %2$s] in %3$s non ha il caricamento forzato.",
   "message.playerengine.farming.setup.cane.failed": "La preparazione del fossato per la canna da zucchero in %s non è riuscita: %s (%s basi di canna vive, %s posizioni libere; %s piantate questa volta).",
   "message.playerengine.farming.setup.cane.failed_counts_unavailable": "La preparazione del fossato per la canna da zucchero in %s non è riuscita: %s. Non è stato possibile verificare il numero attuale di basi di canna vive e di posizioni libere; %s piantate questa volta.",
+  "message.playerengine.autonomy.call_failed": "%s non può agire di sua iniziativa in questo momento perché Player2 non ha risposto. Riproverà.",
+  "message.playerengine.autonomy.no_joules": "%s per ora non agisce più di sua iniziativa: il tuo account Player2 ha finito i Joules.",
+  "message.playerengine.autonomy.call_limit": "%s non ha potuto completare «%s»: ha esaurito tutte le chiamate Player2 che per ora può fare di sua iniziativa.",
+  "message.playerengine.autonomy.order_idle": "%s resta qui. Tornerà ad agire di sua iniziativa dopo un altro lavoro, o quando gli dirai di continuare.",
+  "message.playerengine.autonomy.order_hero": "%s sorveglia questo posto. Tornerà ad agire di sua iniziativa dopo un altro lavoro, o quando gli dirai di continuare.",
+  "message.playerengine.autonomy.order_follow_owner": "%s ti segue. Tornerà ad agire di sua iniziativa dopo un altro lavoro, o quando gli dirai di continuare.",
+  "message.playerengine.autonomy.order_waiting": "%s finisce prima il lavoro attuale e poi fa quello che hai detto.",
+  "message.playerengine.autonomy.order_not_saved": "%s fa quello che hai detto, ma non è stato possibile salvarlo. Sarà dimenticato quando esci o il server si arresta.",
   "message.playerengine.conversation.history_not_saved": "Non è stato possibile salvare la conversazione recente."
 }

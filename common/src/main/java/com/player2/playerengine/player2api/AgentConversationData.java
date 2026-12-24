@@ -80,6 +80,7 @@ import com.player2.playerengine.telemetry.record.records.CommandNotUnderstoodRec
 import com.player2.playerengine.telemetry.record.records.SummaryContributionRecord;
 import com.player2.playerengine.telemetry.record.TaskOutcomeTelemetry;
 import com.player2.playerengine.chains.UserTaskChain;
+import com.player2.playerengine.autonomy.*;
 import com.player2.playerengine.retrieval.RetrievalTurnCoordinator;
 import com.player2.playerengine.retrieval.RetrievalTurnHandoff;
 import com.player2.playerengine.retrieval.RetrievalTurnSnapshot;
@@ -103,6 +104,29 @@ import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 public class AgentConversationData {
+
+    private com.player2.playerengine.autonomy.AutonomyRun acceptedAutonomyRun = com.player2.playerengine.autonomy.AutonomyRun.NONE;
+    private com.player2.playerengine.autonomy.AutonomyRun pendingFinishRun = com.player2.playerengine.autonomy.AutonomyRun.NONE;
+    private DispatchOrigin pendingFinishOrigin;
+    private CommandExecutionStopReason pendingFinishReason;
+    private long activeTurnAutonomyRevision;
+    private com.player2.playerengine.autonomy.AutonomyMessage autonomyMessage;
+    private long autonomyTick;
+    private long autonomyDueSince = Long.MAX_VALUE;
+    private boolean foregroundWasPresent;
+    private boolean spawnedBeforeBinding;
+    private boolean autonomyFailureReported;
+    private final Set<String> autonomyRepeatedFailuresReported = new java.util.HashSet<>();
+    private String lastPlayerText;
+    private String lastAutonomyLine;
+    private int autonomyLookups;
+    private int outgoingAutonomyHop = -1;
+    private boolean periodicAutonomy;
+    private Optional<String> autonomyMemory = Optional.empty();
+    private Optional<String> autonomyMood = Optional.empty();
+    private String autonomyWorldStatus;
+    private String autonomyAgentStatus;
+    private final java.util.Map<String, UUID> requesterIds = new java.util.HashMap<>();
 
     private static short MAX_EVENT_QUEUE_SIZE = 10;
     private static final int MAX_DEFERRED_INFO_QUEUE_SIZE = 4;
@@ -134,6 +158,8 @@ public class AgentConversationData {
     /** Releasable relocation fence (1d): stops turn admission and old callbacks, but lets {@link #deferInfo} through. */
     private volatile boolean relocationFenced = false;
     private long activeTurnTicket = NO_ACTIVE_TURN;
+    /** A returned reply awaits its server commit; new player messages queue behind this reply. */
+    private long queuedReplyCommitTicket = NO_ACTIVE_TURN;
     private volatile DispatchOrigin activeTurnOrigin = DispatchOrigin.untagged();
     /** Requester frozen when the latest model command line was dispatched; give/get read it (M1). */
     private volatile String commandRequester;
@@ -388,9 +414,14 @@ public class AgentConversationData {
      * {@code requester} is the separate player who asked (M1), null for a system-only turn.
      */
     record DispatchOrigin(boolean tagged, String username, boolean commandFeedback, Player2Feature feature,
-            @Nullable String requester) {
+            @Nullable String requester, long request) {
         DispatchOrigin {
             Objects.requireNonNull(feature, "feature");
+        }
+
+        DispatchOrigin(boolean tagged, String username, boolean commandFeedback, Player2Feature feature,
+                @Nullable String requester) {
+            this(tagged, username, commandFeedback, feature, requester, 0L);
         }
 
         DispatchOrigin(boolean tagged, String username, boolean commandFeedback, Player2Feature feature) {
@@ -408,7 +439,11 @@ public class AgentConversationData {
     }
 
     /** One model command line's frozen terminal callback and the requester give/get read while it runs (M1). */
-    record ModelCommandDispatch(Consumer<CommandExecutionStopReason> callback, @Nullable String requester) {
+    record ModelCommandDispatch(Consumer<CommandExecutionStopReason> callback, @Nullable String requester,
+            com.player2.playerengine.autonomy.AutonomyRun run) {
+        ModelCommandDispatch(Consumer<CommandExecutionStopReason> callback, @Nullable String requester) {
+            this(callback, requester, com.player2.playerengine.autonomy.AutonomyRun.NONE);
+        }
     }
 
     private static Player2Feature featureForCommandFeedback(boolean commandFeedback) {
@@ -521,7 +556,11 @@ public class AgentConversationData {
             String lastUserUsername,
             String relayInitiator,
             boolean commandFeedback,
-            String commandRequester) {
+            String commandRequester, long request) {
+        DispatchSlice(int count, boolean tagged, String originUsername, String lastUserUsername,
+                String relayInitiator, boolean commandFeedback, String commandRequester) {
+            this(count, tagged, originUsername, lastUserUsername, relayInitiator, commandFeedback, commandRequester, 0L);
+        }
     }
 
     /**
@@ -533,6 +572,7 @@ public class AgentConversationData {
             return new DispatchSlice(0, false, null, null, existingChainInitiator, false, null);
         }
         int count = 0;
+        long request = 0L;
         String lastUser = null;
         for (Event event : events) {
             if (count == 0 && event instanceof Event.InfoMessage info) {
@@ -541,19 +581,20 @@ public class AgentConversationData {
                     boolean tagged = info.dispatchOriginTagged();
                     String relay = tagged ? info.dispatchOriginUsername() : existingChainInitiator;
                     return new DispatchSlice(1, tagged, info.dispatchOriginUsername(), null,
-                            relay, commandFeedback, info.commandRequester());
+                            relay, commandFeedback, info.commandRequester(), info.request());
                 }
             }
             if (count > 0 && event instanceof Event.InfoMessage info && info.dispatchOriginTagged()) {
                 break;
             }
             count++;
+            if (event instanceof Event.InfoMessage info) request = Math.max(request, info.request());
             if (event instanceof Event.UserMessage user) {
                 lastUser = user.userName();
             }
         }
         return new DispatchSlice(count, false, null, lastUser,
-                lastUser != null ? lastUser : existingChainInitiator, false, null);
+                lastUser != null ? lastUser : existingChainInitiator, false, null, request);
     }
 
     /**
@@ -581,7 +622,7 @@ public class AgentConversationData {
         Objects.requireNonNull(slice, "slice");
         return new DispatchOrigin(true,
                 slice.tagged() ? slice.originUsername() : slice.relayInitiator(),
-                slice.commandFeedback(), feature, requester);
+                slice.commandFeedback(), feature, requester, slice.request());
     }
 
     /** True only while dispatching a model response whose selected event is command feedback. */
@@ -621,6 +662,8 @@ public class AgentConversationData {
      */
     synchronized ModelCommandDispatch captureModelCommandDispatch() {
         DispatchOrigin frozen = activeTurnOrigin;
+        var run = acceptedAutonomyRun;
+        var capturedPulse = run == AutonomyRun.NONE ? null : autonomyPulse();
         long cancellationWatermark = conversationTurnGate.captureCancellationWatermark();
         // Decision provenance is frozen here too: the finished action is recorded under the dispatching turn's scope
         // only (null when that turn had none), never under whoever spoke last.
@@ -644,11 +687,11 @@ public class AgentConversationData {
             // the command's one F2 row is owned by this one-shot terminal: recorded once, also when the conversation
             // drops the completion below as stale (the command did end; only its feedback is discarded)
             recordCommandOutcomeTelemetry(reason, telemetryStartedNanos, command);
-            onCommandFinishIfCurrent(reason, origin, cancellationWatermark, dispatchScope);
+            onCommandFinishIfCurrent(reason, origin, cancellationWatermark, dispatchScope, run, capturedPulse);
         });
         // the dispatch (AgentSideEffects) recognises the command by its callback and runs it in its scope
         return new ModelCommandDispatch(command == null ? callback : TaskOutcomeTelemetry.owned(command, callback),
-                frozen.requester());
+                frozen.requester(), run);
     }
 
     /** Drops a delayed completion captured before cancellation before it can mutate or wake this conversation. */
@@ -656,13 +699,19 @@ public class AgentConversationData {
             CommandExecutionStopReason stopReason,
             DispatchOrigin origin,
             long cancellationWatermark,
-            @Nullable DecisionFactsCollector.Scope dispatchScope) {
+            @Nullable DecisionFactsCollector.Scope dispatchScope,
+            com.player2.playerengine.autonomy.AutonomyRun run, @Nullable AutonomyPulse capturedPulse) {
+        // Terminal cleanup cannot depend on a current conversation or optional feedback work.
+        // The pulse ignores a dropped run; the service still retries an unsaved order removal.
+        if (run != AutonomyRun.NONE && !autonomyRunWasRefused(capturedPulse, run)) {
+            AutonomyService.ended(run, autonomyEndNote(run, capturedPulse, stopReason));
+        }
         if (lifecycleClosed || relocationFenced
                 || !conversationTurnGate.acceptsCancellationWatermark(cancellationWatermark)) {
             LOGGER.info("Discarding stale command completion after conversation cancellation");
             return;
         }
-        onCommandFinish(stopReason, origin, dispatchScope);
+        onCommandFinish(stopReason, origin, dispatchScope, run, capturedPulse);
     }
 
     static Consumer<CommandExecutionStopReason> oneShotCommandExecutionCallback(
@@ -729,9 +778,10 @@ public class AgentConversationData {
      * (DESIGN.md §3). The player-facing line is broadcast separately at the {@code message_done} site.
      */
     public void reportPartialSpeechToModel() {
-        addEventToQueue(new InfoMessage(
+        onCommandReport(
                 "Note: part of your spoken reply did not play for the listener (a TTS chunk failed). "
-                + "Do not claim you said everything; if it matters, you may briefly restate the key point."));
+                + "Do not claim you said everything; if it matters, you may briefly restate the key point.",
+                mod == null ? AutonomyRun.NONE : mod.currentAutonomyRun());
     }
 
     // ## Processing
@@ -886,10 +936,463 @@ public class AgentConversationData {
      * used inside {@link #process} so the bucket key the dispatcher picks matches the eventual
      * API call. Side-effect free; safe to call from the conversation dispatch loop.
      */
-    public Player2PayerResolution.ApiBillingContext previewBilling() {
+    public synchronized Player2PayerResolution.ApiBillingContext previewBilling() {
         String relayInitiator = selectDispatchSlice(eventQueue, chainInitiatorUsername).relayInitiator();
+        if (eventQueue.peekFirst() instanceof Event.CharacterMessage peer && peer.autonomyHop() >= 0) {
+            relayInitiator = mod.getStableOwnerName().orElse(null);
+        }
+        if (eventQueue.isEmpty() && autonomyDue()) relayInitiator = autonomyPayerName();
         return Player2PayerResolution.resolve(mod, relayInitiator,
                 mod.getPlayer2APIService().getClientId());
+    }
+
+    public AutonomyPulse autonomyPulse() {
+        if (mod == null || mod.getCompanionOwnerUuid() == null || mod.getCompanionCharacterId() == null
+                || mod.getPlayer() == null || mod.getPlayer().getServer() == null) return null;
+        return AutonomyService.pulse(mod.getPlayer().getServer(), mod.getCompanionOwnerUuid(),
+                mod.getCompanionCharacterId().value());
+    }
+
+    private String autonomyPayerName() {
+        var run = autonomyPulse().continuation();
+        return run == AutonomyRun.NONE ? mod.getStableOwnerName().orElse(null) : run.payerName();
+    }
+
+    public synchronized boolean autonomyDue() {
+        var pulse = autonomyPulse();
+        return !lifecycleClosed && !relocationFenced && enabled && !isProcessing && eventQueue.isEmpty()
+                && pulse != null && pulse.due(autonomyTick);
+    }
+
+    public long autonomyDueSince() { return autonomyDueSince; }
+
+    public boolean hasRealTurnReady() {
+        return getPriority() > 0 && eventQueue.stream().anyMatch(event -> !(event instanceof Event.CharacterMessage peer)
+                || peer.autonomyHop() < 0);
+    }
+
+    private void deferQueuedAutonomousPeers(AutonomyPulse pulse) {
+        if (pulse == null) return;
+        eventQueue.removeIf(event -> {
+            if (event instanceof Event.CharacterMessage peer && peer.autonomyHop() >= 0) {
+                pulse.heard(peer.sendingCharacterData().getName(), peer.message());
+                return true;
+            }
+            return false;
+        });
+    }
+
+    /** Server thread. Conversation is always acquired before any pulse method. Also runs while off. */
+    public synchronized void tickAutonomy(long serverTick) {
+        autonomyTick = serverTick;
+        var pulse = autonomyPulse();
+        if (pulse == null) return;
+        if (spawnedBeforeBinding) {
+            pulse.enter(AutonomyPulse.Entry.SPAWNED);
+            spawnedBeforeBinding = false;
+        }
+        MinecraftServer server = mod.getPlayer().getServer();
+        UUID owner = mod.getCompanionOwnerUuid();
+        String character = mod.getCompanionCharacterId().value();
+        boolean on = AutonomyService.effective(server, owner, character);
+        boolean active = enabled && !lifecycleClosed && !relocationFenced && mod.isDefaultStateBoundInMemory() && mod.getOwner() != null
+                && mod.getPlayer().isAlive() && !mod.getPlayer().isRemoved()
+                && server.getPlayerList().getPlayer(owner) != null && CompanionWorkGate.allowsOrdinaryWork(this);
+        AutonomyHold external = !active ? AutonomyHold.INACTIVE
+                : AutonomyService.setupHeld(server, owner) ? AutonomyHold.SETUP
+                : AutonomyService.order(server, owner, character).isPresent() ? AutonomyHold.ORDER : AutonomyHold.NONE;
+        if (on && active && !pulse.stopHeld() && !mod.getTaskRunner().isActive()) {
+            mod.getTaskRunner().enable();
+            pulse.enter(AutonomyPulse.Entry.RUNNER_ON);
+        }
+        boolean foreground = mod.getUserTaskChain().hasActiveForegroundTask();
+        // The user chain also owns cosmetic gestures. Remember a real job through an overlay,
+        // but a standalone gesture ending must only resume the existing quiet wait.
+        if (foreground && !(mod.getUserTaskChain().getCurrentTask() instanceof com.player2.playerengine.tasks.movement.BodyLanguageTask)) {
+            foregroundWasPresent = true;
+        } else if (!foreground) {
+            if (foregroundWasPresent && pulse.openRun() == AutonomyRun.NONE) pulse.enter(AutonomyPulse.Entry.JOB_ENDED);
+            foregroundWasPresent = false;
+        }
+        boolean idle = !foreground && !isProcessing && eventQueue.isEmpty();
+        boolean quiet = idle && active && pulse.openRun() == AutonomyRun.NONE
+                && System.nanoTime() >= ttsCooldownUntilNanos
+                && mod.getTaskRunner().getCurrentTaskChain() == mod.getDefaultStateChain()
+                && mod.getDefaultStateChain().isActive();
+        pulse.tick(serverTick, on, external, quiet, idle);
+        if (!on || external != AutonomyHold.NONE || pulse.stopHeld()) deferQueuedAutonomousPeers(pulse);
+        if (autonomyMessage != null && !on && isProcessing) invalidateProcessingTurn(false, false);
+        AutonomyRun cancel = pulse.takeJobToCancel();
+        if (cancel != AutonomyRun.NONE) AutonomyRun.inScope(cancel, () -> mod.getUserTaskChain().cancel(mod));
+        AutonomyRun unreported = pulse.takeUnreported();
+        if (unreported != AutonomyRun.NONE) recordAutonomyFailure(unreported, "ended without a report");
+        queuedFinishRuns.keySet().removeIf(event -> !eventQueue.contains(event));
+        if (pulse.armed()) {
+            var finishes = queuedFinishRuns.entrySet().iterator();
+            while (finishes.hasNext()) {
+                var finish = finishes.next();
+                if (eventQueue.remove(finish.getKey())) {
+                    var pending = finish.getValue();
+                    pulse.promptWithdrawn(pending.run());
+                    if (pendingFinishRun == null || pendingFinishRun == AutonomyRun.NONE
+                            || pendingFinishRun.id() <= pending.run().id()) {
+                        pendingFinishRun = pending.run();
+                        pendingFinishReason = pending.reason();
+                        pendingFinishOrigin = pending.origin();
+                    }
+                    commandAwaitingFinishAck = null;
+                }
+                finishes.remove();
+            }
+        }
+        if (pulse.finishPromptDue() && pendingFinishReason != null) {
+            enqueueAutonomyFallbackFinish(pendingFinishReason, pendingFinishOrigin);
+        }
+        if (autonomyDue() || getPriority() > 0 && !hasRealTurnReady()) {
+            if (autonomyDueSince == Long.MAX_VALUE) autonomyDueSince = serverTick;
+        } else autonomyDueSince = Long.MAX_VALUE;
+    }
+
+    private record PendingAutonomyFinish(AutonomyRun run, CommandExecutionStopReason reason, DispatchOrigin origin) {}
+    private final java.util.Map<Event, PendingAutonomyFinish> queuedFinishRuns = new java.util.LinkedHashMap<>();
+
+    public synchronized void autonomySpawned() {
+        var pulse = autonomyPulse();
+        if (pulse == null) spawnedBeforeBinding = true;
+        else pulse.enter(AutonomyPulse.Entry.SPAWNED);
+    }
+
+    /** The authenticated owner's stop phrase does not go through a model turn. */
+    public synchronized void stopAutonomyByOwner() {
+        var pulse = autonomyPulse();
+        if (pulse == null) return;
+        pulse.stopped(AutonomyRun.NONE);
+        AutonomyService.endOrder(mod.getPlayer().getServer(), mod.getCompanionOwnerUuid(),
+                mod.getCompanionCharacterId().value());
+    }
+
+    private void processAutonomy(Consumer<Event.CharacterMessage> onCharacterEvent, LLMCompleter completer) {
+        processAutonomy(onCharacterEvent, completer, null);
+    }
+
+    private void processAutonomy(Consumer<Event.CharacterMessage> onCharacterEvent, LLMCompleter completer,
+            Event.CharacterMessage peer) {
+        AutonomyPulse pulse = autonomyPulse();
+        periodicAutonomy = peer == null;
+        if (peer != null && (!pulse.armed() || !pulse.tryCountCall(autonomyTick))) {
+            pulse.heard(peer.sendingCharacterData().getName(), peer.message());
+            return;
+        }
+        long ticket = conversationTurnGate.issueTicket();
+        activeTurnTicket = ticket;
+        activeTurnAutonomyRevision = pulse.authorityRevision();
+        isProcessing = true;
+        autonomyMessage = null;
+        try {
+            resetB5TurnState();
+            autonomyMessage = peer == null ? pulse.begin(autonomyTick)
+                    : new AutonomyMessage(null, null, null, 0, null, pulse.log().lines(autonomyTick), List.of(),
+                            List.of(AutonomyPulse.boundedHeardLine(peer.sendingCharacterData().getName(), peer.message())));
+            autonomyLookups = 0;
+            autonomyMemory = Optional.empty();
+            outgoingAutonomyHop = peer == null ? 0 : peer.autonomyHop() + 1;
+            acceptedAutonomyRun = AutonomyRun.NONE;
+            isGreetingResponse = false;
+            activeTurnOrigin = new DispatchOrigin(true,
+                    autonomyMessage.requester() == null ? mod.getStableOwnerName().orElse(null) : autonomyMessage.payerName(),
+                    true, Player2Feature.DOING_TASKS, autonomyMessage.requesterName(), autonomyMessage.request());
+            chainInitiatorUsername = activeTurnOrigin.username();
+            var billing = Player2PayerResolution.resolve(mod, chainInitiatorUsername, mod.getPlayer2APIService().getClientId());
+            mod.getPlayer2APIService().setActiveBillingContext(billing);
+            var stats = pulse.lastMessage();
+            LOGGER.info("Autonomy companion={} n={} wait={} calls={} payer={}", mod.getCompanionCharacterId().value(),
+                    stats.n(), stats.waitTicks(), stats.recentCalls(), autonomyMessage.requester() == null ? "owner" : "requester");
+            if (billing.onlinePayer() == null && !billing.useStoredToken()) {
+                failAutonomy(ticket, "no_payer");
+                return;
+            }
+            maybeUpdateRagSystemPrompt(null);
+            sendAutonomy(ticket, onCharacterEvent, completer, null, false);
+        } catch (RuntimeException partialConstruction) {
+            if (periodicAutonomy) pulse.turnEnded(AutonomyPulse.Outcome.CALL_FAILED);
+            releaseProcessing(ticket);
+        }
+    }
+
+    private void sendAutonomy(long ticket, Consumer<Event.CharacterMessage> onCharacterEvent,
+            LLMCompleter completer, String lookupResult, boolean handoff) {
+        boolean lookupAvailable = autonomyLookupAvailable();
+        Set<String> hidden = activeTurnOrigin.requester() == null ? AutonomyCommands.PLAYER_ONLY : Set.of();
+        var rendered = RagPromptBuilder.renderAutonomyCommands(retrievalService == null ? null : retrievalService.getRegistry(),
+                cachedRetrievalHits, mod.getCommandExecutor(), hidden);
+        pendingFullCommandCatalog = lookupAvailable ? null
+                : RagPromptBuilder.renderAutonomyFullCommandCatalog(mod.getCommandExecutor(), hidden);
+        pendingValidCommandsBlock = pendingFullCommandCatalog == null ? rendered.block() : pendingFullCommandCatalog.block();
+        JsonObject envelope = new JsonObject();
+        envelope.addProperty("userMessage", autonomyMessage.userMessage(getCharacter().name()));
+        envelope.addProperty("autonomy", autonomyMessage.autonomyText(lookupAvailable
+                ? AutonomyPulse.MAX_LOOKUPS - autonomyLookups : AutonomyMessage.NO_LOOKUP));
+        if (!handoff) {
+            autonomyWorldStatus = WorldStatus.fromMod(mod).toString();
+            autonomyAgentStatus = AgentStatus.fromMod(mod).toString();
+            autonomyMood = resolveCurrentMoodBlock();
+        }
+        envelope.addProperty("worldStatus", autonomyWorldStatus);
+        envelope.addProperty("agentStatus", autonomyAgentStatus);
+        envelope.addProperty("validCommands", pendingValidCommandsBlock);
+        envelope.addProperty("lastActions", String.join("\n", autonomyMessage.lastActions()));
+        envelope.addProperty("reports", String.join("\n", autonomyReports()));
+        envelope.addProperty("heardNearby", String.join("\n", autonomyMessage.heardNearby()));
+        if (lookupResult != null) envelope.addProperty("lookupResult", lookupResult);
+        String query = lastPlayerText != null && !lastPlayerText.isBlank() ? lastPlayerText
+                : lastAutonomyLine != null && !lastAutonomyLine.isBlank() ? lastAutonomyLine : autonomyMessage.lastCommand();
+        if (!handoff) autonomyMemory = resolveMemoryBlock(query);
+        autonomyMemory.ifPresent(value -> envelope.addProperty("memory", value));
+        autonomyMood.ifPresent(value -> envelope.addProperty("currentMood", value));
+        mod.getAIPersistantData().additionalPromptBlock().ifPresent(value -> envelope.addProperty("additionalPrompt", value));
+        ConversationHistory request = responseHistoryData().copyForAutonomy(envelope, pendingFullCommandCatalog);
+        if (request == null) {
+            failAutonomy(ticket, Player2FailureMessages.PREFIX + "request_too_large");
+            return;
+        }
+        boolean submitted = submitDecisionIfCurrent(ticket, completer, request,
+                reply -> acceptAutonomyReply(ticket, reply, onCharacterEvent, completer),
+                error -> failAutonomy(ticket, error), "autonomy", handoff);
+        if (submitted && !handoff && periodicAutonomy) clearPendingFinish();
+        if (!submitted && conversationTurnGate.accepts(ticket)) failAutonomy(ticket, "submission_refused");
+    }
+
+    private boolean autonomyLookupAvailable() {
+        return Player2ServerConfigHolder.get().isRagLiveEnabled() && retrievalService != null;
+    }
+
+    private void acceptAutonomyReply(long ticket, JsonObject reply,
+            Consumer<Event.CharacterMessage> onCharacterEvent, LLMCompleter completer) {
+        queueReplyCommit(ticket, () -> commitAutonomyReply(ticket, reply, onCharacterEvent, completer));
+    }
+
+    /** Keep the predecessor's bucket until the server consumes its reply (including a lookup handoff).
+     * The bounded worker wait holds no conversation monitor and never blocks the server thread. */
+    private void queueReplyCommit(long ticket, Runnable commit) {
+        synchronized (this) {
+            if (activeTurnTicket != ticket || !conversationTurnGate.accepts(ticket)) return;
+            queuedReplyCommitTicket = ticket;
+        }
+        MinecraftServer server = mod.getPlayer().getServer();
+        var claimed = new java.util.concurrent.atomic.AtomicBoolean();
+        var completed = new CompletableFuture<Void>();
+        Runnable abandon = () -> {
+            if (claimed.compareAndSet(false, true)) {
+                synchronized (this) {
+                    if (activeTurnTicket == ticket) {
+                        var pulse = autonomyPulse();
+                        if (pulse != null && autonomyMessage != null && periodicAutonomy)
+                            pulse.turnEnded(AutonomyPulse.Outcome.CALL_FAILED);
+                        invalidateProcessingTurn(false, false);
+                    }
+                }
+                completed.complete(null);
+            }
+        };
+        if (server == null || server.isStopped() || !server.isRunning()) {
+            abandon.run();
+            return;
+        }
+        try {
+            server.execute(() -> {
+                if (!claimed.compareAndSet(false, true)) return;
+                if (server.isStopped() || !server.isRunning()) {
+                    synchronized (this) {
+                        if (activeTurnTicket == ticket) {
+                            var pulse = autonomyPulse();
+                            if (pulse != null && autonomyMessage != null && periodicAutonomy)
+                                pulse.turnEnded(AutonomyPulse.Outcome.CALL_FAILED);
+                            invalidateProcessingTurn(false, false);
+                        }
+                    }
+                    completed.complete(null);
+                    return;
+                }
+                try { commit.run(); }
+                catch (RuntimeException failed) {
+                    // No replay after a partially committed effect. A run keeps its callback/safety-net owner.
+                    releaseProcessing(ticket);
+                    LOGGER.warn("Reply commit failed; the accepted run retains its terminal owner");
+                } finally { completed.complete(null); }
+            });
+            long deadline = System.nanoTime() + LLMCompleter.chatWorkerTimeoutNanos();
+            while (!completed.isDone()) {
+                if (server.isStopped() || !server.isRunning() || System.nanoTime() - deadline >= 0) {
+                    abandon.run();
+                    break;
+                }
+                try { completed.get(100, TimeUnit.MILLISECONDS); }
+                catch (TimeoutException waitingForServer) { /* Recheck liveness and the finite bound. */ }
+                catch (InterruptedException cancelled) {
+                    abandon.run();
+                    Thread.currentThread().interrupt();
+                    break;
+                } catch (ExecutionException failed) {
+                    abandon.run();
+                    break;
+                }
+            }
+        } catch (RuntimeException refused) { abandon.run(); }
+    }
+
+    private boolean autonomyReplyCurrent(long ticket, AutonomyPulse pulse) {
+        if (activeTurnTicket != ticket || !conversationTurnGate.accepts(ticket)
+                || lifecycleClosed || relocationFenced || !enabled || pulse == null
+                || pulse.authorityRevision() != activeTurnAutonomyRevision) return false;
+        MinecraftServer server = mod.getPlayer().getServer();
+        UUID owner = mod.getCompanionOwnerUuid();
+        return server != null && !server.isStopped() && server.isRunning()
+                && AutonomyService.effective(server, owner, mod.getCompanionCharacterId().value())
+                && !pulse.stopHeld() && pulse.hold() != AutonomyHold.INACTIVE
+                && pulse.hold() != AutonomyHold.ORDER
+                && AutonomyService.order(server, owner, mod.getCompanionCharacterId().value()).isEmpty()
+                && mod.isDefaultStateBoundInMemory() && mod.getOwner() != null
+                && mod.getPlayer().isAlive() && !mod.getPlayer().isRemoved()
+                && server.getPlayerList().getPlayer(owner) != null
+                && CompanionWorkGate.allowsInFlightWork(this);
+    }
+
+    private void commitAutonomyReply(long ticket, JsonObject reply,
+            Consumer<Event.CharacterMessage> onCharacterEvent, LLMCompleter completer) {
+        Event.CharacterMessage emitted = null;
+        synchronized (this) {
+            var pulse = autonomyPulse();
+            if (!autonomyReplyCurrent(ticket, pulse)) {
+                if (activeTurnTicket == ticket && pulse != null && periodicAutonomy)
+                    pulse.turnEnded(AutonomyPulse.Outcome.CALL_FAILED);
+                releaseProcessing(ticket);
+                return;
+            }
+            autonomyFailureReported = false;
+            String command = Utils.getStringJsonSafely(reply, "command");
+            String lookup = Utils.getStringJsonSafely(reply, "lookup");
+            if ((command == null || command.isBlank()) && lookup != null && !lookup.isBlank()
+                    && autonomyLookupAvailable()
+                    && pulse.armed() && !AutonomyService.setupHeld(mod.getPlayer().getServer(), mod.getCompanionOwnerUuid())
+                    && autonomyLookups < AutonomyPulse.MAX_LOOKUPS && pulse.tryCountCall(autonomyTick)) {
+                try {
+                    autonomyLookups++;
+                    var config = Player2ServerConfigHolder.get();
+                    var found = retrievalService.retrieveWithConfidence(lookup.substring(0, Math.min(200, lookup.length())),
+                            config.getRagTopKClamped(), null, RetrievalConfidenceThresholds.fromConfig(config));
+                    cachedRetrievalHits = found == null ? List.of() : found.hits();
+                    // A lookup starts another worker call; player messages may preempt that call as usual.
+                    queuedReplyCommitTicket = NO_ACTIVE_TURN;
+                    sendAutonomy(ticket, onCharacterEvent, completer, "Command details are in validCommands.", true);
+                } catch (RuntimeException unavailable) {
+                    failAutonomy(ticket, Player2FailureMessages.PREFIX + "request_failed");
+                }
+                return;
+            }
+            autonomyFailureReported = false;
+            handleMoodDeclaration(reply);
+            String message = Utils.getStringJsonSafely(reply, "message");
+            String spoken = message == null ? "" : message;
+            MarkerParser.ParsedMessage parsed = MarkerParser.parse(spoken);
+            spoken = parsed.strippedText();
+            pendingChunks = List.copyOf(parsed.chunks());
+            pendingSegmentActions = parsed.boundaries().stream().filter(MarkerParser.SegmentBoundary::valid).toList();
+            pendingInvalidMarkers = parsed.boundaries().stream().filter(b -> !b.valid()).map(MarkerParser.SegmentBoundary::rawToken).toList();
+            try {
+                if (command != null && !command.isBlank()) {
+                    acceptedAutonomyRun = acceptAutonomyCommand(command, activeTurnOrigin, AutonomyPulse.TurnKind.AUTONOMY);
+                    if (repeatedCommandFailureGuard.heldBack(command)) {
+                        pulse.refused(acceptedAutonomyRun, "this failed twice with the same error");
+                        command = null;
+                    }
+                } else if (periodicAutonomy) pulse.turnEnded(AutonomyPulse.Outcome.NOTHING_STARTED);
+                if (!pendingInvalidMarkers.isEmpty()) pulse.report("An invalid gesture was not performed. Valid gestures are greeting, nod_head, shake_head, victory.");
+                if (!spoken.isBlank()) {
+                    lastAutonomyLine = spoken;
+                    responseHistoryData().addAutonomyReply(spoken);
+                }
+                if (!spoken.isBlank() || (command != null && !command.isBlank()) || !pendingSegmentActions.isEmpty()) {
+                    emitted = new Event.CharacterMessage(spoken, command, this,
+                            activeTurnOrigin.username(), outgoingAutonomyHop);
+                }
+            } catch (RuntimeException failed) {
+                // A line or command may already have been sent. Retain the accepted run; its real callback or
+                // the pulse's no-report safety net owns its end. Never send the turn a second time.
+                LOGGER.warn("Autonomy side effects failed; the accepted run keeps its terminal owner");
+            }
+        }
+        // Peer relay can acquire another conversation's monitor. Never carry this monitor into it.
+        try { if (emitted != null) onCharacterEvent.accept(emitted); }
+        finally { releaseProcessing(ticket); }
+    }
+
+    private AutonomyRun acceptAutonomyCommand(String command, DispatchOrigin origin, AutonomyPulse.TurnKind kind) {
+        var pulse = autonomyPulse();
+        if (pulse == null) return AutonomyRun.NONE;
+        UUID requesterId = requesterIds.get(origin.requester());
+        if (autonomyMessage != null && origin.requester() != null) requesterId = autonomyMessage.requester();
+        AutonomyRun run = pulse.accept(command, requesterId, origin.requester(),
+                origin.username(), origin.request(), kind);
+        // The shared service still has the billing of this turn; the next turn changes it while the command runs.
+        if (mod.isAutonomyOn()) run.billTo(mod.getPlayer2APIService().captureBillingForBackgroundWork());
+        return run;
+    }
+
+    private synchronized void failAutonomy(long ticket, String signal) {
+        if (!conversationTurnGate.accepts(ticket)) return;
+        if (LLMCompleter.CAPTURE_RESERVED_SIGNAL.equals(signal) || !CompanionWorkGate.allowsInFlightWork(this)) {
+            var heldPulse = autonomyPulse();
+            if (heldPulse != null && periodicAutonomy) heldPulse.turnEnded(AutonomyPulse.Outcome.CALL_FAILED);
+            releaseProcessing(ticket);
+            return;
+        }
+        boolean blocked = "no_payer".equals(signal) || signal != null && (signal.equals(Player2FailureMessages.PREFIX + "authentication_required")
+                || signal.equals(Player2FailureMessages.PREFIX + "access_denied")
+                || signal.equals(Player2FailureMessages.PREFIX + "insufficient_credits") || signal.startsWith("BUDGET"));
+        var pulse = autonomyPulse();
+        if (pulse != null && periodicAutonomy) pulse.turnEnded(blocked ? AutonomyPulse.Outcome.BLOCKED : AutonomyPulse.Outcome.CALL_FAILED);
+        if (!isJsonRetrySignal(signal) && !(signal != null && signal.startsWith("BUDGET")) && !autonomyFailureReported) {
+            var billing = mod.getPlayer2APIService().billingOrFallback();
+            boolean ownerPays = billing.onlinePayer() != null && Objects.equals(billing.onlinePayer().getUUID(), mod.getCompanionOwnerUuid());
+            reportAutonomyFailure(ownerPays && (Player2FailureMessages.PREFIX + "insufficient_credits").equals(signal)
+                    ? "no_joules" : "call_failed", null);
+            autonomyFailureReported = true;
+        }
+        releaseProcessing(ticket);
+    }
+
+    void reportAutonomyFailure(String kind, String command) {
+        MinecraftServer server = mod.getPlayer().getServer();
+        if (server == null || mod.getCompanionOwnerUuid() == null) return;
+        server.execute(() -> {
+            ServerPlayer owner = server.getPlayerList().getPlayer(mod.getCompanionOwnerUuid());
+            Component line = switch (kind) {
+                case "no_joules" -> Component.translatable("message.playerengine.autonomy.no_joules", getName());
+                case "call_limit" -> Component.translatable("message.playerengine.autonomy.call_limit", getName(), command);
+                default -> Component.translatable("message.playerengine.autonomy.call_failed", getName());
+            };
+            if (owner != null) AgentSideEffects.broadcastChatToPlayer(server, line, owner);
+        });
+    }
+
+    private List<String> autonomyReports() {
+        List<String> notes = new java.util.ArrayList<>(autonomyMessage.reports());
+        synchronized (deferredInfoQueue) {
+            for (InfoMessage note : deferredInfoQueue) {
+                if (notes.size() >= AutonomyPulse.MAX_REPORTS) break;
+                notes.add(note.message());
+            }
+        }
+        int total = 0;
+        List<String> bounded = new java.util.ArrayList<>();
+        for (String note : notes) {
+            String value = note.length() > AutonomyPulse.MAX_REPORT_CHARS
+                    ? "The report was too long to show." : note;
+            if (bounded.size() >= AutonomyPulse.MAX_REPORTS || total + value.length() > AutonomyPulse.MAX_REPORT_CHARS) break;
+            bounded.add(value);
+            total += value.length();
+        }
+        return List.copyOf(bounded);
     }
 
     /**
@@ -987,6 +1490,17 @@ public class AgentConversationData {
             Consumer<String> extOnErrMsg,
             LLMCompleter completer) {
 
+        synchronized (this) {
+            if (!isProcessing && eventQueue.peekFirst() instanceof Event.CharacterMessage peer && peer.autonomyHop() >= 0) {
+                eventQueue.removeFirst();
+                processAutonomy(onCharacterEvent, completer, peer);
+                return;
+            }
+            if (eventQueue.isEmpty() && autonomyDue()) {
+                processAutonomy(onCharacterEvent, completer);
+                return;
+            }
+        }
         final TurnStart turnStart = beginTurn();
         if (turnStart == null) {
             return;
@@ -1132,6 +1646,12 @@ public class AgentConversationData {
         }
 
         String agentStatus = AgentStatus.fromMod(this.mod).toString();
+        var autonomyPulse = autonomyPulse();
+        if (lastUserMsgForRag != null && autonomyPulse != null
+                && (autonomyPulse.stopHeld() || autonomyPulse.hold() == AutonomyHold.ORDER)) {
+            String resume = "If the player asks you to carry on deciding for yourself, you may set the reply field autonomy to \"resume\".";
+            reminderString = Optional.of(reminderString.map(text -> text + " | " + resume).orElse(resume));
+        }
         String worldStatus = WorldStatus.fromMod(this.mod).toString();
         // Capture the per-turn status locals so mid-turn follow-ups (deep-check / post-decision retry)
         // can rebuild the wrapped copy with the relocated command block without re-deriving status.
@@ -1140,7 +1660,7 @@ public class AgentConversationData {
         this.turnReminderString = reminderString;
         // Phase D (W5): zero-LLM memory retrieval, hard-gated by the OWNER's patron status (fail-closed
         // → Optional.empty(), request byte-identical to today). Injected at the user-tail only.
-        Optional<String> memoryBlock = resolveMemoryBlock(lastUserMsgForRag);
+        Optional<String> memoryBlock = resolveMemoryBlock(lastUserMsgForRag == null ? null : lastUserMsgForRag.message());
         // Mood (WS3): inject the persisted current mood into the per-turn TAIL only, gated on
         // enableCompanionMood. Flag-off → Optional.empty() → tail byte-identical to pre-mood-feature.
         // toPromptString() is already bounded (enum label + clamped intensity + capped cause); it flows
@@ -1155,11 +1675,13 @@ public class AgentConversationData {
                 continuation.playerTurn(), lastUserMsgForRag, localWaypointLead,
                 "cached_shortlist".equals(lastRagPromptSource) ? List.of() : activeRetrievalHits,
                 sameWorld ? waypointReference : "");
-        return mod.getAIPersistantData()
+        ConversationHistory wrapped = mod.getAIPersistantData()
                 .getConversationHistoryWrappedWithStatus(worldStatus, agentStatus,
                         mod.getPlayer2APIService(), reminderString, Optional.ofNullable(pendingValidCommandsBlock),
                         memoryBlock, this.turnCurrentMood, pendingFullCommandCatalog,
                         turnWaypoints.map(snapshot -> snapshot.forFollowUp(continuation.turnTicket())));
+        if (autonomyPulse != null) wrapped.addHeardNearby(autonomyPulse.takeHeard());
+        return wrapped;
     }
 
     /**
@@ -1185,6 +1707,18 @@ public class AgentConversationData {
         activeTurnTicket = turnTicket;
         isProcessing = true;
         activeTurnOrigin = selection.origin();
+        autonomyMessage = null;
+        outgoingAutonomyHop = -1;
+        acceptedAutonomyRun = com.player2.playerengine.autonomy.AutonomyRun.NONE;
+        var pulse = autonomyPulse();
+        activeTurnAutonomyRevision = pulse == null ? 0 : pulse.authorityRevision();
+        if (pulse != null && selection.slice().lastUserUsername() != null) {
+            DispatchOrigin origin = activeTurnOrigin;
+            ServerPlayer requester = mod.getPlayer().getServer().getPlayerList().getPlayerByName(origin.requester());
+            if (requester != null) requesterIds.put(origin.requester(), requester.getUUID());
+            activeTurnOrigin = new DispatchOrigin(origin.tagged(), origin.username(), origin.commandFeedback(),
+                    origin.feature(), origin.requester(), pulse.newRequest());
+        }
         ParseRetryCarry consumed = null;
         if (selection.carryConsumed()) {
             consumed = carry;
@@ -1192,7 +1726,7 @@ public class AgentConversationData {
         } else if (carry != null && !containsSameEvent(eventQueue, carry.retryEvent())) {
             pendingParseRetry = null;
         }
-        return new TurnStart(turnTicket, selection.slice(), selection.events(), selection.origin(), consumed);
+        return new TurnStart(turnTicket, selection.slice(), selection.events(), activeTurnOrigin, consumed);
     }
 
     /** The started turn's relay/billing chain initiator (prompter-pays); never the command requester (M1). */
@@ -1287,7 +1821,8 @@ public class AgentConversationData {
         if (!conversationTurnGate.accepts(turnTicket)) {
             return false;
         }
-        InfoMessage retry = new InfoMessage(PARSE_RETRY_MESSAGE);
+        InfoMessage retry = new InfoMessage(PARSE_RETRY_MESSAGE, false, null,
+                false, null, turnOrigin.request());
         addEventToQueue(retry);
         // An identical retry already at the tail is kept instead of the new one; carry the queued instance.
         Event queued = eventQueue.peekLast();
@@ -1311,9 +1846,8 @@ public class AgentConversationData {
      * {@link com.player2.playerengine.memory.retrieval.MemoryRetriever}), which degrades to null (no
      * dense) on any failure — the retrieval result is unchanged when the embed is unavailable.
      */
-    private Optional<String> resolveMemoryBlock(Event.UserMessage lastUserMsgForRag) {
+    private Optional<String> resolveMemoryBlock(String turnText) {
         try {
-            String turnText = lastUserMsgForRag != null ? lastUserMsgForRag.message() : null;
             if (turnText == null || turnText.isBlank()) {
                 return Optional.empty();
             }
@@ -1432,7 +1966,7 @@ public class AgentConversationData {
             // Invalid label → tell the MODEL only (mirrors the invalid-marker InfoMessage path); mood
             // stays unchanged; no player chat (mood is a soft state — do not spam the player).
             if (result.invalidLabel()) {
-                addEventToQueue(new InfoMessage(
+                enqueueAutonomyNote(new InfoMessage(
                         "Note: the mood label you declared is not valid and your mood was NOT changed. "
                         + "Valid moods are: neutral, happy, content, excited, curious, sad, anxious, "
                         + "angry, afraid, determined. Do not claim a mood you did not set."));
@@ -1522,6 +2056,9 @@ public class AgentConversationData {
         }
         if (isEventDuplicateOfLastMessage(event)) {
             return; // skip
+        }
+        if (!(event instanceof Event.CharacterMessage peer) || peer.autonomyHop() < 0) {
+            deferQueuedAutonomousPeers(autonomyPulse());
         }
         if (eventQueue.size() > MAX_EVENT_QUEUE_SIZE) {
             // Delay, never drop: while the gate's cooldown runs, peer lines and person messages are not evicted.
@@ -1703,6 +2240,7 @@ public class AgentConversationData {
         activeLlmSubmission = null;
         turnWaypoints = Optional.empty();
         activeTurnTicket = NO_ACTIVE_TURN;
+        queuedReplyCommitTicket = NO_ACTIVE_TURN;
         isProcessing = false;
         activeTurnOrigin = DispatchOrigin.untagged();
         if (invalidateCommandCallbacks) {
@@ -1723,6 +2261,7 @@ public class AgentConversationData {
             activeLlmSubmission = null;
             turnWaypoints = Optional.empty();
             activeTurnTicket = NO_ACTIVE_TURN;
+            queuedReplyCommitTicket = NO_ACTIVE_TURN;
             isProcessing = false;
             activeTurnOrigin = DispatchOrigin.untagged();
         }
@@ -2738,6 +3277,33 @@ public class AgentConversationData {
             boolean isModelDeepSearchFollowUp,
             long turnTicket,
             @Nullable Long acceptDeadlineNanos) {
+        // Persistent hold changes belong to the server, and only a real player turn can resume.
+        if (lastEvent instanceof Event.UserMessage
+                && "resume".equals(Utils.getStringJsonSafely(jsonResp, "autonomy"))) {
+            MinecraftServer server = mod.getPlayer().getServer();
+            if (server == null || !server.isSameThread()) {
+                final long revision;
+                synchronized (this) {
+                    if (activeTurnTicket != turnTicket || !conversationTurnGate.accepts(turnTicket)) return;
+                    revision = activeTurnAutonomyRevision;
+                }
+                queueReplyCommit(turnTicket, () -> {
+                    synchronized (this) {
+                        var pulse = autonomyPulse();
+                        if (activeTurnTicket != turnTicket || !conversationTurnGate.accepts(turnTicket)
+                                || lifecycleClosed || relocationFenced || pulse == null
+                                || revision != pulse.authorityRevision()) {
+                            releaseProcessing(turnTicket);
+                            return;
+                        }
+                    }
+                    handleLlmResponse(jsonResp, lastEvent, relayInitiator, onCharacterEvent, onErrMsg, completer,
+                            historyWithWrappedStatus, lastUserMsgForRag, isFollowUpDecision,
+                            isModelDeepSearchFollowUp, turnTicket, acceptDeadlineNanos);
+                });
+                return;
+            }
+        }
         final boolean greetingResponse;
         final DispatchOrigin responseOrigin;
         final DecisionFactsCollector.Scope responseDecisionScope;
@@ -2878,6 +3444,7 @@ public class AgentConversationData {
         boolean substantiveReply = !strippedMessage.isEmpty()
                 || (cmdId != null && !"idle".equals(cmdId))   // a real, non-idle command counts
                 || !validBoundaries.isEmpty();                 // a valid gesture counts
+        Event.CharacterMessage emitted = null;
         beforeResponseCommit();
         synchronized (this) {
             // Final commit fence: a lifecycle close or relocation that won the monitor makes this reply inert.
@@ -2902,7 +3469,7 @@ public class AgentConversationData {
             // call markSpeakingFor here (decision 4 — it stays at AgentSideEffects:63).
             if (!invalidTokens.isEmpty()) {
                 LOGGER.warn("[Bodylang] bot={} emitted unknown gesture marker(s): {}", getName(), invalidTokens);
-                addEventToQueue(new InfoMessage(String.format(
+                enqueueAutonomyNote(new InfoMessage(String.format(
                         "Note: the gesture marker(s) %s are not valid and were NOT performed. "
                         + "Valid gestures are: greeting, nod_head, shake_head, victory. "
                         + "Do not claim you performed an invalid gesture.",
@@ -2931,13 +3498,31 @@ public class AgentConversationData {
                 }
             }
             try {
+                var pulse = autonomyPulse();
+                if (lastEvent instanceof Event.UserMessage && responseOrigin.requester() != null && pulse != null
+                        && activeTurnAutonomyRevision == pulse.authorityRevision()
+                        && (pulse.stopHeld() || pulse.hold() == AutonomyHold.ORDER
+                            || AutonomyService.order(mod.getPlayer().getServer(), mod.getCompanionOwnerUuid(),
+                                mod.getCompanionCharacterId().value()).isPresent())
+                        && "resume".equals(Utils.getStringJsonSafely(jsonResp, "autonomy"))) {
+                    pulse.resumed();
+                    AutonomyService.endOrder(mod.getPlayer().getServer(), mod.getCompanionOwnerUuid(),
+                            mod.getCompanionCharacterId().value());
+                }
                 // Fire the CharacterMessage when there is stripped text, a command, OR at least one valid
                 // gesture boundary — a marker-only message ("[bl:greeting]") strips to empty text but must
                 // still dispatch so its gesture fires via the TTS/segment path.
                 if (!strippedMessage.isEmpty() || command != null || !validBoundaries.isEmpty()) {
                     registerPendingLearnCandidate();
+                    // The forced first greeting is a cosmetic engine gesture, whose legacy path skips
+                    // command completion. It must not open a run or change the autonomy wait/count.
+                    if (!greetingResponse && command != null && !command.isBlank()) {
+                        acceptedAutonomyRun = acceptAutonomyCommand(command, responseOrigin,
+                                responseOrigin.requester() != null && !responseOrigin.commandFeedback() ? AutonomyPulse.TurnKind.PLAYER
+                                        : AutonomyPulse.TurnKind.FOLLOW_UP);
+                    }
                     responseHistoryData().addAssistantMessage(strippedMessage, responseApiService());
-                    onCharacterEvent.accept(new Event.CharacterMessage(strippedMessage, command, this, relayInitiator));
+                    emitted = new Event.CharacterMessage(strippedMessage, command, this, relayInitiator);
                     // Substantive reply to a peer turn: grow the peer-reply streak. (The dispatch condition
                     // above is intentionally BROADER than substantiveReply — it lets marker-only/blank-command
                     // turns through — so the counter is gated on substantiveReply, not on dispatch.)
@@ -2951,10 +3536,19 @@ public class AgentConversationData {
             } catch (Exception e) {
                 LOGGER.error("[AICommandBridge/processChatWithAPI/onLLMResponse]: ERROR RUNNING SIDE EFFECTS, errMsg={}",
                         e.getMessage());
-            } finally {
-                // Peer-talk counter reset/credit and gate arming — evaluated after both dispatch branches.
+            }
+        }
+        try { if (emitted != null) onCharacterEvent.accept(emitted); }
+        catch (RuntimeException failed) {
+            LOGGER.warn("Reply side effects failed; the accepted run retains its terminal owner");
+        } finally {
+            synchronized (this) {
                 recordPeerTurnOutcome(isPeerTurn, substantiveReply);
                 acknowledgeCommandFinishRoundIfComplete(lastEvent, command);
+                var pulse = autonomyPulse();
+                if (lastEvent instanceof Event.UserMessage && acceptedAutonomyRun == AutonomyRun.NONE && pulse != null) {
+                    pulse.enter(AutonomyPulse.Entry.PLAYER_TURN_ENDED);
+                }
                 releaseProcessing(turnTicket);
             }
         }
@@ -3684,8 +4278,25 @@ public class AgentConversationData {
             return;
         }
         if (event instanceof Event.UserMessage) {
+            // Autonomy origins also carry commandFeedback. Preserve a returned reply through BOTH
+            // preemption paths below; model work still in flight remains preemptible as before.
+            boolean keepQueuedAutonomyReply = autonomyMessage != null && isProcessing
+                    && queuedReplyCommitTicket == activeTurnTicket;
+            var pulse = autonomyPulse();
+            if (pulse != null) {
+                if (autonomyMessage != null && isProcessing && !keepQueuedAutonomyReply)
+                    invalidateProcessingTurn(false, false);
+                pulse.playerSpoke();
+            }
+            lastPlayerText = event.message();
+            Event.UserMessage playerMessage = (Event.UserMessage) event;
+            if (playerMessage.authenticatedUserUuid() != null) {
+                requesterIds.put(playerMessage.userName(), playerMessage.authenticatedUserUuid());
+            }
+            autonomyFailureReported = false;
+            autonomyRepeatedFailuresReported.clear();
             purgeQueuedCommandFeedback(eventQueue);
-            invalidateAutomaticRecoveryTurnAndKeepEvents();
+            if (!keepQueuedAutonomyReply) invalidateAutomaticRecoveryTurnAndKeepEvents();
             commandAwaitingFinishAck = null;
             repeatedCommandFailureGuard.reset();
             consecutiveParseFailures = resetParseRetryState(
@@ -3702,7 +4313,7 @@ public class AgentConversationData {
         schematicLookupEpisode.reset();
     }
 
-    public void onAICharacterMessage(Event.CharacterMessage msg) {
+    public synchronized void onAICharacterMessage(Event.CharacterMessage msg) {
         boolean comingFromThisCharacter = msg.sendingCharacterData().getUUID().equals(getUUID());
         // is our character <=> dont add because we will already have added assistant
         // msg
@@ -3712,7 +4323,30 @@ public class AgentConversationData {
         if (lifecycleClosed || relocationFenced || !CompanionWorkGate.allowsOrdinaryWork(this)) {
             return;
         }
+        deferQueuedAutonomousPeers(autonomyPulse());
         eventQueue.add(msg);
+    }
+
+    public synchronized void hearAutonomousPeer(Event.CharacterMessage msg, boolean named) {
+        var pulse = autonomyPulse();
+        if (pulse == null) return;
+        if (!named || msg.autonomyHop() >= 2 || !pulse.armed() || !CompanionWorkGate.allowsOrdinaryWork(this)
+                || eventQueue.stream().anyMatch(event -> !(event instanceof Event.CharacterMessage peer) || peer.autonomyHop() < 0)) {
+            pulse.heard(msg.sendingCharacterData().getName(), msg.message());
+        } else addEventToQueue(msg);
+    }
+
+    public synchronized void onCommandReport(String text, AutonomyRun run) {
+        var pulse = autonomyPulse();
+        if (pulse != null && pulse.armed()) pulse.report(text);
+        else onEvent(new InfoMessage(text, run != AutonomyRun.NONE, run.payerName(), false,
+                run.requesterName(), run.request()));
+    }
+
+    private void enqueueAutonomyNote(InfoMessage event) {
+        var pulse = autonomyPulse();
+        if (pulse != null && pulse.armed()) pulse.report(event.message());
+        else addEventToQueue(event);
     }
 
     public void onGreeting() {
@@ -3995,13 +4629,13 @@ public class AgentConversationData {
     /** Tagged with the command's relay origin and, separately, its frozen requester (M1). */
     private static InfoMessage commandFeedback(DispatchOrigin origin, String message) {
         return origin != null && origin.tagged()
-                ? InfoMessage.commandFeedbackTagged(message, origin.username(), origin.requester())
+                ? new InfoMessage(message, true, origin.username(), false, origin.requester(), origin.request())
                 : new InfoMessage(message);
     }
 
     static InfoMessage controlledFailureFeedback(DispatchOrigin origin, String message) {
         return origin != null && origin.tagged()
-                ? InfoMessage.controlledFailureOriginTagged(message, origin.username(), origin.requester())
+                ? new InfoMessage(message, true, origin.username(), true, origin.requester(), origin.request())
                 : InfoMessage.controlledFailure(message);
     }
 
@@ -4045,12 +4679,33 @@ public class AgentConversationData {
         // without a duration and never takes the codes of the agentic run a captured command owns (ZAR-656 R11)
         recordCommandOutcomeTelemetry(stopReason, 0L, null);
         // No captured dispatch: no decision provenance, so nothing is recorded for decisions.
-        onCommandFinish(stopReason, DispatchOrigin.untagged(), null);
+        onCommandFinish(stopReason, DispatchOrigin.untagged(), null, AutonomyRun.NONE, null);
+    }
+
+    private static boolean autonomyRunWasRefused(@Nullable AutonomyPulse pulse, AutonomyRun run) {
+        return pulse != null && pulse.log().entries().stream().anyMatch(entry ->
+                entry.runId() == run.id() && entry.note().result() == CommandNote.Result.REFUSED);
+    }
+
+    private static CommandNote autonomyEndNote(AutonomyRun run, @Nullable AutonomyPulse pulse,
+            CommandExecutionStopReason stopReason) {
+        CommandNote.Result result = stopReason instanceof CommandExecutionStopReason.Error ? CommandNote.Result.FAILED
+                : stopReason instanceof CommandExecutionStopReason.Finished ? CommandNote.Result.DONE
+                : stopReason instanceof CommandExecutionStopReason.DurablyReported durable
+                        ? durable.successful() ? CommandNote.Result.DONE : CommandNote.Result.FAILED
+                        : CommandNote.Result.CANCELLED;
+        String note = stopReason instanceof CommandExecutionStopReason.Error error
+                ? RepeatedCommandFailureGuard.boundedFailureReason(error.errMsg())
+                : stopReason instanceof CommandExecutionStopReason.Finished done ? done.note() : null;
+        String actionNote = note == null ? null : note.startsWith(INFO_RESULT_NOTE_PREFIX)
+                ? "result: " + note.substring(INFO_RESULT_NOTE_PREFIX.length())
+                : result == CommandNote.Result.DONE ? "but: " + note : note;
+        return new CommandNote(run.commandLine(), run.requester(), pulse == null ? 0 : pulse.ranTicks(run), result, actionNote);
     }
 
     private synchronized void onCommandFinish(
             AgentSideEffects.CommandExecutionStopReason stopReason, DispatchOrigin origin,
-            @Nullable DecisionFactsCollector.Scope dispatchScope) {
+            @Nullable DecisionFactsCollector.Scope dispatchScope, AutonomyRun run, @Nullable AutonomyPulse capturedPulse) {
         if (lifecycleClosed || relocationFenced) {
             // Relocation fence: no completion (captured or untagged) may touch decision, failure-guard or queue
             // state while the body moves; captured callbacks also stay stale after release (watermark).
@@ -4058,7 +4713,50 @@ public class AgentConversationData {
             return;
         }
         LOGGER.info("on command finish for cmd={}", stopReason.commandName());
+        Event tailBeforeFinish = eventQueue.peekLast();
         recordDecisionAction(stopReason, dispatchScope);
+        if (run != AutonomyRun.NONE) {
+            var pulse = capturedPulse;
+            if (run.dropped() || autonomyRunWasRefused(pulse, run)) return;
+            CommandNote terminal = autonomyEndNote(run, pulse, stopReason);
+            CommandNote.Result result = terminal.result();
+            String note = stopReason instanceof CommandExecutionStopReason.Error error
+                    ? RepeatedCommandFailureGuard.boundedFailureReason(error.errMsg()) : null;
+            String actionNote = terminal.note();
+            boolean suppress = pulse != null && (pulse.armed() || run.ownChoice());
+            if (suppress) {
+                if (stopReason instanceof CommandExecutionStopReason.DurablyReported) repeatedCommandFailureGuard.reset();
+                else if (result == CommandNote.Result.FAILED) recordAutonomyFailure(run, note);
+                else if (!isNonTaskCommandForFinishPrompt(run.commandLine())) {
+                    repeatedCommandFailureGuard.reset();
+                    if (result == CommandNote.Result.DONE) {
+                        autonomyRepeatedFailuresReported.remove(RepeatedCommandFailureGuard.commandId(run.commandLine()));
+                    }
+                }
+                // A command that went on without the call and ended well did not fail.
+                if (result == CommandNote.Result.FAILED && run.limitHit() && !autonomyFailureReported) {
+                    reportAutonomyFailure("call_limit", RepeatedCommandFailureGuard.commandId(run.commandLine()));
+                    autonomyFailureReported = true;
+                }
+                if (run.requester() != null || pulse.hold() == AutonomyHold.ORDER) {
+                    String historyNote = "Command feedback: "
+                            + RepeatedCommandFailureGuard.boundedCommandForModel(run.commandLine()) + " "
+                            + result.name().toLowerCase(java.util.Locale.ROOT)
+                            + (actionNote == null ? "." : ": " + actionNote);
+                    deferInfo(commandFeedback(origin, historyNote.substring(0,
+                            Math.min(MAX_DEFERRED_INFO_MESSAGE_LENGTH, historyNote.length()))));
+                }
+                if (run.requester() != null && pulse.armed()) {
+                    pendingFinishRun = run;
+                    pendingFinishOrigin = origin;
+                    pendingFinishReason = stopReason;
+                }
+                return;
+            }
+            pendingFinishRun = run;
+            pendingFinishOrigin = origin;
+            pendingFinishReason = stopReason;
+        }
         if (stopReason instanceof CommandExecutionStopReason.DurablyReported durable) {
             repeatedCommandFailureGuard.reset();
             commandAwaitingFinishAck = null;
@@ -4126,6 +4824,44 @@ public class AgentConversationData {
             LOGGER.info("Skipping command stop for cmd={} because it was cancelled", stopReason.commandName());
         }
         // (if canceled dont modify queue)
+        if (run != AutonomyRun.NONE && eventQueue.peekLast() != tailBeforeFinish
+                && eventQueue.peekLast() instanceof InfoMessage finish && isCommandFeedbackMessage(finish.message())) {
+            queuedFinishRuns.put(finish, new PendingAutonomyFinish(run, stopReason, origin));
+            clearPendingFinish();
+        }
+    }
+
+    /** True once for each kind of notice about the companion's own commands, until the player speaks. */
+    synchronized boolean claimAutonomyNotice(String about) {
+        return autonomyRepeatedFailuresReported.add("notice: " + about);
+    }
+
+    private void recordAutonomyFailure(AutonomyRun run, String reason) {
+        if (repeatedCommandFailureGuard.record(run.commandLine(), reason)
+                == RepeatedCommandFailureGuard.Decision.HALT_AUTOMATIC_RETRY) {
+            String id = RepeatedCommandFailureGuard.commandId(run.commandLine());
+            if (!run.ownChoice() || autonomyRepeatedFailuresReported.add(id)) reportRepeatedCommandFailureStopped(id);
+        }
+    }
+
+    private void enqueueAutonomyFallbackFinish(CommandExecutionStopReason reason, DispatchOrigin origin) {
+        if (reason instanceof CommandExecutionStopReason.Finished done) {
+            enqueueCommandFinishPrompt(done.commandName(), done.note(), origin);
+        } else if (reason instanceof CommandExecutionStopReason.Error error) {
+            addEventToQueue(controlledFailureFeedback(origin, "Command feedback: "
+                    + RepeatedCommandFailureGuard.boundedCommandForModel(error.commandName()) + " FAILED. The error was "
+                    + RepeatedCommandFailureGuard.boundedFailureReason(error.errMsg()) + "."));
+        }
+        if (eventQueue.peekLast() instanceof InfoMessage finish && isCommandFeedbackMessage(finish.message())) {
+            queuedFinishRuns.put(finish, new PendingAutonomyFinish(pendingFinishRun, reason, origin));
+        }
+        clearPendingFinish();
+    }
+
+    private void clearPendingFinish() {
+        pendingFinishReason = null;
+        pendingFinishOrigin = null;
+        pendingFinishRun = AutonomyRun.NONE;
     }
 
     private void recordCommandOutcomeTelemetry(CommandExecutionStopReason reason, long startedNanos,

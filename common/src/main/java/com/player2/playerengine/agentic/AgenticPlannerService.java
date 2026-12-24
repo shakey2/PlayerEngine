@@ -3,6 +3,7 @@ package com.player2.playerengine.agentic;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.PlayerEngineSettings;
 import com.player2.playerengine.agentic.AgenticToolContextBuilder.AgenticToolContext;
+import com.player2.playerengine.autonomy.AutonomyRun;
 import com.player2.playerengine.executor.StopReason;
 import com.player2.playerengine.player2api.AiTaskClass;
 import com.player2.playerengine.player2api.routing.Player2Feature;
@@ -98,14 +99,19 @@ public final class AgenticPlannerService {
         }
 
         // Only the blocking HTTP round-trip + parse/validate (no world access) run off-thread.
-        final Player2APIService api = mod.getPlayer2APIService();
         // the outcome continues the dispatch of the command that asked for the plan: a run it starts belongs to that
         // command's telemetry outcome, also when a newer command was captured meanwhile (plan 3 F2, ZAR-669 S5)
         final TaskOutcomeTelemetry.Command telemetryCommand = TaskOutcomeTelemetry.currentDispatch();
+        // The run of the command goes the same way, beside the telemetry: its job counts for the request that asked.
+        final AutonomyRun run = AutonomyRun.current();
+        final AutonomyRun payingRun = mod.currentAutonomyRun();
+        final Player2APIService api = mod.getPlayer2APIService(payingRun);
+        run.planningStarted();
         PLANNER_EXECUTOR.submit(() -> {
             AgenticPlannerOutcome outcome;
             try {
-                outcome = planWithContext(settings, api, goalText, context, toolIds, retrievalTurn);
+                outcome = run.dropped() ? stoppedOutcome()
+                        : planWithContext(settings, api, goalText, context, toolIds, retrievalTurn, payingRun);
             } catch (Throwable t) {
                 // Defensive: planWithContext already catches Exception and falls back, but never let a
                 // thrown error strand the command without a callback (would leak a run with no terminal).
@@ -114,13 +120,23 @@ public final class AgenticPlannerService {
                 outcome = tryDeterministicFallback(settings, goalText, toolIds, "planning_failed");
             }
             final AgenticPlannerOutcome result = attachRetrievalStatus(outcome, context, retrievalTurn);
-            Runnable deliver = TaskOutcomeTelemetry.inDispatch(telemetryCommand, () -> onOutcome.accept(result));
+            Runnable deliver = TaskOutcomeTelemetry.inDispatch(telemetryCommand, () -> AutonomyRun.inScope(run, () -> {
+                run.planningEnded();
+                // A stop came while this was being planned: no step, no ticket and no check begins.
+                onOutcome.accept(run.dropped() ? stoppedOutcome() : result);
+            }));
             if (server != null) {
                 server.execute(deliver);
             } else {
                 deliver.run();
             }
         });
+    }
+
+    /** Nobody hears this text: the end of a dropped run is reported as cancelled. */
+    private static AgenticPlannerOutcome stoppedOutcome() {
+        return new AgenticPlannerOutcome(AgenticPlanValidationResult.invalid(List.of("stopped")), "stopped",
+                List.of(), "Planning was stopped.");
     }
 
     public static AgenticPlannerOutcome plan(PlayerEngineController mod, AgenticGoalRequest request) {
@@ -151,9 +167,10 @@ public final class AgenticPlannerService {
                         context, retrievalTurn);
             }
 
+            AutonomyRun payingRun = mod.currentAutonomyRun();
             return attachRetrievalStatus(
-                    planWithContext(settings, mod.getPlayer2APIService(), goalText, context, toolIds,
-                            retrievalTurn),
+                    planWithContext(settings, mod.getPlayer2APIService(payingRun), goalText, context, toolIds,
+                            retrievalTurn, payingRun),
                     context, retrievalTurn);
         });
     }
@@ -231,9 +248,14 @@ public final class AgenticPlannerService {
             String goalText,
             AgenticToolContext context,
             List<String> toolIds,
-            RetrievalTurnCoordinator retrievalTurn) {
+            RetrievalTurnCoordinator retrievalTurn,
+            AutonomyRun payingRun) {
         if (retrievalTurn != null) {
             retrievalTurn.seal();
+        }
+        if (!payingRun.tryPaidCall()) {
+            LOGGER.info("[Agentic] call limit of the companion reached; checking deterministic fallback");
+            return tryDeterministicFallback(settings, goalText, toolIds, "call_limit");
         }
         ConversationHistory history = new ConversationHistory(AgenticPlannerPrompt.systemPrompt(), null);
         history.addUserMessage(AgenticPlannerPrompt.userPrompt(goalText, context), api);

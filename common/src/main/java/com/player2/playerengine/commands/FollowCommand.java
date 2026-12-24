@@ -1,6 +1,7 @@
 package com.player2.playerengine.commands;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.autonomy.AutonomyRun;
 import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
@@ -21,7 +22,7 @@ public class FollowCommand extends Command {
 
    public FollowCommand() throws CommandException {
       super(
-         "follow", "Persistently follow the owner, or transiently follow a named non-owner player",
+         "follow", "Follow the owner, or transiently follow a named non-owner player",
          new Arg<>(String.class, "username", null, 0)
       );
    }
@@ -32,6 +33,15 @@ public class FollowCommand extends Command {
       String ownerName = mod.getStableOwnerName().orElse(null);
       switch (classifyFollowIntent(username, ownerName)) {
          case PERSIST_OWNER -> {
+            if (AutonomyRun.current().ownChoice()) {
+               // Nobody asked: following the owner is one job like following anybody else, not an order.
+               if (ownerName == null || ownerName.isBlank()) {
+                  SetDefaultStateCommand.rejectUnavailableOwner(mod, this::finishWithError);
+                  return;
+               }
+               followAsJob(mod, ownerName);
+               return;
+            }
             SetDefaultStateCommand.applyTransition(mod, CompanionDefaultState.FOLLOW_OWNER,
                   "model.follow_owner", this::finishWithInfo, this::finishWithNote,
                   this::finishWithError);
@@ -42,10 +52,12 @@ public class FollowCommand extends Command {
             return;
          }
          case TRANSIENT_NON_OWNER -> {
-            // Existing foreground tracked-follow path continues below.
+            followAsJob(mod, username);
          }
       }
+   }
 
+   private void followAsJob(PlayerEngineController mod, String username) {
       mod.runUserTaskTracked(
          "follow_player-" + username, "follow_player",
          new FollowPlayerTask(username), RollbackPolicy.NONE,

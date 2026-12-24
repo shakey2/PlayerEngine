@@ -418,6 +418,7 @@ public class ConversationManager {
         String displayName = targets.get(0).getName();
         boolean requestStillDraining = false;
         for (AgentConversationData data : targets) {
+            data.stopAutonomyByOwner();
             requestStillDraining |= data.cancelPendingModelActionsForOperatorStop();
             data.getMod().isStopping = true;
             data.getMod().stop();
@@ -500,6 +501,15 @@ public class ConversationManager {
     // register when an AI character messages
     public static void onAICharacterMessage(Event.CharacterMessage msg, UUID senderId) {
         UUID sendingUUID = msg.sendingCharacterData().getUUID();
+        if (msg.autonomyHop() >= 0) {
+            List<AgentConversationData> nearby = getCloseDataByUUID(sendingUUID)
+                    .filter(data -> !data.getUUID().equals(senderId)).toList();
+            List<AgentConversationData> named = nearby.stream().filter(data -> namesCompanion(msg.message(), data)).toList();
+            for (AgentConversationData data : nearby) {
+                data.hearAutonomousPeer(msg, named.size() == 1 && named.get(0) == data);
+            }
+            return;
+        }
         MinecraftServer server = msg.sendingCharacterData().getMod().getPlayer().getServer();
         String initiator = msg.originatingUserName();
         getCloseDataByUUID(sendingUUID).filter(data -> !(data.getUUID().equals(senderId)))
@@ -519,7 +529,7 @@ public class ConversationManager {
         // the previous head-of-line semantics.
         Map<String, AgentConversationData> bestPerBucket = new HashMap<>();
         for (AgentConversationData data : queueData.values()) {
-            if (data.getPriority() == 0
+            if ((data.getPriority() == 0 && !data.autonomyDue())
                     || data.getEntity() == null
                     || !data.getEntity().isAlive()
                     || data.getEntity().isRemoved()
@@ -533,7 +543,10 @@ public class ConversationManager {
                 billingKey = "__no_billing__:" + data.getUUID();
             }
             AgentConversationData current = bestPerBucket.get(billingKey);
-            if (current == null || data.getPriority() > current.getPriority()) {
+            if (current == null || data.hasRealTurnReady() && !current.hasRealTurnReady()
+                    || data.hasRealTurnReady() && current.hasRealTurnReady() && data.getPriority() > current.getPriority()
+                    || !data.hasRealTurnReady() && !current.hasRealTurnReady()
+                            && data.autonomyDueSince() < current.autonomyDueSince()) {
                 bestPerBucket.put(billingKey, data);
             }
         }
@@ -569,6 +582,7 @@ public class ConversationManager {
         // Command decisions (plan §1.5): a dimension change, or the switch going off, retires a companion's
         // decision facts; with the switch off no world state is read.
         queueData.values().forEach(AgentConversationData::observeDecisionContextBoundaries);
+        queueData.values().forEach(data -> data.tickAutonomy(server.getTickCount()));
 
         Consumer<Event.CharacterMessage> onCharacterEvent = (data) -> {
             AgentSideEffects.onEntityMessage(server, data);
@@ -592,13 +606,25 @@ public class ConversationManager {
     public static void sendReturnMessage(PlayerEngineController mod, Character character, String ownerName) {
         LOGGER.info("Sending return message character={} owner={}", character, ownerName);
         AgentConversationData data = getOrCreateEventQueueData(mod);
+        data.autonomySpawned();
         data.onReturn(ownerName);
     }
 
     public static void sendDeathRevival(PlayerEngineController mod, Character character, String deathCause) {
         LOGGER.info("Sending death revival character={} cause={}", character, deathCause);
         AgentConversationData data = getOrCreateEventQueueData(mod);
+        data.autonomySpawned();
         data.onDeathRevival(deathCause);
+    }
+
+    private static boolean namesCompanion(String text, AgentConversationData data) {
+        if (text == null) return false;
+        for (String name : new String[] {data.getCharacter().name(), data.getCharacter().shortName()}) {
+            if (name != null && !name.isBlank() && java.util.regex.Pattern.compile(
+                    "(?iu)(?<![\\p{L}\\p{N}_])" + java.util.regex.Pattern.quote(name) + "(?![\\p{L}\\p{N}_])")
+                    .matcher(text).find()) return true;
+        }
+        return false;
     }
 
     public static void resetMemory(PlayerEngineController mod) {

@@ -374,5 +374,13 @@
   "command.playerengine.chunks.not_forced": "%3$s 中的区块 [%1$s, %2$s] 并未被强制加载。",
   "message.playerengine.farming.setup.cane.failed": "%s处的甘蔗沟设置失败：%s（存活的甘蔗根茎%s个，空位%s处；本次种植%s个）。",
   "message.playerengine.farming.setup.cane.failed_counts_unavailable": "%s处的甘蔗沟设置失败：%s。无法核实当前存活的甘蔗根茎数和空位数；本次种植%s个。",
+  "message.playerengine.autonomy.call_failed": "Player2 没有回应，%s暂时无法自主行动。之后会再试。",
+  "message.playerengine.autonomy.no_joules": "%s已暂停自主行动：你的 Player2 账户中的 Joules 用完了。",
+  "message.playerengine.autonomy.call_limit": "%s无法完成“%s”：目前可供自主行动使用的 Player2 调用已全部用完。",
+  "message.playerengine.autonomy.order_idle": "%s会留在这里。在做完别的事之后，或你让它继续时，它会重新自主行动。",
+  "message.playerengine.autonomy.order_hero": "%s会守卫这里。在做完别的事之后，或你让它继续时，它会重新自主行动。",
+  "message.playerengine.autonomy.order_follow_owner": "%s会跟着你。在做完别的事之后，或你让它继续时，它会重新自主行动。",
+  "message.playerengine.autonomy.order_waiting": "%s会先做完手头的事，然后照你说的做。",
+  "message.playerengine.autonomy.order_not_saved": "%s会照你说的做，但此项未能保存。你离开或服务器停止后就会忘记。",
   "message.playerengine.conversation.history_not_saved": "无法保存最近的对话。"
 }
