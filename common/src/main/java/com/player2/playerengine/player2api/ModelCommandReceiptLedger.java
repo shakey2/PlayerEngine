@@ -14,10 +14,13 @@ public final class ModelCommandReceiptLedger {
         RUNNING
     }
 
-    /** Opaque ownership token captured by the callback closures for one accepted dispatch. */
-    public record Claim(long token, String command, Phase phase, Object workIdentity) {
+    /**
+     * Opaque ownership token captured by the callback closures for one accepted dispatch. {@code ownChoice}: the
+     * companion chose the command itself in autonomous mode (nobody asked for it).
+     */
+    public record Claim(long token, String command, Phase phase, Object workIdentity, boolean ownChoice) {
         private Claim running(Object identity) {
-            return new Claim(token, command, Phase.RUNNING, identity);
+            return new Claim(token, command, Phase.RUNNING, identity, ownChoice);
         }
     }
 
@@ -30,6 +33,16 @@ public final class ModelCommandReceiptLedger {
      * therefore replaceable, even when the foreground scheduler has unrelated work.
      */
     public synchronized Claim tryClaim(String command, Object activeTrackedWork, boolean foregroundOwned) {
+        return tryClaim(command, false, activeTrackedWork, foregroundOwned);
+    }
+
+    /**
+     * As above. A command that a player's turn asked for is never a repeat of the same text the companion chose
+     * itself in autonomous mode: "follow me" after its own {@code follow} is the player's order, not a duplicate
+     * (playtest 3, fix D). A repeat from the same side is still suppressed.
+     */
+    public synchronized Claim tryClaim(
+            String command, boolean ownChoice, Object activeTrackedWork, boolean foregroundOwned) {
         if (command == null || command.isBlank()) {
             return null;
         }
@@ -38,10 +51,11 @@ public final class ModelCommandReceiptLedger {
                 && current.command().equals(command)
                 && current.workIdentity() != null
                 && current.workIdentity() == activeTrackedWork
-                && foregroundOwned) {
+                && foregroundOwned
+                && (ownChoice || !current.ownChoice())) {
             return null;
         }
-        Claim accepted = new Claim(++nextToken, command, Phase.DISPATCHING, null);
+        Claim accepted = new Claim(++nextToken, command, Phase.DISPATCHING, null, ownChoice);
         current = accepted;
         return accepted;
     }

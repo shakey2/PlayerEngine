@@ -36,6 +36,7 @@ public final class AutonomyWaysInSelfTest {
         run(failures, "fix2 failed greeting", AutonomyWaysInSelfTest::failedGreetingDoesNotTakeThePlayersCommand);
         run(failures, "fix2 greeting and work gate", AutonomyWaysInSelfTest::greetingWaitsWhileTheWorkGateIsClosed);
         run(failures, "pt3 first reply", AutonomyWaysInSelfTest::onlyTheFirstMeetingGreetingIsForcedIntoTheGesture);
+        run(failures, "fixD first reply prompt", AutonomyWaysInSelfTest::aFirstReplyWithoutAPlayerMessageGetsTheCoreControls);
         run(failures, "1g", AutonomyWaysInSelfTest::dimensionChange);
         run(failures, "1e", AutonomyWaysInSelfTest::ownerReturns);
         run(failures, "2b", AutonomyWaysInSelfTest::sameDimensionReloadPreservesLoadedWait);
@@ -625,6 +626,43 @@ public final class AutonomyWaysInSelfTest {
                 require(AutonomyCommandsSelfTest.Probe.calls == (forced ? 0 : 1),
                         "pt3: " + kind + (forced ? ": the reply is the greeting gesture" : ": the reply's command runs"));
                 require(gestures == (forced ? 1 : 0), "pt3: " + kind + " gestures " + gestures);
+            }
+        }
+    }
+
+    /**
+     * Fix D (playtest 3 review): on the live retrieval path, the first reply of a new body to a return or death-revival
+     * message gets the core controls only, as before fix A (a new body has no cached hits, so the cache path would send
+     * the full list). A player's first message after a relocation keeps ordinary retrieval.
+     */
+    private static void aFirstReplyWithoutAPlayerMessageGetsTheCoreControls() throws Exception {
+        for (String kind : java.util.List.of("revival", "return", "relocation")) {
+            try (var f = new AutonomyFixture()) {
+                var config = com.player2.playerengine.player2api.config.Player2ServerConfigHolder.copyCurrent();
+                config.setRagLiveEnabled(true);
+                require(com.player2.playerengine.player2api.config.Player2ServerConfigHolder.setAndSaveChecked(config),
+                        "fixD: live retrieval");
+                f.backedOff();
+                if (kind.equals("relocation")) AutonomyService.setOwn(f.server, f.owner.id, f.character.id(), false);
+                f.replaceBody(kind.equals("relocation") ? net.minecraft.world.level.Level.NETHER
+                        : net.minecraft.world.level.Level.OVERWORLD, true);
+                f.transport.script(AutonomyFixture.EMPTY, false);
+                int before = f.chats().size();
+                switch (kind) {
+                    case "revival" -> com.player2.playerengine.player2api.manager.ConversationManager
+                            .sendDeathRevival(f.controller, f.character, "a fall");
+                    case "return" -> com.player2.playerengine.player2api.manager.ConversationManager
+                            .sendReturnMessage(f.controller, f.character, "Owner");
+                    default -> f.conversation.onEvent(
+                            new Event.UserMessage("Ada, mine some iron ore for me", "Owner", false, f.owner.id));
+                }
+                for (int i = 0; i < 100 && f.chats().size() == before; i++) f.ticks(1);
+                AutonomyFixture.await(() -> f.chats().size() == before + 1, "fixD: the first turn " + kind);
+                String mode = f.conversation.ragPromptModeForSelfTest();
+                require(!f.isAutonomy(before), "fixD: the first turn is not an autonomy turn: " + kind);
+                require(kind.equals("relocation") ? !mode.equals("ALWAYS_INCLUDE_ONLY") : mode.equals("ALWAYS_INCLUDE_ONLY"),
+                        "fixD: " + kind + " prompt mode " + mode);
+                f.settle();
             }
         }
     }
