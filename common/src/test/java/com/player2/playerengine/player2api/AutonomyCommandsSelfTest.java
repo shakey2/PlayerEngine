@@ -192,11 +192,19 @@ public final class AutonomyCommandsSelfTest {
                 byte[] saved = behavior(f);
                 turn(f, true, command(line));
                 requireOwnFollow(f, saved);
-                // An own follow never ends by itself: after 5 minutes the pulse ends it.
-                silent(f, AutonomyPulse.MAX_OWN_ENDLESS_TICKS - 20, "13: still following");
+                // An own follow never ends by itself: after 2 minutes the pulse ends it (owner decision 2026-12-24).
+                silent(f, AutonomyPulse.MAX_OWN_FOLLOW_TICKS - 20, "13: still following");
                 require(f.controller.getUserTaskChain().getCurrentTask() instanceof FollowPlayerTask, "13: still following");
                 for (int i = 0; i < 80 && f.controller.getUserTaskChain().hasActiveForegroundTask(); i++) f.ticks(1);
-                require(!f.controller.getUserTaskChain().hasActiveForegroundTask(), "13: ended after 5 minutes");
+                require(!f.controller.getUserTaskChain().hasActiveForegroundTask(), "13: ended after 2 minutes");
+                // Playtest 1: the end is a cancel. No red "stopped unexpectedly ... FATAL" line reaches the owner.
+                require(count(f, "message.playerengine.executor.step_stopped_unexpectedly") == 0,
+                        "13: the end of an own follow is no unexpected stop: " + keys(f));
+                var step = ((com.player2.playerengine.executor.TaskStepExecutorAdapter) f.controller.getStepExecutorAdapter())
+                        .getLastCompletedExecution().orElseThrow();
+                require(step.getLastLogEntry().contains(
+                        com.player2.playerengine.executor.StopReason.CANCELLED_OPERATOR.name()),
+                        "13: the step tracker records a cancel: " + step.getLastLogEntry());
                 var message = oneMessage(f, "13 " + line);
                 require(actions(message).get(0).startsWith(line + ": cancelled"), "13: " + actions(message));
                 require(Arrays.equals(saved, behavior(f)) && order(f) == null, "13: still nothing saved");

@@ -39,6 +39,14 @@ public class TaskRunner {
 
    public void tick() {
       if (this.active && PlayerEngineController.inGame()) {
+         // An active runner runs its bound default state. A default chain stopped while the runner stayed on
+         // (enchanting recovery stops only the current chain) starts again here, before the winner is chosen;
+         // otherwise Mob Defense at priority 0 wins, the body stands still and autonomy never calls again.
+         for (TaskChain chain : this.chains) {
+            if (chain instanceof DefaultStateChain defaultStateChain) {
+               defaultStateChain.resumeIfStoppedUnderActiveRunner();
+            }
+         }
          PrioritySelection selection = selectHighestPriority(this.chains);
          TaskChain maxChain = selection.chain();
          float maxPriority = selection.priority();
@@ -152,7 +160,7 @@ public class TaskRunner {
    }
 
    /** Disk-log-only controller identity; never enters conversation or model feedback surfaces. */
-   static String diagnosticControllerIdentity(PlayerEngineController controller) {
+   public static String diagnosticControllerIdentity(PlayerEngineController controller) {
       if (controller == null) {
          return formatDiagnosticIdentity(null, null);
       }

@@ -22,6 +22,7 @@ public final class AutonomyWaysInSelfTest {
         switchOn();
         run(failures, "1k", AutonomyWaysInSelfTest::setupHoldEnds);
         run(failures, "1m", AutonomyWaysInSelfTest::runnerRecovered);
+        run(failures, "1n", AutonomyWaysInSelfTest::defaultChainStoppedUnderActiveRunner);
         run(failures, "1c", AutonomyWaysInSelfTest::playerTurnEnds);
         run(failures, "1b", AutonomyWaysInSelfTest::unattributedJobEnds);
         run(failures, "1h/1i", AutonomyWaysInSelfTest::conversationCommandsEnableRunner);
@@ -415,6 +416,35 @@ public final class AutonomyWaysInSelfTest {
             com.player2.playerengine.player2api.manager.ConversationManager.injectOnTick(f.server);
             f.expectEntry("1m runner recovery", 3);
             require(f.controller.getTaskRunner().isActive(), "1m: runner enabled");
+        }
+    }
+
+    /**
+     * Playtest 1 (revive, then summon): enchanting recovery stopped the Default State Chain and left the runner on.
+     * Mob Defense took over, the body stood still and autonomy never called again. The runner's next tick restores it.
+     */
+    private static void defaultChainStoppedUnderActiveRunner() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            f.ticks(1);
+            var chain = f.controller.getDefaultStateChain();
+            require(f.controller.getTaskRunner().getCurrentTaskChain() == chain && chain.isActive(),
+                    "1n: the default state runs");
+            int before = f.chats().size();
+            f.controller.forceCancelForEnchantingRecovery();
+            require(f.controller.getTaskRunner().isActive() && !chain.isActive(),
+                    "1n: the production stop left the runner on and the default chain stopped");
+            f.ticks(1);
+            require(f.controller.getTaskRunner().getCurrentTaskChain() == chain && chain.isActive(),
+                    "1n: the next runner tick restored the default state, current is "
+                            + f.controller.getTaskRunner().getCurrentTaskChain());
+            var reply = f.hold();
+            for (int i = 0; i < 2_600 && f.chats().size() == before && !f.conversation.isProcessingForSelfTest(); i++) {
+                f.ticks(1);
+            }
+            reply.awaitCaptured();
+            require(f.chats().size() == before + 1 && f.isAutonomy(before),
+                    "1n: autonomy calls again after the rest of its wait");
         }
     }
 

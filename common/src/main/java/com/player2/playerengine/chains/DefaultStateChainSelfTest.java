@@ -50,6 +50,56 @@ public final class DefaultStateChainSelfTest {
         testBodyOverrideLeavesSavedPolicy();
         testBodyOverrideSurvivesEpochsAndStops();
         testSavedStateIsLockedWhileAutonomyIsOn();
+        testStopUnderActiveRunnerResumesOnlyWhenBound();
+    }
+
+    /**
+     * Playtest 1 (owner decision 2026-12-24): enchanting recovery stopped the default chain and left the runner on, so
+     * the body stood still for good. The runner's tick starts such a chain again; a stopped runner, a detached chain and
+     * a policy conflict stay stopped.
+     */
+    private static void testStopUnderActiveRunnerResumesOnlyWhenBound() {
+        CompanionDefaultStatePolicy idle = CompanionDefaultStatePolicy.empty(CompanionDefaultState.IDLE, 3L);
+        FixtureRunner runner = new FixtureRunner();
+        AtomicReference<FixtureExecutor> latest = new AtomicReference<>();
+        DefaultStateChain chain = bodyChain(runner, latest);
+        chain.bind(UUID.randomUUID(), idle);
+        runner.tick();
+        FixtureExecutor first = latest.get();
+        require(chain.isActive() && first.started, "the bound chain did not start");
+        require(!chain.resumeIfStoppedUnderActiveRunner(), "a running chain was resumed");
+        chain.stop();
+        require(!chain.isActive() && first.stopCount == 1, "the stop left the chain running");
+        require(chain.resumeIfStoppedUnderActiveRunner() && chain.isActive(),
+                "a bound chain stopped under an active runner was not resumed");
+        runner.tick();
+        require(latest.get() != first && latest.get().started && latest.get().state == CompanionDefaultState.IDLE,
+                "the resumed chain did not start a fresh executor of the saved state");
+
+        FixtureRunner stoppedRunner = new FixtureRunner();
+        DefaultStateChain runnerOff = bodyChain(stoppedRunner, new AtomicReference<>());
+        runnerOff.bind(UUID.randomUUID(), idle);
+        stoppedRunner.tick();
+        stoppedRunner.stopRunner();
+        require(!runnerOff.resumeIfStoppedUnderActiveRunner() && !runnerOff.isActive(),
+                "a chain was resumed under a stopped runner");
+
+        FixtureRunner detachedRunner = new FixtureRunner();
+        DefaultStateChain detached = bodyChain(detachedRunner, new AtomicReference<>());
+        detached.bind(UUID.randomUUID(), idle);
+        detachedRunner.tick();
+        detached.detach();
+        require(!detached.resumeIfStoppedUnderActiveRunner() && !detached.isActive(), "a detached chain was resumed");
+
+        FixtureRunner conflictRunner = new FixtureRunner();
+        DefaultStateChain conflict = bodyChain(conflictRunner, new AtomicReference<>());
+        conflict.bind(UUID.randomUUID(), idle);
+        conflictRunner.tick();
+        require(conflict.applyPersistedPolicy(CompanionDefaultStatePolicy.empty(CompanionDefaultState.FOLLOW_OWNER, 3L))
+                == DefaultStateChain.PolicyApplyResult.REJECTED_EQUAL_REVISION_CONFLICT, "no conflict was set up");
+        conflict.stop();
+        require(!conflict.resumeIfStoppedUnderActiveRunner() && !conflict.isActive(),
+                "a chain with a policy conflict was resumed");
     }
 
     /** Autonomy on (Idle), an order, then off: the body changes and the saved policy does not. */

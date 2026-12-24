@@ -43,8 +43,10 @@ public final class AutonomyPulse {
    public static final int NO_REPORT_TICKS = 1_200;
    /** How long planning may keep the safety net still. */
    public static final int MAX_PLANNING_TICKS = 6_000;
-   /** How long the companion's own endless job may go on. */
+   /** How long the companion's own endless job may go on, unless it is a follow (fish). */
    public static final int MAX_OWN_ENDLESS_TICKS = 6_000;
+   /** How long a follow that the companion chose itself may go on: 2 minutes (owner decision 2026-12-24, playtest 1). */
+   public static final int MAX_OWN_FOLLOW_TICKS = 2_400;
    /** How long a finish prompt is kept back after the pulse stopped being armed. */
    public static final int PROMPT_DELAY_TICKS = 40;
    public static final int MAX_REPORTS = 4;
@@ -631,7 +633,7 @@ public final class AutonomyPulse {
          return;
       }
       AutonomyRun run = open;
-      if (ownEndless(run) && lastTick - run.jobTick >= MAX_OWN_ENDLESS_TICKS) {
+      if (ownEndless(run) && lastTick - run.jobTick >= ownEndlessTicks(run)) {
          cancelOpenJob();
          workEnded(run);
       } else if (!idle) {
@@ -646,6 +648,12 @@ public final class AutonomyPulse {
 
    private static boolean ownEndless(AutonomyRun run) {
       return run.ownChoice() && run.stage == AutonomyRun.Stage.STARTED && AutonomyCommands.endless(run.commandLine());
+   }
+
+   /** A follow it chose itself ends sooner than its other endless jobs; the first endless command keeps a line going. */
+   static int ownEndlessTicks(AutonomyRun run) {
+      return "follow".equals(AutonomyCommands.firstEndless(run.commandLine()))
+            ? MAX_OWN_FOLLOW_TICKS : MAX_OWN_ENDLESS_TICKS;
    }
 
    private void cancelOpenJob() {

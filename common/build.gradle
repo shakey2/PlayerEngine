@@ -808,3 +808,17 @@ def autonomyOrdersSelfTest = tasks.register('autonomyOrdersSelfTest', JavaExec) 
 tasks.named('check') {
     dependsOn autonomyCommandsSelfTest, autonomyOrdersSelfTest
 }
+
+def playerDefenseOwnerSelfTest = tasks.register('playerDefenseOwnerSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks that the companion ignores hits from its own owner (by player UUID) and still defends itself against others.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.PlayerDefenseOwnerSelfTest')
+    systemProperty 'playerengine.selftest.offline', 'true'
+    enableAssertions = true
+}
+
+tasks.named('check') {
+    dependsOn playerDefenseOwnerSelfTest
+}
