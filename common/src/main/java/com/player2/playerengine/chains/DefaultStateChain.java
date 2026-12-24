@@ -40,6 +40,10 @@ public final class DefaultStateChain extends TaskChain {
     private boolean foregroundReleasePending;
     private boolean policyConflict;
     private boolean policyApplied;
+    /** What the body does instead of the saved state, or null. Never part of the policy and never saved. */
+    private BodyOverride bodyOverride;
+
+    private record BodyOverride(CompanionDefaultState state, Optional<HeroGuardTether> tether) {}
 
     public enum PolicyApplyResult {
         APPLIED,
@@ -96,7 +100,7 @@ public final class DefaultStateChain extends TaskChain {
             this.desiredRevision = policy.persistenceRevision();
             this.heroGuard = policy.heroGuard();
             this.policyApplied = true;
-            this.executor = createExecutor(policy.desiredState(), policy);
+            this.executor = createBodyExecutor();
             this.executorRevision = this.executor == null ? -1L : policy.persistenceRevision();
             return PolicyApplyResult.APPLIED;
         }
@@ -110,7 +114,7 @@ public final class DefaultStateChain extends TaskChain {
                     // runtime fault and reconstructs the exact accepted policy without a write.
                     this.policyConflict = false;
                     stopExecutor(false);
-                    this.executor = createExecutor(policy.desiredState(), policy);
+                    this.executor = createBodyExecutor();
                     this.executorRevision = this.executor == null ? -1L : policy.persistenceRevision();
                 }
                 return PolicyApplyResult.IDEMPOTENT;
@@ -124,9 +128,49 @@ public final class DefaultStateChain extends TaskChain {
         this.desiredState = policy.desiredState();
         this.desiredRevision = policy.persistenceRevision();
         this.heroGuard = policy.heroGuard();
-        this.executor = createExecutor(policy.desiredState(), policy);
+        this.executor = createBodyExecutor();
         this.executorRevision = this.executor == null ? -1L : policy.persistenceRevision();
         return PolicyApplyResult.APPLIED;
+    }
+
+    /**
+     * Makes the body run {@code state} while the saved policy, its revision and its guard place stay as they are.
+     * {@code tether} is needed for HERO and ignored otherwise. Holds until {@link #clearBodyOverride()}, also
+     * across a detach and a new bind.
+     */
+    public synchronized void setBodyOverride(CompanionDefaultState state, HeroGuardTether tether) {
+        Objects.requireNonNull(state, "state");
+        changeBody(new BodyOverride(state, state == CompanionDefaultState.HERO
+                ? Optional.of(Objects.requireNonNull(tether, "tether")) : Optional.empty()));
+    }
+
+    /** The body goes back to the saved state. */
+    public synchronized void clearBodyOverride() {
+        changeBody(null);
+    }
+
+    private void changeBody(BodyOverride next) {
+        CompanionDefaultState priorState = bodyState();
+        Optional<HeroGuardTether> priorTether = bodyTether();
+        this.bodyOverride = next;
+        // The same state at the same place keeps the running executor and its progress.
+        if (!this.policyApplied || this.policyConflict
+                || (priorState == bodyState() && priorTether.equals(bodyTether()))) return;
+        stopExecutor(false);
+        // A stopped chain gets its executor from resumeBoundPolicy().
+        if (!this.lifecycleActive) return;
+        this.executor = createBodyExecutor();
+        this.executorRevision = this.executor == null ? -1L : this.desiredRevision;
+    }
+
+    /** The state the body runs: the override if there is one, else the saved state. */
+    CompanionDefaultState bodyState() {
+        return this.bodyOverride == null ? this.desiredState : this.bodyOverride.state();
+    }
+
+    /** The guard place that belongs to {@link #bodyState()}. */
+    Optional<HeroGuardTether> bodyTether() {
+        return this.bodyOverride == null ? this.heroGuard : this.bodyOverride.tether();
     }
 
     public synchronized CompanionDefaultStatePolicy currentPolicy() {
@@ -136,7 +180,7 @@ public final class DefaultStateChain extends TaskChain {
     /** New work may restart a stopped executor, but never recreate a detached body's authority. */
     public synchronized void resumeBoundPolicy() {
         if (!this.bound || this.lifecycleActive || this.policyConflict) return;
-        if (this.executor == null) this.executor = createExecutor(this.desiredState, currentPolicy());
+        if (this.executor == null) this.executor = createBodyExecutor();
         this.executorRevision = this.executor == null ? -1L : this.desiredRevision;
         this.lifecycleActive = true;
     }
@@ -153,10 +197,12 @@ public final class DefaultStateChain extends TaskChain {
         CompanionDefaultExecutionStatus status = observedStatus();
         Optional<String> reason = this.executor == null ? Optional.empty()
                 : this.executor.controlledReasonToken();
-        Optional<HeroGuardView> hero = this.heroGuard.map(tether -> this.executor == null
+        boolean overridden = this.bodyOverride != null;
+        // With an override the saved guard does not run, so the running executor says nothing about it.
+        Optional<HeroGuardView> hero = this.heroGuard.map(tether -> this.executor == null || overridden
                 ? HeroGuardView.inactive(tether)
                 : this.executor.heroGuardView().orElse(HeroGuardView.inactive(tether)));
-        boolean pending = this.desiredState == CompanionDefaultState.HERO
+        boolean pending = !overridden && this.desiredState == CompanionDefaultState.HERO
                 && this.heroGuard.map(tether -> tether.anchorState() == HeroGuardTether.AnchorState.PENDING)
                 .orElse(false);
         if (hero.isPresent() && this.policyConflict) {
@@ -172,7 +218,7 @@ public final class DefaultStateChain extends TaskChain {
             hero = hero.map(view -> view.withActivity(
                     HeroGuardView.HeroGuardActivity.PENDING_ANCHOR,
                     Optional.of("HERO_ANCHOR_PENDING")));
-        } else if (hero.isPresent() && (status == CompanionDefaultExecutionStatus.DEFERRED_FOREGROUND
+        } else if (!overridden && hero.isPresent() && (status == CompanionDefaultExecutionStatus.DEFERRED_FOREGROUND
                 || status == CompanionDefaultExecutionStatus.PREEMPTED_SAFETY)) {
             HeroGuardView.HeroGuardActivity activity = status
                     == CompanionDefaultExecutionStatus.DEFERRED_FOREGROUND
@@ -180,7 +226,7 @@ public final class DefaultStateChain extends TaskChain {
                     : HeroGuardView.HeroGuardActivity.PREEMPTED_SAFETY;
             hero = hero.map(view -> view.withActivity(activity, Optional.empty()));
             reason = Optional.empty();
-        } else if (hero.isPresent() && (status == CompanionDefaultExecutionStatus.UNLOADED
+        } else if (!overridden && hero.isPresent() && (status == CompanionDefaultExecutionStatus.UNLOADED
                 || status == CompanionDefaultExecutionStatus.STOPPED)) {
             hero = hero.map(view -> view.withActivity(HeroGuardView.HeroGuardActivity.INACTIVE,
                     Optional.empty()));
@@ -191,7 +237,7 @@ public final class DefaultStateChain extends TaskChain {
     }
 
     public synchronized boolean isHeroActuallyExecuting() {
-        return heroExecutionGate(this.desiredState, this.executorStarted,
+        return heroExecutionGate(bodyState(), this.executorStarted,
                 this.lifecycleActive, this.runner.isActive(), this.runner.isCurrentChain(this),
                 this.desiredRevision, this.executorRevision, observedStatus());
     }
@@ -221,7 +267,7 @@ public final class DefaultStateChain extends TaskChain {
         if (!isActive() || this.executor == null) return;
         if (this.foregroundReleasePending) {
             stopExecutor(false);
-            this.executor = createExecutor(this.desiredState, currentPolicy());
+            this.executor = createBodyExecutor();
             this.executorRevision = this.executor == null ? -1L : this.desiredRevision;
             this.foregroundReleasePending = false;
         }
@@ -251,7 +297,7 @@ public final class DefaultStateChain extends TaskChain {
             this.executor.stop();
             this.executorStarted = false;
             this.safetySuspended = false;
-            this.executor = createExecutor(this.desiredState, currentPolicy());
+            this.executor = createBodyExecutor();
             this.executorRevision = this.executor == null ? -1L : this.desiredRevision;
             this.foregroundReleasePending = false;
         } else {
@@ -287,12 +333,14 @@ public final class DefaultStateChain extends TaskChain {
         return CompanionDefaultExecutionStatus.APPLY_PENDING;
     }
 
-    private DefaultStateExecutor createExecutor(CompanionDefaultState state, CompanionDefaultStatePolicy policy) {
+    /** The one place that builds an executor, so every path honours the override. */
+    private DefaultStateExecutor createBodyExecutor() {
+        CompanionDefaultState state = bodyState();
         if (this.executorFactory != null) return this.executorFactory.apply(state);
         if (this.controller == null) return null;
         return switch (state) {
             case IDLE -> new IdleStateExecutor(this.controller);
-            case HERO -> new HeroStateExecutor(this.controller, policy.heroGuard().orElseThrow());
+            case HERO -> new HeroStateExecutor(this.controller, bodyTether().orElseThrow());
             case FOLLOW_OWNER -> new FollowOwnerStateExecutor(this.controller,
                     Objects.requireNonNull(this.ownerUuid, "ownerUuid"));
         };

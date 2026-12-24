@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "normalizationVersion": 1,
-  "canonicalCommandSetHash": "491cd3b0ccd2a0bf6a8a5a97c442a255959dafd1ab7623bed809fdf959ef9903",
+  "canonicalCommandSetHash": "ae191c1e48ec4675dfc8dd016061088d157acebb575cf647603d69ed6e805c31",
   "commands": [
     {
       "commandId": "agentic",
@@ -142,12 +142,13 @@
     {
       "commandId": "chatclef",
       "registrationClass": "SetAIBridgeEnabledCommand",
-      "sourceIntentRevision": 1,
+      "sourceIntentRevision": 2,
       "canonicalAction": "toggle_the_chatclef_ai_bridge",
-      "scope": "owner-controlled chat bridge setting",
+      "scope": "owner-controlled chat bridge setting; off also cancels the current job and turns the task runner off; on also turns the task runner on while autonomous mode is on and the companion was not stopped",
       "nonIntents": [
-        "does not change movement or combat",
-        "does not send a conversation"
+        "does not change the saved default state",
+        "does not send a conversation",
+        "does not switch autonomous mode on or off"
       ],
       "confusableIds": [
         "set_attack_hostiles"
@@ -159,7 +160,7 @@
         "common/src/main/java/com/player2/playerengine/commands/SetAIBridgeEnabledCommand.java",
         "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
       ],
-      "canonicalContractHash": "c066272edc2b5556f9ac2ba7ceba05722b6ef37eef802f5cb2a6c38f43adc3b1"
+      "canonicalContractHash": "3045c8b9618a5c60db93f5d84950f94d20774ea212b8f23c822472a4193d1394"
     },
     {
       "commandId": "compare_waypoint",
@@ -374,12 +375,15 @@
     {
       "commandId": "follow",
       "registrationClass": "FollowCommand",
-      "sourceIntentRevision": 1,
+      "sourceIntentRevision": 2,
       "canonicalAction": "follow_owner_or_named_player",
-      "scope": "bot movement and follow state for the owner or named player",
+      "scope": "the owner when a player asks: the follow state while the companion has no job, saved as its default state while autonomous mode is off and kept as an order while it is on; the owner when the companion chooses it by itself in autonomous mode, or another named player: one foreground job",
       "nonIntents": [
         "does not attack the followed player",
-        "does not set the persistent default state"
+        "does not outlast the player's next job while autonomous mode is on",
+        "does not stop a job a player asked for when a player asks to follow the owner",
+        "does not switch autonomous mode on or off",
+        "does not write the saved default state when following another player or by the companion's own choice"
       ],
       "confusableIds": [
         "goto",
@@ -392,7 +396,7 @@
         "common/src/main/java/com/player2/playerengine/commands/FollowCommand.java",
         "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
       ],
-      "canonicalContractHash": "8d637b2e1f96b1c840b5eed3c9a8be57e360e1d18e07cbddaf2bd9aa131787cc"
+      "canonicalContractHash": "02a500837ac280ab0a844e425e34de547c997e7899a4bb601971a03d76314818"
     },
     {
       "commandId": "food",
@@ -521,12 +525,14 @@
     {
       "commandId": "hero",
       "registrationClass": "HeroCommand",
-      "sourceIntentRevision": 1,
-      "canonicalAction": "set_persistent_hero_guard_state",
-      "scope": "owner default state and local hostile-defense behavior",
+      "sourceIntentRevision": 2,
+      "canonicalAction": "set_hero_guard_state_between_jobs",
+      "scope": "local hostile-defense behavior around a fixed anchor while the companion has no job; autonomous mode off: saved as its default state; autonomous mode on: kept as an order, and the saved default state is not written",
       "nonIntents": [
         "does not issue a one-shot attack",
-        "does not replace foreground work"
+        "does not outlast the player's next job while autonomous mode is on",
+        "does not stop a job a player asked for",
+        "does not switch autonomous mode on or off"
       ],
       "confusableIds": [
         "set_attack_hostiles",
@@ -537,7 +543,7 @@
         "common/src/main/java/com/player2/playerengine/commands/HeroCommand.java",
         "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
       ],
-      "canonicalContractHash": "4cbbc4b0174f4f450422d602a004c2474b5b6d6f99f04bbf71eb752b8cb46b08"
+      "canonicalContractHash": "e0c76c613f7ee3bce2a272302bcda83d54d3d8032dbd3caa7367c6e392e74fac"
     },
     {
       "commandId": "idle",
@@ -927,12 +933,13 @@
     {
       "commandId": "set_attack_hostiles",
       "registrationClass": "SetHostileAttackCommand",
-      "sourceIntentRevision": 1,
+      "sourceIntentRevision": 2,
       "canonicalAction": "toggle_automatic_hostile_attack",
-      "scope": "bot hostile-defense combat policy",
+      "scope": "bot hostile-defense combat policy; it shares one switch with the chat bridge, so off also turns the chat bridge and the task runner off, and on turns the chat bridge on, and the task runner too while autonomous mode is on and the companion was not stopped",
       "nonIntents": [
         "does not attack immediately",
-        "does not change follow behavior"
+        "does not change the follow mode",
+        "does not switch autonomous mode on or off"
       ],
       "confusableIds": [
         "attack",
@@ -945,17 +952,19 @@
         "common/src/main/java/com/player2/playerengine/commands/SetHostileAttackCommand.java",
         "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
       ],
-      "canonicalContractHash": "fc831808dbd1294597d40aa56f1299a49b0b147ac6f9ba6b7e864cd27ad9c609"
+      "canonicalContractHash": "b65570c431d43f6c18703e486820534cecf9c4f5a2d599fee10f925aa3ca1401"
     },
     {
       "commandId": "set_default_state",
       "registrationClass": "SetDefaultStateCommand",
-      "sourceIntentRevision": 1,
-      "canonicalAction": "set_persistent_companion_default_state",
-      "scope": "owner settings and the scheduler's default companion state",
+      "sourceIntentRevision": 2,
+      "canonicalAction": "set_companion_state_between_jobs",
+      "scope": "what one companion does while it has no job; autonomous mode off: saved as its default state; autonomous mode on: kept as an order, and the saved default state is not written",
       "nonIntents": [
         "does not immediately navigate the bot",
-        "does not replace foreground work"
+        "does not outlast the player's next job while autonomous mode is on",
+        "does not stop a job a player asked for",
+        "does not switch autonomous mode on or off"
       ],
       "confusableIds": [
         "hero",
@@ -969,7 +978,7 @@
         "common/src/main/java/com/player2/playerengine/commands/SetDefaultStateCommand.java",
         "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
       ],
-      "canonicalContractHash": "b068bd0a362ce60f6345bf7932ac842188b62eecd9b50fce7baecd2e141024be"
+      "canonicalContractHash": "9590b47f09550e1e637ddc1c36e8e31e0b143136bf2c72d78ac6a4f439787e09"
     },
     {
       "commandId": "set_follow_mode",
@@ -1077,12 +1086,13 @@
     {
       "commandId": "stop",
       "registrationClass": "StopCommand",
-      "sourceIntentRevision": 1,
+      "sourceIntentRevision": 2,
       "canonicalAction": "stop_the_task_runner_and_idle_work",
-      "scope": "bot task scheduler and current automation",
+      "scope": "bot task scheduler and current automation; while autonomous mode is on also an order, and what the companion would do by itself until a player gives a new job or lets it carry on",
       "nonIntents": [
-        "does not change the persistent default state",
-        "does not clear conversation memory"
+        "does not change the saved default state",
+        "does not clear conversation memory",
+        "does not switch autonomous mode on or off"
       ],
       "confusableIds": [
         "idle",
@@ -1093,7 +1103,7 @@
         "common/src/main/java/com/player2/playerengine/commands/StopCommand.java",
         "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
       ],
-      "canonicalContractHash": "b3d15666e3d1518196eeaf0b642d5d3ee9121d7b36d15cde064481144daa9e5d"
+      "canonicalContractHash": "63a115a4b1d424d65b6f0e4d5ff83fdb1dc31e78e669b41c1aa34ca6bbd59ad9"
     },
     {
       "commandId": "withdraw_from_storage",

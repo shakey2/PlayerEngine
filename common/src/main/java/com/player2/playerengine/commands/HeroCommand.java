@@ -8,7 +8,7 @@ import com.player2.playerengine.state.CompanionDefaultState;
 
 public class HeroCommand extends Command {
    public HeroCommand() {
-      super("hero", "Persistently guard the local area without replacing foreground work");
+      super("hero", "Guard the local area without stopping a job a player asked for");
    }
 
    @Override

@@ -91,6 +91,27 @@ import org.jetbrains.annotations.Nullable;
       return captured;
    }
 
+   /**
+    * For a service that was captured a while ago: the same payer as they are now. A respawn or a rejoin gives a player a
+    * new object, and a request through the old one would wait for its timeout. After the payer has left there is nobody
+    * to bill, so the call fails at once and its caller goes on without a model. Server thread.
+    */
+   public Player2APIService withPresentPayer() {
+      Player2PayerResolution.ApiBillingContext billing = billingOrFallback();
+      ServerPlayer payer = billing == null ? null : billing.onlinePayer();
+      MinecraftServer server = payer == null ? null : payer.getServer();
+      if (server == null) {
+         return this;
+      }
+      ServerPlayer present = server.getPlayerList().getPlayer(payer.getUUID());
+      if (present == payer) {
+         return this;
+      }
+      Player2APIService renewed = captureBillingForBackgroundWork();
+      renewed.setActiveBillingContext(new Player2PayerResolution.ApiBillingContext(present, null));
+      return renewed;
+   }
+
    private Map<String, JsonElement> api(String method, String endpoint, JsonObject body) throws Exception {
       return dispatch(billingOrFallback(), method, endpoint, body, null);
    }
@@ -306,6 +327,15 @@ import org.jetbrains.annotations.Nullable;
       }
    }
 
+   /** Local chat denial before dispatch. The budget guard owns the throttled player notice. */
+   static final class BudgetDeniedException extends Exception {
+      static final String SIGNAL = StopReason.BUDGET_HARD_LIMIT.name();
+
+      private BudgetDeniedException(String reason) {
+         super(SIGNAL + ":" + reason);
+      }
+   }
+
    /**
     * The one chat-completion send of this service. The billing is captured once, on the first line, and that same
     * context drives every payer step: thresholds, call count, the {@code /v1/joules} refresh (account and cache key),
@@ -357,7 +387,7 @@ import org.jetbrains.annotations.Nullable;
                ).withStyle(ChatFormatting.RED));
             }
          }
-         throw new Exception(StopReason.BUDGET_HARD_LIMIT.name() + ":limit_reached");
+         throw new BudgetDeniedException("limit_reached");
       }
 
       if (result == BudgetTracker.BudgetCheckResult.SOFT_LIMIT) {
@@ -380,7 +410,7 @@ import org.jetbrains.annotations.Nullable;
       return ModelSuggestionResolver.resolve(feature, context);
    }
 
-   private static Exception softLimitHardStop(String billingKey, ServerPlayer payerToNotify) {
+   private static BudgetDeniedException softLimitHardStop(String billingKey, ServerPlayer payerToNotify) {
       boolean shouldMsg = BudgetTracker.shouldSendSoftMessage(billingKey)
               || JoulesCache.shouldSendSoftMessage(billingKey);
       if (shouldMsg && payerToNotify != null) {
@@ -388,7 +418,7 @@ import org.jetbrains.annotations.Nullable;
                  "message.playerengine.budget.soft_limit_paused"
          ).withStyle(ChatFormatting.YELLOW));
       }
-      return new Exception(StopReason.BUDGET_HARD_LIMIT.name() + ":soft_limit_hard_stop");
+      return new BudgetDeniedException("soft_limit_hard_stop");
    }
 
    /**

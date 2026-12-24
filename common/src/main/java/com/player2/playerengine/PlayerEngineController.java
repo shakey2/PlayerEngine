@@ -42,6 +42,10 @@ import com.player2.playerengine.tasks.agentic.MineTargetSkipList;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TaskRunner;
 import com.player2.playerengine.tasks.movement.BodyLanguageTask;
+import com.player2.playerengine.autonomy.AutonomyOrder;
+import com.player2.playerengine.autonomy.AutonomyPulse;
+import com.player2.playerengine.autonomy.AutonomyRun;
+import com.player2.playerengine.autonomy.AutonomyService;
 import com.player2.playerengine.state.CompanionCharacterId;
 import com.player2.playerengine.state.CompanionDefaultExecutionStatus;
 import com.player2.playerengine.state.CompanionDefaultStateAuthorization;
@@ -52,6 +56,7 @@ import com.player2.playerengine.state.CompanionDefaultStateTransitionRequest;
 import com.player2.playerengine.state.CompanionDefaultStateTransitionResult;
 import com.player2.playerengine.state.CompanionDefaultStateView;
 import com.player2.playerengine.state.DefaultStateRuntimeEvent;
+import com.player2.playerengine.state.HeroGuardTether;
 import com.player2.playerengine.trackers.*;
 import com.player2.playerengine.trackers.storage.ContainerSubTracker;
 import com.player2.playerengine.trackers.storage.ItemStorageTracker;
@@ -126,6 +131,12 @@ public class PlayerEngineController {
    private final CompanionCharacterId companionCharacterId;
    private final CompanionDefaultStateAuthorization defaultStateAuthorization;
    private boolean canonicalDefaultStateBinding;
+   /** The pulse this body is attached to while it has the canonical binding. */
+   private volatile AutonomyPulse autonomyPulse;
+   /** The autonomy value that the body shows now. */
+   private volatile boolean autonomyOn;
+   /** Set by {@code chatclef off} and {@code set_attack_hostiles off}. */
+   private volatile boolean chatClefDisabled;
    private CompanionDefaultStateView defaultStateBindingView;
    private final java.util.Set<UUID> queuedDefaultStateActions = ConcurrentHashMap.newKeySet();
    private volatile boolean defaultStateBindingMarshalQueued;
@@ -384,6 +395,7 @@ public class PlayerEngineController {
       this.canonicalDefaultStateBinding = this.defaultStateService.isBoundController(
             this.companionOwnerUuid, this.companionCharacterId, this);
       if (this.canonicalDefaultStateBinding) {
+         attachAutonomy();
          this.defaultStateBindingView.controlledReasonToken()
                .flatMap(DefaultStateRuntimeEvent::fromMigrationReasonToken)
                .ifPresent(event -> {
@@ -403,6 +415,7 @@ public class PlayerEngineController {
       this.canonicalDefaultStateBinding = false;
       if (service != null) service.unbindController(this);
       else if (this.defaultStateChain != null) this.defaultStateChain.detach();
+      detachAutonomy();
       if (this.defaultStateChain != null) {
          CompanionDefaultStateView stopped = this.defaultStateChain.currentView();
          this.defaultStateBindingView = new CompanionDefaultStateView(stopped.desiredState(),
@@ -425,6 +438,7 @@ public class PlayerEngineController {
       this.trackerManager.tick();
       this.blockScanner.tick();
       if (this.defaultStateService != null && this.canonicalDefaultStateBinding) {
+         refreshAutonomy();
          this.defaultStateService.reconcileBoundController(this, this.getWorld().getGameTime());
       }
       this.taskRunner.tick();
@@ -962,6 +976,7 @@ public class PlayerEngineController {
     * {@link TaskStepExecutorAdapter} when applicable (e.g. disconnect policy).
     */
    public void stop(StopReason trackedStepCancelReason) {
+      reportStopToAutonomy();
       beginAutomationStop(trackedStepCancelReason);
       clearAgenticRetrievalHandoff();
       try {
@@ -1283,6 +1298,199 @@ public class PlayerEngineController {
       return this.defaultStateService.transition(request, this);
    }
 
+   /** Whether autonomous mode is on for this companion now. */
+   public boolean isAutonomyOn() {
+      return readAutonomyEffective();
+   }
+
+   /**
+    * The order form of {@link #transitionDefaultState}, for use while autonomy is on: the order is kept by
+    * {@code AutonomyService}, the body runs it, and the saved default state is not written. Revisions and
+    * {@code currentView} in the result are those of the saved state. The reason {@code SAVE_FAILED} beside a
+    * non-rejected outcome means that the order holds but could not be saved. Server thread only.
+    */
+   public synchronized CompanionDefaultStateTransitionResult giveAutonomyOrder(CompanionDefaultState state) {
+      java.util.Objects.requireNonNull(state, "state");
+      if (!this.canonicalDefaultStateBinding || this.defaultStateService == null) {
+         return orderRejected(state, "NO_CANONICAL_BINDING");
+      }
+      DefaultStateSchedulingGuard scheduling = defaultStateScheduling();
+      if (scheduling == null || scheduling.stopped() || !scheduling.sameThread()) {
+         return orderRejected(state, "WRONG_THREAD_RETRY_FAILED");
+      }
+      if (!readAutonomyEffective()) return orderRejected(state, "AUTONOMOUS_MODE_OFF");
+      AutonomyOrder prior = readAutonomyOrder().orElse(null);
+      boolean unchanged = prior != null && prior.state() == state;
+      // The same order again keeps its guard place.
+      HeroGuardTether anchor = unchanged ? prior.anchor() : null;
+      if (state == CompanionDefaultState.HERO && anchor == null) {
+         anchor = this.defaultStateService.captureGuardPlace(this).orElse(null);
+         if (anchor == null) return orderRejected(state, "HERO_ANCHOR_INVALID");
+      }
+      AutonomyService.UpdateResult saved = saveAutonomyOrder(state, anchor, AutonomyRun.current());
+      refreshAutonomy();
+      // A failed save still leaves the order live until the owner leaves, so ask what holds now.
+      if (saved != AutonomyService.UpdateResult.OK
+            && !readAutonomyOrder().map(order -> order.state() == state).orElse(false)) {
+         return orderRejected(state, "SAVE_FAILED");
+      }
+      this.getTaskRunner().enable();
+      CompanionDefaultStateView view = getCompanionDefaultStateView();
+      CompanionDefaultExecutionStatus status = this.defaultStateChain.currentView().executionStatus();
+      CompanionDefaultStateTransitionResult.Outcome outcome;
+      if (unchanged) {
+         outcome = CompanionDefaultStateTransitionResult.Outcome.UNCHANGED;
+      } else if (status == CompanionDefaultExecutionStatus.DEFERRED_FOREGROUND) {
+         outcome = CompanionDefaultStateTransitionResult.Outcome.SAVED_DEFERRED;
+      } else if (status == CompanionDefaultExecutionStatus.APPLY_PENDING) {
+         outcome = CompanionDefaultStateTransitionResult.Outcome.SAVED_APPLY_PENDING;
+      } else {
+         outcome = CompanionDefaultStateTransitionResult.Outcome.SAVED_ACTIVE;
+      }
+      return new CompanionDefaultStateTransitionResult(outcome, UUID.randomUUID(), view.persistenceRevision(),
+            view.persistenceRevision(), state, status,
+            saved == AutonomyService.UpdateResult.OK ? Optional.empty() : Optional.of("SAVE_FAILED"), view);
+   }
+
+   private CompanionDefaultStateTransitionResult orderRejected(CompanionDefaultState state, String reasonToken) {
+      CompanionDefaultStateView current = cachedDefaultStateView();
+      return new CompanionDefaultStateTransitionResult(CompanionDefaultStateTransitionResult.Outcome.REJECTED,
+            UUID.randomUUID(), current.persistenceRevision(), current.persistenceRevision(), state,
+            current.executionStatus(), Optional.of(reasonToken), current);
+   }
+
+   /** The pulse this body is attached to, or null. */
+   public AutonomyPulse currentAutonomyPulse() {
+      return this.autonomyPulse;
+   }
+
+   /** The run whose work is being done: the one in scope, else the open run of the pulse, else NONE. */
+   public AutonomyRun currentAutonomyRun() {
+      AutonomyRun run = AutonomyRun.current();
+      AutonomyPulse pulse = this.autonomyPulse;
+      return run != AutonomyRun.NONE || pulse == null ? run : pulse.openRun();
+   }
+
+   /**
+    * The service for a model call inside the command of {@code run}. A run that was accepted with autonomy on is billed
+    * to the payer of its own turn; any other work to the companion's current payer. Server thread.
+    */
+   public Player2APIService getPlayer2APIService(AutonomyRun run) {
+      Player2APIService billed = run.billedService();
+      return billed == null ? this.player2apiService : billed.withPresentPayer();
+   }
+
+   /**
+    * Asks for the autonomy value and the order and gives the body the matching state. Runs every tick (the answers
+    * come from memory), so a change needs no call into the body. A body without the canonical binding is left
+    * alone. Server thread only.
+    */
+   protected synchronized void refreshAutonomy() {
+      if (!this.canonicalDefaultStateBinding || this.defaultStateService == null) return;
+      // The service gives a new pulse after it removed the old one, as when the owner was away.
+      AutonomyPulse pulse = resolveAutonomyPulse();
+      if (pulse != this.autonomyPulse) attachAutonomyPulse(pulse);
+      boolean wasOn = this.autonomyOn;
+      applyAutonomyBody();
+      if (wasOn == this.autonomyOn) return;
+      // Switched: the new body starts, unless the chat bridge (and with it the runner) is off.
+      if (!this.chatClefDisabled) this.getTaskRunner().enable();
+      if (!this.autonomyOn) this.defaultStateService.requestPendingResolution(this);
+   }
+
+   private void attachAutonomy() {
+      reloadAutonomy();
+      attachAutonomyPulse(resolveAutonomyPulse());
+      applyAutonomyBody();
+   }
+
+   private void attachAutonomyPulse(AutonomyPulse pulse) {
+      AutonomyPulse prior = this.autonomyPulse;
+      this.autonomyPulse = pulse;
+      if (prior != null && prior != pulse) prior.detach(this);
+      if (pulse != null) {
+         pulse.attach(this, getWorld() == null ? "" : getWorld().dimension().location().toString());
+      }
+   }
+
+   private void detachAutonomy() {
+      AutonomyPulse pulse = this.autonomyPulse;
+      this.autonomyPulse = null;
+      this.autonomyOn = false;
+      if (this.defaultStateChain != null) this.defaultStateChain.clearBodyOverride();
+      if (pulse != null) pulse.detach(this);
+   }
+
+   private void applyAutonomyBody() {
+      this.autonomyOn = readAutonomyEffective();
+      if (!this.autonomyOn) {
+         this.defaultStateChain.clearBodyOverride();
+         return;
+      }
+      AutonomyOrder order = readAutonomyOrder().orElse(null);
+      // No order, or a guard order without a usable place: the autonomous body is Idle.
+      if (order == null || (order.state() == CompanionDefaultState.HERO && (order.anchor() == null
+            || order.anchor().anchorState() != HeroGuardTether.AnchorState.RESOLVED))) {
+         this.defaultStateChain.setBodyOverride(CompanionDefaultState.IDLE, null);
+      } else {
+         this.defaultStateChain.setBodyOverride(order.state(), order.anchor());
+      }
+   }
+
+   /**
+    * Only a {@code stop} command has a run in scope; the stop of a removed body sets no hold and keeps the order.
+    * The order ends after the hold has begun, so its end starts no wait.
+    */
+   private void reportStopToAutonomy() {
+      AutonomyRun run = AutonomyRun.current();
+      AutonomyPulse pulse = this.autonomyPulse;
+      if (run == AutonomyRun.NONE || pulse == null) return;
+      pulse.stopped(run);
+      if (!readAutonomyEffective()) return;
+      endAutonomyOrder();
+      refreshAutonomy();
+   }
+
+   // The autonomy calls of this body, apart so that lifecycle self-tests can answer them.
+
+   protected void reloadAutonomy() {
+      if (hasAutonomyIdentity()) {
+         AutonomyService.reload(this.defaultStateServer, this.companionOwnerUuid, this.companionCharacterId.value());
+      }
+   }
+
+   protected boolean readAutonomyEffective() {
+      return hasAutonomyIdentity() && AutonomyService.effective(this.defaultStateServer,
+            this.companionOwnerUuid, this.companionCharacterId.value());
+   }
+
+   protected Optional<AutonomyOrder> readAutonomyOrder() {
+      return hasAutonomyIdentity() ? AutonomyService.order(this.defaultStateServer,
+            this.companionOwnerUuid, this.companionCharacterId.value()) : Optional.empty();
+   }
+
+   protected AutonomyService.UpdateResult saveAutonomyOrder(CompanionDefaultState state, HeroGuardTether anchor,
+         AutonomyRun by) {
+      return hasAutonomyIdentity() ? AutonomyService.giveOrder(this.defaultStateServer, this.companionOwnerUuid,
+            this.companionCharacterId.value(), state, anchor, by) : AutonomyService.UpdateResult.INVALID_VALUE;
+   }
+
+   protected void endAutonomyOrder() {
+      if (hasAutonomyIdentity()) {
+         AutonomyService.endOrder(this.defaultStateServer, this.companionOwnerUuid, this.companionCharacterId.value());
+      }
+   }
+
+   protected AutonomyPulse resolveAutonomyPulse() {
+      return hasAutonomyIdentity() ? AutonomyService.pulse(this.defaultStateServer, this.companionOwnerUuid,
+            this.companionCharacterId.value()) : null;
+   }
+
+   private boolean hasAutonomyIdentity() {
+      return this.defaultStateServer != null && this.companionOwnerUuid != null
+            && this.companionCharacterId != null;
+   }
+
    private CompanionDefaultStateView cachedDefaultStateView() {
       return this.defaultStateBindingView != null
             ? this.defaultStateBindingView
@@ -1391,6 +1599,12 @@ public class PlayerEngineController {
             && this.companionCharacterId != null
             && this.defaultStateService.isBoundController(this.companionOwnerUuid,
                   this.companionCharacterId, this);
+   }
+
+   /** Like {@link #hasCanonicalDefaultStateBinding()}, but from memory only, for the autonomy tick. */
+   public boolean isDefaultStateBoundInMemory() {
+      return this.canonicalDefaultStateBinding && this.defaultStateService != null && this.companionOwnerUuid != null
+            && this.companionCharacterId != null && this.defaultStateService.isBoundInMemory(this);
    }
 
    public boolean hasActiveNonIdleUserTask() {
@@ -1778,6 +1992,19 @@ public class PlayerEngineController {
          this.getUserTaskChain().cancel(this);
          this.getTaskRunner().disable();
       }
+      applyChatClefToAutonomy(enabled);
+   }
+
+   /** Autonomy's part of {@link #setChatClefEnabled}; apart from it so that a self-test can drive it. */
+   protected void applyChatClefToAutonomy(boolean enabled) {
+      boolean wasDisabled = this.chatClefDisabled;
+      this.chatClefDisabled = !enabled;
+      if (!enabled) return;
+      AutonomyPulse pulse = this.autonomyPulse;
+      boolean runnerWasOff = !this.getTaskRunner().isActive();
+      // After a player's stop the runner stays off until that hold ends.
+      if (this.autonomyOn && (pulse == null || !pulse.stopHeld())) this.getTaskRunner().enable();
+      if (pulse != null && (wasDisabled || runnerWasOff)) pulse.enter(AutonomyPulse.Entry.RUNNER_ON);
    }
 
    public void logCharacterMessage(String message, Character character, boolean isPublic) {

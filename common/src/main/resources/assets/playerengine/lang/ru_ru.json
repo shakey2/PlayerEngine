@@ -376,5 +376,13 @@
   "command.playerengine.chunks.not_forced": "Чанк [%1$s, %2$s] в измерении %3$s не отмечен как невыгружаемый.",
   "message.playerengine.farming.setup.cane.failed": "Не удалось подготовить траншею для сахарного тростника у %s: %s (живых оснований тростника: %s, свободных мест: %s; посажено в этот раз: %s).",
   "message.playerengine.farming.setup.cane.failed_counts_unavailable": "Не удалось подготовить траншею для сахарного тростника у %s: %s. Не удалось проверить текущее число живых оснований тростника и свободных мест; посажено в этот раз: %s.",
+  "message.playerengine.autonomy.call_failed": "%s пока не может действовать самостоятельно: Player2 не отвечает. Будет новая попытка.",
+  "message.playerengine.autonomy.no_joules": "%s приостанавливает самостоятельные действия: на вашем счёте Player2 закончились Joules.",
+  "message.playerengine.autonomy.call_limit": "%s: не удалось завершить «%s» — все вызовы Player2, доступные для самостоятельных действий, пока израсходованы.",
+  "message.playerengine.autonomy.order_idle": "%s остаётся здесь. Самостоятельные действия возобновятся после другого задания или когда вы скажете продолжать.",
+  "message.playerengine.autonomy.order_hero": "%s охраняет это место. Самостоятельные действия возобновятся после другого задания или когда вы скажете продолжать.",
+  "message.playerengine.autonomy.order_follow_owner": "%s следует за вами. Самостоятельные действия возобновятся после другого задания или когда вы скажете продолжать.",
+  "message.playerengine.autonomy.order_waiting": "%s сначала закончит текущее дело, а потом выполнит то, что вы сказали.",
+  "message.playerengine.autonomy.order_not_saved": "%s выполняет то, что вы сказали, но сохранить это не удалось. Оно забудется, когда вы выйдете или сервер остановится.",
   "message.playerengine.conversation.history_not_saved": "Не удалось сохранить недавний разговор."
 }

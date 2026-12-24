@@ -9,7 +9,10 @@ import com.player2.playerengine.player2api.routing.ChatRequestRouting;
 import com.player2.playerengine.player2api.routing.Player2Feature;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,14 +29,55 @@ final class OfflineChatService extends Player2APIService {
     static final String CHAT = "/v1/chat/completions";
 
     private final Player2PayerResolution.ApiBillingContext billing;
-    private final List<String> endpoints = new ArrayList<>();
+    private final List<String> endpoints = new CopyOnWriteArrayList<>();
     /** The routing each captured chat completion was sent with, in order (may contain {@code null}). */
-    final List<ChatRequestRouting> chatRoutings = new ArrayList<>();
+    final List<ChatRequestRouting> chatRoutings = new CopyOnWriteArrayList<>();
+    record CapturedRequest(String method, String endpoint, JsonObject body,
+            ChatRequestRouting routing, Player2PayerResolution.ApiBillingContext billing) {}
+    final List<CapturedRequest> requests = new CopyOnWriteArrayList<>();
+    private final ConcurrentLinkedQueue<Reply> replies = new ConcurrentLinkedQueue<>();
+
+    /** A held response is bounded even when a test aborts before releasing it. */
+    static final class Reply implements AutoCloseable {
+        final String content;
+        final Exception failure;
+        final CountDownLatch release;
+        final CountDownLatch captured = new CountDownLatch(1);
+        Reply(String content, Exception failure, boolean held) {
+            this.content = content;
+            this.failure = failure;
+            this.release = new CountDownLatch(held ? 1 : 0);
+        }
+        void awaitCaptured() throws InterruptedException {
+            if (!captured.await(10, TimeUnit.SECONDS)) throw new AssertionError("scripted reply was not requested");
+        }
+        @Override public void close() { release.countDown(); }
+    }
+
+    Reply script(String content, boolean held) {
+        Reply reply = new Reply(content, null, held);
+        replies.add(reply);
+        return reply;
+    }
+
+    void scriptFailure(Exception failure) {
+        replies.add(new Reply(null, failure, false));
+    }
     @Nullable BudgetThresholds thresholdsOverride;
     @Nullable Path worldRoot;
+    boolean followActiveBilling;
+    /** Answers a request by its body, before any scripted reply; null leaves it to the script. */
+    volatile java.util.function.@Nullable Function<JsonObject, String> answers;
+    /** Of a captured copy: the service whose requests and replies it shares. */
+    private @Nullable OfflineChatService live;
 
     OfflineChatService(Player2PayerResolution.ApiBillingContext billing) {
-        super(null, "selftest-client");
+        this(null, billing);
+    }
+
+    OfflineChatService(com.player2.playerengine.PlayerEngineController controller,
+            Player2PayerResolution.ApiBillingContext billing) {
+        super(controller, "selftest-client");
         this.billing = billing;
     }
 
@@ -44,7 +88,26 @@ final class OfflineChatService extends Player2APIService {
 
     @Override
     public Player2PayerResolution.ApiBillingContext billingOrFallback() {
-        return billing;
+        return followActiveBilling ? super.billingOrFallback() : billing;
+    }
+
+    /** The production copy would leave the offline seam. This one is billed like it and is captured with the original. */
+    @Override
+    Player2APIService captureBillingForBackgroundWork() {
+        OfflineChatService captured = new OfflineChatService(getController(), billingOrFallback());
+        captured.live = live == null ? this : live;
+        captured.followActiveBilling = true;
+        captured.setActiveBillingContext(billingOrFallback());
+        captured.thresholdsOverride = thresholdsOverride;
+        captured.worldRoot = worldRoot;
+        return captured;
+    }
+
+    @Override
+    public void trySendHeartbeat() {
+        // A controller-tick fixture has no loader/token store. Heartbeats bypass dispatch in production,
+        // so they must be inert in this opt-in fixture mode to retain the no-network guarantee.
+        if (!followActiveBilling) super.trySendHeartbeat();
     }
 
     @Override
@@ -60,12 +123,30 @@ final class OfflineChatService extends Player2APIService {
     @Override
     Map<String, JsonElement> dispatch(Player2PayerResolution.ApiBillingContext captured, String method,
             String endpoint, JsonObject body, @Nullable ChatRequestRouting routing) throws Exception {
+        if (live != null) {
+            // The summary of a long history is captured too. It is no part of a script, so it finds no network.
+            if (Thread.currentThread().getName().equals("playerengine-history-summary")) {
+                throw new IOException("offline self-test: no network for the history summary");
+            }
+            return live.dispatch(captured, method, endpoint, body, routing);
+        }
         endpoints.add(method + " " + endpoint);
+        requests.add(new CapturedRequest(method, endpoint, body == null ? null : body.deepCopy(), routing, captured));
         if ("POST".equals(method) && CHAT.equals(endpoint)) {
             chatRoutings.add(routing);
+            var byBody = answers;
+            String answer = byBody == null ? null : byBody.apply(body);
+            Reply reply = answer == null ? replies.poll() : new Reply(answer, null, false);
+            if (reply != null) {
+                reply.captured.countDown();
+                if (!reply.release.await(60, TimeUnit.SECONDS)) {
+                    throw new AssertionError("held self-test reply timed out");
+                }
+                if (reply.failure != null) throw reply.failure;
+            }
             JsonObject content = new JsonObject();
             content.addProperty("role", "assistant");
-            content.addProperty("content", "ok");
+            content.addProperty("content", reply == null ? "ok" : reply.content);
             JsonObject choice = new JsonObject();
             choice.add("message", content);
             JsonArray choices = new JsonArray();

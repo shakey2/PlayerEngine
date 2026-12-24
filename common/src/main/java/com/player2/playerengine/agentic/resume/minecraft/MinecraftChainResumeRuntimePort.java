@@ -1,5 +1,6 @@
 package com.player2.playerengine.agentic.resume.minecraft;
 
+import com.player2.playerengine.autonomy.AutonomyRun;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.agentic.elliegps.EllieGPSAccess;
 import com.player2.playerengine.agentic.elliegps.EllieGPSRouter;
@@ -749,6 +750,9 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         Handle handle = session == null || prepared == null
                 ? null : session.handles.get(prepared.opaqueHandleId());
         if (handle == null || handle.installed) return PortResult.failed("prepared_handle_missing");
+        AutonomyRun run = session.context.runState().autonomyRun();
+        // A stop came after the ticket was saved: the operation ends here, before any task can say that it failed.
+        if (run.dropped()) return PortResult.failed("cancelled");
         if (session.activeHandle != null && session.activeHandle != handle) {
             closeSchematicCapability(session.activeHandle);
         }
@@ -869,7 +873,9 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
 
         try {
             session.context.runState().setActiveStep(handle.contract.order(), handle.contract.kind());
-            session.controller.runUserTaskTrackedKeyed(prepared.operationId(), prepared.stepId(),
+            // Not saved in the ticket: after a restart the run is NONE and a hold stays.
+            AutonomyRun.inScope(run,
+                    () -> session.controller.runUserTaskTrackedKeyed(prepared.operationId(), prepared.stepId(),
                     prepared.attemptId(), handle.contract.kind(), handle.task, RollbackPolicy.NONE,
                     outcome -> publishAttemptOutcome(handle.outcome,
                             outcome.withSchematicTruth(
@@ -881,7 +887,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                                 if (dispatcher != null) {
                                     dispatcher.attemptCompleted(prepared.operationId());
                                 }
-                            }));
+                            })));
             if (!session.controller.getUserTaskChain().bindDurableRoot(root, handle.task)) {
                 session.controller.getStepExecutorAdapter().forgetDurableOperation(root.operationId());
                 closeSchematicCapability(handle);

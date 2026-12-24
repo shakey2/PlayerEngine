@@ -51,6 +51,12 @@ final class RepeatedCommandFailureGuard {
         consecutiveFailures = 0;
     }
 
+    /** Read-only: a refusal must not itself become another failure. */
+    boolean heldBack(String commandLine) {
+        String prefix = boundedCommandForModel(commandLine).toLowerCase(Locale.ROOT) + "\n";
+        return consecutiveFailures >= MAX_IDENTICAL_FAILURES && previousFingerprint.startsWith(prefix);
+    }
+
     static String boundedFailureReason(String raw) {
         String normalized = normalizeWhitespace(raw);
         if (normalized.isEmpty()) {

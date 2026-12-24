@@ -63,7 +63,7 @@ public final class BudgetSoftLimitStopSelfTest {
         }
         check(service.chatRequests() == 2, "two chat requests were sent before the soft limit");
         for (int i = 3; i <= 5; i++) {
-            String failure = service.sendChatExpectingFailure();
+            String failure = checkBudgetDenial(service);
             check(SOFT_STOP.equals(failure), "request " + i + " stops at the soft limit (got " + failure + ")");
         }
         check(service.chatRequests() == 2, "no chat-completion request is captured once the soft limit is hit");
@@ -92,9 +92,26 @@ public final class BudgetSoftLimitStopSelfTest {
         for (int i = 1; i <= 3; i++) {
             check(service.sendChatExpectingFailure() == null, "request " + i + " is below the hard limit");
         }
-        String failure = service.sendChatExpectingFailure();
+        String failure = checkBudgetDenial(service);
         check(HARD_STOP.equals(failure), "the hard limit still ends with limit_reached (got " + failure + ")");
         check(service.chatRequests() == 3, "no chat request is sent past the hard limit");
+    }
+
+    private static String checkBudgetDenial(OfflineChatService service) {
+        try {
+            service.sendChat();
+            throw new AssertionError("expected a local budget denial");
+        } catch (Exception denial) {
+            String signal = Player2FailureMessages.signalFor(denial);
+            check("BUDGET_HARD_LIMIT".equals(signal), "local denial reaches autonomy as blocked");
+            check(Player2FailureMessages.isFailureSignal(signal)
+                    && Player2FailureMessages.modelFeedback(signal).contains("local budget limit"),
+                    "ordinary turns receive local budget feedback");
+            check("PLAYER2_FAILURE:request_failed".equals(
+                    Player2FailureMessages.signalFor(new Exception(denial.getMessage()))),
+                    "matching exception text alone cannot signal budget denial");
+            return denial.getMessage();
+        }
     }
 
     /**

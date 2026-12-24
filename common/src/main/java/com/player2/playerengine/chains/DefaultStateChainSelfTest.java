@@ -5,6 +5,10 @@ import com.player2.playerengine.state.CompanionDefaultExecutionStatus;
 import com.player2.playerengine.state.CompanionDefaultStateAuthorization;
 import com.player2.playerengine.state.CompanionDefaultState;
 import com.player2.playerengine.state.CompanionDefaultStatePolicy;
+import com.player2.playerengine.state.CompanionDefaultStateService;
+import com.player2.playerengine.state.CompanionDefaultStateTransitionRequest;
+import com.player2.playerengine.state.CompanionDefaultStateTransitionResult;
+import com.player2.playerengine.state.CompanionDefaultStateView;
 import com.player2.playerengine.state.DefaultStateRuntimeEvent;
 import com.player2.playerengine.state.DefaultStateRuntimeEventGate;
 import com.player2.playerengine.state.HeroGuardTether;
@@ -13,8 +17,15 @@ import com.player2.playerengine.tasks.base.TaskChain;
 import com.player2.playerengine.tasks.base.TaskRunner;
 import com.player2.playerengine.tasks.movement.FollowTargetBehavior;
 import com.player2.playerengine.tasks.state.DefaultStateExecutor;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -36,6 +47,188 @@ public final class DefaultStateChainSelfTest {
         testRuntimeEventEdgesRatesAndBackoff();
         testFollowDecisionEdgesAndClosedMapping();
         testCanonicalBindingAuthorizationGate();
+        testBodyOverrideLeavesSavedPolicy();
+        testBodyOverrideSurvivesEpochsAndStops();
+        testSavedStateIsLockedWhileAutonomyIsOn();
+    }
+
+    /** Autonomy on (Idle), an order, then off: the body changes and the saved policy does not. */
+    private static void testBodyOverrideLeavesSavedPolicy() {
+        HeroGuardTether savedPlace = place(0.0D);
+        HeroGuardTether orderPlace = place(40.0D);
+        List<CompanionDefaultStatePolicy> saved = List.of(
+                CompanionDefaultStatePolicy.empty(CompanionDefaultState.FOLLOW_OWNER, 3L),
+                CompanionDefaultStatePolicy.hero(4L, savedPlace),
+                CompanionDefaultStatePolicy.hero(5L, HeroGuardTether.pending()));
+        for (CompanionDefaultStatePolicy policy : saved) {
+            FixtureRunner runner = new FixtureRunner();
+            AtomicReference<FixtureExecutor> latest = new AtomicReference<>();
+            DefaultStateChain chain = bodyChain(runner, latest);
+            chain.bind(UUID.randomUUID(), policy);
+            runner.tick();
+            FixtureExecutor savedBody = latest.get();
+            require(savedBody.state == policy.desiredState(), "saved state did not run before autonomy");
+
+            chain.setBodyOverride(CompanionDefaultState.IDLE, null);
+            FixtureExecutor idle = latest.get();
+            require(savedBody.stopCount == 1 && idle.state == CompanionDefaultState.IDLE,
+                    "autonomy did not replace the saved body with the idle executor");
+            require(chain.currentView().executionStatus() == CompanionDefaultExecutionStatus.APPLY_PENDING,
+                    "idle body reported active before its first tick");
+            runner.tick();
+            requireSavedPolicyShown(chain, policy, CompanionDefaultExecutionStatus.ACTIVE_IDLE);
+            require(!chain.isHeroActuallyExecuting(), "an idle body passed the guard gate");
+            chain.setBodyOverride(CompanionDefaultState.IDLE, null);
+            require(latest.get() == idle && idle.stopCount == 0, "the same override restarted the body");
+
+            chain.setBodyOverride(CompanionDefaultState.HERO, orderPlace);
+            runner.tick();
+            require(latest.get().state == CompanionDefaultState.HERO && latest.get().started
+                            && chain.bodyTether().equals(Optional.of(orderPlace)),
+                    "a guard order did not run the guard executor at the ordered place");
+            require(chain.isHeroActuallyExecuting(), "an ordered guard did not pass the guard gate");
+            requireSavedPolicyShown(chain, policy, CompanionDefaultExecutionStatus.ACTIVE_HERO);
+
+            chain.setBodyOverride(CompanionDefaultState.FOLLOW_OWNER, null);
+            runner.tick();
+            require(latest.get().state == CompanionDefaultState.FOLLOW_OWNER && !chain.isHeroActuallyExecuting(),
+                    "a follow order did not run the follow executor");
+            requireSavedPolicyShown(chain, policy, CompanionDefaultExecutionStatus.ACTIVE_FOLLOW_OWNER);
+
+            chain.clearBodyOverride();
+            runner.tick();
+            require(latest.get().state == policy.desiredState() && latest.get().started
+                            && chain.bodyTether().equals(policy.heroGuard())
+                            && chain.currentPolicy().equals(policy)
+                            && chain.desiredRevision() == policy.persistenceRevision(),
+                    "switching off did not start the saved state with its saved place");
+        }
+    }
+
+    private static void testBodyOverrideSurvivesEpochsAndStops() {
+        CompanionDefaultStatePolicy follow =
+                CompanionDefaultStatePolicy.empty(CompanionDefaultState.FOLLOW_OWNER, 6L);
+        FixtureRunner runner = new FixtureRunner();
+        AtomicReference<FixtureExecutor> latest = new AtomicReference<>();
+        DefaultStateChain chain = bodyChain(runner, latest);
+        chain.setBodyOverride(CompanionDefaultState.IDLE, null);
+        require(latest.get() == null, "an unbound chain built an executor");
+        chain.bind(UUID.randomUUID(), follow);
+        runner.tick();
+        require(latest.get().state == CompanionDefaultState.IDLE, "bind ignored the override");
+
+        chain.onInterrupt(new UserTaskChain(runner, UserTaskChain.RuntimeMode.DETACHED_SELF_TEST));
+        runner.tick();
+        require(latest.get().state == CompanionDefaultState.IDLE, "a job brought the saved state back");
+
+        chain.stop();
+        chain.setBodyOverride(CompanionDefaultState.HERO, place(8.0D));
+        require(!chain.isActive(), "an order restarted a stopped chain by itself");
+        chain.resumeBoundPolicy();
+        runner.tick();
+        require(latest.get().state == CompanionDefaultState.HERO && latest.get().started,
+                "a resumed chain did not run the override");
+
+        chain.detach();
+        chain.clearBodyOverride();
+        chain.bind(UUID.randomUUID(), follow);
+        runner.tick();
+        require(latest.get().state == CompanionDefaultState.FOLLOW_OWNER, "a cleared override came back");
+    }
+
+    private static void testSavedStateIsLockedWhileAutonomyIsOn() {
+        Path root = null;
+        try {
+            root = Files.createTempDirectory("playerengine-autonomy-lock-");
+            UUID owner = UUID.randomUUID();
+            CompanionCharacterId character = CompanionCharacterId.of("autonomy-lock");
+            AtomicBoolean on = new AtomicBoolean();
+            CompanionDefaultStateService service = new CompanionDefaultStateService(root,
+                    (askedOwner, askedCharacter) -> on.get() && askedOwner.equals(owner)
+                            && askedCharacter.equals(character));
+            try {
+                require(service.transition(request(owner, character, CompanionDefaultState.FOLLOW_OWNER)).outcome()
+                                != CompanionDefaultStateTransitionResult.Outcome.REJECTED,
+                        "a change with autonomy off was refused");
+                byte[] before = behaviorBytes(root);
+                on.set(true);
+                for (CompanionDefaultState desired : CompanionDefaultState.values()) {
+                    for (CompanionDefaultStateTransitionResult refused : List.of(
+                            service.transition(request(owner, character, desired)),
+                            service.transitionExpectingNoBinding(request(owner, character, desired)))) {
+                        require(refused.outcome() == CompanionDefaultStateTransitionResult.Outcome.REJECTED
+                                        && refused.controlledReasonToken()
+                                        .equals(Optional.of("AUTONOMOUS_MODE_ON"))
+                                        && refused.newRevision() == 1L
+                                        && refused.desiredState() == CompanionDefaultState.FOLLOW_OWNER,
+                                "a change while autonomy is on was not refused: " + desired);
+                    }
+                }
+                require(java.util.Arrays.equals(before, behaviorBytes(root)), "a refused change wrote behavior.json");
+                on.set(false);
+                require(service.transitionExpectingNoBinding(
+                                request(owner, character, CompanionDefaultState.IDLE)).newRevision() == 2L,
+                        "the lock stayed after autonomy was switched off");
+            } finally {
+                service.close();
+            }
+        } catch (IOException failure) {
+            throw new AssertionError("autonomy lock fixture failed", failure);
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static CompanionDefaultStateTransitionRequest request(UUID owner, CompanionCharacterId character,
+                                                                  CompanionDefaultState desired) {
+        return new CompanionDefaultStateTransitionRequest(owner, character, desired, OptionalLong.empty(),
+                "selftest", UUID.randomUUID());
+    }
+
+    private static byte[] behaviorBytes(Path root) throws IOException {
+        try (var files = Files.walk(root)) {
+            return Files.readAllBytes(files.filter(path -> path.endsWith("behavior.json")).findFirst().orElseThrow());
+        }
+    }
+
+    private static void deleteTree(Path root) {
+        if (root == null) return;
+        try (var files = Files.walk(root)) {
+            for (Path path : files.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+        } catch (IOException ignored) {
+            // A left-over temporary folder does not change the result.
+        }
+    }
+
+    private static DefaultStateChain bodyChain(FixtureRunner runner, AtomicReference<FixtureExecutor> latest) {
+        DefaultStateChain chain = new DefaultStateChain(runner, state -> {
+            FixtureExecutor executor = new FixtureExecutor(state, switch (state) {
+                case IDLE -> CompanionDefaultExecutionStatus.ACTIVE_IDLE;
+                case HERO -> CompanionDefaultExecutionStatus.ACTIVE_HERO;
+                case FOLLOW_OWNER -> CompanionDefaultExecutionStatus.ACTIVE_FOLLOW_OWNER;
+            });
+            latest.set(executor);
+            return executor;
+        });
+        runner.select(chain);
+        return chain;
+    }
+
+    private static void requireSavedPolicyShown(DefaultStateChain chain, CompanionDefaultStatePolicy saved,
+                                                CompanionDefaultExecutionStatus bodyStatus) {
+        CompanionDefaultStateView view = chain.currentView();
+        require(chain.currentPolicy().equals(saved) && view.desiredState() == saved.desiredState()
+                        && view.persistenceRevision() == saved.persistenceRevision(),
+                "an override changed the saved policy");
+        require(view.executionStatus() == bodyStatus, "the status does not say what the body does: "
+                + view.executionStatus());
+        require(view.controlledReasonToken().isEmpty(), "a pending guard place was reported under an override");
+        require(view.heroGuardView().map(hero -> hero.tether()).equals(saved.heroGuard()),
+                "the view did not keep the saved guard place");
+    }
+
+    private static HeroGuardTether place(double x) {
+        return HeroGuardTether.resolved("minecraft:overworld", new HeroGuardTether.AnchorPosition(x, 64.0D, 0.0D));
     }
 
     private static void testStrictPriorityAndCompleteEvaluation() {

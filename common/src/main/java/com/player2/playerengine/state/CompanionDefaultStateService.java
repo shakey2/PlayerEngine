@@ -16,6 +16,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.resources.ResourceLocation;
@@ -41,12 +42,20 @@ public final class CompanionDefaultStateService implements AutoCloseable {
                 }
             });
     private final Set<MigrationNoticeKey> claimedMigrationNotices = ConcurrentHashMap.newKeySet();
+    /** Is autonomy on for this owner and character? While it is, the saved state is not changed. */
+    private final BiPredicate<UUID, CompanionCharacterId> autonomyOn;
     private volatile boolean closed;
 
     CompanionDefaultStateService(Path worldRoot) {
+        this(worldRoot, (ownerUuid, characterId) -> false);
+    }
+
+    /** Public for the body and lock self-tests; the game gets its instance from the registry. */
+    public CompanionDefaultStateService(Path worldRoot, BiPredicate<UUID, CompanionCharacterId> autonomyOn) {
         this(new CompanionDefaultStateStore(worldRoot),
                 CompanionDefaultStateService::sampleLiveAnchor,
-                CompanionDefaultStateService::isServerThread);
+                CompanionDefaultStateService::isServerThread,
+                autonomyOn);
     }
 
     /** Package-visible deterministic seam: promotion, canonical capture, and thread ownership are injectable. */
@@ -54,12 +63,24 @@ public final class CompanionDefaultStateService implements AutoCloseable {
                                  CompanionDefaultStateStore.PromotionStrategy promotionStrategy,
                                  CanonicalAnchorSampler anchorSampler,
                                  Predicate<PlayerEngineController> serverThreadPredicate) {
-        this(new CompanionDefaultStateStore(worldRoot, promotionStrategy), anchorSampler, serverThreadPredicate);
+        this(worldRoot, promotionStrategy, anchorSampler, serverThreadPredicate, (ownerUuid, characterId) -> false);
+    }
+
+    /** As above, with the autonomy question injectable too. */
+    CompanionDefaultStateService(Path worldRoot,
+                                 CompanionDefaultStateStore.PromotionStrategy promotionStrategy,
+                                 CanonicalAnchorSampler anchorSampler,
+                                 Predicate<PlayerEngineController> serverThreadPredicate,
+                                 BiPredicate<UUID, CompanionCharacterId> autonomyOn) {
+        this(new CompanionDefaultStateStore(worldRoot, promotionStrategy), anchorSampler, serverThreadPredicate,
+                autonomyOn);
     }
 
     private CompanionDefaultStateService(CompanionDefaultStateStore store,
                                          CanonicalAnchorSampler anchorSampler,
-                                         Predicate<PlayerEngineController> serverThreadPredicate) {
+                                         Predicate<PlayerEngineController> serverThreadPredicate,
+                                         BiPredicate<UUID, CompanionCharacterId> autonomyOn) {
+        this.autonomyOn = Objects.requireNonNull(autonomyOn, "autonomyOn");
         this.store = Objects.requireNonNull(store, "store");
         this.anchorSampler = Objects.requireNonNull(anchorSampler, "anchorSampler");
         this.serverThreadPredicate = Objects.requireNonNull(serverThreadPredicate, "serverThreadPredicate");
@@ -217,6 +238,23 @@ public final class CompanionDefaultStateService implements AutoCloseable {
         }
     }
 
+    /**
+     * The same question for a caller that asks every tick: from memory only, without the checks of the folder on disk
+     * (about 2.5 ms on Windows). It is no authority proof; use {@link #isBoundController} for that.
+     */
+    public boolean isBoundInMemory(PlayerEngineController controller) {
+        if (controller == null || this.closed) return false;
+        Path path;
+        synchronized (this.liveBindings) { path = this.controllerPaths.get(controller); }
+        if (path == null) return false;
+        synchronized (lockFor(path)) {
+            LiveBinding binding = this.liveBindings.get(path);
+            return binding != null && binding.identity() == controller
+                    && binding.currentView().executionStatus()
+                    != CompanionDefaultExecutionStatus.IDENTITY_CONFLICT;
+        }
+    }
+
     public CompanionDefaultStateTransitionResult transition(
             CompanionDefaultStateTransitionRequest request) {
         Objects.requireNonNull(request, "request");
@@ -233,6 +271,12 @@ public final class CompanionDefaultStateService implements AutoCloseable {
             LiveBinding binding = this.liveBindings.get(path);
             if (binding != null && !binding.serverThread(this)) {
                 return retryOnServerThread(request, binding.currentView());
+            }
+
+            if (this.autonomyOn.test(request.ownerUuid(), request.characterId())) {
+                return remember(request, rejected(request, combineWithLive(path,
+                        this.store.load(request.ownerUuid(), request.characterId()).view()),
+                        "AUTONOMOUS_MODE_ON"));
             }
 
             LoadResult loaded = this.store.load(request.ownerUuid(), request.characterId());
@@ -412,6 +456,32 @@ public final class CompanionDefaultStateService implements AutoCloseable {
         }
     }
 
+    /** The guard place where this body stands now; empty off the server thread or if the place is not valid. */
+    public Optional<HeroGuardTether> captureGuardPlace(PlayerEngineController controller) {
+        CaptureResult sampled = capture(controller);
+        return sampled.status() == CaptureStatus.RESOLVED
+                ? Optional.of(HeroGuardTether.resolved(sampled.dimension(), sampled.position()))
+                : Optional.empty();
+    }
+
+    /** Autonomy went off: a saved guard place that waited for that is asked for again at the next reconcile. */
+    public void requestPendingResolution(PlayerEngineController controller) {
+        if (controller == null || this.closed) return;
+        Path path;
+        synchronized (this.liveBindings) { path = this.controllerPaths.get(controller); }
+        if (path == null) return;
+        synchronized (lockFor(path)) {
+            LiveBinding binding = this.liveBindings.get(path);
+            if (binding == null || binding.identity() != controller) return;
+            boolean pending = binding.currentPolicy().heroGuard()
+                    .map(tether -> tether.anchorState() == HeroGuardTether.AnchorState.PENDING)
+                    .orElse(false);
+            if (!pending) return;
+            binding.reconcileDue = true;
+            binding.nextReconcileTick = 0L;
+        }
+    }
+
     private void resolvePendingUnderLock(LiveBinding binding, long nowTick) {
         LoadResult loaded = this.store.load(binding.ownerUuid, binding.characterId);
         if (loaded.status() != LoadStatus.VALID) {
@@ -420,6 +490,8 @@ public final class CompanionDefaultStateService implements AutoCloseable {
         CompanionDefaultStatePolicy policy = loaded.policy();
         if (policy.desiredState() == CompanionDefaultState.HERO
                 && policy.heroGuard().orElseThrow().anchorState() == HeroGuardTether.AnchorState.PENDING) {
+            // Resolved after switching off, where the companion then stands: see requestPendingResolution.
+            if (this.autonomyOn.test(binding.ownerUuid, binding.characterId)) return;
             CaptureResult capture = binding.capture(this);
             if (capture.status() == CaptureStatus.INVALID) {
                 binding.reconcileDue = false;

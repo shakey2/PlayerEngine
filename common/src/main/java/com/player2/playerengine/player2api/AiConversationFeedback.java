@@ -9,7 +9,7 @@ public final class AiConversationFeedback {
     }
 
     public static void enqueueInfo(PlayerEngineController mod, String message) {
-        ConversationManager.getOrCreateEventQueueData(mod).onEvent(new Event.InfoMessage(message));
+        ConversationManager.getOrCreateEventQueueData(mod).onCommandReport(message, mod.currentAutonomyRun());
     }
 
     /**

@@ -4,7 +4,7 @@ import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.util.Debug;
 import java.util.function.Consumer;
 
-public abstract class Command {
+public abstract class Command implements Cloneable {
    private static final int MAX_FEEDBACK_LABEL_LENGTH = 160;
    protected final ArgParser parser;
    private final String name;
@@ -20,6 +20,32 @@ public abstract class Command {
       this.name = name;
       this.description = description;
       this.parser = new ArgParser(args);
+   }
+
+   /**
+    * The object that runs one line. Registered commands are shared, so a second run takes over the callbacks of one
+    * that has not ended yet: the end of the first is then reported as the end of the second. With autonomous mode on,
+    * where each end belongs to one run, every run gets its own copy.
+    *
+    * <p>The copy is shallow, so both still share {@code parser}, which holds the arguments of the last line. That is safe:
+    * commands run on the server thread, and {@code run} loads the line and calls {@code call} in one go. Every command
+    * reads its arguments there before it installs a job or starts anything else, and none reads them later from a
+    * callback, so no other line can come in between. A command that would keep the parser needs its own.
+    */
+   final Command forRun(PlayerEngineController mod) {
+      if (!hasOwnRuns(mod)) {
+         return this;
+      }
+      try {
+         return (Command) this.clone();
+      } catch (CloneNotSupportedException impossible) {
+         throw new IllegalStateException(impossible);
+      }
+   }
+
+   /** Whether two overlapping runs of this command are kept apart. */
+   protected boolean hasOwnRuns(PlayerEngineController mod) {
+      return mod != null && mod.isAutonomyOn();
    }
 
    /**

@@ -890,5 +890,13 @@
   "command.playerengine.chunks.list_none": "No chunks are held by companions or force-loaded.",
   "command.playerengine.chunks.cleared": "Chunk [%1$s, %2$s] in %3$s is no longer force-loaded.",
   "command.playerengine.chunks.cleared_all": "Force-loaded chunks removed in %1$s: %2$s.",
-  "command.playerengine.chunks.not_forced": "Chunk [%1$s, %2$s] in %3$s isn't force-loaded."
+  "command.playerengine.chunks.not_forced": "Chunk [%1$s, %2$s] in %3$s isn't force-loaded.",
+  "message.playerengine.autonomy.call_failed": "%s can't act on its own right now because Player2 didn't answer. It will try again.",
+  "message.playerengine.autonomy.no_joules": "%s has paused acting on its own: your Player2 account is out of Joules.",
+  "message.playerengine.autonomy.call_limit": "%s couldn't finish \"%s\": it has used all the Player2 calls it may make on its own for now.",
+  "message.playerengine.autonomy.order_idle": "%s stays here. It acts on its own again after another job, or when you tell it to carry on.",
+  "message.playerengine.autonomy.order_hero": "%s guards this place. It acts on its own again after another job, or when you tell it to carry on.",
+  "message.playerengine.autonomy.order_follow_owner": "%s follows you. It acts on its own again after another job, or when you tell it to carry on.",
+  "message.playerengine.autonomy.order_waiting": "%s finishes its current job first and then does what you said.",
+  "message.playerengine.autonomy.order_not_saved": "%s does what you said, but this couldn't be saved. It is forgotten when you leave or the server stops."
 }
