@@ -2664,9 +2664,11 @@ public class AgentConversationData {
                     RagPromptBuilder.ALWAYS_INCLUDE_IDS, cached.hits());
         }
 
-        // Greeting turn: inject the always-include set only (no content-based retrieval yet). Only the first-meeting
-        // greeting's turn; any other first reply of a conversation retrieves as usual (playtest 3).
-        if (firstMeetingGreetingTurn(activeTurnTicket)) {
+        // Greeting turn: inject the always-include set only (no content-based retrieval yet). That is the first-meeting
+        // greeting's turn and any other first reply of a conversation without a player message (a return or
+        // death-revival message: a new body has no cached hits, so the cache path would send the full list). A
+        // player's first message after a relocation retrieves as usual (playtest 3, fix D).
+        if (firstMeetingGreetingTurn(activeTurnTicket) || (isGreetingResponse && lastUserMsgForRag == null)) {
             updateSystemPromptAlwaysIncludeOnly();
             traceRetrieval("greeting", null);
             return null;
@@ -4697,6 +4699,11 @@ public class AgentConversationData {
     /** Self-test read accessor: a copy of the queued (not deferred) events, head first. */
     synchronized List<Event> queuedEventsForSelfTest() {
         return List.copyOf(eventQueue);
+    }
+
+    /** Self-test read accessor: the command-list mode of the last prompt (for example ALWAYS_INCLUDE_ONLY). */
+    synchronized String ragPromptModeForSelfTest() {
+        return activeRagPromptMode;
     }
 
     /** Self-test read accessor: whether a turn currently holds the processing slot. */

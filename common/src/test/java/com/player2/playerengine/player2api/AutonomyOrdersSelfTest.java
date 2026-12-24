@@ -54,6 +54,7 @@ public final class AutonomyOrdersSelfTest {
         run(failures, "12b stop", AutonomyOrdersSelfTest::aStopEndsTheJobAndTheOrder);
         run(failures, "12b own follow", () -> anOrderCancelsAnOwnJob("follow", "set_default_state IDLE"));
         run(failures, "12b own fish", () -> anOrderCancelsAnOwnJob("fish", "hero"));
+        run(failures, "fixD follow after her own follow", AutonomyOrdersSelfTest::aPlayersFollowAfterHerOwnFollowIsTheOrder);
         for (String plan : PLANS) for (boolean stop : new boolean[]{false, true}) {
             run(failures, "12c " + (stop ? "stop " : "order ") + plan, () -> aLatePlanEndsTheHold(plan, stop));
         }
@@ -321,6 +322,47 @@ public final class AutonomyOrdersSelfTest {
             guard(f, "running job is finished first", "order_waiting");
             require(f.controller.getUserTaskChain().getCurrentTask() == job && order(f) == CompanionDefaultState.HERO
                     && !step.dropped(), "12b: the step goes on");
+        }
+    }
+
+    /**
+     * Fix D (playtest 3 review): she follows by her own choice (bare {@code follow}, a job with a time limit); the
+     * player says "follow me" and the reply is the same bare {@code follow}. That is the player's FOLLOW_OWNER order,
+     * not a duplicate of her own line: her job is cut off and she goes on following past her own limit. A real repeat
+     * from the same side is still a duplicate (ledger below; a player's repeated {@code follow OtherOwner} in
+     * {@code AutonomyCommandsSelfTest}).
+     */
+    private static void aPlayersFollowAfterHerOwnFollowIsTheOrder() throws Exception {
+        var ledger = new ModelCommandReceiptLedger();
+        Object work = new Object();
+        var own = ledger.tryClaim("@follow", true, null, false);
+        require(own != null && own.ownChoice() && ledger.bindRunning(own, work, true), "fixD: her own follow runs");
+        require(ledger.tryClaim("@follow", true, work, true) == null, "fixD: her own repeat is a duplicate");
+        var asked = ledger.tryClaim("@follow", false, work, true);
+        require(asked != null && !asked.ownChoice(), "fixD: the player's follow is not a duplicate of hers");
+        require(ledger.bindRunning(asked, work, true), "fixD: the player's line runs");
+        require(ledger.tryClaim("@follow", false, work, true) == null, "fixD: a player's repeat is a duplicate");
+        require(ledger.tryClaim("@follow", true, work, true) == null, "fixD: her own repeat of a player's job is a duplicate");
+        require(ledger.tryClaim("@follow", work, true) == null, "fixD: the old call keeps its meaning");
+        try (var f = started()) {
+            byte[] saved = behavior(f);
+            turn(f, true, command("follow"));
+            require(working(f), "fixD: her own follow runs " + log(f));
+            silent(f, 100, "fixD: her own follow");
+            talk(f, "follow me", command("follow"), EMPTY);
+            require(!working(f) && order(f) == CompanionDefaultState.FOLLOW_OWNER,
+                    "fixD: the player's follow is the order " + log(f));
+            require(log(f).contains("follow CANCELLED") && log(f).stream().noneMatch(line -> line.contains("REFUSED")),
+                    "fixD: her own follow is cut off, the player's is not refused " + log(f));
+            require(count(f, "message.playerengine.autonomy.order_waiting") == 0
+                    && count(f, "message.playerengine.autonomy.order_follow_owner") == 1, "fixD: the order's line " + keys(f));
+            require(count(f, "message.playerengine.executor.step_stopped_unexpectedly") == 0, "fixD: no red line " + keys(f));
+            f.ticks(3);
+            require(body(f) == ACTIVE.get(CompanionDefaultState.FOLLOW_OWNER), "fixD: she follows the owner");
+            silent(f, AutonomyPulse.MAX_OWN_FOLLOW_TICKS + 100, "fixD: past her own follow limit");
+            require(body(f) == ACTIVE.get(CompanionDefaultState.FOLLOW_OWNER)
+                    && order(f) == CompanionDefaultState.FOLLOW_OWNER, "fixD: she still follows under the order");
+            require(Arrays.equals(saved, behavior(f)), "fixD: nothing saved");
         }
     }
 
