@@ -32,7 +32,9 @@ public record AutonomyMessage(UUID requester, String requesterName, String payer
             + "above: go by who you are, what you remember, what is around you and how you are doing.");
       text.append("\nDoing nothing for now is a fine choice. If you want to act, use one command.");
       if (!request) {
-         text.append(" Following your owner for a while is one of your choices.");
+         // Each example is a real command: goto, get or mine, scan, follow. Nothing that builds.
+         text.append(" For example, you could walk somewhere nearby to explore, gather something useful, look around "
+               + "for something, or follow your owner for a while.");
       }
       text.append("\nIf there is nothing you want to say, leave \"message\" empty. If you do not want to act now, "
             + "leave \"command\" empty.");

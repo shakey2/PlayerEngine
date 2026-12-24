@@ -12,6 +12,7 @@ import com.player2.playerengine.util.time.TimerGame;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -52,7 +53,7 @@ public class PlayerDefenseChain extends SingleTaskChain {
          LivingEntity player = this.mod.getPlayer();
 
          for (Entity entity : com.player2.playerengine.util.helpers.LoadedEntityScan.scan(this.mod.getWorld(), player).entities()) {
-            if (entity != this.mod.getOwner()) {
+            if (!isCompanionOwner(entity, this.mod.getCompanionOwnerUuid(), this.mod.getOwner())) {
                if (entity != null && (!this.recentlySwung.containsKey(entity.getId()) || !this.recentlySwung.get(entity.getId()).elapsed())) {
                   if (!(entity.distanceTo(player) > 5.0F)) {
                      Vec3 playerCenter = player.position().add(new Vec3(0.0, player.getEyeHeight(), 0.0));
@@ -84,7 +85,9 @@ public class PlayerDefenseChain extends SingleTaskChain {
       if (damagedBy != null) {
          LivingEntity clientPlayer = this.mod.getPlayer();
          this.recentlyDamagedUnknown = null;
-         if (damagedBy instanceof Player player) {
+         // The owner's hits never count: one hit while the companion was low on health started a fight to the death.
+         if (damagedBy instanceof Player player
+               && !isCompanionOwner(player, this.mod.getCompanionOwnerUuid(), this.mod.getOwner())) {
             String offendingName = player.getName().getString();
             if (!this.damageTargets.containsKey(offendingName)) {
                this.damageTargets.put(offendingName, new PlayerDefenseChain.DamageTarget());
@@ -132,6 +135,18 @@ public class PlayerDefenseChain extends SingleTaskChain {
 
          this.processMaybeDamaged();
       }
+   }
+
+   /**
+    * Whether {@code entity} is the companion's own owner, by player UUID: the owner's Player object changes when the
+    * owner respawns or rejoins, so comparing objects misses it. Either the bound owner or the current owner object counts.
+    */
+   private static boolean isCompanionOwner(Entity entity, UUID ownerUuid, Player owner) {
+      if (!(entity instanceof Player player)) {
+         return false;
+      }
+      UUID id = player.getUUID();
+      return id != null && (id.equals(ownerUuid) || owner != null && id.equals(owner.getUUID()));
    }
 
    @Override

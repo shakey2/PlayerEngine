@@ -359,15 +359,20 @@ public final class AutonomyPulseSelfTest {
    }
 
    private static void ownEndlessJob() {
-      for (String line : List.of("follow", "follow Alex", "fish")) {
+      // Owner decision 2026-12-24 (playtest 1): an own follow ends after 2 minutes; fish keeps its 5 minutes.
+      equal(2_400, AutonomyPulse.MAX_OWN_FOLLOW_TICKS, "an own follow: 2,400 ticks");
+      equal(6_000, AutonomyPulse.MAX_OWN_ENDLESS_TICKS, "an own fish: 6,000 ticks");
+      for (String line : List.of("follow", "follow Alex", "fish", "goto 5 64 5; follow", "fish; follow")) {
+         int limit = line.startsWith("fish") ? 6_000 : 2_400;
          Rig rig = Rig.inFlight();
          AutonomyRun run = rig.run(line);
          rig.pulse.jobInstalled(run);
          rig.foreground = true;
-         rig.ticks(5_999);
-         check(rig.pulse.takeJobToCancel() == AutonomyRun.NONE, "not before 6,000 ticks");
+         rig.ticks(limit - 1);
+         check(rig.pulse.takeJobToCancel() == AutonomyRun.NONE, line + ": not before " + limit + " ticks");
          rig.ticks(1);
-         check(rig.pulse.takeJobToCancel() == run && rig.pulse.takeJobToCancel() == AutonomyRun.NONE, "cancel once");
+         check(rig.pulse.takeJobToCancel() == run && rig.pulse.takeJobToCancel() == AutonomyRun.NONE,
+               line + ": cancel once");
          rig.foreground = false;
          rig.end(run, Result.CANCELLED, null);
          rig.expectDueAfter(40, "after an own endless job");
@@ -992,7 +997,9 @@ public final class AutonomyPulseSelfTest {
    private static void costTable() {
       row("busy, 10-second tasks", 240, 240, sim -> sim.job("mine dirt 5", 200));
       row("busy, 5-minute tasks", 12, 12, sim -> sim.job("mine diamond 5", 6_000));
-      row("following its owner by its own choice", 12, 12, sim -> sim.job("follow", Integer.MAX_VALUE));
+      // Ended after 2 minutes since 2026-12-24: 2 + 3 + 120 = 125 s a cycle.
+      row("following its owner by its own choice", 29, 29, sim -> sim.job("follow", Integer.MAX_VALUE));
+      row("fishing by its own choice", 12, 12, sim -> sim.job("fish", Integer.MAX_VALUE));
       row("agentic: plan 10 s, work 60 s, 2 signs", 192, 192, sim -> sim.agentic(200, 1_200));
 
       Simulation idle = row("idle", 15, 12, sim -> sim.reply(Outcome.NOTHING_STARTED));
@@ -1131,7 +1138,7 @@ public final class AutonomyPulseSelfTest {
       String own = """
             Nobody is waiting for an answer, and nobody gave you a task. Earlier player messages were already handled; do not repeat them.
             You are your own person. Decide for yourself what you want to do now, as the character described above: go by who you are, what you remember, what is around you and how you are doing.
-            Doing nothing for now is a fine choice. If you want to act, use one command. Following your owner for a while is one of your choices.
+            Doing nothing for now is a fine choice. If you want to act, use one command. For example, you could walk somewhere nearby to explore, gather something useful, look around for something, or follow your owner for a while.
             If there is nothing you want to say, leave "message" empty. If you do not want to act now, leave "command" empty.
             To see how a command works, put what you want to do in the field "lookup" and leave "command" empty.
             Lookups left: 2.""";
@@ -1142,10 +1149,11 @@ public final class AutonomyPulseSelfTest {
             "lookup not offered");
       AutonomyMessage step = new AutonomyMessage(PLAYER, "Bob", "Bob", 3, null, List.of(), List.of(), List.of());
       equal(own.replace(own.substring(0, own.indexOf('\n')), "You are still working on a request from Bob.")
-            .replace(" Following your owner for a while is one of your choices.", ""), step.autonomyText(2),
+            .replace(" For example, you could walk somewhere nearby to explore, gather something useful, look around "
+                  + "for something, or follow your owner for a while.", ""), step.autonomyText(2),
             "a player's request");
-      for (String word : List.of("help", "work for", "serve")) {
-         check(!own.contains(word), "not a worker: " + word);
+      for (String word : List.of("help", "work for", "serve", "build")) {
+         check(!own.contains(word), "not a worker, and no building yet: " + word);
       }
       equal("You are Mia. Continue acting as yourself.", step.userMessage("Mia"), "userMessage");
    }

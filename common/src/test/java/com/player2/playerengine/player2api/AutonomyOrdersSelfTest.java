@@ -308,6 +308,16 @@ public final class AutonomyOrdersSelfTest {
             require(!working(f) && order(f) == wanted, "12b: the order does not wait");
             require(log(f).stream().filter(line -> line.startsWith(job)).toList().equals(List.of(job + " CANCELLED")), "12b: " + log(f));
             require(count(f, "message.playerengine.autonomy.order_waiting") == 0, "12b: nothing to wait for " + keys(f));
+            // Playtest 1 (owner decision 2026-12-24): the order's cancel is a cancel, no red "stopped unexpectedly" line.
+            require(count(f, "message.playerengine.executor.step_stopped_unexpectedly") == 0,
+                    "12b: the order's cancel is no unexpected stop: " + keys(f));
+            if (job.equals("follow")) {
+                var step = ((com.player2.playerengine.executor.TaskStepExecutorAdapter) f.controller.getStepExecutorAdapter())
+                        .getLastCompletedExecution().orElseThrow();
+                require(step.getLastLogEntry().contains(
+                        com.player2.playerengine.executor.StopReason.CANCELLED_OPERATOR.name()),
+                        "12b: the step tracker records a cancel: " + step.getLastLogEntry());
+            }
             f.ticks(3);
             require(body(f) == ACTIVE.get(wanted), "12b: the body does it");
             silent(f, 1_000, "12b: no message");

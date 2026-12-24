@@ -5,6 +5,7 @@ import com.player2.playerengine.state.CompanionDefaultExecutionStatus;
 import com.player2.playerengine.state.CompanionDefaultState;
 import com.player2.playerengine.state.CompanionDefaultStateView;
 import com.player2.playerengine.state.CompanionDefaultStatePolicy;
+import com.player2.playerengine.state.CompanionDefaultStateService;
 import com.player2.playerengine.state.HeroGuardView;
 import com.player2.playerengine.state.HeroGuardTether;
 import com.player2.playerengine.tasks.base.Task;
@@ -16,12 +17,21 @@ import com.player2.playerengine.tasks.state.HeroStateExecutor;
 import com.player2.playerengine.tasks.state.IdleStateExecutor;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.stream.Collectors;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 /** Priority-1 callback-free baseline policy chain. Foreground callback ownership stays in UserTaskChain. */
 public final class DefaultStateChain extends TaskChain {
     public static final float DEFAULT_STATE_PRIORITY = 1.0F;
+    private static final Logger LOGGER = LogManager.getLogger();
+    /** Frames the stop and detach log lines skip: this chain, TaskChain and the default-state service's plumbing. */
+    private static final Set<String> CHAIN_CLASSES = Set.of(DefaultStateChain.class.getName(),
+            TaskChain.class.getName());
+    private static final String SERVICE_CLASS = CompanionDefaultStateService.class.getName();
 
     private final TaskRunner runner;
     private final Function<CompanionDefaultState, DefaultStateExecutor> executorFactory;
@@ -42,6 +52,8 @@ public final class DefaultStateChain extends TaskChain {
     private boolean policyApplied;
     /** What the body does instead of the saved state, or null. Never part of the policy and never saved. */
     private BodyOverride bodyOverride;
+    /** Who stopped it last, for the log line when it starts again. */
+    private String lastStopCause = "unknown";
 
     private record BodyOverride(CompanionDefaultState state, Optional<HeroGuardTether> tether) {}
 
@@ -185,7 +197,25 @@ public final class DefaultStateChain extends TaskChain {
         this.lifecycleActive = true;
     }
 
+    /**
+     * The runner asks this on each of its ticks. A bound chain that was stopped while the runner stayed on (enchanting
+     * recovery stops only the current chain) starts again: autonomy calls only while this chain runs, and the saved
+     * state is the body's baseline. Every deliberate stop also turns the runner off or detaches the chain, and the
+     * runner does not tick while the body is quarantined, so this never undoes one. Returns true when it restarted.
+     */
+    public synchronized boolean resumeIfStoppedUnderActiveRunner() {
+        if (!this.bound || this.lifecycleActive || this.policyConflict || !this.runner.isActive()) return false;
+        resumeBoundPolicy();
+        LOGGER.info("[FollowDiag] DEFAULT-STATE-RESUMED controller={}: stopped while the runner stayed on (by {})",
+                TaskRunner.diagnosticControllerIdentity(this.controller), this.lastStopCause);
+        return true;
+    }
+
     public synchronized void detach() {
+        if (this.bound) {
+            LOGGER.info("[FollowDiag] DEFAULT-STATE-DETACH controller={} by={}",
+                    TaskRunner.diagnosticControllerIdentity(this.controller), stopCaller());
+        }
         stopExecutor(true);
         this.bound = false;
         this.lifecycleActive = false;
@@ -284,8 +314,30 @@ public final class DefaultStateChain extends TaskChain {
 
     @Override
     protected synchronized void onStop() {
+        if (this.bound && this.lifecycleActive) {
+            // Disk log only, once per stop: names who stopped it, so a stop that leaves the body standing is traceable.
+            this.lastStopCause = stopCaller();
+            LOGGER.info("[FollowDiag] DEFAULT-STATE-STOP controller={} runnerActive={} by={}",
+                    TaskRunner.diagnosticControllerIdentity(this.controller), this.runner.isActive(),
+                    this.lastStopCause);
+        }
         stopExecutor(true);
         this.lifecycleActive = false;
+    }
+
+    /** The three nearest callers outside the skipped frames, nearest first, for the stop and detach log lines. */
+    private static String stopCaller() {
+        try {
+            return StackWalker.getInstance().walk(frames -> frames
+                    .filter(frame -> !CHAIN_CLASSES.contains(frame.getClassName())
+                            && !frame.getClassName().startsWith(SERVICE_CLASS))
+                    .limit(3)
+                    .map(frame -> frame.getClassName().substring(frame.getClassName().lastIndexOf('.') + 1)
+                            + "." + frame.getMethodName())
+                    .collect(Collectors.joining(" < ")));
+        } catch (RuntimeException unavailable) {
+            return "unknown";
+        }
     }
 
     @Override

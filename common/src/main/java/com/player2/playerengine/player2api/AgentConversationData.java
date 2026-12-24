@@ -1023,7 +1023,14 @@ public class AgentConversationData {
         if (!on || external != AutonomyHold.NONE || pulse.stopHeld()) deferQueuedAutonomousPeers(pulse);
         if (autonomyMessage != null && !on && isProcessing) invalidateProcessingTurn(false, false);
         AutonomyRun cancel = pulse.takeJobToCancel();
-        if (cancel != AutonomyRun.NONE) AutonomyRun.inScope(cancel, () -> mod.getUserTaskChain().cancel(mod));
+        if (cancel != AutonomyRun.NONE) {
+            // The end of its own endless job is a cancel, not an unexpected stop: record the reason before the step
+            // tracker sees the job stop, or it reports FATAL:task_stopped_without_finish in red to the owner.
+            if (mod.getStepExecutorAdapter() instanceof com.player2.playerengine.executor.TaskStepExecutorAdapter adapter) {
+                adapter.armPendingChainCancel(com.player2.playerengine.executor.StopReason.CANCELLED_OPERATOR);
+            }
+            AutonomyRun.inScope(cancel, () -> mod.getUserTaskChain().cancel(mod));
+        }
         AutonomyRun unreported = pulse.takeUnreported();
         if (unreported != AutonomyRun.NONE) recordAutonomyFailure(unreported, "ended without a report");
         queuedFinishRuns.keySet().removeIf(event -> !eventQueue.contains(event));

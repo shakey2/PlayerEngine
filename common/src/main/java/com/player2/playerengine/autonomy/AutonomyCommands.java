@@ -37,6 +37,11 @@ public final class AutonomyCommands {
       return names(line).stream().anyMatch(ENDLESS::contains);
    }
 
+   /** The first command of a line that never ends by itself, or null: the one that keeps the line going. */
+   static String firstEndless(String line) {
+      return names(line).stream().filter(ENDLESS::contains).findFirst().orElse(null);
+   }
+
    static boolean onlyGestures(String line) {
       return GESTURES.containsAll(names(line));
    }

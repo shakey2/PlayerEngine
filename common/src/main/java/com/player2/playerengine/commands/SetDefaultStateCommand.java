@@ -130,6 +130,10 @@ public final class SetDefaultStateCommand extends Command {
         AutonomyPulse pulse = mod.currentAutonomyPulse();
         AutonomyRun own = pulse == null ? AutonomyRun.NONE : pulse.takeJobToCancel();
         if (own != AutonomyRun.NONE) {
+            // A cancel, not an unexpected stop: recorded first, so the owner gets no red "stopped unexpectedly" line.
+            if (mod.getStepExecutorAdapter() instanceof com.player2.playerengine.executor.TaskStepExecutorAdapter adapter) {
+                adapter.armPendingChainCancel(com.player2.playerengine.executor.StopReason.CANCELLED_OPERATOR);
+            }
             AutonomyRun.inScope(own, () -> mod.getUserTaskChain().cancel(mod));
         }
         boolean waits = mod.getUserTaskChain().hasActiveJob();
