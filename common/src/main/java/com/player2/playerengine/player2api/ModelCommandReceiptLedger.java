@@ -33,16 +33,19 @@ public final class ModelCommandReceiptLedger {
      * therefore replaceable, even when the foreground scheduler has unrelated work.
      */
     public synchronized Claim tryClaim(String command, Object activeTrackedWork, boolean foregroundOwned) {
-        return tryClaim(command, false, activeTrackedWork, foregroundOwned);
+        // Conservative: neither the companion's own choice nor a player's line, so every exact repeat is suppressed.
+        return tryClaim(command, false, false, activeTrackedWork, foregroundOwned);
     }
 
     /**
-     * As above. A command that a player's turn asked for is never a repeat of the same text the companion chose
-     * itself in autonomous mode: "follow me" after its own {@code follow} is the player's order, not a duplicate
-     * (playtest 3, fix D). A repeat from the same side is still suppressed.
+     * As above. One exception: a command that a player's turn asked for ({@code playerRequested}: the turn has a
+     * player requester) is never a repeat of the same text the companion chose itself in autonomous mode, so "follow
+     * me" after its own {@code follow} is the player's order, not a duplicate (playtest 3, fixes D and E). Every other
+     * exact repeat is still suppressed, among them a line of a turn without a player requester (an ordinary peer
+     * line) after the companion's own command.
      */
-    public synchronized Claim tryClaim(
-            String command, boolean ownChoice, Object activeTrackedWork, boolean foregroundOwned) {
+    public synchronized Claim tryClaim(String command, boolean ownChoice, boolean playerRequested,
+            Object activeTrackedWork, boolean foregroundOwned) {
         if (command == null || command.isBlank()) {
             return null;
         }
@@ -52,7 +55,7 @@ public final class ModelCommandReceiptLedger {
                 && current.workIdentity() != null
                 && current.workIdentity() == activeTrackedWork
                 && foregroundOwned
-                && (ownChoice || !current.ownChoice())) {
+                && !(playerRequested && !ownChoice && current.ownChoice())) {
             return null;
         }
         Claim accepted = new Claim(++nextToken, command, Phase.DISPATCHING, null, ownChoice);

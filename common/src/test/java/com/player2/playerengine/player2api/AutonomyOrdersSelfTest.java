@@ -55,6 +55,7 @@ public final class AutonomyOrdersSelfTest {
         run(failures, "12b own follow", () -> anOrderCancelsAnOwnJob("follow", "set_default_state IDLE"));
         run(failures, "12b own fish", () -> anOrderCancelsAnOwnJob("fish", "hero"));
         run(failures, "fixD follow after her own follow", AutonomyOrdersSelfTest::aPlayersFollowAfterHerOwnFollowIsTheOrder);
+        run(failures, "fixE peer follow during her own follow", AutonomyOrdersSelfTest::aPeerLinesFollowDuringHerOwnFollowIsADuplicate);
         for (String plan : PLANS) for (boolean stop : new boolean[]{false, true}) {
             run(failures, "12c " + (stop ? "stop " : "order ") + plan, () -> aLatePlanEndsTheHold(plan, stop));
         }
@@ -333,16 +334,22 @@ public final class AutonomyOrdersSelfTest {
      * {@code AutonomyCommandsSelfTest}).
      */
     private static void aPlayersFollowAfterHerOwnFollowIsTheOrder() throws Exception {
+        // tryClaim(command, ownChoice, playerRequested, work, foregroundOwned)
         var ledger = new ModelCommandReceiptLedger();
         Object work = new Object();
-        var own = ledger.tryClaim("@follow", true, null, false);
+        var own = ledger.tryClaim("@follow", true, false, null, false);
         require(own != null && own.ownChoice() && ledger.bindRunning(own, work, true), "fixD: her own follow runs");
-        require(ledger.tryClaim("@follow", true, work, true) == null, "fixD: her own repeat is a duplicate");
-        var asked = ledger.tryClaim("@follow", false, work, true);
+        require(ledger.tryClaim("@follow", true, false, work, true) == null, "fixD: her own repeat is a duplicate");
+        // Fix E: a line of a turn without a player requester (an ordinary peer line) is still her duplicate.
+        require(ledger.tryClaim("@follow", false, false, work, true) == null, "fixE: a peer turn's repeat is a duplicate");
+        require(ledger.tryClaim("@follow", work, true) == null, "fixE: the old call stays conservative");
+        var asked = ledger.tryClaim("@follow", false, true, work, true);
         require(asked != null && !asked.ownChoice(), "fixD: the player's follow is not a duplicate of hers");
         require(ledger.bindRunning(asked, work, true), "fixD: the player's line runs");
-        require(ledger.tryClaim("@follow", false, work, true) == null, "fixD: a player's repeat is a duplicate");
-        require(ledger.tryClaim("@follow", true, work, true) == null, "fixD: her own repeat of a player's job is a duplicate");
+        require(ledger.tryClaim("@follow", false, true, work, true) == null, "fixD: a player's repeat is a duplicate");
+        require(ledger.tryClaim("@follow", true, false, work, true) == null,
+                "fixD: her own repeat of a player's job is a duplicate");
+        require(ledger.tryClaim("@follow", false, false, work, true) == null, "fixE: a peer repeat of a player's job too");
         require(ledger.tryClaim("@follow", work, true) == null, "fixD: the old call keeps its meaning");
         try (var f = started()) {
             byte[] saved = behavior(f);
@@ -363,6 +370,60 @@ public final class AutonomyOrdersSelfTest {
             require(body(f) == ACTIVE.get(CompanionDefaultState.FOLLOW_OWNER)
                     && order(f) == CompanionDefaultState.FOLLOW_OWNER, "fixD: she still follows under the order");
             require(Arrays.equals(saved, behavior(f)), "fixD: nothing saved");
+        }
+    }
+
+    /**
+     * Fix E (playtest 3 delta review): while her own follow runs, another companion's ordinary line (from a player's
+     * conversation, autonomyHop -1) reaches her, and her reply is the same bare {@code follow}. Nobody asked her: it
+     * is still a duplicate, so no order is saved and her own follow goes on. Then a real player's follow becomes the
+     * order, as in fix D.
+     */
+    private static void aPeerLinesFollowDuringHerOwnFollowIsADuplicate() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            var peer = f.addPeer("Bea", true);
+            // Bea only speaks the one line below; her own free time would add requests to chats().
+            AutonomyService.setOwn(f.server, peer.owner().id, "peer-bea", false);
+            meet(f);
+            byte[] saved = behavior(f);
+            turn(f, true, command("follow"));
+            require(working(f), "fixE: her own follow runs " + log(f));
+            AutonomyRun ownRun = f.pulse().openRun();
+            var job = f.controller.getUserTaskChain().getCurrentTask();
+            var step = f.controller.getActiveTrackedStep().orElseThrow();
+            require(ownRun != AutonomyRun.NONE && ownRun.ownChoice(), "fixE: her own run is open");
+            f.transport.script(command("follow"), false);
+            int before = f.transport.chatRequests();
+            com.player2.playerengine.player2api.manager.ConversationManager.onAICharacterMessage(
+                    new Event.CharacterMessage("Ada, stay close to your friend.", null, peer.conversation(), "OtherOwner"),
+                    peer.controller().getPlayer().getUUID());
+            f.conversation.clearTtsCooldown();
+            for (int i = 0; i < 20 && f.transport.chatRequests() == before; i++) f.ticks(1);
+            await(() -> f.transport.chatRequests() == before + 1, "fixE: the peer's ordinary line is answered");
+            f.settle();
+            // Her ordinary turn that answers the peer, not a free-time message.
+            var mine = f.transport.requests.stream().filter(r -> OfflineChatService.CHAT.equals(r.endpoint())).toList();
+            var messages = mine.get(mine.size() - 1).body().getAsJsonArray("messages");
+            String tail = messages.get(messages.size() - 1).getAsJsonObject().get("content").getAsString();
+            require(!tail.contains("\"autonomy\":") && !tail.contains("This is your free time"),
+                    "fixE: an ordinary turn: " + tail.substring(0, Math.min(400, tail.length())));
+            require(log(f).get(0).equals("follow REFUSED [the same command is already running]"),
+                    "fixE: the peer turn's follow is refused as a duplicate " + log(f));
+            require(order(f) == null && f.pulse().hold() != AutonomyHold.ORDER, "fixE: no order " + order(f));
+            require(working(f) && f.controller.getUserTaskChain().getCurrentTask() == job
+                    && f.controller.getActiveTrackedStep().orElse(null) == step && f.pulse().openRun() == ownRun,
+                    "fixE: her own follow and its tracked step still run");
+            require(Arrays.equals(saved, behavior(f)), "fixE: nothing saved");
+            f.conversation.clearTtsCooldown();
+            f.ticks(1);
+            f.settle();
+            // A real player's follow is the order (fix D).
+            talk(f, "follow me", command("follow"), EMPTY);
+            require(!working(f) && order(f) == CompanionDefaultState.FOLLOW_OWNER,
+                    "fixE: the player's follow is the order " + log(f));
+            require(log(f).contains("follow CANCELLED"), "fixE: her own follow is cut off " + log(f));
+            f.ticks(3);
+            require(body(f) == ACTIVE.get(CompanionDefaultState.FOLLOW_OWNER), "fixE: she follows the owner");
         }
     }
 
