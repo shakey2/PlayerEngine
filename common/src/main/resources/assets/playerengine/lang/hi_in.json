@@ -104,6 +104,8 @@
   "message.playerengine.budget.status.no_joules_data": "कोई कैश्ड Joules डेटा नहीं है।",
   "message.playerengine.budget.status.joules_entry": "  %s: joules=%s patron=%s age=%ss",
   "message.playerengine.budget.status.patron_none": "कोई नहीं",
+  "message.playerengine.suggestions.status.player_settings_unreadable": "  इस खिलाड़ी की सेटिंग पढ़ी नहीं जा सकीं। फ़ाइल ठीक होने तक कोई मॉडल नहीं सुझाया जाता।",
+  "message.playerengine.suggestions.status.player_routing_off": "इस खिलाड़ी के लिए मॉडल रूटिंग बंद है। कोई मॉडल नहीं सुझाया जाता।",
   "message.playerengine.budget.saved": "%s (%s में सहेजा गया)।",
   "message.playerengine.budget.field.soft_calls": "softBudgetCallsPerWindow=%s (0=अक्षम)",
   "message.playerengine.budget.field.hard_calls": "hardBudgetCallsPerWindow=%s (0=अक्षम)",

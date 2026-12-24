@@ -104,6 +104,8 @@
   "message.playerengine.budget.status.no_joules_data": "Aucune donnée Joules en cache.",
   "message.playerengine.budget.status.joules_entry": "  %s : joules=%s patron=%s age=%ss",
   "message.playerengine.budget.status.patron_none": "aucun",
+  "message.playerengine.suggestions.status.player_settings_unreadable": "  Les paramètres de ce joueur n’ont pas pu être lus. Aucun modèle n’est suggéré tant que le fichier n’est pas réparé.",
+  "message.playerengine.suggestions.status.player_routing_off": "Le routage des modèles est désactivé pour ce joueur. Aucun modèle n’est suggéré.",
   "message.playerengine.budget.saved": "%s (sauvegardé dans %s).",
   "message.playerengine.budget.field.soft_calls": "softBudgetCallsPerWindow=%s (0=désactivé)",
   "message.playerengine.budget.field.hard_calls": "hardBudgetCallsPerWindow=%s (0=désactivé)",

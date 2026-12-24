@@ -37,6 +37,8 @@ public final class Player2NpcOwnerSettingsReader {
     public static final String KEY_SUGGESTION_PRESET = SuggestionContext.KEY_SUGGESTION_PRESET;
     /** Plain key: the player's "avoid DeepSeek surge pricing" switch (boolean, default on). */
     public static final String KEY_SURGE_ROUTING = SuggestionContext.KEY_SURGE_ROUTING;
+    /** Plain key: the player's model routing switch (boolean, default on). */
+    public static final String KEY_MODEL_ROUTING = "modelRouting";
     /** A routing-settings file larger than this is treated as unreadable. */
     private static final int MAX_ROUTING_SETTINGS_BYTES = 1 << 20;
 
@@ -108,7 +110,7 @@ public final class Player2NpcOwnerSettingsReader {
     }
 
     /**
-     * The payer's two routing settings, read by owner UUID from an explicit world root (no server needed, so a unit
+     * The payer's routing settings, read by owner UUID from an explicit world root (no server needed, so a unit
      * test or a request without a server can use it). Re-read from disk on each call; the file is never rewritten.
      *
      * <ul>
@@ -116,8 +118,9 @@ public final class Player2NpcOwnerSettingsReader {
      *   <li>{@code suggestionPreset}: missing, blank or not a string gives {@code server_default}; any other string
      *       is returned as written so status can say why it wasn't used.</li>
      *   <li>{@code surgeRouting}: a JSON boolean; missing or any other value gives {@code true}.</li>
+     *   <li>{@code modelRouting}: off only for the JSON boolean {@code false}; missing or any other value is on.</li>
      *   <li>A file that can't be read, isn't valid JSON or isn't an object gives
-     *       {@link SuggestionContext.RoutingSettings#unreadableDefaults()}.</li>
+     *       {@link SuggestionContext.RoutingSettings#unreadableDefaults()}, which has model routing off.</li>
      * </ul>
      */
     public static SuggestionContext.RoutingSettings routingSettings(Path worldRoot, UUID ownerUuid) {
@@ -126,7 +129,7 @@ public final class Player2NpcOwnerSettingsReader {
             return SuggestionContext.RoutingSettings.defaults();
         }
         if (!Files.isRegularFile(path)) {
-            LOGGER.warn("Routing settings at {} are not a regular file; using defaults.", path);
+            LOGGER.warn("Routing settings at {} are not a regular file; no model is suggested.", path);
             return SuggestionContext.RoutingSettings.unreadableDefaults();
         }
         try (InputStream in = Files.newInputStream(path)) {
@@ -151,9 +154,15 @@ public final class Player2NpcOwnerSettingsReader {
                     && surgeElement.getAsJsonPrimitive().isBoolean()) {
                 surge = surgeElement.getAsBoolean();
             }
-            return new SuggestionContext.RoutingSettings(preset, surge, false);
+            boolean modelRouting = true;
+            JsonElement routingElement = root.get(KEY_MODEL_ROUTING);
+            if (routingElement != null && routingElement.isJsonPrimitive()
+                    && routingElement.getAsJsonPrimitive().isBoolean()) {
+                modelRouting = routingElement.getAsBoolean();
+            }
+            return new SuggestionContext.RoutingSettings(preset, surge, false, modelRouting);
         } catch (IOException | RuntimeException e) {
-            LOGGER.warn("Failed reading routing settings at {}; using defaults.", path);
+            LOGGER.warn("Failed reading routing settings at {}; no model is suggested.", path);
             return SuggestionContext.RoutingSettings.unreadableDefaults();
         }
     }
