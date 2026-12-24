@@ -10,12 +10,16 @@ import com.player2.playerengine.modintelligence.enrich.ModelBlacklist;
 import com.player2.playerengine.player2api.AiTaskClass;
 import com.player2.playerengine.player2api.ConversationHistory;
 import com.player2.playerengine.player2api.LogEgressGuard;
+import com.player2.playerengine.player2api.OfflineWorldFixtures;
+import com.player2.playerengine.player2api.Player2NpcPersistencePaths;
 import com.player2.playerengine.player2api.Player2APIService;
 import com.player2.playerengine.player2api.Player2PayerResolution;
 import com.player2.playerengine.player2api.Player2ProxyClientHandler;
 import com.player2.playerengine.player2api.Player2ProxyRequestCodec;
 import com.player2.playerengine.player2api.Player2ResponseModelLogger;
+import com.player2.playerengine.player2api.config.Player2PayerMode;
 import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
+import com.player2.playerengine.player2api.config.Player2ServerRuntimeConfig;
 import com.player2.playerengine.player2api.config.RoutingSelfTestSupport;
 import com.player2.playerengine.player2api.routing.ChatRequestRouting;
 import com.player2.playerengine.player2api.routing.ModelSuggestionResolver;
@@ -60,6 +64,10 @@ import java.util.function.Function;
  * {@code mod-knowledge} with the resolver's pick, the ingestion timeout, the owner's stored token and the capped
  * {@code json_object} body; the deep check (C8) goes through the real service path as {@code finding-actions};
  * and 2 threads x 50 requests with alternating features through ONE service never mix headers.
+ *
+ * <p>Routing off: with {@code modelRouting} false in the payer's settings file, the chat, memory and mod-knowledge
+ * clients, the 402 resend and the client relay send {@code player2-resource} without
+ * {@code player2-suggested-model}, under both payer modes, for an online payer and for saved sign-ins.
  */
 public final class Player2TransportHeadersSelfTest {
     private static final String CHAT = Player2HTTPUtils.CHAT_COMPLETIONS_ENDPOINT;
@@ -103,6 +111,13 @@ public final class Player2TransportHeadersSelfTest {
             deepCheckCarriesFindingActions();
             concurrentRequestsThroughOneService();
         });
+        for (Player2PayerMode mode : Player2PayerMode.values()) {
+            RoutingSelfTestSupport.withIsolatedRoot(() -> {
+                require(ModelSuggestionStore.reload().state() == ModelSuggestionStore.State.READY,
+                        "built-in presets must load in the isolated root");
+                routingOffSendsNoSuggestion(mode);
+            });
+        }
         System.out.println("Player2TransportHeadersSelfTest: PASS");
     }
 
@@ -672,6 +687,140 @@ public final class Player2TransportHeadersSelfTest {
             require(java.util.Objects.equals(expectedSuggestion.get(marker), sent.headers.get("player2-suggested-model")),
                     "suggestion header matches its own feature");
         }
+    }
+
+    // ---------------------------------------------------------------- routing off
+
+    private static final Set<String> FEATURE_ONLY_HEADERS = Set.of("player2-game-key", "Authorization",
+            "player2-resource");
+
+    private static void routingOffSendsNoSuggestion(Player2PayerMode mode) throws Exception {
+        Player2ServerRuntimeConfig cfg = Player2ServerConfigHolder.copyCurrent();
+        cfg.setPayerMode(mode);
+        require(Player2ServerConfigHolder.setAndSaveChecked(cfg), "fixture: payer mode saved");
+        java.nio.file.Path world = java.nio.file.Files.createTempDirectory("pe-transport-off-");
+        try {
+            UUID ownerId = UUID.randomUUID();
+            List<net.minecraft.server.level.ServerPlayer> online = new ArrayList<>();
+            net.minecraft.server.MinecraftServer server = OfflineWorldFixtures.server(world, online);
+            net.minecraft.server.level.ServerPlayer player =
+                    OfflineWorldFixtures.player(server, ownerId, "Switched" + mode.ordinal());
+            online.add(player);
+            var onlinePayer = new Player2PayerResolution.ApiBillingContext(player, null);
+            var savedWithId = new Player2PayerResolution.ApiBillingContext(null, "Saved", ownerId);
+            var savedByName = new Player2PayerResolution.ApiBillingContext(null, "Saved");
+            var nameList = Player2NpcPersistencePaths.serverUsernameUuidCacheFile(world);
+            java.nio.file.Files.createDirectories(nameList.getParent());
+            java.nio.file.Files.writeString(nameList, "{\"byLowerName\":{\"saved\":\"" + ownerId + "\"}}");
+
+            var settings = Player2NpcPersistencePaths.userSettingsFile(world, ownerId);
+            java.nio.file.Files.createDirectories(settings.getParent());
+
+            var payers = List.of(onlinePayer, savedWithId, savedByName);
+            // Control: switched on, the same calls do carry a suggestion.
+            java.nio.file.Files.writeString(settings, "{\"modelRouting\":true}");
+            for (var billing : payers) {
+                for (Captured sent : everyClient(server, billing)) {
+                    requireHeaderNames(sent, ROUTED_HEADERS, mode + " routing on");
+                }
+            }
+
+            java.nio.file.Files.writeString(settings, "{\"modelRouting\":false}");
+            for (var billing : payers) {
+                List<Captured> sends = everyClient(server, billing);
+                for (Captured sent : sends) {
+                    requireHeaderNames(sent, FEATURE_ONLY_HEADERS, mode + " routing off");
+                }
+                Set<String> features = sends.stream().map(c -> c.headers.get("player2-resource"))
+                        .collect(java.util.stream.Collectors.toSet());
+                require(features.equals(java.util.Arrays.stream(Player2Feature.values()).map(Player2Feature::key)
+                        .collect(java.util.stream.Collectors.toSet())), "every feature keeps its key: " + features);
+            }
+
+            // Ownerless mod knowledge with players online bills the first of them.
+            FakeTransport first = new FakeTransport();
+            first.replyContent = "{}";
+            try (var ignored = Player2HTTPUtils.installTestTransport(first)) {
+                ModIntelligenceEnrichmentClient.complete(server, enrichmentHistory());
+            }
+            require(first.sends.size() == 1, "one ownerless mod-knowledge send");
+            requireHeaderNames(first.sends.get(0), FEATURE_ONLY_HEADERS, mode + " first online player");
+
+            routingOffResendAndRelay(world, onlinePayer);
+        } finally {
+            RoutingSelfTestSupport.deleteTree(world);
+        }
+    }
+
+    /**
+     * One chat completion per feature, then the memory and mod-knowledge clients, all billed to {@code payer}. An
+     * online payer's chats go through the real service; a saved sign-in without a controller has no world there, so
+     * its chats take the resolver and the stored-token send. Returns the chat completion sends.
+     */
+    private static List<Captured> everyClient(net.minecraft.server.MinecraftServer server,
+            Player2PayerResolution.ApiBillingContext payer) throws Exception {
+        FakeTransport fake = new FakeTransport();
+        fake.replyContent = "{}";
+        Player2APIService service = new Player2APIService(null, GAME_KEY) {
+            @Override
+            public Player2PayerResolution.ApiBillingContext billingOrFallback() {
+                return payer;
+            }
+        };
+        try (var ignored = Player2HTTPUtils.installTestTransport(fake)) {
+            if (payer.onlinePayer() != null) {
+                for (Player2Feature feature : Player2Feature.values()) {
+                    ConversationHistory history = new ConversationHistory("system");
+                    history.addUserMessage("hello", null);
+                    service.completeConversationToString(history, AiTaskClass.SUMMARIZATION, feature);
+                }
+            } else {
+                for (Player2Feature feature : Player2Feature.values()) {
+                    Player2HTTPUtils.sendRequestWithStoredToken(payer.storedTokenUsername(), GAME_KEY, CHAT,
+                            "POST", chatBody("saved"), Player2HTTPUtils.DEFAULT_READ_TIMEOUT_MS,
+                            ModelSuggestionResolver.resolve(feature, SuggestionContext.from(
+                                    server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT),
+                                    payer, null, Player2ServerConfigHolder.get())).routing());
+                }
+            }
+            ConversationHistory memory = new ConversationHistory("Extract durable facts as JSON.");
+            memory.addUserMessage("The owner keeps their diamonds in the north chest.", null);
+            MemoryLlmClient.complete(server, payer, memory);
+            ModIntelligenceEnrichmentClient.complete(server, payer, enrichmentHistory());
+        }
+        List<Captured> chats = fake.sends.stream().filter(c -> CHAT.equals(c.endpoint)).toList();
+        require(chats.size() == Player2Feature.values().length + 2, "one send per chat feature, memory and mod "
+                + "knowledge, got " + chats.size());
+        return chats;
+    }
+
+    /** The 402 account-switch resend and a request relayed through the player's computer. */
+    private static void routingOffResendAndRelay(java.nio.file.Path world,
+            Player2PayerResolution.ApiBillingContext onlinePayer) throws Exception {
+        ChatRequestRouting off = ModelSuggestionResolver.resolve(Player2Feature.DOING_TASKS,
+                SuggestionContext.from(world, onlinePayer, null, Player2ServerConfigHolder.get())).routing();
+        FakeTransport resend = new FakeTransport();
+        resend.tokens = rotatingTokens("off-1", "off-2");
+        resend.failures.add(new HttpApiException("insufficient credits", 402));
+        try (var ignored = Player2HTTPUtils.installTestTransport(resend)) {
+            Player2HTTPUtils.sendAs(subject("OffSwitch" + UUID.randomUUID()), GAME_KEY, CHAT, "POST",
+                    chatBody("402"), Player2HTTPUtils.DEFAULT_READ_TIMEOUT_MS, off);
+        }
+        require(resend.sends.size() == 2, "routing off: the account switch resends once");
+        for (Captured sent : resend.sends) {
+            requireHeaderNames(sent, FEATURE_ONLY_HEADERS, "routing off 402");
+        }
+
+        FriendlyByteBuf wire = new FriendlyByteBuf(Unpooled.buffer());
+        Player2ProxyRequestCodec.encodeRequest(wire, new Player2ProxyRequestCodec.ProxyRequest("req-off", GAME_KEY,
+                "POST", CHAT, chatBody("relay").toString().getBytes(StandardCharsets.UTF_8), Optional.of(off)));
+        FakeTransport relay = new FakeTransport();
+        try (var ignored = Player2HTTPUtils.installTestTransport(relay)) {
+            require(Player2ProxyClientHandler.execute(Player2ProxyRequestCodec.decodeRequest(wire),
+                    subject("OffRelay")).success(), "relayed request succeeds");
+        }
+        requireHeaderNames(relay.sends.get(0), FEATURE_ONLY_HEADERS, "routing off relay");
+        require("doing-tasks".equals(relay.sends.get(0).headers.get("player2-resource")), "relay keeps the key");
     }
 
     // ---------------------------------------------------------------- wire

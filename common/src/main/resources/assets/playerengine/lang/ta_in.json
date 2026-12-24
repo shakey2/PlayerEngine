@@ -104,6 +104,8 @@
   "message.playerengine.budget.status.no_joules_data": "கேச் செய்யப்பட்ட Joules தரவு இல்லை.",
   "message.playerengine.budget.status.joules_entry": "  %s: joules=%s patron=%s age=%ss",
   "message.playerengine.budget.status.patron_none": "இல்லை",
+  "message.playerengine.suggestions.status.player_settings_unreadable": "  இந்த வீரரின் அமைப்புகளைப் படிக்க முடியவில்லை. கோப்பு சரிசெய்யப்படும் வரை எந்த மாதிரியும் பரிந்துரைக்கப்படாது.",
+  "message.playerengine.suggestions.status.player_routing_off": "இந்த வீரருக்கு மாதிரி வழித்தடம் நிறுத்தப்பட்டுள்ளது. எந்த மாதிரியும் பரிந்துரைக்கப்படவில்லை.",
   "message.playerengine.budget.saved": "%s (%s இல் சேமிக்கப்பட்டது).",
   "message.playerengine.budget.field.soft_calls": "softBudgetCallsPerWindow=%s (0=முடக்கப்பட்டது)",
   "message.playerengine.budget.field.hard_calls": "hardBudgetCallsPerWindow=%s (0=முடக்கப்பட்டது)",

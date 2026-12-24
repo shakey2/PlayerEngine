@@ -213,6 +213,12 @@ public final class SuggestionCommands {
             send(source, Component.translatable(KEY + "status.player_settings_unreadable")
                     .withStyle(ChatFormatting.YELLOW));
         }
+        // With routing off no preset applies, so the preset, choice and per-feature lines are left out.
+        if (!ctx.modelRouting()) {
+            send(source, Component.translatable(KEY + "status.player_routing_off"));
+            surgeAndPatronLines(source, ctx);
+            return;
+        }
         boolean wantsServerDefault = SuggestionContext.SERVER_DEFAULT.equals(ctx.savedPresetId());
         send(source, Component.translatable(KEY + "status.player_requested", wantsServerDefault
                 ? Component.translatable(KEY + "status.server_default_label") : Component.literal(ctx.savedPresetId())));
@@ -234,10 +240,7 @@ public final class SuggestionCommands {
                         .withStyle(ChatFormatting.YELLOW));
             }
         }
-        send(source, Component.translatable(KEY + "status.player_surge", Component.translatable(
-                ctx.surgeRouting() ? KEY + "status.on" : KEY + "status.off")));
-        send(source, Component.translatable(ctx.confirmedPatron()
-                ? KEY + "status.patron_confirmed" : KEY + "status.patron_not_confirmed"));
+        surgeAndPatronLines(source, ctx);
 
         send(source, Component.translatable(KEY + "status.features_header"));
         for (Player2Feature feature : Player2Feature.values()) {
@@ -247,6 +250,13 @@ public final class SuggestionCommands {
                     ? Component.translatable(KEY + "status.feature_none", feature.key())
                     : Component.translatable(KEY + "status.feature_suggested", feature.key(), suggested));
         }
+    }
+
+    private static void surgeAndPatronLines(CommandSourceStack source, SuggestionContext ctx) {
+        send(source, Component.translatable(KEY + "status.player_surge", Component.translatable(
+                ctx.surgeRouting() ? KEY + "status.on" : KEY + "status.off")));
+        send(source, Component.translatable(ctx.confirmedPatron()
+                ? KEY + "status.patron_confirmed" : KEY + "status.patron_not_confirmed"));
     }
 
     // ---- list ----

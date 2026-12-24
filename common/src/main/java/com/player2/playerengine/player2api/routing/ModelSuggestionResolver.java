@@ -13,6 +13,7 @@ import java.util.Objects;
  * Picks the suggested model (and the non-patron suggestion) for one chat request from the payer's preset,
  * the patron column and the UTC surge schedule. Deterministic, offline, one snapshot and at most one clock
  * read per pick (R6; Codex round 1 G1, round 2 R2-1). Logs one INFO line per pick (disk only, R10).
+ * A payer with model routing off gets no suggestion at all, only the feature key.
  *
  * <p>Preset choice (R5, no lock): the paying player's saved preset if it is loaded; otherwise the server default
  * ({@code defaultSuggestionPreset}, factory {@code balance-a}), which also covers an unidentified payer; otherwise
@@ -73,6 +74,11 @@ public final class ModelSuggestionResolver {
             ModelSuggestionStore.SuggestionSnapshot snapshot, @Nullable Instant now) {
         Objects.requireNonNull(feature, "feature");
         String payerLabel = ctx != null ? ctx.payerLabel() : null;
+        // The payer's switch comes first: with routing off no preset is read and nothing is suggested.
+        if (ctx != null && !ctx.modelRouting()) {
+            LOGGER.info("Player2 suggestion pick: feature={} reason=ROUTING_OFF payer={}", feature.key(), payerLabel);
+            return SuggestionPick.routingOff(feature, payerLabel);
+        }
         if (ctx == null || snapshot == null || snapshot.state() != ModelSuggestionStore.State.READY) {
             return SuggestionPick.unavailable(feature, payerLabel);
         }

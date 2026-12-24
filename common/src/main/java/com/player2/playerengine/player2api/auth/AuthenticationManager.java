@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import com.player2.playerengine.player2api.utils.HTTPUtils;
 import com.player2.playerengine.player2api.utils.HttpApiException;
 import com.player2.playerengine.player2api.utils.LocalAPIDiscovery;
+import com.player2.playerengine.player2api.utils.RepeatedCheckLog;
 import com.player2.playerengine.util.ExecutorShutdown;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -28,6 +29,8 @@ public class AuthenticationManager {
     private final Map<AuthKey, CompletableFuture<String>> ongoingAuths = new ConcurrentHashMap<>();
     private final Map<AuthKey, String> ongoingVerificationUrls = new ConcurrentHashMap<>();
     private final Map<AuthKey, ScheduledFuture<?>> pollingTasks = new ConcurrentHashMap<>();
+    /** Last warning of {@link #hasApiConnection} per player and client id, so repeated checks stay quiet. */
+    private final RepeatedCheckLog connectionCheckLog = new RepeatedCheckLog();
 
     public static AuthenticationManager getInstance() {
         return INSTANCE;
@@ -55,6 +58,7 @@ public class AuthenticationManager {
      */
     public static synchronized void shutdownAndReset() {
         INSTANCE.cancelOutstandingAuths();
+        INSTANCE.connectionCheckLog.clear();
 
         ExecutorService previousAuthExecutor = authExecutor;
         ScheduledExecutorService previousPollingExecutor = pollingExecutor;
@@ -117,18 +121,36 @@ public class AuthenticationManager {
         return tryLocalAuth(player, clientId, false);
     }
 
-    private boolean tryLocalAuth(Player player, String clientId, boolean notifyOnFirstStore) {
+    /** The request of one local check: the p2Key, {@code null} when there is no app or no key. */
+    @FunctionalInterface
+    interface LocalAuthRequest {
+        String requestToken(String clientId) throws Exception;
+    }
+
+    private boolean tryLocalAuth(Player player, String clientId, boolean joinCheck) {
+        return tryLocalAuth(player, clientId, joinCheck, this::requestLocalAuthToken);
+    }
+
+    /**
+     * The local check and its log lines. The join check ({@link #checkAuth}) logs every time and tells the player
+     * about a first sign-in. {@link #hasApiConnection} is repeated every few seconds, so it writes no start line
+     * and warns only when the reason changes. Neither changes what is returned. Package-private for the self-test.
+     */
+    boolean tryLocalAuth(Player player, String clientId, boolean joinCheck, LocalAuthRequest request) {
         if (player == null || clientId == null || clientId.isBlank()) {
             return false;
         }
         AuthKey authKey = new AuthKey(player.getUUID(), clientId);
         String username = player.getName().getString();
         try {
-            LOGGER.info("Attempting local login check for {}", authKey);
-            String p2Key = requestLocalAuthToken(clientId);
+            if (joinCheck) {
+                LOGGER.info("Attempting local login check for {}", authKey);
+            }
+            String p2Key = request.requestToken(clientId);
+            connectionCheckLog.forget(authKey);
             if (p2Key != null) {
                 LOGGER.info("Detected relogin for {}", authKey);
-                if (notifyOnFirstStore && TokenStorage.getToken(username, clientId).isEmpty()) {
+                if (joinCheck && TokenStorage.getToken(username, clientId).isEmpty()) {
                     player.sendSystemMessage(Component.translatable("message.playerengine.auth.success", clientId));
                 }
 //                    else {
@@ -138,9 +160,25 @@ public class AuthenticationManager {
                 return true;
             }
         } catch (Exception e) {
-            LOGGER.warn("Local login check for {} failed. Error: {}", authKey, e.getMessage());
+            if (joinCheck) {
+                LOGGER.warn("Local login check for {} failed. Error: {}", authKey, e.getMessage());
+            } else {
+                String reason = quietFailureReason(e);
+                if (connectionCheckLog.isNews(authKey, reason)) {
+                    LOGGER.warn("Local login check for {} failed. Error: {}", authKey, reason);
+                }
+            }
         }
         return false;
+    }
+
+    /**
+     * What a repeated check may log about a failure. {@link HttpApiException} messages are written by the mod and
+     * carry no response text. Any other exception message can quote the reply or an address (and so a key or a
+     * link), so only its type is logged.
+     */
+    private static String quietFailureReason(Exception e) {
+        return e instanceof HttpApiException ? e.getMessage() : e.getClass().getSimpleName();
     }
 
     private String requestLocalAuthToken(String clientId) throws Exception {

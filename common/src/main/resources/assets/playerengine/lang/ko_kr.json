@@ -116,6 +116,8 @@
   "message.playerengine.budget.status.no_joules_data": "캐시된 Joules 데이터가 없습니다.",
   "message.playerengine.budget.status.joules_entry": "  %s: joules=%s patron=%s age=%s초",
   "message.playerengine.budget.status.patron_none": "없음",
+  "message.playerengine.suggestions.status.player_settings_unreadable": "  이 플레이어의 설정을 읽지 못했습니다. 파일이 복구될 때까지 모델을 추천하지 않습니다.",
+  "message.playerengine.suggestions.status.player_routing_off": "이 플레이어는 모델 라우팅이 꺼져 있습니다. 추천되는 모델이 없습니다.",
 
   "message.playerengine.budget.saved": "%s (%s에 저장됨).",
   "message.playerengine.budget.field.soft_calls": "softBudgetCallsPerWindow=%s (0=비활성화)",

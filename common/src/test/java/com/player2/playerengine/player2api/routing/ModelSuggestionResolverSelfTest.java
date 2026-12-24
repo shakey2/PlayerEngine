@@ -307,12 +307,12 @@ public final class ModelSuggestionResolverSelfTest {
 
     private static SuggestionContext withPreset(SuggestionContext base, String preset) {
         return new SuggestionContext(base.payerUuid(), base.payerLabel(), base.payerMode(), base.confirmedPatron(), preset,
-                base.surgeRouting(), base.settingsUnreadable());
+                base.surgeRouting(), base.settingsUnreadable(), base.modelRouting());
     }
 
     private static SuggestionContext withPatron(SuggestionContext base, boolean patron) {
         return new SuggestionContext(base.payerUuid(), base.payerLabel(), base.payerMode(), patron, base.savedPresetId(),
-                base.surgeRouting(), base.settingsUnreadable());
+                base.surgeRouting(), base.settingsUnreadable(), base.modelRouting());
     }
 
     // ---------------------------------------------------------------------------------------------------------
@@ -393,8 +393,11 @@ public final class ModelSuggestionResolverSelfTest {
                 check(java.util.Arrays.equals(bytes, Files.readAllBytes(target)), "never rewritten: " + label);
                 SuggestionContext viaContext = SuggestionContext.from(world, billing, null, thresholds);
                 checkEquals(shape[3], viaContext.settingsUnreadable(), "context flag for " + label);
-                // Whatever the file says, the request still gets a suggestion (fail open to the server default).
-                check(suggestion(Player2Feature.DOING_TASKS, viaContext, plain, OUTSIDE) != null, "request still goes out: " + label);
+                // A readable file gets a suggestion (fail open to the server default). A damaged one gets none: whether
+                // the player had routing off can't be known.
+                checkEquals(shape[3], !viaContext.modelRouting(), "routing off for " + label);
+                checkEquals(shape[3], suggestion(Player2Feature.DOING_TASKS, viaContext, plain, OUTSIDE) == null,
+                        "suggestion only for a readable file: " + label);
             }
             // A directory where the file should be, and a file over the size cap.
             Files.delete(settingsFile(world, owner));
@@ -420,7 +423,7 @@ public final class ModelSuggestionResolverSelfTest {
         BudgetThresholds thresholds = RoutingTestSupport.thresholds(60);
         java.util.function.BiFunction<Path, UUID, SuggestionContext.RoutingSettings> reader = (root, uuid) -> {
             calls.incrementAndGet();
-            return new SuggestionContext.RoutingSettings("budget-b", false, false);
+            return new SuggestionContext.RoutingSettings("budget-b", false, false, true);
         };
         SuggestionContext viaSeam = SuggestionContext.from(Path.of("w"), known, null, thresholds, reader);
         checkEquals("budget-b", viaSeam.savedPresetId(), "reader result used");
@@ -432,7 +435,8 @@ public final class ModelSuggestionResolverSelfTest {
         SuggestionContext failing = SuggestionContext.from(Path.of("w"), known, null, thresholds, (root, uuid) -> {
             throw new IllegalStateException("simulated");
         });
-        check(failing.settingsUnreadable() && failing.surgeRouting(), "a throwing reader gives the unreadable defaults");
+        check(failing.settingsUnreadable() && failing.surgeRouting() && !failing.modelRouting(),
+                "a throwing reader gives the unreadable defaults, with routing off");
         checkEquals(SuggestionContext.SERVER_DEFAULT, failing.savedPresetId(), "server default");
         SuggestionContext nullResult = SuggestionContext.from(Path.of("w"), known, null, thresholds, (root, uuid) -> null);
         checkEquals(SuggestionContext.SERVER_DEFAULT, nullResult.savedPresetId(), "a null result means defaults");

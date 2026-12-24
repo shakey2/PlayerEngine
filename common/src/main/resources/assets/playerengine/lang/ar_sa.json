@@ -116,6 +116,8 @@
   "message.playerengine.budget.status.no_joules_data": "لا توجد بيانات Joules مخزّنة مؤقتًا.",
   "message.playerengine.budget.status.joules_entry": "  %s: joules=%s patron=%s age=%ss",
   "message.playerengine.budget.status.patron_none": "none",
+  "message.playerengine.suggestions.status.player_settings_unreadable": "  تعذرت قراءة إعدادات هذا اللاعب. لن يُقترح أي نموذج حتى يتم إصلاح الملف.",
+  "message.playerengine.suggestions.status.player_routing_off": "توجيه النماذج متوقف لهذا اللاعب. لا يُقترح أي نموذج.",
 
   "message.playerengine.budget.saved": "%s (تم الحفظ في %s).",
   "message.playerengine.budget.field.soft_calls": "softBudgetCallsPerWindow=%s (0=معطّل)",

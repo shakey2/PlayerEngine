@@ -29,6 +29,10 @@ public class LocalAPIDiscovery {
     private static final String PORT_FILE_NAME = "api.port";
     private static final int DEFAULT_PORT = 4315;
 
+    /** Discovery runs on every check and send, so each line is written only when the state changes. */
+    private static final RepeatedCheckLog STATE_LOG = new RepeatedCheckLog();
+    private static final String STATE_KEY = "local-api";
+
     /**
      * Returns the local API base URL (e.g. "http://127.0.0.1:4315") if the
      * Player2 app is running, or null if it is not detected.
@@ -38,9 +42,15 @@ public class LocalAPIDiscovery {
         if (portFile == null) {
             return null;
         }
+        return getLocalApiUrl(portFile);
+    }
 
+    /** {@link #getLocalApiUrl()} for an explicit port file (used by the self-test). */
+    public static String getLocalApiUrl(Path portFile) {
         if (!Files.exists(portFile)) {
-            LOGGER.debug("Player2 local API port file not found at: {}", portFile);
+            if (STATE_LOG.isNews(STATE_KEY, "missing")) {
+                LOGGER.debug("Player2 local API port file not found at: {}", portFile);
+            }
             return null;
         }
 
@@ -48,13 +58,20 @@ public class LocalAPIDiscovery {
             String content = Files.readString(portFile).trim();
             int port = Integer.parseInt(content);
             String url = "http://127.0.0.1:" + port;
-            LOGGER.debug("Discovered local Player2 API at: {}", url);
+            if (STATE_LOG.isNews(STATE_KEY, "found:" + port)) {
+                LOGGER.debug("Discovered local Player2 API on port {}", port);
+            }
             return url;
         } catch (IOException e) {
-            LOGGER.warn("Failed to read Player2 API port file: {}", e.getMessage());
+            if (STATE_LOG.isNews(STATE_KEY, "read-failed:" + e.getClass().getSimpleName())) {
+                LOGGER.warn("Failed to read Player2 API port file: {}", e.getMessage());
+            }
             return null;
         } catch (NumberFormatException e) {
-            LOGGER.warn("Player2 API port file contains invalid port number: {}", e.getMessage());
+            // The exception message quotes the file content, which is not logged.
+            if (STATE_LOG.isNews(STATE_KEY, "invalid-port")) {
+                LOGGER.warn("Player2 API port file contains an invalid port number.");
+            }
             return null;
         }
     }
@@ -103,7 +120,9 @@ public class LocalAPIDiscovery {
                 return null;
             }
         } catch (Exception e) {
-            LOGGER.warn("Failed to determine Player2 API port file path: {}", e.getMessage());
+            if (STATE_LOG.isNews(STATE_KEY, "path-failed:" + e.getClass().getSimpleName())) {
+                LOGGER.warn("Failed to determine Player2 API port file path: {}", e.getMessage());
+            }
             return null;
         }
     }

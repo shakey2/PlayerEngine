@@ -116,6 +116,8 @@
   "message.playerengine.budget.status.no_joules_data": "キャッシュされたJoulesデータはありません。",
   "message.playerengine.budget.status.joules_entry": "  %s: joules=%s patron=%s age=%ss",
   "message.playerengine.budget.status.patron_none": "none",
+  "message.playerengine.suggestions.status.player_settings_unreadable": "  このプレイヤーの設定を読み込めませんでした。ファイルが修復されるまで、モデルは提案されません。",
+  "message.playerengine.suggestions.status.player_routing_off": "このプレイヤーはモデルルーティングがオフです。モデルは提案されません。",
 
   "message.playerengine.budget.saved": "%s（%sに保存しました）。",
   "message.playerengine.budget.field.soft_calls": "softBudgetCallsPerWindow=%s (0=無効)",

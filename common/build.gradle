@@ -321,7 +321,9 @@ def player2RoutingSelfTestClasses = [
         legacyProfileRoutingMigrationSelfTest : 'com.player2.playerengine.player2api.config.LegacyProfileRoutingMigrationSelfTest',
         budgetSoftLimitStopSelfTest           : 'com.player2.playerengine.player2api.BudgetSoftLimitStopSelfTest',
         settingsFailOpenSelfTest              : 'com.player2.playerengine.player2api.SettingsFailOpenSelfTest',
-        playerEngineHelpCoverageSelfTest      : 'com.player2.playerengine.help.PlayerEngineHelpCoverageSelfTest'
+        playerEngineHelpCoverageSelfTest      : 'com.player2.playerengine.help.PlayerEngineHelpCoverageSelfTest',
+        routingOffSelfTest                    : 'com.player2.playerengine.player2api.routing.RoutingOffSelfTest',
+        connectionCheckLogSelfTest            : 'com.player2.playerengine.player2api.auth.ConnectionCheckLogSelfTest'
 ]
 
 def player2RoutingSelfTests = []

@@ -10,6 +10,7 @@ import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.storage.LevelResource;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.Nullable;
@@ -35,7 +36,7 @@ public final class Player2NpcInitiatorUuidResolve {
                 return sp.getUUID();
             }
         }
-        UUID fromFile = lookupUuidFromServerUsernameCache(server, trimmed);
+        UUID fromFile = lookupUuidFromServerUsernameCache(server.getWorldPath(LevelResource.ROOT), trimmed);
         if (fromFile != null) {
             return fromFile;
         }
@@ -55,11 +56,14 @@ public final class Player2NpcInitiatorUuidResolve {
 
     /**
      * Reads {@link Player2NpcPersistencePaths#SERVER_USERNAME_UUID_CACHE_FILE_NAME}; must stay aligned with
-     * Player2NPC {@code ServerUsernameUuidCache} JSON layout.
+     * Player2NPC {@code ServerUsernameUuidCache} JSON layout. {@code null} when the name isn't in the world's list.
      */
     @Nullable
-    private static UUID lookupUuidFromServerUsernameCache(MinecraftServer server, String username) {
-        Path path = Player2NpcPersistencePaths.serverUsernameUuidCacheFile(server);
+    public static UUID lookupUuidFromServerUsernameCache(Path worldRoot, String username) {
+        if (worldRoot == null || username == null || username.isBlank()) {
+            return null;
+        }
+        Path path = Player2NpcPersistencePaths.serverUsernameUuidCacheFile(worldRoot);
         if (!Files.isRegularFile(path)) {
             return null;
         }
@@ -69,7 +73,7 @@ public final class Player2NpcInitiatorUuidResolve {
             if (!root.has("byLowerName")) {
                 return null;
             }
-            String key = username.toLowerCase(Locale.ROOT);
+            String key = username.trim().toLowerCase(Locale.ROOT);
             var byLower = root.getAsJsonObject("byLowerName");
             if (!byLower.has(key)) {
                 return null;

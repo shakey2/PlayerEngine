@@ -243,7 +243,7 @@ final class RoutingTestSupport {
     static SuggestionContext ctx(UUID payer, boolean patron, String savedPreset, boolean surge) {
         return new SuggestionContext(payer, payer == null ? SuggestionContext.UNIDENTIFIED_PAYER_LABEL : "tester",
                 Player2PayerMode.PROMPTER_PAYS, patron,
-                savedPreset == null ? SuggestionContext.SERVER_DEFAULT : savedPreset, surge, false);
+                savedPreset == null ? SuggestionContext.SERVER_DEFAULT : savedPreset, surge, false, true);
     }
 
     static Player2PayerResolution.ApiBillingContext storedTokenBilling(String user, UUID owner) {

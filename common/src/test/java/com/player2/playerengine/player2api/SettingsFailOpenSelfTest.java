@@ -33,12 +33,12 @@ import net.minecraft.network.chat.contents.TranslatableContents;
  * Settings fail open (owner answer 8): a settings file that cannot be read or converted never stops the AI.
  * A malformed or unreadable {@code server_player2.json} loads as defaults and is not rewritten; budget and payment
  * gates are unchanged; {@code suggestions status} says the settings could not be read; a malformed payer
- * {@code user-settings.json} gives default routing settings and is not rewritten. Offline; isolated root.
+ * {@code user-settings.json} still lets the request go, without a suggested model, and is not rewritten. Offline;
+ * isolated root.
  *
  * <p>Pending on later pieces (printed as {@code PENDING}, never counted as a pass, unless
  * {@code -Dplayerengine.selftest.strictPieces=true}): the request reaching the sender with three headers (B, C)
- * and the payer settings reader (C). Not covered: the {@code budget status} line and the per-player status
- * section (both need a live server or player).
+ * and the payer settings reader (C). Not covered: the {@code budget status} line (needs a live server).
  */
 public final class SettingsFailOpenSelfTest {
     private static final String UNREADABLE_KEY = "message.playerengine.suggestions.settings_unreadable";
@@ -335,7 +335,7 @@ public final class SettingsFailOpenSelfTest {
         assertRequestsStillFlow("(ii) unreadable");
     }
 
-    /** (iii) a malformed payer user-settings.json: default routing settings, request still goes, file untouched. */
+    /** (iii) a malformed payer user-settings.json: request still goes, no suggestion, file untouched. */
     private static void malformedPayerSettings() {
         UUID owner = UUID.randomUUID();
         Path worldRoot = root().resolve("world");
@@ -349,11 +349,23 @@ public final class SettingsFailOpenSelfTest {
         SuggestionContext context = SuggestionContext.from(worldRoot, service.billingOrFallback(), null,
                 Player2ServerConfigHolder.get());
         check(SuggestionContext.SERVER_DEFAULT.equals(context.savedPresetId()) && context.surgeRouting(),
-                "(iii) a malformed payer file gives the default routing settings (server_default, surge on)");
+                "(iii) a malformed payer file gives the default preset and surge settings (server_default, surge on)");
+        check(!context.modelRouting(), "(iii) a malformed payer file means no suggestion");
         RoutingSelfTestSupport.dependsOn("WS-C", "(iii) the payer settings reader reports the file as unreadable", () ->
                 check(context.settingsUnreadable(), "settingsUnreadable() is true for a malformed user-settings.json"));
         check(service.sendChatExpectingFailure() == null && service.chatRequests() == 1,
                 "(iii) the request still goes out");
+        ChatRequestRouting sent = service.chatRoutings.get(0);
+        check(sent != null && "summaries-and-labels".equals(sent.featureKey()) && sent.suggestedModel() == null,
+                "(iii) the request keeps its feature key and carries no suggestion: " + sent);
+
+        java.util.List<net.minecraft.server.level.ServerPlayer> online = new ArrayList<>();
+        net.minecraft.server.MinecraftServer server = OfflineWorldFixtures.server(worldRoot, online);
+        net.minecraft.server.level.ServerPlayer payer = OfflineWorldFixtures.player(server, owner, "stored-user");
+        online.add(payer);
+        List<TranslatableContents> status = OfflineWorldFixtures.suggestionStatus(server, payer);
+        check(has(status, S + "status.player_settings_unreadable"), "(iii) status says the file could not be read");
+        check(!has(status, S + "status.feature_suggested"), "(iii) status lists no suggested model");
         check(Arrays.equals(before, readBytes(settings)), "(iii) the payer file bytes are unchanged after the read");
     }
 }

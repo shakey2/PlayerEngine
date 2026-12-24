@@ -116,6 +116,8 @@
   "message.playerengine.budget.status.joules_entry": "  %s: joules=%s patron=%s age=%ss",
   "message.playerengine.budget.status.patron_none": "yok",
 
+  "message.playerengine.suggestions.status.player_settings_unreadable": "  Bu oyuncunun ayarları okunamadı. Dosya onarılana kadar model önerilmeyecek.",
+  "message.playerengine.suggestions.status.player_routing_off": "Bu oyuncu için model yönlendirme kapalı. Model önerilmiyor.",
   "message.playerengine.budget.saved": "%s (%s dosyasına kaydedildi).",
   "message.playerengine.budget.field.soft_calls": "softBudgetCallsPerWindow=%s (0=devre dışı)",
   "message.playerengine.budget.field.hard_calls": "hardBudgetCallsPerWindow=%s (0=devre dışı)",
