@@ -363,9 +363,12 @@ public class AgentSideEffects {
                 activeWorkBeforeDispatch = activeStep
                         .filter(step -> step.getState() == com.player2.playerengine.executor.StepState.RUNNING)
                         .orElse(null);
-                // A player's line is never a duplicate of the same text the companion chose itself (playtest 3, fix D).
+                // A player's line (its turn's frozen requester) is never a duplicate of the same text the companion
+                // chose itself; a line without a player requester, such as an ordinary peer reply, still is (playtest
+                // 3, fixes D and E).
                 ModelCommandReceiptLedger.Claim claim = modelConversationData.getModelCommandReceiptLedger()
-                        .tryClaim(modelCommandKey, run.ownChoice(), activeWorkBeforeDispatch,
+                        .tryClaim(modelCommandKey, run.ownChoice(),
+                                commandRequester != null && !commandRequester.isBlank(), activeWorkBeforeDispatch,
                                 mod.getUserTaskChain().hasActiveForegroundTask());
                 if (claim == null) {
                     LOGGER.info("Suppressing duplicate model command bot={} commandId={}", botUuid,
