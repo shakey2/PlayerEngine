@@ -70,6 +70,7 @@ public final class AutonomyConversationSelfTest {
         run(failures, "hb owner and time", AutonomyConversationSelfTest::envelopeCarriesOwnerAndTime);
         run(failures, "fix1 spoken to", AutonomyConversationSelfTest::spokenToTurnsKeepTheOrdinaryPrompt);
         run(failures, "fix1 owner gap and fixed time", AutonomyConversationSelfTest::ownerGapAndFixedTime);
+        run(failures, "pt3 own aim", AutonomyConversationSelfTest::ownRunsKeepTheirAim);
         if (failures.getSuppressed().length != 0) throw failures;
         require(!AutonomyFixture.hasCaseSelector() || executedCases > 0, "case selector matched no conversation case");
         System.out.println("AutonomyConversationSelfTest: " + (AutonomyFixture.hasCaseSelector() ? "selected" : "all") + " checks passed");
@@ -292,6 +293,43 @@ public final class AutonomyConversationSelfTest {
                     "fix1: after a tick without the owner, a first check: " + next.get("owner"));
             require(!next.has("time"), "fix1: no time in a dimension with fixed time");
         }
+    }
+
+    /** Owner decision 2026-12-24 (playtest 3): her own run's lastActions line carries the reason of its reply. */
+    private static void ownRunsKeepTheirAim() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            AutonomyCommandsSelfTest.meet(f);
+            AutonomyCommandsSelfTest.Probe.register(f);
+            // A player's command, then a step of that request with a reason: neither line gets an aim.
+            AutonomyCommandsSelfTest.say(f, "do two steps", AutonomyCommandsSelfTest.command("probe clean asked"));
+            int continued = f.chats().size();
+            answer(f, "{\"reason\":\"finish the request\",\"command\":\"probe clean step\",\"message\":\"\"}");
+            require(f.envelope(continued).get("autonomy").getAsString().startsWith("You are still working on a request"),
+                    "pt3: a continuation");
+            answer(f, AutonomyFixture.EMPTY);
+            // Her own free-time command with a two-line reason.
+            int own = f.chats().size();
+            answer(f, "{\"reason\":\"obtain furnace\\nfor smelting\",\"command\":\"probe clean own\",\"message\":\"\"}");
+            require(f.envelope(own).get("autonomy").getAsString().startsWith("This is your free time."), "pt3: free time");
+            int next = f.chats().size();
+            answer(f, AutonomyFixture.EMPTY);
+            List<String> actions = List.of(f.envelope(next).get("lastActions").getAsString().split("\n"));
+            require(actions.get(0).startsWith("probe clean own (your aim: obtain furnace for smelting): done, "),
+                    "pt3: the own run's line shows its aim: " + actions);
+            require(actions.stream().anyMatch(line -> line.startsWith("probe clean step: done, "))
+                    && actions.stream().anyMatch(line -> line.startsWith("probe clean asked: done, "))
+                    && actions.stream().filter(line -> line.contains("your aim")).count() == 1,
+                    "pt3: a player's run and a step of a player's request have no aim: " + actions);
+        }
+    }
+
+    /** Scripts the reply of the next request and waits until that request was sent. */
+    private static void answer(AutonomyFixture f, String reply) throws Exception {
+        int before = f.chats().size();
+        f.transport.script(reply, false);
+        f.advanceToRequest(before);
+        f.settle();
+        f.conversation.clearTtsCooldown();
     }
 
     private static void setupHoldUsesReplyButStartsNoLookup() throws Exception {

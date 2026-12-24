@@ -40,6 +40,11 @@ public final class AutonomyRun {
    long jobTick;
    boolean planning;
    long planningTick;
+   /**
+    * The bounded reason of the free-time reply that started an own run, or null (owner decision 2026-12-24, playtest
+    * 3). Model output, shown back to the model as data in its lastActions line; it never changes what runs.
+    */
+   String aim;
 
    AutonomyRun(AutonomyPulse pulse, long id, String commandLine, UUID requester, String requesterName,
                String payerName, long request, AutonomyPulse.TurnKind kind) {

@@ -71,6 +71,7 @@ public final class AutonomyPulseSelfTest {
       runScope();
       actionLogText();
       messageText();
+      ownAims();
       ownerAndTimeText();
       freeTimeGiven();
       reportsAndHeard();
@@ -447,25 +448,66 @@ public final class AutonomyPulseSelfTest {
       check(rig.pulse.openRun() == job, "the running run stays open");
       equal("scan: done, result: 3 cows, 0 s ago", rig.line(0), "log");
       rig.expectNothing(500, "no message by the short command");
+      // Owner decision 2026-12-24 (playtest 3): the order cuts off the own job; a short command then leaves nothing open.
       rig.pulse.ordered(rig.playerRun("hero"));
+      check(rig.pulse.takeJobToCancel() == job, "the order cuts off the own job");
       AutonomyRun held = rig.playerRun("scan");
       rig.end(held, Result.DONE, null);
-      check(rig.pulse.openRun() == job, "the same while held");
+      check(rig.pulse.openRun() != job, "the own job's run stays closed");
    }
 
    private static void orderWhileJobRuns() {
-      for (boolean playersJob : new boolean[] {true, false}) {
-         Rig rig = playersJob ? new Rig() : Rig.inFlight();
-         AutonomyRun job = playersJob ? rig.playerRun("mine dirt 3") : rig.run("mine dirt 3");
-         rig.pulse.jobInstalled(job);
-         rig.foreground = true;
-         AutonomyRun order = rig.playerRun("hero");
-         rig.pulse.ordered(order);
-         rig.end(order, Result.DONE, null);
-         equal(AutonomyHold.ORDER, rig.pulse.hold(), "the order holds");
-         check(rig.pulse.openRun() == job && !job.dropped(), "job and run go on");
-         check(rig.pulse.takeJobToCancel() == AutonomyRun.NONE, "a job that ends by itself is not cancelled");
-      }
+      // A player's job goes on under an order.
+      Rig playerJob = new Rig();
+      AutonomyRun askedJob = playerJob.playerRun("mine dirt 3");
+      playerJob.pulse.jobInstalled(askedJob);
+      playerJob.foreground = true;
+      AutonomyRun askedOrder = playerJob.playerRun("hero");
+      playerJob.pulse.ordered(askedOrder);
+      playerJob.end(askedOrder, Result.DONE, null);
+      equal(AutonomyHold.ORDER, playerJob.pulse.hold(), "the order holds");
+      check(playerJob.pulse.openRun() == askedJob && !askedJob.dropped(), "a player's job and its run go on");
+      check(playerJob.pulse.takeJobToCancel() == AutonomyRun.NONE, "a player's job is not cancelled");
+      // Owner decision 2026-12-24 (playtest 3): a job the companion chose itself is cut off at once, endless or not.
+      Rig own = Rig.inFlight();
+      AutonomyRun ownJob = own.run("mine dirt 3");
+      own.pulse.jobInstalled(ownJob);
+      own.foreground = true;
+      AutonomyRun ownOrder = own.playerRun("hero");
+      own.pulse.ordered(ownOrder);
+      equal(AutonomyHold.ORDER, own.pulse.hold(), "the order holds");
+      check(own.pulse.takeJobToCancel() == ownJob && own.pulse.takeJobToCancel() == AutonomyRun.NONE,
+            "the own job is cancelled at once, once");
+      check(ownJob.dropped() && own.pulse.openRun() != ownJob && !own.pulse.start(ownJob),
+            "its run is closed and starts nothing more");
+      own.end(ownJob, Result.CANCELLED, null);
+      equal(List.of("mine dirt 3: cancelled, 0 s ago"), own.entriesOf(ownJob), "log");
+      own.end(ownOrder, Result.DONE, null);
+      own.foreground = false;
+      own.external = AutonomyHold.ORDER;
+      own.expectNothing(500, "no message follows");
+      // Its own plan that is still being made is dropped too; there is no job to cancel yet.
+      Rig planning = Rig.inFlight();
+      AutonomyRun plan = planning.run("agentic build a farm");
+      plan.planningStarted();
+      planning.pulse.ordered(planning.playerRun("hero"));
+      check(plan.dropped() && planning.pulse.takeJobToCancel() == AutonomyRun.NONE,
+            "an own plan is dropped, nothing to cancel");
+      // A step that continues a player's request is the player's: it goes on.
+      Rig step = new Rig();
+      AutonomyRun first = step.playerRun("probe");
+      step.end(first, Result.DONE, null);
+      step.waitUntilDue();
+      AutonomyMessage continued = step.begin();
+      check(continued.requester() != null, "a continued request");
+      AutonomyRun stepJob = step.pulse.accept("mine dirt 3", PLAYER, "Bob", "Bob-pays", continued.request(),
+            TurnKind.AUTONOMY);
+      check(step.pulse.start(stepJob) && !stepJob.ownChoice(), "the step runs");
+      step.pulse.jobInstalled(stepJob);
+      step.foreground = true;
+      step.pulse.ordered(step.playerRun("hero"));
+      check(step.pulse.openRun() == stepJob && !stepJob.dropped()
+            && step.pulse.takeJobToCancel() == AutonomyRun.NONE, "a step of a player's request goes on");
       for (String line : List.of("follow", "fish")) {
          Rig rig = Rig.inFlight();
          AutonomyRun job = rig.run(line);
@@ -1182,6 +1224,35 @@ public final class AutonomyPulseSelfTest {
          check(!own.contains(word), "not a worker, no building, no example that favours a command: " + word);
       }
       equal("You are Mia. Continue acting as yourself.", step.userMessage("Mia"), "userMessage");
+   }
+
+   /** Owner decision 2026-12-24 (playtest 3): an own run's lastActions line carries the reason of its reply. */
+   private static void ownAims() {
+      Rig rig = Rig.inFlight();
+      AutonomyRun own = rig.accept("get furnace 1");
+      rig.pulse.aim(own, "obtain furnace for smelting");
+      check(rig.pulse.start(own), "start");
+      rig.end(own, Result.DONE, null);
+      equal("get furnace 1 (your aim: obtain furnace for smelting): done, 0 s ago", rig.line(0), "an own run");
+      AutonomyRun asked = rig.playerRun("get furnace 1");
+      rig.pulse.aim(asked, "not the companion's own");
+      rig.end(asked, Result.DONE, null);
+      equal("get furnace 1: done, 0 s ago", rig.line(0), "a player's run has no aim");
+      equal("line one line two", ActionLog.aim("line one\nline\ttwo\u2028\u0007"), "one line, no control characters");
+      equal(ActionLog.MAX_AIM_CHARS, ActionLog.aim("x".repeat(300)).length(), "at most 80 characters");
+      check(ActionLog.aim(" \n\t") == null && ActionLog.aim(null) == null, "nothing left, no aim");
+      ActionLog log = new ActionLog();
+      // The command and the result keep priority: no room is left for the aim.
+      log.record(1, note("m ".repeat(128), Result.FAILED, "r".repeat(384)), 340, ActionLog.aim("a".repeat(200)));
+      String full = log.lines(340).get(0);
+      check(full.length() <= ActionLog.MAX_LINE_CHARS && !full.contains("your aim") && full.contains(": failed: rrr"),
+            "no aim when the line is full: " + full);
+      // Some room: the aim is cut, the line is exactly full.
+      log.record(2, note("get furnace 1", Result.FAILED, "r".repeat(112)), 340,
+            ActionLog.aim("obtain a furnace for smelting the copper I mined earlier today"));
+      String cut = log.lines(340).get(0);
+      check(cut.length() == ActionLog.MAX_LINE_CHARS && cut.startsWith("get furnace 1 (your aim: obtain a furnace")
+            && cut.contains("...): failed: rrr") && cut.endsWith(", 0 s ago"), "the aim is cut: " + cut);
    }
 
    /** Owner decision 2026-12-24 (heartbeat round 1): the envelope's owner and time fields. */
