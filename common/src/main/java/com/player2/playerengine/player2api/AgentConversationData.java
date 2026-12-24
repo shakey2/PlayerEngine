@@ -126,6 +126,30 @@ public class AgentConversationData {
     private Optional<String> autonomyMood = Optional.empty();
     private String autonomyWorldStatus;
     private String autonomyAgentStatus;
+    /** The envelope's {@code owner} and {@code time} of the current autonomy message; null owner = field left out. */
+    private String autonomyOwnerLine;
+    private String autonomyTimeLine;
+    /** The owner as seen at the last free-time or continuation decision: distance (-1 = none), game time, dimension. */
+    private int ownerSeenDistance = -1;
+    private long ownerSeenGameTime;
+    private Object ownerSeenDimension;
+    /**
+     * The spawn greeting or return message, kept back while the owner's setup hold is set; it is queued once the hold
+     * ends (owner decision 2026-12-24, heartbeat round 1). spawnGreeting is the one queued for this spawn, so that a
+     * hold that begins before its turn is taken can still keep it back.
+     */
+    private Event heldSpawnGreeting;
+    private Event spawnGreeting;
+    private boolean heldGreetingResponse;
+    /** spawnGreeting was queued at the end of the hold and may still wait behind a busy billing bucket. */
+    private boolean releasedSpawnGreeting;
+    /**
+     * The turn that began while a greeting reply was owed: only its reply becomes the forced greeting gesture. If it
+     * ends without a usable reply, the greeting is not owed any more (fix round 2).
+     */
+    private long greetingTurnTicket = NO_ACTIVE_TURN;
+    /** That turn carries this spawn's greeting event (not only the legacy "first reply" flag). */
+    private boolean greetingTurnCarriesSpawnGreeting;
     private final java.util.Map<String, UUID> requesterIds = new java.util.HashMap<>();
 
     private static short MAX_EVENT_QUEUE_SIZE = 10;
@@ -985,6 +1009,9 @@ public class AgentConversationData {
     /** Server thread. Conversation is always acquired before any pulse method. Also runs while off. */
     public synchronized void tickAutonomy(long serverTick) {
         autonomyTick = serverTick;
+        // Before ConversationManager.process takes this tick's turns; also with autonomy off.
+        gateSpawnGreeting();
+        if (ownerSeenDistance >= 0 && !ownerInThisDimension()) ownerSeenDistance = -1; // a gap is not movement
         var pulse = autonomyPulse();
         if (pulse == null) return;
         if (spawnedBeforeBinding) {
@@ -1137,13 +1164,19 @@ public class AgentConversationData {
         pendingValidCommandsBlock = pendingFullCommandCatalog == null ? rendered.block() : pendingFullCommandCatalog.block();
         JsonObject envelope = new JsonObject();
         envelope.addProperty("userMessage", autonomyMessage.userMessage(getCharacter().name()));
+        // A turn started because another companion named this one (no requester, not periodic) is spoken to: it keeps
+        // the ordinary system prompt and may answer (fix round 1). Periodic free-time turns are unchanged.
+        boolean spokenTo = activeTurnOrigin.requester() == null && !periodicAutonomy;
         envelope.addProperty("autonomy", autonomyMessage.autonomyText(lookupAvailable
-                ? AutonomyPulse.MAX_LOOKUPS - autonomyLookups : AutonomyMessage.NO_LOOKUP));
+                ? AutonomyPulse.MAX_LOOKUPS - autonomyLookups : AutonomyMessage.NO_LOOKUP, spokenTo));
         if (!handoff) {
+            observeOwnerAndTime();
             autonomyWorldStatus = WorldStatus.fromMod(mod).toString();
             autonomyAgentStatus = AgentStatus.fromMod(mod).toString();
             autonomyMood = resolveCurrentMoodBlock();
         }
+        if (autonomyOwnerLine != null) envelope.addProperty("owner", autonomyOwnerLine);
+        if (autonomyTimeLine != null) envelope.addProperty("time", autonomyTimeLine);
         envelope.addProperty("worldStatus", autonomyWorldStatus);
         envelope.addProperty("agentStatus", autonomyAgentStatus);
         envelope.addProperty("validCommands", pendingValidCommandsBlock);
@@ -1157,7 +1190,8 @@ public class AgentConversationData {
         autonomyMemory.ifPresent(value -> envelope.addProperty("memory", value));
         autonomyMood.ifPresent(value -> envelope.addProperty("currentMood", value));
         mod.getAIPersistantData().additionalPromptBlock().ifPresent(value -> envelope.addProperty("additionalPrompt", value));
-        ConversationHistory request = responseHistoryData().copyForAutonomy(envelope, pendingFullCommandCatalog);
+        ConversationHistory request = responseHistoryData().copyForAutonomy(envelope, pendingFullCommandCatalog,
+                activeTurnOrigin.requester() == null && periodicAutonomy);
         if (request == null) {
             failAutonomy(ticket, Player2FailureMessages.PREFIX + "request_too_large");
             return;
@@ -1171,6 +1205,48 @@ public class AgentConversationData {
 
     private boolean autonomyLookupAvailable() {
         return Player2ServerConfigHolder.get().isRagLiveEnabled() && retrievalService != null;
+    }
+
+    /**
+     * The envelope's {@code owner} and {@code time} for one decision (owner decision 2026-12-24, heartbeat round 1). The
+     * owner's distance is compared with the one seen at this companion's previous decision; that value is forgotten
+     * while the owner is absent or in another dimension, and does not count after the companion changed dimension.
+     */
+    private void observeOwnerAndTime() {
+        LivingEntity body = mod.getPlayer();
+        net.minecraft.world.level.Level level = body.level();
+        // In a dimension with fixed time (Nether, End) the day clock says nothing about the sky there (fix round 1).
+        autonomyTimeLine = level.dimensionType().hasFixedTime() ? null : AutonomyMessage.timeOfDay(level.getDayTime());
+        net.minecraft.world.entity.player.Player owner = mod.getOwner();
+        if (owner == null) {
+            autonomyOwnerLine = null;
+            ownerSeenDistance = -1;
+            return;
+        }
+        String name = owner.getName().getString();
+        if (!owner.level().dimension().equals(level.dimension())) {
+            autonomyOwnerLine = AutonomyMessage.ownerElsewhere(name);
+            ownerSeenDistance = -1;
+            return;
+        }
+        int distance = (int) Math.round(body.distanceTo(owner));
+        long now = level.getGameTime();
+        boolean earlier = ownerSeenDistance >= 0 && level.dimension().equals(ownerSeenDimension);
+        autonomyOwnerLine = AutonomyMessage.ownerLine(name, distance, earlier ? ownerSeenDistance : -1,
+                now - ownerSeenGameTime);
+        ownerSeenDistance = distance;
+        ownerSeenGameTime = now;
+        ownerSeenDimension = level.dimension();
+    }
+
+    /** The owner is online and in this companion's dimension (read each tick for the stored distance). */
+    private boolean ownerInThisDimension() {
+        LivingEntity body = mod.getPlayer();
+        net.minecraft.world.entity.player.Player owner = mod.getOwner();
+        MinecraftServer server = body == null ? null : body.getServer();
+        return body != null && owner != null && !owner.isRemoved()
+                && (server == null || server.getPlayerList().getPlayer(owner.getUUID()) != null)
+                && owner.level().dimension().equals(body.level().dimension());
     }
 
     private void acceptAutonomyReply(long ticket, JsonObject reply,
@@ -1573,6 +1649,8 @@ public class AgentConversationData {
             synchronized (this) {
                 restoreDispatchSliceForRetry(eventQueue, turnEvents);
                 restoreParseRetryCarryForAdmissionRetry(turnTicket, turnStart.consumedCarry());
+                // The same batch runs again later: a greeting reply it owes stays owed (fix round 2).
+                if (greetingTurnTicket == turnTicket) greetingTurnTicket = NO_ACTIVE_TURN;
             }
             LOGGER.warn("Deferring model turn because conversation-history admission is retry-pending");
             releaseProcessing(turnTicket);
@@ -1654,9 +1732,11 @@ public class AgentConversationData {
 
         String agentStatus = AgentStatus.fromMod(this.mod).toString();
         var autonomyPulse = autonomyPulse();
-        if (lastUserMsgForRag != null && autonomyPulse != null
-                && (autonomyPulse.stopHeld() || autonomyPulse.hold() == AutonomyHold.ORDER)) {
-            String resume = "If the player asks you to carry on deciding for yourself, you may set the reply field autonomy to \"resume\".";
+        // Owner decision 2026-12-24 (heartbeat round 1): offered on every player turn while autonomous mode is on.
+        String resume = lastUserMsgForRag == null || autonomyPulse == null ? null
+                : autonomyPulse.stopHeld() || autonomyPulse.hold() == AutonomyHold.ORDER ? AutonomyMessage.RESUME_OFFER_HELD
+                : mod.isAutonomyOn() ? AutonomyMessage.RESUME_OFFER : null;
+        if (resume != null) {
             reminderString = Optional.of(reminderString.map(text -> text + " | " + resume).orElse(resume));
         }
         String worldStatus = WorldStatus.fromMod(this.mod).toString();
@@ -1712,6 +1792,9 @@ public class AgentConversationData {
         }
         long turnTicket = conversationTurnGate.issueTicket();
         activeTurnTicket = turnTicket;
+        greetingTurnTicket = isGreetingResponse ? turnTicket : NO_ACTIVE_TURN;
+        greetingTurnCarriesSpawnGreeting = isGreetingResponse && spawnGreeting != null
+                && containsSameEvent(selection.events(), spawnGreeting);
         isProcessing = true;
         activeTurnOrigin = selection.origin();
         autonomyMessage = null;
@@ -1828,8 +1911,11 @@ public class AgentConversationData {
         if (!conversationTurnGate.accepts(turnTicket)) {
             return false;
         }
-        InfoMessage retry = new InfoMessage(PARSE_RETRY_MESSAGE, false, null,
-                false, null, turnOrigin.request());
+        // The retry of the turn that carried the spawn greeting is tagged with that turn's payer, so it is dispatched
+        // alone and never joins a player's message in one turn (fix round 2). Every other retry is untagged, as before.
+        boolean greetingRetry = turnTicket == greetingTurnTicket && greetingTurnCarriesSpawnGreeting;
+        InfoMessage retry = new InfoMessage(PARSE_RETRY_MESSAGE, greetingRetry,
+                greetingRetry ? turnOrigin.username() : null, false, null, turnOrigin.request());
         addEventToQueue(retry);
         // An identical retry already at the tail is kept instead of the new one; carry the queued instance.
         Event queued = eventQueue.peekLast();
@@ -2240,7 +2326,10 @@ public class AgentConversationData {
         }
         if (clearQueuedEvents) {
             eventQueue.clear();
+            // A spawn greeting kept back by the setup hold is cleared with the queue it would have joined.
+            heldSpawnGreeting = null;
         }
+        endGreetingTurn(activeTurnTicket);
         LLMCompleter completer = activeLlmCompleter;
         LLMCompleter.Submission submission = activeLlmSubmission;
         activeLlmCompleter = null;
@@ -2264,6 +2353,7 @@ public class AgentConversationData {
     /** A stale callback cannot release a newer request because every dispatched turn has a unique ticket. */
     private synchronized void releaseProcessing(long turnTicket) {
         if (activeTurnTicket == turnTicket) {
+            endGreetingTurn(turnTicket);
             activeLlmCompleter = null;
             activeLlmSubmission = null;
             turnWaypoints = Optional.empty();
@@ -2271,6 +2361,17 @@ public class AgentConversationData {
             queuedReplyCommitTicket = NO_ACTIVE_TURN;
             isProcessing = false;
             activeTurnOrigin = DispatchOrigin.untagged();
+        }
+    }
+
+    /**
+     * The greeting's turn is over (a reply was committed, or it failed, timed out or was fenced): the forced gesture
+     * belongs to no later turn (fix round 2).
+     */
+    private void endGreetingTurn(long turnTicket) {
+        if (turnTicket != NO_ACTIVE_TURN && greetingTurnTicket == turnTicket) {
+            isGreetingResponse = false;
+            greetingTurnTicket = NO_ACTIVE_TURN;
         }
     }
 
@@ -2903,7 +3004,8 @@ public class AgentConversationData {
         CommandExecutor executor = decisionCommandExecutor();
         String liveHash = DecisionCatalogueStamp.liveCommandSetHash(executor);
         DecisionContinuation plan = decisionContinuation(step, preludeCatalogueHash, liveHash, resolution,
-                step.retriever() == null ? null : step.retriever().getRegistry(), executor);
+                step.retriever() == null ? null : step.retriever().getRegistry(), executor,
+                mod != null && mod.isAutonomyOn());
         decisionSubsetActive = plan.decisionUsed();
         decisionAnswered = plan.decisionUsed() || (resolution.kind() == DecisionOutcome.Kind.ANSWERED
                 && resolution.ranking() != null && resolution.ranking().informative()
@@ -3098,6 +3200,13 @@ public class AgentConversationData {
     static DecisionContinuation decisionContinuation(RetrievalStep step, String preludeCatalogueHash,
             String liveCatalogueHash, CommandDecisionService.Resolution resolution,
             @Nullable ToolMetadataRegistry registry, CommandExecutor executor) {
+        return decisionContinuation(step, preludeCatalogueHash, liveCatalogueHash, resolution, registry, executor, false);
+    }
+
+    /** As above; autonomyOn: autonomous mode is on, so the hint of a request that may be ambiguous offers resume. */
+    static DecisionContinuation decisionContinuation(RetrievalStep step, String preludeCatalogueHash,
+            String liveCatalogueHash, CommandDecisionService.Resolution resolution,
+            @Nullable ToolMetadataRegistry registry, CommandExecutor executor, boolean autonomyOn) {
         if (!Objects.equals(preludeCatalogueHash, liveCatalogueHash)) {
             RagPromptStateTransition rerendered = RagPromptStateTransition.fromActiveResult(step.p0(),
                     Player2ServerConfigHolder.get().isRagFallbackToFullList(), Set.of(), Set.of(),
@@ -3106,7 +3215,7 @@ public class AgentConversationData {
         }
         if (resolution.kind() == DecisionOutcome.Kind.ANSWERED) {
             RagPromptStateTransition decided = RagPromptStateTransition.fromDecision(resolution.ranking(),
-                    step.fallback(), resolution.reason().code());
+                    step.fallback(), resolution.reason().code(), autonomyOn);
             if (decided.mode() == RagPromptStateTransition.Mode.DECISION_SUBSET) {
                 decided = decided.render(registry, executor);
             }
@@ -3342,7 +3451,8 @@ public class AgentConversationData {
             }
             // A response reached us = the LLM reply parsed successfully; clear the parse-retry guard.
             this.consecutiveParseFailures = 0;
-            greetingResponse = this.isGreetingResponse;
+            // Only the reply of the turn that began owing the greeting is the forced gesture (fix round 2).
+            greetingResponse = this.isGreetingResponse && this.greetingTurnTicket == turnTicket;
             responseOrigin = this.activeTurnOrigin;
             this.isGreetingResponse = false;
             if (!isFollowUpDecision && !isModelDeepSearchFollowUp) {
@@ -3515,6 +3625,13 @@ public class AgentConversationData {
                     pulse.resumed();
                     AutonomyService.endOrder(mod.getPlayer().getServer(), mod.getCompanionOwnerUuid(),
                             mod.getCompanionCharacterId().value());
+                } else if (lastEvent instanceof Event.UserMessage && responseOrigin.requester() != null && pulse != null
+                        && activeTurnAutonomyRevision == pulse.authorityRevision() && pulse.armed()
+                        && (command == null || command.isBlank())
+                        && "resume".equals(Utils.getStringJsonSafely(jsonResp, "autonomy"))) {
+                    // Owner decision 2026-12-24 (heartbeat round 1): the player left the choice to the companion while
+                    // nothing holds it, so its next own decision comes soon. A command in the same reply wins.
+                    pulse.freeTimeGiven();
                 }
                 // Fire the CharacterMessage when there is stripped text, a command, OR at least one valid
                 // gesture boundary — a marker-only message ("[bl:greeting]") strips to empty text but must
@@ -4308,6 +4425,7 @@ public class AgentConversationData {
             repeatedCommandFailureGuard.reset();
             consecutiveParseFailures = resetParseRetryState(
                     consecutiveParseFailures, schematicLookupEpisode);
+            deferReleasedSpawnGreeting();
         }
         addEventToQueue(event);
     }
@@ -4361,14 +4479,80 @@ public class AgentConversationData {
             return;
         }
         // queue up greeting
-        addEventToQueue(mod.getAIPersistantData().getGreetingEvent());
+        queueSpawnGreeting(mod.getAIPersistantData().getGreetingEvent());
     }
 
     public void onReturn(String ownerName) {
         if (!CompanionWorkGate.allowsOrdinaryWork(this)) {
             return;
         }
-        addEventToQueue(mod.getAIPersistantData().getReturnEvent(ownerName));
+        queueSpawnGreeting(mod.getAIPersistantData().getReturnEvent(ownerName));
+    }
+
+    /**
+     * The spawn greeting or return message of this spawn. While the owner's setup hold is set it is kept back and
+     * queued once the hold ends (owner decision 2026-12-24, heartbeat round 1). A death-revival message never waits.
+     */
+    private synchronized void queueSpawnGreeting(Event greeting) {
+        if (heldSpawnGreeting != null) isGreetingResponse = heldGreetingResponse; // a newer one replaces it
+        spawnGreeting = greeting;
+        heldSpawnGreeting = null;
+        releasedSpawnGreeting = false;
+        if (spawnGreetingHeld()) holdSpawnGreeting(greeting);
+        else addEventToQueue(greeting);
+    }
+
+    /**
+     * At a managed spawn the greeting is queued before the owner binding sets the companion's owner UUID, so the
+     * attached owner counts too (fix round 1).
+     */
+    private boolean spawnGreetingHeld() {
+        LivingEntity body = mod.getPlayer();
+        UUID owner = mod.getCompanionOwnerUuid();
+        if (owner == null && mod.getOwner() != null) owner = mod.getOwner().getUUID();
+        return body != null && AutonomyService.setupHeld(body.getServer(), owner);
+    }
+
+    private void holdSpawnGreeting(Event greeting) {
+        heldSpawnGreeting = greeting;
+        heldGreetingResponse = isGreetingResponse;
+        // A reply to a player in the meantime is not the greeting's reply.
+        isGreetingResponse = false;
+    }
+
+    /**
+     * Server thread, each tick before turns are taken: a hold that began after the greeting was queued keeps it back
+     * as long as no turn took it, and the end of the hold queues it once. It is queued only into an empty queue, so
+     * it never shares a turn with waiting player work (fix round 1), and only while the work gate (staging capture)
+     * would accept the append; otherwise it keeps waiting (fix round 2).
+     */
+    private void gateSpawnGreeting() {
+        if (spawnGreeting == null) return;
+        if (heldSpawnGreeting == null) {
+            if (!eventQueue.contains(spawnGreeting)) spawnGreeting = null; // taken by a turn, or cleared
+            else if (spawnGreetingHeld()) {
+                eventQueue.remove(spawnGreeting);
+                holdSpawnGreeting(spawnGreeting);
+            }
+        } else if (!spawnGreetingHeld() && !isProcessing && eventQueue.isEmpty() && !lifecycleClosed
+                && !relocationFenced && CompanionWorkGate.allowsInFlightWork(this)) {
+            Event greeting = heldSpawnGreeting;
+            heldSpawnGreeting = null;
+            releasedSpawnGreeting = true;
+            isGreetingResponse = heldGreetingResponse;
+            addEventToQueue(greeting);
+        }
+    }
+
+    /**
+     * A player's message arrived while a greeting released from the hold still waits for its turn: it waits again, so
+     * the player's turn runs by itself and the greeting follows in its own turn (fix round 1).
+     */
+    private void deferReleasedSpawnGreeting() {
+        if (releasedSpawnGreeting && spawnGreeting != null && heldSpawnGreeting == null
+                && eventQueue.remove(spawnGreeting)) {
+            holdSpawnGreeting(spawnGreeting);
+        }
     }
 
     public void onDeathRevival(String deathCause) {

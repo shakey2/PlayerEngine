@@ -27,6 +27,14 @@ public final class AutonomyWaysInSelfTest {
         run(failures, "1b", AutonomyWaysInSelfTest::unattributedJobEnds);
         run(failures, "1h/1i", AutonomyWaysInSelfTest::conversationCommandsEnableRunner);
         run(failures, "1d/1f", AutonomyWaysInSelfTest::greetingsAroundBinding);
+        run(failures, "hb greeting held", AutonomyWaysInSelfTest::greetingWaitsForTheSetupGuide);
+        run(failures, "hb greeting queued", AutonomyWaysInSelfTest::queuedGreetingWaitsWhenTheGuideOpens);
+        run(failures, "hb greeting gone", AutonomyWaysInSelfTest::heldGreetingOfARemovedBodyIsDropped);
+        run(failures, "hb revival", AutonomyWaysInSelfTest::revivalIsNotHeld);
+        run(failures, "fix1 greeting after player work", AutonomyWaysInSelfTest::greetingWaitsForQueuedPlayerWork);
+        run(failures, "fix1 greeting before binding", AutonomyWaysInSelfTest::greetingQueuedBeforeTheOwnerIsBound);
+        run(failures, "fix2 failed greeting", AutonomyWaysInSelfTest::failedGreetingDoesNotTakeThePlayersCommand);
+        run(failures, "fix2 greeting and work gate", AutonomyWaysInSelfTest::greetingWaitsWhileTheWorkGateIsClosed);
         run(failures, "1g", AutonomyWaysInSelfTest::dimensionChange);
         run(failures, "1e", AutonomyWaysInSelfTest::ownerReturns);
         run(failures, "2b", AutonomyWaysInSelfTest::sameDimensionReloadPreservesLoadedWait);
@@ -323,6 +331,257 @@ public final class AutonomyWaysInSelfTest {
                 f.expectEntry(revival ? "1f revival" : "1d return", 3);
             }
         }
+    }
+
+    /**
+     * Owner decision 2026-12-24 (heartbeat round 1): while the owner's setup guide holds, the spawn greeting or return
+     * message is not sent; it goes out once when the hold ends. Player chat is answered meanwhile.
+     */
+    private static void greetingWaitsForTheSetupGuide() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            AutonomyService.setSetupHold(f.server, f.owner.id, true);
+            f.replaceBody(net.minecraft.world.level.Level.OVERWORLD, true);
+            int before = f.chats().size();
+            com.player2.playerengine.player2api.manager.ConversationManager.sendReturnMessage(f.controller, f.character, "Owner");
+            f.ticks(200);
+            require(f.chats().size() == before, "hb: no greeting while the setup guide holds");
+            AutonomyCommandsSelfTest.say(f, "Hi while I read the guide", AutonomyFixture.EMPTY);
+            require(f.chats().size() == before + 1 && f.tail(before).contains("Hi while I read the guide")
+                    && !greeting(f.tail(before)), "hb: player chat is answered and carries no greeting");
+            for (int i = 0; i < 20; i++) {
+                f.ticks(1);
+                require(!(f.controller.getUserTaskChain().getCurrentTask()
+                        instanceof com.player2.playerengine.tasks.movement.BodyLanguageTask),
+                        "hb: the reply to the player is not turned into the greeting gesture");
+            }
+            for (int i = 0; i < 6; i++) f.transport.script(AutonomyFixture.EMPTY, false);
+            AutonomyService.setSetupHold(f.server, f.owner.id, false);
+            f.ticks(1);
+            f.settle();
+            require(f.chats().size() == before + 2 && greeting(f.tail(before + 1)), "hb: the greeting goes out when the hold ends");
+            f.conversation.clearTtsCooldown();
+            f.ticks(2_000);
+            f.settle();
+            require(greetings(f, before) == 1, "hb: exactly one greeting");
+        }
+    }
+
+    /** The hold begins after the greeting was queued, before a turn took it: it waits too, and goes out once. */
+    private static void queuedGreetingWaitsWhenTheGuideOpens() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            var inFlight = f.hold();
+            f.ticks(40);
+            inFlight.awaitCaptured();
+            int before = f.chats().size();
+            com.player2.playerengine.player2api.manager.ConversationManager.sendReturnMessage(f.controller, f.character, "Owner");
+            require(f.conversation.queuedEventCountForSelfTest() == 1, "hb: the greeting is queued behind the call in flight");
+            AutonomyService.setSetupHold(f.server, f.owner.id, true);
+            inFlight.close();
+            f.settle();
+            f.ticks(200);
+            require(f.chats().size() == before, "hb: a queued greeting waits once the hold begins");
+            for (int i = 0; i < 6; i++) f.transport.script(AutonomyFixture.EMPTY, false);
+            AutonomyService.setSetupHold(f.server, f.owner.id, false);
+            f.ticks(1);
+            f.settle();
+            require(f.chats().size() == before + 1 && greeting(f.tail(before)), "hb: sent when the hold ends");
+            f.conversation.clearTtsCooldown();
+            f.ticks(2_000);
+            f.settle();
+            require(greetings(f, before) == 1, "hb: exactly one greeting");
+        }
+    }
+
+    /** A held greeting dies with its body: the replacement body was not greeted and sends none. */
+    private static void heldGreetingOfARemovedBodyIsDropped() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            AutonomyService.setSetupHold(f.server, f.owner.id, true);
+            com.player2.playerengine.player2api.manager.ConversationManager.sendReturnMessage(f.controller, f.character, "Owner");
+            f.ticks(10);
+            f.replaceBody(net.minecraft.world.level.Level.OVERWORLD, true);
+            int before = f.chats().size();
+            for (int i = 0; i < 6; i++) f.transport.script(AutonomyFixture.EMPTY, false);
+            AutonomyService.setSetupHold(f.server, f.owner.id, false);
+            f.ticks(1_500);
+            f.settle();
+            require(greetings(f, before) == 0, "hb: no greeting for a body that is gone");
+        }
+    }
+
+    /** A death-revival message is never held. */
+    private static void revivalIsNotHeld() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            AutonomyService.setSetupHold(f.server, f.owner.id, true);
+            f.replaceBody(net.minecraft.world.level.Level.OVERWORLD, true);
+            f.transport.script(AutonomyFixture.EMPTY, false);
+            int before = f.chats().size();
+            com.player2.playerengine.player2api.manager.ConversationManager.sendDeathRevival(f.controller, f.character, "a fall");
+            f.ticks(1);
+            f.settle();
+            require(f.chats().size() == before + 1 && f.tail(before).contains("You just died"), "hb: a revival goes out while held");
+        }
+    }
+
+    /**
+     * Fix round 1: a player's message queued just before the hold ends, or just after the greeting was released but
+     * before its turn, runs as a normal turn with its command; the greeting follows in its own turn, once.
+     */
+    private static void greetingWaitsForQueuedPlayerWork() throws Exception {
+        for (boolean afterRelease : new boolean[]{false, true}) {
+            try (var f = new AutonomyFixture()) {
+                f.backedOff();
+                AutonomyService.setSetupHold(f.server, f.owner.id, true);
+                f.replaceBody(net.minecraft.world.level.Level.OVERWORLD, true);
+                AutonomyCommandsSelfTest.Probe.register(f);
+                AutonomyCommandsSelfTest.Probe.calls = 0;
+                int before = f.chats().size();
+                com.player2.playerengine.player2api.manager.ConversationManager.sendReturnMessage(f.controller, f.character, "Owner");
+                f.ticks(5);
+                require(f.chats().size() == before, "fix1: held");
+                f.transport.script(AutonomyCommandsSelfTest.command("probe clean"), false);
+                if (afterRelease) {
+                    AutonomyService.setSetupHold(f.server, f.owner.id, false);
+                    // The gate queues the greeting; no turn is taken before the player's message arrives.
+                    f.conversation.tickAutonomy(f.server.ticks);
+                    require(f.conversation.queuedEventCountForSelfTest() == 1, "fix1: the released greeting waits for its turn");
+                    f.conversation.onEvent(new Event.UserMessage("Ada, run the probe", "Owner", false, f.owner.id));
+                    require(f.conversation.queuedEventCountForSelfTest() == 1, "fix1: it waits again behind the player");
+                } else {
+                    f.conversation.onEvent(new Event.UserMessage("Ada, run the probe", "Owner", false, f.owner.id));
+                    AutonomyService.setSetupHold(f.server, f.owner.id, false);
+                }
+                for (int i = 0; i < 6; i++) f.transport.script(AutonomyFixture.EMPTY, false);
+                f.ticks(1);
+                f.settle();
+                require(f.chats().size() == before + 1 && f.tail(before).contains("Ada, run the probe")
+                        && !greeting(f.tail(before)), "fix1: the player's turn runs by itself " + afterRelease);
+                require(AutonomyCommandsSelfTest.Probe.calls == 1, "fix1: its command runs, not the greeting gesture " + afterRelease);
+                f.conversation.clearTtsCooldown();
+                f.ticks(2_000);
+                f.settle();
+                require(greetings(f, before) == 1 && greeting(f.tail(before + 1)),
+                        "fix1: the greeting follows in its own turn, once " + afterRelease);
+            }
+        }
+    }
+
+    /** Fix round 1: as in the game, the greeting is queued before the owner binding sets the companion's owner UUID. */
+    private static void greetingQueuedBeforeTheOwnerIsBound() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            AutonomyService.setSetupHold(f.server, f.owner.id, true);
+            f.replaceBody(net.minecraft.world.level.Level.OVERWORLD, false);
+            require(f.controller.getCompanionOwnerUuid() == null && f.controller.getOwner() != null,
+                    "fix1: spawn order of the game");
+            int before = f.chats().size();
+            com.player2.playerengine.player2api.manager.ConversationManager.sendReturnMessage(f.controller, f.character, "Owner");
+            require(f.conversation.queuedEventCountForSelfTest() == 0, "fix1: held at once by the attached owner");
+            f.ticks(100);
+            require(f.chats().size() == before, "fix1: not sent before the binding");
+            f.bind();
+            f.ticks(100);
+            require(f.chats().size() == before, "fix1: nor after it while held");
+            for (int i = 0; i < 6; i++) f.transport.script(AutonomyFixture.EMPTY, false);
+            AutonomyService.setSetupHold(f.server, f.owner.id, false);
+            f.ticks(1);
+            f.settle();
+            require(f.chats().size() == before + 1 && greeting(f.tail(before)), "fix1: sent when the hold ends");
+            f.conversation.clearTtsCooldown();
+            f.ticks(2_000);
+            f.settle();
+            require(greetings(f, before) == 1, "fix1: exactly one greeting");
+        }
+    }
+
+    /**
+     * Fix round 2: the greeting turn fails (transport error) or its reply is malformed while a player's command waits.
+     * The command runs as itself, the greeting's parse retry runs in a turn of its own, and at most one greeting
+     * gesture happens.
+     */
+    private static void failedGreetingDoesNotTakeThePlayersCommand() throws Exception {
+        String retryText = "Your previous reply could not be read";
+        for (boolean malformed : new boolean[]{false, true}) {
+            try (var f = new AutonomyFixture()) {
+                f.backedOff();
+                f.replaceBody(net.minecraft.world.level.Level.OVERWORLD, true); // a new body owes its greeting
+                AutonomyCommandsSelfTest.Probe.register(f);
+                AutonomyCommandsSelfTest.Probe.calls = 0;
+                var greetingCall = malformed ? f.transport.script("this is not JSON", true)
+                        : f.transport.scriptFailure(new java.io.IOException("offline self-test: transport down"), true);
+                f.held.add(greetingCall);
+                int before = f.chats().size();
+                com.player2.playerengine.player2api.manager.ConversationManager.sendReturnMessage(f.controller, f.character, "Owner");
+                f.ticks(1);
+                greetingCall.awaitCaptured();
+                require(greeting(f.tail(before)), "fix2: the greeting call is in flight " + malformed);
+                f.transport.script(AutonomyCommandsSelfTest.command("probe clean"), false);
+                for (int i = 0; i < 6; i++) f.transport.script(AutonomyFixture.EMPTY, false);
+                f.conversation.onEvent(new Event.UserMessage("Ada, run the probe", "Owner", false, f.owner.id));
+                greetingCall.close();
+                int gestures = 0;
+                boolean inGesture = false;
+                for (int i = 0; i < 2_000; i++) {
+                    f.ticks(1);
+                    boolean now = f.controller.getUserTaskChain().getCurrentTask()
+                            instanceof com.player2.playerengine.tasks.movement.BodyLanguageTask;
+                    if (now && !inGesture) gestures++;
+                    inGesture = now;
+                    if (i % 50 == 0) f.conversation.clearTtsCooldown();
+                }
+                f.settle();
+                require(AutonomyCommandsSelfTest.Probe.calls == 1, "fix2: the player's command runs as itself " + malformed);
+                require(f.chats().size() > before + 1 && f.tail(before + 1).contains("Ada, run the probe")
+                        && !f.tail(before + 1).contains(retryText), "fix2: the player's turn runs by itself " + malformed);
+                if (malformed) {
+                    require(f.chats().size() > before + 2 && f.tail(before + 2).contains(retryText)
+                            && !f.tail(before + 2).contains("Ada, run the probe"), "fix2: the greeting's retry runs alone");
+                }
+                require(gestures <= 1, "fix2: at most one greeting gesture " + malformed + ": " + gestures);
+            }
+        }
+    }
+
+    /** Fix round 2: while the work gate (staging capture) would refuse it, the released greeting keeps waiting. */
+    private static void greetingWaitsWhileTheWorkGateIsClosed() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            AutonomyService.setSetupHold(f.server, f.owner.id, true);
+            f.replaceBody(net.minecraft.world.level.Level.OVERWORLD, true);
+            int before = f.chats().size();
+            com.player2.playerengine.player2api.manager.ConversationManager.sendReturnMessage(f.controller, f.character, "Owner");
+            f.ticks(5);
+            com.player2.playerengine.gate.CompanionWorkGate.install(new com.player2.playerengine.gate.CompanionWorkGate.Hooks() {
+                @Override public boolean allowsOrdinaryWork(AgentConversationData ignored) { return false; }
+                @Override public boolean allowsOrdinaryWork(com.player2.playerengine.PlayerEngineController ignored) { return false; }
+                @Override public boolean allowsInFlightWork(AgentConversationData ignored) { return false; }
+                @Override public boolean allowsInFlightWork(com.player2.playerengine.PlayerEngineController ignored) { return false; }
+            });
+            AutonomyService.setSetupHold(f.server, f.owner.id, false);
+            f.ticks(100);
+            require(f.chats().size() == before, "fix2: nothing while the gate is closed");
+            com.player2.playerengine.gate.CompanionWorkGate.install(null);
+            for (int i = 0; i < 6; i++) f.transport.script(AutonomyFixture.EMPTY, false);
+            f.ticks(1);
+            f.settle();
+            require(f.chats().size() == before + 1 && greeting(f.tail(before)), "fix2: the greeting kept waiting");
+            f.conversation.clearTtsCooldown();
+            f.ticks(2_000);
+            f.settle();
+            require(greetings(f, before) == 1, "fix2: exactly one greeting");
+        } finally {
+            com.player2.playerengine.gate.CompanionWorkGate.install(null);
+        }
+    }
+
+    private static boolean greeting(String tail) {
+        return tail.contains("has respawned you") || tail.contains("SINCE THIS IS THE FIRST MESSAGE");
+    }
+
+    private static long greetings(AutonomyFixture f, int from) {
+        return java.util.stream.IntStream.range(from, f.chats().size()).filter(i -> greeting(f.tail(i))).count();
     }
 
     private static void dimensionChange() throws Exception {

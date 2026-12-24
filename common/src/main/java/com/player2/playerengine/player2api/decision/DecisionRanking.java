@@ -56,6 +56,18 @@ public record DecisionRanking(List<String> top3, DecisionOutcome.ControlSignal c
         };
     }
 
+    /**
+     * Owner decision 2026-12-24 (heartbeat round 1): with autonomous mode on, a request that may be ambiguous can be
+     * the player leaving the choice to the companion. Only that hint changes; the request and its controls don't.
+     */
+    public static final String MAYBE_AMBIGUOUS_AUTONOMY_HINT = "The request may be ambiguous. If the player leaves the "
+            + "choice of what to do to you, set the reply field autonomy to \"resume\" and leave command empty; "
+            + "otherwise ask one short question.";
+
+    public String hint(boolean autonomyOn) {
+        return autonomyOn && hintKind == DecisionOutcome.HintKind.MAYBE_AMBIGUOUS ? MAYBE_AMBIGUOUS_AUTONOMY_HINT : hint();
+    }
+
     public String hint() {
         return switch (hintKind) {
             case MAYBE_AMBIGUOUS -> "The request may be ambiguous; ask one short question unless the conversation already makes it clear.";

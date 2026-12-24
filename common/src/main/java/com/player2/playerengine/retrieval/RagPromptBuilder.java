@@ -245,9 +245,17 @@ public final class RagPromptBuilder {
         return render(registry, hits, executor, ALWAYS_INCLUDE_IDS, decisionHint, guidance);
     }
 
+    /**
+     * Commands an autonomy turn always details, in alphabetical order so that none is favoured (owner decision
+     * 2026-12-24, heartbeat round 1). idle and bodylang are only in the name index: an empty command and inline
+     * gesture markers replace them.
+     */
+    public static final List<String> AUTONOMY_DETAILED_IDS =
+            List.of("eat_food", "equip", "fish", "follow", "get", "goto", "mine", "scan");
+
     public static RenderedPrompt renderAutonomyCommands(ToolMetadataRegistry registry, List<RetrievalHit> hits,
             CommandExecutor executor, Set<String> hiddenIds) {
-        return render(registry, hits, executor, Set.of("idle", "bodylang", "follow"), null,
+        return render(registry, hits, executor, new LinkedHashSet<>(AUTONOMY_DETAILED_IDS), null,
                 Guidance.NONE, hiddenIds == null ? Set.of() : hiddenIds, true);
     }
 

@@ -448,6 +448,18 @@ public final class AutonomyPulse {
       forgetRequest();
    }
 
+   /**
+    * A player left the choice to the companion (reply field autonomy "resume", no command) while nothing holds it: the
+    * quiet backoff starts again and the next own decision follows after the first wait (heartbeat round 1). Does
+    * nothing while not armed; the end of a hold is an entry by itself.
+    */
+   public synchronized void freeTimeGiven() {
+      if (armed()) {
+         n = 0;
+         waitLeft = WAIT_TICKS[0];
+      }
+   }
+
    // ---- Calls ----
 
    /** A lookup, or a turn caused by another companion. At the limit it says no and counts nothing. */

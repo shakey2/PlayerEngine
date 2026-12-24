@@ -25,14 +25,15 @@ import java.util.Optional;
 /** Deterministic contract checks for the compact prompt and its exact legacy escape hatch. */
 public final class PromptCompactionSelfTest {
 
+    // Heartbeat round 1 (owner decision 2026-12-24): an own follow "ends after at most 2 minutes" in the follow rule.
     private static final String LEGACY_NO_COMMANDS_SHA256 =
-            "6ed217268e549cd636a645d57bcdf2b27ab42e2a918b653aef60ca2ec74de2e9";
+            "032a470122d0bbe8f6928314cedd0bec3fd4554ba9bc74fc85b877516de25912";
     private static final String LEGACY_FULL_LIST_SHA256 =
-            "8b5c63a2478d8057f205ba752bdc2fbdc08084db3e9095da1a60ce5253065e96";
+            "e874936aaa2602ff071486b9f0aa6da1cfa067ee3532ab3cfd1c892795c0f98c";
     private static final String LEGACY_RAG_BLOCK_SHA256 =
-            "08e91524e9e6ef6c182f727e78fa535bf7ee91a43208d0c1c549588f8a5a6ba9";
+            "9cf78beb33c8fd1aad43ecdb9a9ac39af3d82181a5989ae4689a93b0b51a62f4";
     private static final String LEGACY_DEEP_PROMPT_SHA256 =
-            "3890b78af0288fc2c5ebb811cdcd2bbaead0cfed12163d553d6e6e2349c8c600";
+            "69023b2b90777192d7452fe1f5a5cf7b96810d9d600ee36c80dd2929181295e1";
     private static final String LEGACY_DEEP_INSTRUCTION_SHA256 =
             "96a40c45d71abe7895f5aca453d35174fa53cb6bac8d8bf13ab6f0565036b44d";
     private static final String LEGACY_DEEP_FOOTER_SHA256 =

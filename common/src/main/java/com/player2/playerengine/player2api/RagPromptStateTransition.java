@@ -76,6 +76,15 @@ record RagPromptStateTransition(
             DecisionRanking ranking,
             RagPromptStateTransition fallback,
             String source) {
+        return fromDecision(ranking, fallback, source, false);
+    }
+
+    /** As above; with autonomous mode on, the hint of a request that may be ambiguous offers the resume field. */
+    static RagPromptStateTransition fromDecision(
+            DecisionRanking ranking,
+            RagPromptStateTransition fallback,
+            String source,
+            boolean autonomyOn) {
         if (ranking == null || !ranking.informative() || ranking.top3().isEmpty()) {
             return fallback.withSource(DecisionOutcome.DECISION_FALLBACK.code());
         }
@@ -92,7 +101,7 @@ record RagPromptStateTransition(
                 fallback.cachedValidCommandsBlock(),
                 null,
                 null,
-                ranking.hint(),
+                ranking.hint(autonomyOn),
                 fallback.guidance());
     }
 
