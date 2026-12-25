@@ -114,4 +114,11 @@ public interface IBaritone {
    Settings settings();
 
    void serverTick();
+
+   /**
+    * While {@code reason} holds, the companion stands still: no step, no dig, no placed block. The goal, the path and the
+    * dig stay in hand, and they go on once the reason is gone. Null ends the wait.
+    */
+   default void holdWhile(java.util.function.BooleanSupplier reason) {
+   }
 }

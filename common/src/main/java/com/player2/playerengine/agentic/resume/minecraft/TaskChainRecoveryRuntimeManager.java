@@ -175,6 +175,15 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
                 completedAttempts.add(operationId);
             }
 
+            @Override public void commandCancelled(UUID operationId) {
+                Session session = sessions.get(operationId);
+                if (session == null || session.onTerminal == null
+                        || !session.callbackDelivered.compareAndSet(false, true)) return;
+                try {
+                    session.onTerminal.accept(false, "cancelled");
+                } catch (RuntimeException ignored) { }
+            }
+
             @Override public CompletionStage<ChainResumeCoordinator.Result> beginHandoffAsync(
                     UUID operationId,
                     String causeToken,
@@ -1352,7 +1361,9 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
         // The player who said stop has the answer to that already; the model still gets its line in the history.
         Session stopped = sessions.get(operationId);
         boolean droppedByStop = stopped != null && stopped.context.runState().autonomyRun().dropped();
-        if (!droppedByStop && playerOutboxDelivered.add(attempting.receiptId())) {
+        boolean failureTold = stopped != null && stopped.context.runState().isFailureToldToPlayer()
+                && ticket.completion().terminalOutcome().terminalState() == ChainTicketState.FAILED;
+        if (!droppedByStop && !failureTold && playerOutboxDelivered.add(attempting.receiptId())) {
             String reason = ticket.completion().outbox().playerReasonToken();
             target.controller.reportAgenticProgress(
                     truth == null ? playerTerminalComponent(reason)
@@ -1638,9 +1649,16 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
                 }
                 session.terminalLeaseGate.markClaimsReleased();
             }
-            session.context.runState().terminal(outcome.terminalState() == ChainTicketState.SUCCEEDED
-                    ? "succeeded" : "failed", outcome.reasonToken());
-            AgenticRunRegistry.clear(session.controller.getEntity().getUUID());
+            session.context.runState().terminal(switch (outcome.terminalState()) {
+                case SUCCEEDED -> "succeeded";
+                case CANCELLED -> "cancelled";
+                default -> "failed";
+            }, outcome.reasonToken());
+            UUID botUuid = session.controller.getEntity().getUUID();
+            // A plan that replaced this one has registered its own run already.
+            if (AgenticRunRegistry.get(botUuid).orElse(null) == session.context.runState()) {
+                AgenticRunRegistry.clear(botUuid);
+            }
             String stopReason = session.stopReasonToken;
             if (terminalStopMayRun(session.durableStopCompleted, stopReason)) {
                 session.controller.completeDurableStop(stopReason);

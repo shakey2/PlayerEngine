@@ -51,6 +51,7 @@ import com.player2.playerengine.agentic.resume.TypedValue;
 import com.player2.playerengine.executor.DurableStepOutcome;
 import com.player2.playerengine.executor.RollbackPolicy;
 import com.player2.playerengine.executor.StepState;
+import com.player2.playerengine.executor.TaskStepExecutorAdapter;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TaskChain;
 import com.player2.playerengine.tasks.base.TaskSuspensionCause;
@@ -877,17 +878,25 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             AutonomyRun.inScope(run,
                     () -> session.controller.runUserTaskTrackedKeyed(prepared.operationId(), prepared.stepId(),
                     prepared.attemptId(), handle.contract.kind(), handle.task, RollbackPolicy.NONE,
-                    outcome -> publishAttemptOutcome(handle.outcome,
-                            outcome.withSchematicTruth(
-                                    handle.task instanceof SchematicBuildTask schematic
-                                            ? schematic.outcome().map(SchematicBuildOutcome::truth).orElse(null)
-                                            : null),
-                            () -> {
-                                LifecycleDispatcher dispatcher = lifecycleDispatcher;
-                                if (dispatcher != null) {
-                                    dispatcher.attemptCompleted(prepared.operationId());
+                    handle.report = outcome -> {
+                        DurableStepOutcome ended = outcome.withSchematicTruth(
+                                handle.task instanceof SchematicBuildTask schematic
+                                        ? schematic.outcome().map(SchematicBuildOutcome::truth).orElse(null)
+                                        : null);
+                        if (!ended.successful() && !ended.cancelled()
+                                && TaskStepExecutorAdapter.tellsPlayerItself(handle.task, handle.contract.kind())) {
+                            session.context.runState().setFailureToldToPlayer();
+                        }
+                        publishAttemptOutcome(handle.outcome, ended, () -> {
+                            LifecycleDispatcher dispatcher = lifecycleDispatcher;
+                            if (dispatcher != null) {
+                                dispatcher.attemptCompleted(prepared.operationId());
+                                if (cancelsOperation(ended)) {
+                                    dispatcher.commandCancelled(prepared.operationId());
                                 }
-                            })));
+                            }
+                        });
+                    }).beforeCancel(() -> session.context.runState().terminal("cancelled", "cancelled")));
             if (!session.controller.getUserTaskChain().bindDurableRoot(root, handle.task)) {
                 session.controller.getStepExecutorAdapter().forgetDurableOperation(root.operationId());
                 closeSchematicCapability(handle);
@@ -967,7 +976,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         if (handle == null) return PortResult.ok();
         closeSchematicCapability(handle);
         if (!handle.detachedFromChain) {
-            boolean detached = session.controller.getUserTaskChain()
+            boolean detached = replacedByAnotherJob(session, handle) || session.controller.getUserTaskChain()
                     .detachForDurableTerminal(handle.task);
             if (!detached) return PortResult.failed("exact_root_terminal_detach_failed");
             session.controller.getUserTaskChain().clearDurableRoot(root, handle.task);
@@ -1028,12 +1037,52 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         return SchematicBuildOutcome.Status.INTERNAL_FAILURE;
     }
 
+    /**
+     * The step has reported its end, and another job has the chain since. The chain let the step go when it installed that
+     * job, so the path and the controls belong to the job now. Without this the clean-up of the ended operation is retried
+     * on every tick until the job ends, and each try takes the job's path away.
+     */
+    private static boolean replacedByAnotherJob(Session session, Handle handle) {
+        Task current = session.controller.getUserTaskChain().getCurrentTask();
+        return handle.outcome.get() != null && current != null && current != handle.task;
+    }
+
+    /**
+     * A job that takes the chain between a step's own end and the chain's next tick is installed over the step's callback.
+     * The step still knows how it ended.
+     */
+    private static void reportUnreapedEnd(Handle handle, Task current) {
+        if (!handle.installed || handle.detachedFromChain || handle.executorSuspended || handle.outcome.get() != null) return;
+        unreapedEnd(handle.prepared, handle.task, current).ifPresent(handle.report);
+    }
+
+    static Optional<DurableStepOutcome> unreapedEnd(PreparedTask prepared, Task step, Task current) {
+        return step == current || !step.stopped() ? Optional.empty()
+                : TaskStepExecutorAdapter.unreapedOutcome(step, prepared.operationId(), prepared.stepId(), prepared.attemptId());
+    }
+
     @Override
     public PortResult quiesce(PreparedTask task) {
         Session session = sessions.get(task.operationId());
         if (session == null) return PortResult.failed("quiesce_session_missing");
+        Handle handle = session.handles.get(task.opaqueHandleId());
+        session.controller.getBaritone().holdWhile(null);
+        if (handle != null && replacedByAnotherJob(session, handle)) return PortResult.ok();
         session.controller.getBaritone().getPathingBehavior().forceCancel();
         session.controller.getBaritone().getInputOverrideHandler().clearAllKeys();
+        return PortResult.ok();
+    }
+
+    /** Another chain or another job needs the body: then the wait ends at once, and the closed gate still holds the step. */
+    @Override
+    public PortResult hold(PreparedTask task, java.util.function.BooleanSupplier closed) {
+        Session session = sessions.get(task.operationId());
+        Handle handle = session == null ? null : session.handles.get(task.opaqueHandleId());
+        if (handle == null) return quiesce(task);
+        PlayerEngineController controller = session.controller;
+        controller.getBaritone().holdWhile(() -> closed.getAsBoolean()
+                && controller.getTaskRunner().isCurrentChain(controller.getUserTaskChain())
+                && controller.getUserTaskChain().getCurrentTask() == handle.task);
         return PortResult.ok();
     }
 
@@ -1045,6 +1094,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             return terminalTick(task, TickStatus.TERMINAL_FAILED, "active_handle_missing", null, 0L,
                     List.of(), List.of());
         }
+        reportUnreapedEnd(handle, session.controller.getUserTaskChain().getCurrentTask());
         DurableStepOutcome outcome = handle.outcome.get();
         if (outcome == null) {
             if (handle.task instanceof RecoverableTaskInterruptSource source) {
@@ -1117,18 +1167,18 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                     && handle.contract.order() + 1 >= session.plan.steps().size());
             if (terminalOutcome) {
                 return new TickResult(outcome.successful()
-                        ? TickStatus.TERMINAL_SUCCEEDED : TickStatus.TERMINAL_FAILED,
+                        ? TickStatus.TERMINAL_SUCCEEDED : unsuccessfulEnd(outcome),
                         task.operationId(), task.stepId(), task.attemptId(), null, null, spent,
                         List.of(), List.of(), outcome.successful() ? "succeeded" : outcome.controlledReason(),
                         terminalTruth);
             }
-            return terminalTick(task, TickStatus.TERMINAL_FAILED,
-                    "terminal_checkpoint_capture_failed", null, spent, List.of(), List.of());
+            return terminalTick(task, TickStatus.TERMINAL_FAILED, handle.unfitEvidence != null
+                    ? handle.unfitEvidence : "terminal_checkpoint_capture_failed", null, spent, List.of(), List.of());
         }
         StepBoundaryRecord boundary = evidence.boundary();
         leaveReservationStep(session, task);
         if (!outcome.successful()) {
-            return terminalTick(task, TickStatus.TERMINAL_FAILED, outcome.controlledReason(), boundary,
+            return terminalTick(task, unsuccessfulEnd(outcome), outcome.controlledReason(), boundary,
                     spent, evidence.receipts(), evidence.fingerprints(), terminalTruth);
         }
         if (task.kind() != TaskKind.ORIGINAL) {
@@ -1975,6 +2025,26 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                 evidence.receipts(), evidence.fingerprints(), pending.reasonToken(), pending.terminalTruth());
     }
 
+    @Override
+    public String unfitTerminalEvidence(PreparedTask task) {
+        Session session = sessions.get(task.operationId());
+        Handle handle = session == null ? null : session.handles.get(task.opaqueHandleId());
+        return handle == null ? null : handle.unfitEvidence;
+    }
+
+    /** A stop or another job ended the step. A schematic build has its own record of how it ended, which decides there. */
+    static boolean cancelsOperation(DurableStepOutcome outcome) {
+        return outcome.cancelled() && outcome.schematicTruth() == null;
+    }
+
+    static TickStatus unsuccessfulEnd(DurableStepOutcome outcome) {
+        return cancelsOperation(outcome) ? TickStatus.TERMINAL_CANCELLED : TickStatus.TERMINAL_FAILED;
+    }
+
+    /** The mine has ended, so another capture sees the same receipts. */
+    private static final java.util.Set<String> UNFIT_EVIDENCE = java.util.Set.of(
+            "mine_unexpected_drop", "mine_receipt_ambiguous");
+
     private BoundaryEvidence completedBoundary(
             Handle handle, ChainTicket ticket, DurableStepOutcome outcome) {
         LiveTaskRecoveryBridge bridge = bridgeFor(ticket, handle.contract.kind());
@@ -2002,6 +2072,9 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                         ticket.budget().absoluteHardDeadlineEpochMs(),
                         ticket.recovery().retryBudget().remainingActiveTickBudget(),
                         "terminal_completion"));
+        if (captured.status() != LiveTaskRecoveryBridge.Status.OK && UNFIT_EVIDENCE.contains(captured.reasonToken())) {
+            handle.unfitEvidence = captured.reasonToken();
+        }
         BoundaryEvidence evidence = terminalBoundary(handle.prepared, handle.contract,
                 ticket, outcome, captured, handle.boundarySequence);
         if (evidence != null) handle.boundarySequence++;
@@ -3044,6 +3117,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         private Task task;
         private final StepRecoveryContract contract;
         private final AtomicReference<DurableStepOutcome> outcome = new AtomicReference<>();
+        private java.util.function.Consumer<DurableStepOutcome> report;
         private DurableStepActivationHandoff stepActivation;
         private boolean activationInstalled;
         private boolean installed;
@@ -3053,6 +3127,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         private boolean assignedBeforeFirstTickHandoff;
         private long unjournaledTicks;
         private long boundarySequence;
+        private String unfitEvidence;
         private SchematicChildRuntime schematicRuntime;
         private SchematicBuildCheckpointAuthority schematicAuthority;
 
@@ -3102,6 +3177,12 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
 
     interface LifecycleDispatcher {
         void attemptCompleted(UUID operationId);
+
+        /**
+         * A stop or another job is ending the operation. Called inside the chain's callback: only there does the command
+         * that started the operation learn that it was cancelled. The ticket and the feedback follow as usual.
+         */
+        default void commandCancelled(UUID operationId) {}
 
         java.util.concurrent.CompletionStage<
                 com.player2.playerengine.agentic.resume.ChainResumeCoordinator.Result> beginHandoffAsync(

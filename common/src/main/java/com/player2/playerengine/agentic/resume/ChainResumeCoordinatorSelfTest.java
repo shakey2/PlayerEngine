@@ -39,10 +39,12 @@ public final class ChainResumeCoordinatorSelfTest {
         freshSchematicGrantFailureRemainsTyped();
         caseVariantSchematicGrantFailureRemainsGeneric();
         physicalFailureBecomesDurableAndRejectsDuplicateTick();
+        terminalTickKeepsItsKindAndReason();
         capturedBudgetClosesTerminalWithoutDoubleDebit();
         capturedBudgetSurvivesContinuationAndHandoff();
         physicalTerminalSettlementRetriesFromOrdinaryTicks();
         physicalSuccessWaitsForTerminalCheckpointCapture();
+        evidenceThatNeverComesEndsTheJobOnce();
         finalStepWithoutSuccessorSettlesExactlyOnce();
         productionPreflightConflictSettlesThroughCoordinator();
         preflightFailureIsAtomicAcrossRetryAndRestart();
@@ -328,6 +330,41 @@ public final class ChainResumeCoordinatorSelfTest {
             require(!await(runtime.tickAsync(initial.operationId(), CREATED_MS + 4L)).committed(),
                     "terminal operation accepted a duplicate tick");
             require(callbacks.get() == 1, "duplicate terminal path fired the callback twice");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    /** A cancelled step cancels the ticket; of a failed one only the known mining reasons are kept. */
+    private static void terminalTickKeepsItsKindAndReason() throws Exception {
+        terminalTick(ChainResumeRuntimePort.TickStatus.TERMINAL_CANCELLED, "cancelled",
+                ChainTicketState.CANCELLED, "cancelled");
+        terminalTick(ChainResumeRuntimePort.TickStatus.TERMINAL_FAILED, "mine_no_route.5",
+                ChainTicketState.FAILED, "mine_no_route.5");
+        terminalTick(ChainResumeRuntimePort.TickStatus.TERMINAL_FAILED, "mine_no_route.5000",
+                ChainTicketState.FAILED, "terminal_failure");
+    }
+
+    private static void terminalTick(ChainResumeRuntimePort.TickStatus status, String reason,
+            ChainTicketState expectedState, String expectedReason) throws Exception {
+        Path root = Files.createTempDirectory("chain-resume-terminal-kind-");
+        FakePort port = new FakePort();
+        port.tickModes.addLast(TickMode.FAIL);
+        port.failStatus = status;
+        port.failReason = reason;
+        AtomicInteger callbacks = new AtomicInteger();
+        try (ChainTicketStore store = store(root, RecoveryFaultInjector.NONE)) {
+            ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(
+                    store, port, RecoveryFaultInjector.NONE);
+            ChainTicket initial = fixture();
+            require(await(runtime.acceptAsync(initial, ignored -> callbacks.incrementAndGet(),
+                    CREATED_MS + 1L)).committed(), "terminal-kind fixture acceptance failed");
+            await(runtime.tickAsync(initial.operationId(), CREATED_MS + 2L));
+            ChainTicket durable = store.get(initial.operationId()).orElseThrow();
+            require(durable.state() == expectedState && durable.completion().isDurablyComplete()
+                            && expectedReason.equals(durable.completion().terminalOutcome().reasonToken())
+                            && callbacks.get() == 1,
+                    status + " " + reason + " settled as " + durable.state());
         } finally {
             deleteTree(root);
         }
@@ -753,6 +790,59 @@ public final class ChainResumeCoordinatorSelfTest {
         }
     }
 
+    /** Without the end no deadline and no stop would ever get through to the operation. */
+    private static void evidenceThatNeverComesEndsTheJobOnce() throws Exception {
+        var succeeded = ChainResumeRuntimePort.TickStatus.TERMINAL_SUCCEEDED;
+        var cancelled = ChainResumeRuntimePort.TickStatus.TERMINAL_CANCELLED;
+        var failed = ChainResumeRuntimePort.TickStatus.TERMINAL_FAILED;
+        endWithoutEvidence(succeeded, "complete", "mine_unexpected_drop", 1,
+                ChainTicketState.FAILED, "mine_unexpected_drop");
+        endWithoutEvidence(cancelled, "cancelled", "mine_receipt_ambiguous", 1, ChainTicketState.CANCELLED, "cancelled");
+        endWithoutEvidence(failed, "mine_timeout", "mine_unexpected_drop", 1, ChainTicketState.FAILED, "mine_timeout");
+        int most = ChainResumeCoordinator.MAX_TERMINAL_CAPTURES;
+        endWithoutEvidence(succeeded, "complete", null, most, ChainTicketState.FAILED, "terminal_failure");
+        endWithoutEvidence(cancelled, "cancelled", null, most, ChainTicketState.CANCELLED, "cancelled");
+    }
+
+    private static void endWithoutEvidence(ChainResumeRuntimePort.TickStatus status, String reason, String unfit,
+            int ticks, ChainTicketState expectedState, String expectedReason) throws Exception {
+        Path root = Files.createTempDirectory("chain-resume-no-evidence-");
+        FakePort port = new FakePort();
+        port.unfitEvidence = unfit;
+        AtomicInteger callbacks = new AtomicInteger();
+        try (ChainTicketStore store = store(root, RecoveryFaultInjector.NONE)) {
+            ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(store, port, RecoveryFaultInjector.NONE);
+            ChainTicket initial = fixture();
+            require(await(runtime.acceptAsync(initial, ignored -> callbacks.incrementAndGet(),
+                    CREATED_MS + 1L)).committed(), "no-evidence fixture acceptance failed");
+            ChainResumeRuntimePort.PreparedTask task = runtime.runtimes().get(initial.operationId())
+                    .orElseThrow().root().current();
+            port.terminalTickOverride = new ChainResumeRuntimePort.TickResult(status, task.operationId(),
+                    task.stepId(), task.attemptId(), null, null, 1L, List.of(), List.of(), reason);
+            int used = 0;
+            while (!store.get(initial.operationId()).orElseThrow().state().isTerminal() && used < ticks + 5) {
+                require(callbacks.get() == 0, "reported before the end");
+                await(runtime.tickAsync(initial.operationId(), CREATED_MS + 2L + used++));
+            }
+            ChainTicket durable = store.get(initial.operationId()).orElseThrow();
+            require(used == ticks && durable.state() == expectedState && durable.completion().isDurablyComplete()
+                            && expectedReason.equals(durable.completion().terminalOutcome().reasonToken()),
+                    status + " with " + unfit + " settled as " + durable.state() + " after " + used + " ticks");
+            for (int extra = 0; extra < 5; extra++) {
+                await(runtime.tickAsync(initial.operationId(), CREATED_MS + 1_000L + extra));
+            }
+            require(callbacks.get() == 1 && port.tickCount == 1
+                            && port.events.stream().filter("detach"::equals).count() == 1
+                            && durable.checkpoint().receiptLedger().isEmpty()
+                            && store.get(initial.operationId()).orElseThrow().equals(durable)
+                            && runtime.runtimes().get(initial.operationId()).isEmpty()
+                            && runtime.liveOwners().owner(initial.operationId()).isEmpty(),
+                    "the end was not final: " + callbacks.get() + " callbacks, " + port.tickCount + " ticks of the step");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
     private static void physicalTerminalSettlementRetriesFromOrdinaryTicks() throws Exception {
         Path root = Files.createTempDirectory("chain-resume-terminal-settlement-retry-");
         BlockingWriteFault faults = new BlockingWriteFault();
@@ -1055,6 +1145,9 @@ public final class ChainResumeCoordinatorSelfTest {
                         "busy budget journal did not keep the exact physical root closed");
                 require(port.tickCount == 1,
                         "physical root tick count changed while its budget journal was pending");
+                require(port.events.contains("hold") && !port.events.contains("quiesce")
+                                && port.held.getAsBoolean(),
+                        "a save took the running step's work away instead of holding it");
                 ChainResumeCoordinator.Result blockedHandoff = await(runtime.beginHandoffAsync(
                         initial.operationId(), "body_language", "gesture", CREATED_MS + 3L));
                 require(blockedHandoff.status() == ChainResumeCoordinator.Status.NO_CHANGE
@@ -1074,6 +1167,7 @@ public final class ChainResumeCoordinatorSelfTest {
                                 && durable.recovery().retryBudget().remainingActiveTickBudget() == 380L
                                 && durable.checkpoint().current().remainingActiveTickBudget() == 380L,
                         "retained budget journal did not debit exactly twenty ticks once");
+                require(!port.held.getAsBoolean(), "the step stayed held after its save");
                 require(entry.pendingActiveTickJournal() == null
                                 && entry.root().isTaskTickAllowed()
                                 && port.tickCount == 1,
@@ -1557,7 +1651,11 @@ public final class ChainResumeCoordinatorSelfTest {
         private List<ResourceReceipt> terminalReceipts = List.of();
         private SchematicBuildTruth capturedTerminalTruth;
         private String forcedInstallFailure;
+        private java.util.function.BooleanSupplier held;
+        private String unfitEvidence;
         private Long capturedRemainingTicks;
+        private TickStatus failStatus = TickStatus.TERMINAL_FAILED;
+        private String failReason = "physical_failure";
 
         @Override public Preparation prepareInitial(ChainTicket ticket) {
             return Preparation.ok(prepared(ticket, ticket.checkpoint().current().attemptId(), TaskKind.ORIGINAL));
@@ -1641,7 +1739,9 @@ public final class ChainResumeCoordinatorSelfTest {
             if (retryTerminalTruth) {
                 return TerminalTruthCapture.retry("terminal_truth_reconciliation_pending");
             }
-            if (terminalTickOverride != null) return TerminalTruthCapture.ready(terminalTickOverride.terminalTruth());
+            if (terminalTickOverride != null && terminalTickOverride.terminalTruth() != null) {
+                return TerminalTruthCapture.ready(terminalTickOverride.terminalTruth());
+            }
             if (!captureSchematicTruth) return TerminalTruthCapture.notApplicable();
             SchematicBuildTruth.Status status = target == ChainTicketState.CANCELLED
                     ? SchematicBuildTruth.Status.CANCELLED
@@ -1665,6 +1765,14 @@ public final class ChainResumeCoordinatorSelfTest {
             events.add("quiesce");
             return PortResult.ok();
         }
+
+        @Override public PortResult hold(PreparedTask task, java.util.function.BooleanSupplier closed) {
+            events.add("hold");
+            held = closed;
+            return PortResult.ok();
+        }
+
+        @Override public String unfitTerminalEvidence(PreparedTask task) { return unfitEvidence; }
 
         @Override public TickResult retryTerminalBoundary(PreparedTask task, TickResult pending) {
             terminalCaptureCount++;
@@ -1711,9 +1819,9 @@ public final class ChainResumeCoordinatorSelfTest {
                         task.attemptId(), boundary, null, 1L, List.of(), List.of(), "complete");
             }
             if (mode == TickMode.FAIL) {
-                return new TickResult(TickStatus.TERMINAL_FAILED, task.operationId(), task.stepId(),
+                return new TickResult(failStatus, task.operationId(), task.stepId(),
                         task.attemptId(), boundary, null, 1L, terminalReceipts, List.of(ZERO_HASH),
-                        "physical_failure");
+                        failReason);
             }
             PreparedTask next = mode == TickMode.FINAL_STEP ? null : prepared(task.operationId(), task.executionId(),
                     task.stepId(), UUID.randomUUID(), task.kind(), complete.hardDeadlineEpochMs(),

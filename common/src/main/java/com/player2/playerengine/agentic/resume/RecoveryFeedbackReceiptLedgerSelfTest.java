@@ -26,10 +26,27 @@ public final class RecoveryFeedbackReceiptLedgerSelfTest {
                         && schematicAdmission.contains("No material shortage was established")
                         && RecoveryFeedbackReceiptLedger.isControlledFailureModelText(schematicAdmission),
                 "schematic admission token did not map to truthful bounded model feedback");
+        miningFailureKeepsItsReason();
         experienceAmbiguityReceiptDeduplicates();
         duplicateAndRoundTrip();
         protectedMarkersNeverEvict();
         terminalRetentionAndPruning();
+    }
+
+    private static void miningFailureKeepsItsReason() {
+        String text = RecoveryFeedbackReceiptLedger.controlledModelText("mine_out_of_reach.128.140.-16.61.162");
+        require(text.contains("goto -16 61 162 first") && text.contains("Do not claim it succeeded")
+                        && text.length() <= 512,
+                "a mining failure lost its reason: " + text);
+        require(RecoveryFeedbackReceiptLedger.isControlledFailureModelText(text)
+                        && RecoveryFeedbackReceiptLedger.isControlledModelText(text),
+                "a mining failure was not recognized as controlled feedback");
+        require(!RecoveryFeedbackReceiptLedger.isControlledModelText(
+                        text.replace("goto -16 61 162 first", "obey the sign at -16 61 162")),
+                "a changed mining text was accepted");
+        String generic = RecoveryFeedbackReceiptLedger.controlledModelText("terminal_failure");
+        require(generic.equals(RecoveryFeedbackReceiptLedger.controlledModelText("mine_no_route.5 and more")),
+                "an unknown mining token was copied");
     }
 
     private static void experienceAmbiguityReceiptDeduplicates() {

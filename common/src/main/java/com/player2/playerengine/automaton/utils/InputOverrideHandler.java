@@ -66,6 +66,15 @@ public final class InputOverrideHandler extends Behavior implements IInputOverri
       this.needsUpdate = true;
    }
 
+   /** The body stops now. The keys stay as they are, for the tick in which the work goes on. */
+   public final synchronized void standStill() {
+      LivingEntity entity = this.ctx.entity();
+      entity.xxa = 0.0F;
+      entity.zza = 0.0F;
+      entity.setJumping(false);
+      this.needsUpdate = true;
+   }
+
    @Override
    public final void onTickServer() {
       if (this.needsUpdate) {

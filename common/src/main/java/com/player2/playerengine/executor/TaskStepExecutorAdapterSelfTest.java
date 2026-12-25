@@ -1,5 +1,6 @@
 package com.player2.playerengine.executor;
 
+import com.player2.playerengine.chains.UserTaskChain;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TrackedTaskOutcomeProvider;
 
@@ -26,6 +27,10 @@ public final class TaskStepExecutorAdapterSelfTest {
         keyedHandoffRemainsSuspendedAndSuppressesTerminalOwnership();
         unreapedTerminalOutcomeIsPreservedBeforeReplacement();
         forcedSubmissionOwnsTaskAndCallback();
+        chainCancellationIsNoFailure();
+        cancelHookRunsOnce();
+        explainedFailuresGetNoSecondLine();
+        durableOutcomeNamesItsReason();
         assertDecision(new FakeTrackedTask(true, true, "none"),
                 StepState.SUCCEEDED, "task_finished_successfully");
         assertDecision(new FakeTrackedTask(true, false, "water_source_not_found"),
@@ -38,6 +43,83 @@ public final class TaskStepExecutorAdapterSelfTest {
                 StepState.SUCCEEDED, "task_finished_normally");
         assertDecision(new FakeLegacyTask(false),
                 StepState.FAILED, StopReason.FATAL.name() + ":task_stopped_without_finish");
+    }
+
+    /** Another job replaced the step: a cancel, unless the step was already done. */
+    private static void chainCancellationIsNoFailure() {
+        var replaced = new UserTaskChain.CompletionContext(StopReason.CANCELLED_SUPERSEDED);
+        var normal = new UserTaskChain.CompletionContext(null);
+        Task open = new FakeTrackedTask(false, false, "none");
+        Task interrupted = new FakeTrackedTask(true, false, "interrupted");
+        if (!"CANCELLED_SUPERSEDED".equals(TaskStepExecutorAdapter.cancelledByChain(open, replaced))
+                || !"CANCELLED_SUPERSEDED".equals(TaskStepExecutorAdapter.cancelledByChain(interrupted, replaced))
+                || !"CANCELLED_SUPERSEDED".equals(
+                        TaskStepExecutorAdapter.cancelledByChain(new FakeLegacyTask(false), replaced))) {
+            throw new AssertionError("a replaced step was not recorded as cancelled");
+        }
+        if (TaskStepExecutorAdapter.cancelledByChain(new FakeTrackedTask(true, true, "none"), replaced) != null
+                || TaskStepExecutorAdapter.cancelledByChain(new FakeLegacyTask(true), replaced) != null) {
+            throw new AssertionError("a finished step was recorded as cancelled");
+        }
+        if (TaskStepExecutorAdapter.cancelledByChain(interrupted, normal) != null
+                || TaskStepExecutorAdapter.cancelledByChain(interrupted, null) != null) {
+            throw new AssertionError("a step that failed by itself was recorded as cancelled");
+        }
+    }
+
+    private static void explainedFailuresGetNoSecondLine() {
+        Task any = new FakeLegacyTask(false);
+        for (String kind : new String[]{"get_items", "smelt_items", "smith_items"}) {
+            if (!TaskStepExecutorAdapter.tellsPlayerItself(any, kind)) {
+                throw new AssertionError(kind + " would get a second line");
+            }
+        }
+        for (String kind : new String[]{"follow_player", "label_chest", "mine_block", null}) {
+            if (TaskStepExecutorAdapter.tellsPlayerItself(any, kind)) {
+                throw new AssertionError("an unexplained stop of " + kind + " would stay silent");
+            }
+        }
+    }
+
+    private static void cancelHookRunsOnce() {
+        StepExecution execution = new StepExecution("hook", "mine_block");
+        int[] calls = {0};
+        execution.beforeCancel(() -> calls[0]++);
+        execution.transitionTo(StepState.RUNNING, "self_test");
+        if (calls[0] != 0 || execution.cancellation() != null) {
+            throw new AssertionError("a running step was marked as cancelled");
+        }
+        execution.cancelling();
+        execution.cancelling();
+        if (calls[0] != 1) {
+            throw new AssertionError("the owner of the job was told " + calls[0] + " times");
+        }
+        execution.transitionTo(StepState.FAILED, "CANCELLED_OPERATOR:owner stop");
+        if (execution.cancellation() != StopReason.CANCELLED_OPERATOR) {
+            throw new AssertionError("the cancellation was lost: " + execution.getLastLogEntry());
+        }
+    }
+
+    private static void durableOutcomeNamesItsReason() {
+        assertDurableReason("CANCELLED_SUPERSEDED:superseded_by_step=next", "cancelled");
+        assertDurableReason("CANCELLED_SUPERSEDED_BY_SURVIVAL", "cancelled");
+        assertDurableReason("FATAL:mine_no_route.5", "mine_no_route.5");
+        assertDurableReason("FATAL:mine_out_of_reach.128.140.-16.61.162", "mine_out_of_reach.128.140.-16.61.162");
+        // Only the mining tokens are known; whatever else a log says stays out.
+        assertDurableReason("FATAL:task_stopped_without_finish", "step_failed");
+        assertDurableReason("FATAL:mine_no_route.5 and more", "step_failed");
+        assertDurableReason("something CANCELLED_OPERATOR", "step_failed");
+    }
+
+    private static void assertDurableReason(String detail, String expected) {
+        StepExecution execution = new StepExecution("durable", "mine_block", UUID.randomUUID(), UUID.randomUUID());
+        execution.transitionTo(StepState.RUNNING, "self_test");
+        execution.transitionTo(StepState.FAILED, detail);
+        DurableStepOutcome outcome = DurableStepOutcome.from(execution);
+        if (!expected.equals(outcome.controlledReason()) || outcome.successful()
+                || outcome.cancelled() != "cancelled".equals(expected)) {
+            throw new AssertionError(detail + " gave " + outcome);
+        }
     }
 
     private static void onceCompletionIsExact() {

@@ -8,6 +8,7 @@ import com.player2.playerengine.automaton.api.pathing.goals.Goal;
 import com.player2.playerengine.automaton.api.pathing.goals.GoalBlock;
 import com.player2.playerengine.automaton.api.utils.PathCalculationResult;
 import com.player2.playerengine.automaton.pathing.calc.AStarPathFinder;
+import com.player2.playerengine.automaton.pathing.calc.AbstractNodeCostSearch;
 import com.player2.playerengine.automaton.pathing.movement.CalculationContext;
 import com.player2.playerengine.automaton.pathing.movement.Movement;
 import com.player2.playerengine.automaton.process.BuilderProcess;
@@ -33,14 +34,58 @@ import net.minecraft.world.level.block.state.BlockState;
 public final class MinePathMaterialProbe {
     public static final int RESERVE = 10;
     public static final int MAX_SUPPORTS = 256;
+    /** Both limits are for one whole check on the server thread, however many searches it makes. */
     public static final int SEARCH_NODES = 8192;
     public static final long SEARCH_MILLIS = 10L;
     public static final int RETRY_TICKS = 20;
+    static final long EXACT_MILLIS = 4L;
+    static final long DIRECTED_MILLIS = 3L;
+    /**
+     * The exact search spreads out over open ground: for a block 9 below the surface it needs about 5,500 positions,
+     * for one 70 blocks away about 54,000. With the remaining distance weighted by 5 the same routes take 30 to 230.
+     */
+    static final double DIRECTED_WEIGHT = 5.0;
+
+    /** The route goes through something that is protected. */
+    static final String ROUTE_PROTECTED = "path_material_route_protected";
 
     private MinePathMaterialProbe() {}
 
+    /** How a check ended. Only {@link #EXHAUSTED} means there is no route; at a limit or a missing chunk nobody knows. */
+    public enum SearchEnd { NOT_SEARCHED, FOUND, EXHAUSTED, MISSING_CHUNK, NODE_LIMIT, TIME_LIMIT }
+
+    /**
+     * What a check cost. {@code nodes} counts the positions looked at in all its searches. {@code end} is the last one's,
+     * which is always the one that was allowed the most.
+     */
+    public record Search(SearchEnd end, int nodes, long micros, int searches) {
+        static final Search NONE = new Search(SearchEnd.NOT_SEARCHED, 0, 0L, 0);
+
+        public Search(SearchEnd end, int nodes, long micros) { this(end, nodes, micros, 1); }
+
+        public boolean stoppedAtLimit() { return end == SearchEnd.NODE_LIMIT || end == SearchEnd.TIME_LIMIT; }
+
+        /** For the log only. */
+        public String describe() {
+            return switch (end) {
+                case NOT_SEARCHED -> "unknown, not searched";
+                case FOUND -> "route found";
+                case EXHAUSTED -> "no route, everything within reach was searched";
+                case MISSING_CHUNK -> "unknown, stopped at a chunk that isn't loaded";
+                case NODE_LIMIT -> "unknown, stopped at the node limit";
+                case TIME_LIMIT -> "unknown, stopped at the time limit";
+            } + " (" + searches + (searches == 1 ? " search, " : " searches, ") + nodes + " nodes, "
+                    + micros / 1000L + "." + micros / 100L % 10L + " ms)";
+        }
+    }
+
     public record Result(String reason, BlockPos start, BlockPos target, BlockPos destination, int generation,
-            List<BlockPos> supports, Set<BlockPos> routeFooting) {
+            List<BlockPos> supports, Set<BlockPos> routeFooting, Search search) {
+        public Result(String reason, BlockPos start, BlockPos target, BlockPos destination, int generation,
+                List<BlockPos> supports, Set<BlockPos> routeFooting) {
+            this(reason, start, target, destination, generation, supports, routeFooting, Search.NONE);
+        }
+
         public Result {
             start = immutableCoordinate(start);
             target = immutableCoordinate(target);
@@ -49,10 +94,24 @@ public final class MinePathMaterialProbe {
             routeFooting = immutableCoordinateSet(routeFooting);
         }
         public boolean complete() { return reason == null; }
+        /** Only this is a "no". Every other check without a route has no answer. */
+        public boolean noRoute() {
+            return "path_material_route_unknown".equals(reason) && search.end() == SearchEnd.EXHAUSTED;
+        }
         public int required() { return supports.size(); }
+
+        Result withSearch(Search done) {
+            return new Result(reason, start, target, destination, generation, supports, routeFooting, done);
+        }
     }
 
-    public record Stock(int units, String reason) {
+    /**
+     * @param pending a saved plan writes its ticket after every change of the inventory; until that is done, a tick or
+     *                more, there is no count. Whoever can wait does so, everyone else sees an unavailable stock.
+     */
+    public record Stock(int units, String reason, boolean pending) {
+        public Stock(int units, String reason) { this(units, reason, false); }
+
         public boolean available() { return reason == null; }
     }
 
@@ -72,62 +131,142 @@ public final class MinePathMaterialProbe {
     /** Explicit start is used to certify the no-placement return leg before a source is touched. */
     public static Result probe(PlayerEngineController controller, BlockPos start, BlockPos target,
             double radius, int generation, boolean permitSupports, Set<BlockPos> forbidden) {
-        CalculationContext context = context(controller.getBaritone(), start, target,
-                radius, permitSupports, forbidden);
-        Goal goal = BuilderProcess.singleBlockBreakGoal(target, context);
-        return calculate(controller, context, start, target, goal, generation);
+        return probe(controller, start, target, radius, generation, permitSupports, forbidden, SEARCH_NODES);
+    }
+
+    /** @param nodeLimit for all searches together: three quarters for the exact one, the rest for the two directed ones */
+    static Result probe(PlayerEngineController controller, BlockPos start, BlockPos target, double radius,
+            int generation, boolean permitSupports, Set<BlockPos> forbidden, int nodeLimit) {
+        long started = System.nanoTime();
+        Result result = searchToBreak(controller, start, target, radius, generation, permitSupports, permitSupports,
+                forbidden, permitSupports ? nodeLimit / 4 * 3 : nodeLimit,
+                permitSupports ? EXACT_MILLIS : SEARCH_MILLIS, 1.0);
+        int nodes = result.search().nodes();
+        int searches = 1;
+        if (permitSupports && result.search().stoppedAtLimit()) {
+            // Unknown so far. First without placing, so that the weight can't ask for supports nobody needs.
+            for (boolean placing : new boolean[]{false, true}) {
+                int left = nodeLimit - nodes;
+                result = searchToBreak(controller, start, target, radius, generation, true, placing,
+                        forbidden, placing ? left : left / 2, DIRECTED_MILLIS, DIRECTED_WEIGHT);
+                nodes += result.search().nodes();
+                searches++;
+                if (result.complete()) break;
+            }
+        }
+        return result.withSearch(new Search(result.search().end(), nodes, (System.nanoTime() - started) / 1000L, searches));
+    }
+
+    private static Result searchToBreak(PlayerEngineController controller, BlockPos start, BlockPos target,
+            double radius, int generation, boolean permitSupports, boolean placing, Set<BlockPos> forbidden,
+            int nodes, long millis, double weight) {
+        CheckContext context = new CheckContext(controller.getBaritone(), start, target,
+                radius, permitSupports, placing, forbidden, nodes, millis);
+        return calculate(controller, context, start, target,
+                BuilderProcess.singleBlockBreakGoal(target, context), generation, millis, weight);
     }
 
     public static Result returnProbe(PlayerEngineController controller, BlockPos start,
             BlockPos destination, double radius, Set<BlockPos> forbidden) {
-        CalculationContext context = context(controller.getBaritone(), start, destination,
-                radius, false, forbidden);
-        return calculate(controller, context, start, destination, new GoalBlock(destination), 0);
+        CheckContext context = new CheckContext(controller.getBaritone(), start, destination,
+                radius, false, false, forbidden, SEARCH_NODES, SEARCH_MILLIS);
+        return calculate(controller, context, start, destination, new GoalBlock(destination), 0, SEARCH_MILLIS, 1.0);
     }
 
-    private static Result calculate(PlayerEngineController controller, CalculationContext context,
-            BlockPos start, BlockPos target, Goal goal, int generation) {
+    private static Result calculate(PlayerEngineController controller, CheckContext context,
+            BlockPos start, BlockPos target, Goal goal, int generation, long millis, double weight) {
         if (!loaded(controller.getWorld(), start) || !loaded(controller.getWorld(), target)) {
             return unknown("path_material_chunk_unavailable", start, target, generation);
         }
         if (goal.isInGoal(start)) {
             return new Result(null, start, target, start, generation, List.of(), Set.of(start.below()));
         }
-        PathCalculationResult calculation = new AStarPathFinder(start.getX(), start.getY(), start.getZ(),
-                goal, new Favoring(controller.getBaritone().getEntityContext(), null, context), context)
-                .calculate(SEARCH_MILLIS, SEARCH_MILLIS);
-        if (calculation.getType() != PathCalculationResult.Type.SUCCESS_TO_GOAL
-                || calculation.getPath().isEmpty()) {
-            return unknown("path_material_route_unknown", start, target, generation);
+        long started = System.nanoTime();
+        AStarPathFinder finder = new AStarPathFinder(start.getX(), start.getY(), start.getZ(), new WeightedGoal(goal, weight),
+                new Favoring(controller.getBaritone().getEntityContext(), null, context), context);
+        // The context's own limit ends the search. This second clock counts in whole milliseconds and would end it early.
+        PathCalculationResult calculation = finder.calculate(millis + 1L, millis + 1L);
+        long micros = (System.nanoTime() - started) / 1000L;
+        IPath path = calculation.getType() == PathCalculationResult.Type.SUCCESS_TO_GOAL
+                ? calculation.getPath().orElse(null) : null;
+        if (path == null || !goal.isInGoal(path.getDest())) {
+            return unknown("path_material_route_unknown", start, target, generation).withSearch(new Search(
+                    endOf(finder.stopCause(), context.missingChunk), finder.nodesConsidered(), micros));
         }
-        IPath path = calculation.getPath().get();
-        if (!goal.isInGoal(path.getDest())) {
-            return unknown("path_material_route_unknown", start, target, generation);
-        }
-        return count(path, context, target, generation);
+        return count(path, context, target, generation)
+                .withSearch(new Search(SearchEnd.FOUND, finder.nodesConsidered(), micros));
     }
 
-    public static CalculationContext context(IBaritone baritone, BlockPos start, BlockPos target,
-            double radius, boolean permitSupports, Set<BlockPos> forbidden) {
-        return new CalculationContext(baritone, false, permitSupports, SEARCH_NODES, SEARCH_MILLIS) {
-            { jumpPenalty += 10.0; backtrackCostFavoringCoefficient = 1.0; }
-            @Override public boolean maySearchAt(int x, int y, int z) {
-                return start.distSqr(new BlockPos(x, y, z)) <= radius * radius
-                        && bsi.worldContainsLoadedChunk(x, z);
-            }
-            @Override public double breakCostMultiplierAt(int x, int y, int z, BlockState current) {
-                BlockPos pos = new BlockPos(x, y, z);
-                if (forbidden.contains(pos) || !permitSupports && !current.isAir()) return 1000000.0;
-                // Mirrors the builder's one-block air schematic exemption.
-                if (pos.equals(target)) return allowBreak ? 1.0 : 1000000.0;
-                return super.breakCostMultiplierAt(x, y, z, current);
-            }
-            @Override public double costOfPlacingAt(int x, int y, int z, BlockState current) {
-                if (!hasThrowaway || forbidden.contains(new BlockPos(x, y, z))) return 1000000.0;
-                if (new BlockPos(x, y, z).equals(target)) return placeBlockCost * 2.0;
-                return super.costOfPlacingAt(x, y, z, current);
-            }
+    /**
+     * Why a search without a usable route ended.
+     *
+     * @param cause        the pathfinder's own answer, or null when it threw
+     * @param missingChunk it left positions out because their chunk isn't loaded
+     */
+    static SearchEnd endOf(AbstractNodeCostSearch.Stop cause, boolean missingChunk) {
+        if (cause == null) return SearchEnd.NOT_SEARCHED;
+        return switch (cause) {
+            case NODE_LIMIT -> SearchEnd.NODE_LIMIT;
+            case TIME_LIMIT, CANCELLED -> SearchEnd.TIME_LIMIT;
+            // A path to the goal is only cut off where the loaded chunks end.
+            case GOAL, CHUNK_BORDER -> SearchEnd.MISSING_CHUNK;
+            case EXHAUSTED -> missingChunk ? SearchEnd.MISSING_CHUNK : SearchEnd.EXHAUSTED;
         };
+    }
+
+    /** A weight above 1 sends the search towards the goal first. */
+    private record WeightedGoal(Goal goal, double weight) implements Goal {
+        @Override public boolean isInGoal(int x, int y, int z) { return goal.isInGoal(x, y, z); }
+
+        @Override public double heuristic(int x, int y, int z) { return weight * goal.heuristic(x, y, z); }
+
+        @Override public double heuristic() { return weight * goal.heuristic(); }
+    }
+
+    /** What a route check may use. Like the walk, it finds no way through anything that is protected. */
+    private static final class CheckContext extends CalculationContext {
+        private final BlockPos start;
+        private final BlockPos target;
+        private final double radius;
+        private final boolean permitSupports;
+        private final boolean placing;
+        private final Set<BlockPos> forbidden;
+        private boolean missingChunk;
+
+        /** @param placing false keeps every other permission but finds only routes without a placed block */
+        CheckContext(IBaritone baritone, BlockPos start, BlockPos target, double radius, boolean permitSupports,
+                boolean placing, Set<BlockPos> forbidden, int nodes, long millis) {
+            super(baritone, false, permitSupports, nodes, millis);
+            this.start = start;
+            this.target = target;
+            this.radius = radius;
+            this.permitSupports = permitSupports;
+            this.placing = placing;
+            this.forbidden = forbidden;
+            jumpPenalty += 10.0;
+            backtrackCostFavoringCoefficient = 1.0;
+        }
+
+        @Override public boolean maySearchAt(int x, int y, int z) {
+            if (start.distSqr(new BlockPos(x, y, z)) > radius * radius) return false;
+            if (bsi.worldContainsLoadedChunk(x, z)) return true;
+            missingChunk = true;
+            return false;
+        }
+
+        @Override public double breakCostMultiplierAt(int x, int y, int z, BlockState current) {
+            BlockPos pos = new BlockPos(x, y, z);
+            if (!allowBreak || forbidden.contains(pos) || !permitSupports && !current.isAir()) return 1000000.0;
+            // Mirrors the builder's one-block air schematic exemption.
+            return pos.equals(target) || !isProtected(x, y, z) ? 1.0 : 1000000.0;
+        }
+
+        @Override public double costOfPlacingAt(int x, int y, int z, BlockState current) {
+            BlockPos pos = new BlockPos(x, y, z);
+            if (!hasThrowaway || !placing || forbidden.contains(pos)) return 1000000.0;
+            if (pos.equals(target)) return placeBlockCost * 2.0;
+            return isProtected(x, y, z) ? 1000000.0 : placeBlockCost;
+        }
     }
 
     /** Recount actual admitted paths from live blocks, rejecting unsupported/overlapping movements. */
@@ -148,6 +287,11 @@ public final class MinePathMaterialProbe {
             if (removed.stream().anyMatch(pos -> !loaded(context.world, pos))
                     || placed.stream().anyMatch(pos -> !loaded(context.world, pos))) {
                 return unknown("path_material_chunk_unavailable", path.getSrc(), target, generation);
+            }
+            if (removed.stream().anyMatch(pos -> !target.equals(pos) && context.isProtected(pos.getX(), pos.getY(), pos.getZ()))
+                    || placed.stream().anyMatch(pos -> !target.equals(pos)
+                            && context.isProtected(pos.getX(), pos.getY(), pos.getZ()))) {
+                return unknown(ROUTE_PROTECTED, path.getSrc(), target, generation);
             }
             // A changing support cannot be counted by distinct coordinates. Refuse that route.
             if (!appendPlacements(placements, breaks, removed, placed)) {
@@ -256,6 +400,11 @@ public final class MinePathMaterialProbe {
     }
 
     public static Stock usableItem(PlayerEngineController controller, MaterialReservationService ledger, Item item) {
+        return free(controller, ledger, item, usableUnits(controller, item));
+    }
+
+    /** What the companion can place of this item, reserved or not: read from the inventory at once. */
+    public static int usableUnits(PlayerEngineController controller, Item item) {
         int count = 0;
         var inventory = controller.getInventory();
         boolean move = controller.getBaritoneSettings().allowInventory.get();
@@ -269,7 +418,7 @@ public final class MinePathMaterialProbe {
         if (pickupSlotAccessible(inventory, 40, move) && offhand.is(item) && eligible(controller, offhand)) {
             count = Math.addExact(count, offhand.getCount());
         }
-        return free(controller, ledger, item, count);
+        return count;
     }
 
     static boolean pickupSlotAccessible(
@@ -294,6 +443,7 @@ public final class MinePathMaterialProbe {
         var read = ledger.readInventoryWithLiveHeld(item, inventoryUnits(controller, item));
         return switch (read.status()) {
             case LEGACY_AVAILABLE, DURABLE_AVAILABLE -> new Stock(Math.min(accessibleUnits, read.freeUnits()), null);
+            case DURABLE_PENDING -> new Stock(0, "path_material_reservation_unavailable", true);
             default -> new Stock(0, "path_material_reservation_unavailable");
         };
     }

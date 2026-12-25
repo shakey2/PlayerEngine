@@ -31,6 +31,12 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.Optional;
 
 public abstract class AbstractNodeCostSearch implements IPathFinder {
+   /** Why a search ended. Only {@link #EXHAUSTED} means that every position it may use was looked at. */
+   public enum Stop { GOAL, EXHAUSTED, CHUNK_BORDER, NODE_LIMIT, TIME_LIMIT, CANCELLED }
+
+   /** Null until the search has ended, and when it threw. */
+   protected volatile Stop stop;
+   protected volatile int nodesConsidered;
    protected final int startX;
    protected final int startY;
    protected final int startZ;
@@ -58,6 +64,14 @@ public abstract class AbstractNodeCostSearch implements IPathFinder {
 
    public void cancel() {
       this.cancelRequested = true;
+   }
+
+   public final Stop stopCause() {
+      return this.stop;
+   }
+
+   public final int nodesConsidered() {
+      return this.nodesConsidered;
    }
 
    public final boolean isCancellationRequested() {

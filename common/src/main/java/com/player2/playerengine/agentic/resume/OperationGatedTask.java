@@ -114,11 +114,20 @@ public final class OperationGatedTask {
     }
 
     public synchronized OperationMutationGate.GateToken closeAndQuiesce() {
+        return close(() -> port.quiesce(current));
+    }
+
+    /** For a save in the middle of a step: closed like any other time, but the step keeps its path and its dig. */
+    public synchronized OperationMutationGate.GateToken closeAndHold() {
+        return close(() -> port.hold(current, gate::isClosed));
+    }
+
+    private OperationMutationGate.GateToken close(Runnable stop) {
         OperationMutationGate.GateToken token = gate.close();
         permit = null;
         if (current != null) {
             try {
-                port.quiesce(current);
+                stop.run();
             } catch (RuntimeException ignored) {
                 // The closed gate remains the authority; the coordinator persists a controlled failure.
             }

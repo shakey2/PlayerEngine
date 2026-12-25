@@ -13,6 +13,8 @@ import com.player2.playerengine.agentic.resume.minecraft.TaskChainRecoveryRuntim
 import com.player2.playerengine.agentic.resume.protocol.RecoveryProtocolRegistry;
 import com.player2.playerengine.executor.RollbackPolicy;
 import com.player2.playerengine.executor.IStepExecutorAdapter;
+import com.player2.playerengine.executor.StepExecution;
+import com.player2.playerengine.executor.StopReason;
 import com.player2.playerengine.executor.StepState;
 import com.player2.playerengine.executor.TaskStepExecutorAdapter;
 import com.player2.playerengine.tasks.base.Task;
@@ -79,18 +81,18 @@ public final class AgenticPlanExecutor {
                 REGISTRY.createRecoveryContractRegistry(
                         new MinecraftRecoveryStepContractEnvironment(controller)),
                 RecoveryProtocolRegistry.standard()).compile(plan, compilationRequest);
-        String runId = compilation.eligible()
+        boolean saved = compilation.eligible() && canBeSaved(plan);
+        String runId = saved
                 ? compilation.snapshot().operationId().toString() : UUID.randomUUID().toString();
         AgenticRunState state = new AgenticRunState(runId, plan.goalSummary(), planningSource);
         UUID botUuid = controller.getEntity().getUUID();
         AgenticRunRegistry.register(botUuid, state);
         AgenticExecutionContext context = new AgenticExecutionContext(controller, state);
-        if (compilation.eligible()) {
+        if (saved) {
             var server = controller.getWorld().getServer();
             boolean accepted = server != null && TaskChainRecoveryRuntimeManager.forServer(server).accept(
                     controller, plan, context, compilation.snapshot(), frozenBudget,
-                    (success, message) -> onTerminal.accept(
-                            success, message, CompletionRoute.DURABLE_OUTBOX));
+                    (success, message) -> onTerminal.accept(success, message, durableRoute(controller, success)));
             if (!accepted) {
                 state.terminal("failed", "durable_accept_rejected");
                 finishOnServer(controller, (success, message) -> onTerminal.accept(
@@ -110,6 +112,24 @@ public final class AgenticPlanExecutor {
         runStep(0, plan, controller, context,
                 (success, message) -> onTerminal.accept(success, message, CompletionRoute.LEGACY_GENERIC));
         return new AgenticRunHandle(runId, state);
+    }
+
+    /**
+     * A plan that smelts runs unsaved. A saved smelting step cannot be completed: its contract claims the input and the
+     * fuel, while its recovery bridge accepts one input only, so the end of the step would never be recorded.
+     */
+    static boolean canBeSaved(AgenticPlan plan) {
+        return plan.steps().stream().noneMatch(step -> AgenticSchemas.STEP_SMELT_ITEMS.equals(step.kind()));
+    }
+
+    /**
+     * The outbox tells how a durable run ended, except to the command itself while the chain cancels the run: then the
+     * command ends as cancelled, on the route that knows this.
+     */
+    private static CompletionRoute durableRoute(PlayerEngineController controller, boolean success) {
+        var context = controller.getUserTaskChain().currentCompletionContext();
+        return !success && context != null && context.cancellationReason() != null
+                ? CompletionRoute.LEGACY_GENERIC : CompletionRoute.DURABLE_OUTBOX;
     }
 
     private static AgenticRunHandle startCanePreflight(
@@ -133,7 +153,10 @@ public final class AgenticPlanExecutor {
                     return server != null && TaskChainRecoveryRuntimeManager.forServer(server).accept(
                             controller, frozenPlan, new AgenticExecutionContext(controller, state),
                             snapshot, remainingBudget, terminal);
-                }, player -> controller.reportAgenticProgress(player, true), onTerminal, System::currentTimeMillis);
+                }, player -> controller.reportAgenticProgress(player, true),
+                (success, message, route) -> onTerminal.accept(success, message,
+                        route == CompletionRoute.DURABLE_OUTBOX ? durableRoute(controller, success) : route),
+                System::currentTimeMillis);
         controller.runUserTaskTracked(preflightId, "cane_site_preflight", preflight, RollbackPolicy.NONE, completion);
         return new AgenticRunHandle(runId, state);
     }
@@ -294,12 +317,17 @@ public final class AgenticPlanExecutor {
             return;
         }
         Task task = taskOpt.get();
-        mod.runUserTaskTracked(step.id(), step.kind(), task, RollbackPolicy.NONE, () -> {
+        StepExecution installed = mod.runUserTaskTracked(step.id(), step.kind(), task, RollbackPolicy.NONE, () -> {
             boolean succeeded = false;
+            StopReason cancelled = null;
             if (mod.getStepExecutorAdapter() instanceof TaskStepExecutorAdapter adapter) {
-                succeeded = adapter.getLastCompletedExecution()
-                        .map(e -> e.getState() == StepState.SUCCEEDED)
-                        .orElse(false);
+                Optional<StepExecution> ended = adapter.getLastCompletedExecution();
+                succeeded = ended.map(e -> e.getState() == StepState.SUCCEEDED).orElse(false);
+                cancelled = ended.map(StepExecution::cancellation).orElse(null);
+            }
+            if (cancelled != null) {
+                finishCancelled(cancelled, context, mod, onTerminal);
+                return;
             }
             if (!succeeded) {
                 // Surface the step kind AND the specific reason the failed step recorded into run
@@ -320,16 +348,14 @@ public final class AgenticPlanExecutor {
                     message = PlantFarmFeedback.model(outcome);
                     mod.reportAgenticProgress(PlantFarmFeedback.player(outcome), true);
                 } else {
+                    // For the model and the log only. The player has a line already: from the task in its own
+                    // words, or from the step executor when the task stopped without a reason.
                     message = (reason != null && !reason.isBlank())
                             ? step.kind() + ": " + reason
                             : "Step failed: " + step.kind();
-                    mod.reportAgenticProgress(message, true);
                 }
-                // Player-facing terminal failure broadcast (C4 WS2): emit the SAME reason string the
-                // model receives (via the onTerminal -> finishWithError InfoMessage path), as a
-                // milestone (bypasses the throttle), BEFORE terminal("failed", ...) sets the run-state
-                // terminal flag — otherwise the post-terminal guard in reportAgenticProgress's callers
-                // would suppress this line. Reporting only; termination/loop semantics are unchanged.
+                // The player lines above come BEFORE terminal("failed", ...): after it the post-terminal guard in
+                // reportAgenticProgress's callers would suppress them.
                 context.runState().terminal("failed", message);
                 LOGGER.warn("[Agentic] step {} failed: {}", step.kind(), message);
                 // WS5 teardown: drop all chain reservations on the step-failure terminal so none
@@ -360,6 +386,28 @@ public final class AgenticPlanExecutor {
             }
             runStep(index + 1, plan, mod, context, onTerminal);
         });
+        installed.beforeCancel(() -> context.runState().terminal("cancelled", "cancelled"));
+    }
+
+    /**
+     * A stop or another job ended the plan. The caller hears it at once, while the chain still knows that this is a
+     * cancellation, so that the command ends as cancelled and not as failed.
+     */
+    private static void finishCancelled(StopReason reason, AgenticExecutionContext context,
+            PlayerEngineController mod, BiConsumer<Boolean, String> onTerminal) {
+        AgenticRunState state = context.runState();
+        state.terminal("cancelled", "cancelled");
+        LOGGER.info("[Agentic] run {} was cancelled: {}", state.toSnapshot().runId(), reason);
+        // The player who said stop, left or sent the companion away has the answer to that already.
+        if (!state.autonomyRun().dropped() && reason != StopReason.CANCELLED_DISCONNECT
+                && reason != StopReason.CANCELLED_RESPAWN) {
+            mod.reportAgenticProgress(Component.translatable("message.playerengine.recovery.cancelled"), true);
+        }
+        if (!materialsReleased(context, mod)) return;
+        UUID botUuid = mod.getEntity().getUUID();
+        // The plan that replaces this one has registered its own run already.
+        if (AgenticRunRegistry.get(botUuid).orElse(null) == state) AgenticRunRegistry.clear(botUuid);
+        if (onTerminal != null) onTerminal.accept(false, "cancelled");
     }
 
     private static void finishOnServer(
@@ -387,17 +435,19 @@ public final class AgenticPlanExecutor {
             boolean success,
             String message
     ) {
+        if (materialsReleased(context, mod)) finishOnServer(mod, onTerminal, success, message);
+    }
+
+    /** @return false when the end of the run waits for its material claims */
+    private static boolean materialsReleased(AgenticExecutionContext context, PlayerEngineController mod) {
         AgenticExecutionMemory.MaterialCleanupResult cleanup =
                 context.memory().clearMaterialReservations();
-        if (cleanup.complete()) {
-            finishOnServer(mod, onTerminal, success, message);
-            return;
-        }
+        if (cleanup.complete()) return true;
         UUID operationId = context.memory().materialReservationOperationId().orElse(null);
         var server = mod.getWorld() == null ? null : mod.getWorld().getServer();
         if (TaskChainRecoveryRuntimeManager.retainsOperation(server, operationId)) {
             // The retained manager polls PENDING/REJECTED cleanup and owns the exact-once callback.
-            return;
+            return false;
         }
         // This is an invariant breach: retain authority and withhold completion rather than silently
         // clearing claims or reporting success without a durable release acknowledgement.
@@ -407,5 +457,6 @@ public final class AgenticPlanExecutor {
                 "message.playerengine.recovery.claim_release_blocked"), true);
         AiConversationFeedback.deferInfo(mod,
                 "Task completion is blocked because durable resource claims could not be released safely; do not claim completion yet.");
+        return false;
     }
 }

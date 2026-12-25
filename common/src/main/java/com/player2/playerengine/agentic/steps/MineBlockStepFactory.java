@@ -19,7 +19,7 @@ import java.util.Optional;
  * planner step is rejected upstream rather than constructing a task that can only fail.
  *
  * <p>Numeric defaults/clamps come from the plan's config table:
- * {@code radius 32.0 [4..128]}, {@code maxBlocks 16 [1..256]}, {@code timeoutSeconds 120 [10..600]},
+ * {@code radius 128.0 [4..128]}, {@code maxBlocks 16 [1..256]}, {@code timeoutSeconds 120 [10..600]},
  * {@code toolAcquireMaxContainers 8 [1..32]}, {@code toolAcquireClimbBudget 6 [1..16]}.
  */
 public final class MineBlockStepFactory implements AgenticStepFactory {
@@ -36,7 +36,7 @@ public final class MineBlockStepFactory implements AgenticStepFactory {
         MineBlockParams params = new MineBlockParams(
                 blockId.trim(),
                 parseInt(args, "maxblocks", 16, 1, 256),
-                parseDouble(args, "radius", 32.0, 4.0, 128.0),
+                parseDouble(args, "radius", MineBlockParams.DEFAULT_RADIUS, 4.0, 128.0),
                 parseDouble(args, "timeoutseconds", 120.0, 10.0, 600.0),
                 parseInt(args, "toolacquiremaxcontainers", 8, 1, 32),
                 parseInt(args, "toolacquireclimbbudget", 6, 1, 16));

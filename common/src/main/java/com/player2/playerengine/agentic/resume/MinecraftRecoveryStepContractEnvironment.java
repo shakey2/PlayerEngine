@@ -1,6 +1,7 @@
 package com.player2.playerengine.agentic.resume;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.tasks.agentic.MineDrops;
 import com.player2.playerengine.tasks.cooking.resolver.CookingRecipeAccess;
 import com.player2.playerengine.tasks.cooking.resolver.CookingRecipeAccess.CookKind;
 import com.player2.playerengine.tasks.cooking.resolver.CookingRecipeAccessImpl;
@@ -44,9 +45,9 @@ public final class MinecraftRecoveryStepContractEnvironment
         ResourceLocation id = parseId(blockToken);
         if (id == null) return Optional.empty();
         Block block = BuiltInRegistries.BLOCK.get(id);
-        Item observed = block == null ? Items.AIR : block.asItem();
-        if (observed == Items.AIR) return Optional.empty();
-        return Optional.of(new HarvestContract(new ResourceSelector.Exact(itemKey(observed))));
+        if (block == null) return Optional.empty();
+        return selectorOfIds(MineDrops.of(controller.getWorld(), block).stream()
+                .map(item -> itemKey(item).resourceId()).toList()).map(HarvestContract::new);
     }
 
     @Override

@@ -67,6 +67,7 @@ public class Baritone implements IBaritone {
    private final PathingControlManager pathingControlManager;
    private final BaritoneCommandManager commandManager;
    private final IEntityContext playerContext;
+   private java.util.function.BooleanSupplier holdReason;
    public BlockStateInterface bsi;
    public AdditionalBaritoneSettings additionalBaritoneSettings = new AdditionalBaritoneSettings();
 
@@ -187,7 +188,28 @@ public class Baritone implements IBaritone {
 
    @Override
    public void serverTick() {
+      if (this.holdReason != null) {
+         if (this.holdReason.getAsBoolean()) {
+            this.standStill();
+            return;
+         }
+         this.holdReason = null;
+      }
       this.getGameEventHandler().onTickServer();
+   }
+
+   @Override
+   public void holdWhile(java.util.function.BooleanSupplier reason) {
+      this.holdReason = reason;
+      if (reason != null) this.standStill();
+   }
+
+   private void standStill() {
+      this.inputOverrideHandler.standStill();
+      if (this.playerContext.entity() instanceof com.player2.playerengine.automaton.api.entity.IInteractionManagerProvider body
+            && body.getInteractionManager() != null) {
+         body.getInteractionManager().holdMining();
+      }
    }
 
    public FishingProcess getFishingProcess() {

@@ -1,5 +1,6 @@
 package com.player2.playerengine.agentic.resume;
 
+import com.player2.playerengine.tasks.agentic.MineFailureToken;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -14,6 +15,8 @@ import java.util.function.Consumer;
 /** Serial durable/live state-machine coordinator for acceptance, handoff, cash-in, and completion. */
 public final class ChainResumeCoordinator {
     private static final long CASH_IN_LEASE_MS = TicketLeaseService.MAX_LEASE_MS;
+    /** Tries to capture the evidence of an ended step, one a tick. A deadline or a stop can't end the operation meanwhile. */
+    static final int MAX_TERMINAL_CAPTURES = 600;
 
     private final UUID coordinatorId;
     private final ChainTicketStore store;
@@ -329,7 +332,7 @@ public final class ChainResumeCoordinator {
                 if (tick.activeTicksConsumed() == 0L) {
                     return completed(Result.noChange(ticket, "running"));
                 }
-                root.closeAndQuiesce();
+                root.closeAndHold();
                 ChainResumeRuntimeRegistry.ActiveTickJournal pending = entry.retainActiveTickJournal(
                         tick.activeTicksConsumed(), nowEpochMs, root, owner);
                 return journalRetainedActiveTicksAsync(entry, ticket, owner, pending, nowEpochMs);
@@ -972,13 +975,13 @@ public final class ChainResumeCoordinator {
             try {
                 ChainResumeRuntimePort.TickResult captured = port.retryTerminalBoundary(
                         entry.root().current(), tick);
-                if (captured == null || captured.boundary() == null) {
-                    return completed(Result.noChange(ticket, "terminal_checkpoint_capture_pending"));
+                if (captured != null && captured.boundary() != null) {
+                    return settleTerminalAsync(entry, ticket, entry.retainTerminalBoundary(pending, captured));
                 }
-                return settleTerminalAsync(entry, ticket, entry.retainTerminalBoundary(pending, captured));
             } catch (RuntimeException unavailable) {
-                return completed(Result.noChange(ticket, "terminal_checkpoint_capture_pending"));
+                // Counts as a missed capture.
             }
+            return missedTerminalCaptureAsync(entry, ticket, pending);
         }
         RecoveryRetryBudget.Update spent = spendCapturedActiveTicks(ticket.recovery().retryBudget(),
                 tick.boundary().checkpoint(), tick.activeTicksConsumed(), pending.completedEpochMs());
@@ -1006,6 +1009,22 @@ public final class ChainResumeCoordinator {
                     return commitTerminalAsync(entry, journaled.ticket(),
                             entry.markTerminalBoundaryDurable(pending));
                 });
+    }
+
+    /** A build keeps its own record of how it ended and waits for it. Every other step has to end some time. */
+    private CompletionStage<Result> missedTerminalCaptureAsync(
+            ChainResumeRuntimeRegistry.Entry entry,
+            ChainTicket ticket,
+            ChainResumeRuntimeRegistry.TerminalSettlement pending
+    ) {
+        String unfit = port.unfitTerminalEvidence(entry.root().current());
+        if (unfit == null && (pending.tick().terminalTruth() != null
+                || entry.countMissedTerminalCapture() < MAX_TERMINAL_CAPTURES)) {
+            return completed(Result.noChange(ticket, "terminal_checkpoint_capture_pending"));
+        }
+        return settleTerminalAsync(entry, ticket, entry.endWithoutTerminalBoundary(pending,
+                normalizeTerminalReason(ticket, ChainTicketState.FAILED,
+                        unfit == null ? "terminal_checkpoint_capture_failed" : unfit)));
     }
 
     private static boolean isPreEffectSchematicTerminal(ChainResumeRuntimePort.TickResult tick) {
@@ -1400,7 +1419,7 @@ public final class ChainResumeCoordinator {
                     "mine_output_ambiguous", "smelt_recipe_drift", "smelt_input_ambiguous",
                     "smelt_output_ambiguous", "farm_center_drift", "farm_identity_drift",
                     "world_effect_identity_drift" -> "ambiguity";
-            default -> "terminal_failure";
+            default -> MineFailureToken.modelText(rawReason).isPresent() ? rawReason : "terminal_failure";
         };
     }
 

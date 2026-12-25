@@ -101,6 +101,8 @@ public final class MineBlockRecoveryAdapter {
         OUTPUT_OBSERVED,
         CREDITED,
         NO_OUTPUT_WRONG_TOOL,
+        /** The block broke and no drop of it was seen: destroyed at once, or taken by somebody. No credit. */
+        NO_OUTPUT_SEEN,
         LOST_OUTPUT,
         AMBIGUOUS
     }
@@ -363,7 +365,7 @@ public final class MineBlockRecoveryAdapter {
                             creditedEvidenceUnits, receipt.outputUnits(),
                             "mine credited evidence");
                 }
-                case NO_OUTPUT_WRONG_TOOL, LOST_OUTPUT -> deficits++;
+                case NO_OUTPUT_WRONG_TOOL, NO_OUTPUT_SEEN, LOST_OUTPUT -> deficits++;
                 case AMBIGUOUS -> {
                     return new RecoveryOverlay.AmbiguityTerminal("mine_receipt_ambiguous");
                 }

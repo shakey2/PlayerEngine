@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
@@ -45,6 +46,8 @@ public final class MineBlockTaskStallSelfTest {
    private static final BlockPos FEET = new BlockPos(3, 1, 5);
    private static final BlockPos A = new BlockPos(5, 1, 5);
    private static final BlockPos B = new BlockPos(9, 1, 5);
+   /** 21 blocks away, beyond the range of the direct check. */
+   private static final BlockPos FAR = new BlockPos(15, 15, 15);
 
    public static void main(String[] args) throws Exception {
       SharedConstants.tryDetectVersion();
@@ -55,6 +58,21 @@ public final class MineBlockTaskStallSelfTest {
       deadlineMarksAnIdleTarget();
       waterInTheHoleCountsAsBroken();
       failedRoutes();
+      veinIsGivenUpAsOne();
+      farTargetIsWalkedToFirst();
+      failedCheckWalksNearer();
+      sameCheckIsNotRepeated();
+      blockedWalkEndsWithOneCheck();
+      checksWaitForEachOther();
+      walkSurvivesAPause();
+      walkHasItsOwnTime();
+      targetGoneDuringTheWalk();
+      beyondTheRadius();
+      shortBuilderPath();
+      digEndedFromOutside();
+      checksWithoutAnAnswer();
+      stockThatIsStillWritten();
+      nothingMovesThere();
       missingChunk();
       changedTarget();
       System.out.println("MineBlockTaskStallSelfTest passed");
@@ -165,21 +183,288 @@ public final class MineBlockTaskStallSelfTest {
       check(game.live.targets.size() == 1 && game.controller.skips.size() == 0, "two failed paths skipped the block");
       check(game.live.pathFailure.getAsBoolean(), "the third failed path is the last");
       run.tickUntil(run.task::stopped, 5);
-      check(run.progress().startsWith("path_material_target_unreachable: skipped 1 block(s) with no route,"
-            + " for about 5 min of game time mined=0 ") && run.progress().endsWith(
-            " pathFailure=path_material_target_unreachable skipNoRoute=1"), run.progress());
+      check(run.progress().equals("mine_blocks_skipped: mine failed: couldn't work out a way to 1 minecraft:dirt"
+            + " block(s) in range in time; skipped about 5 min, try another block or place mined=0 noDrops=0 lostDrops=0"
+            + " block=minecraft:dirt pathAcquired=0 pathExcavated=0 skipUnknown=1"), run.progress());
 
-      // No route to anything: eight blocks are tried, and the run keeps today's reason.
-      BlockPos[] row = new BlockPos[10];
-      for (int i = 0; i < row.length; i++) row[i] = new BlockPos(4 + i, 1, 7);
-      Site walled = new Site(row);
-      walled.live.routeReason = "path_material_route_unknown";
+      // No route to anything: eight separate blocks are tried, and the player reads one line about them.
+      BlockPos[] grid = new BlockPos[10];
+      for (int i = 0; i < grid.length; i++) grid[i] = new BlockPos(2 + i % 5 * 2, 1, 7 + i / 5 * 2);
+      Site walled = new Site(grid);
+      walled.live.routes = from -> "path_material_route_unknown";
       Run all = walled.mine();
       all.tickUntil(all.task::stopped, 2_000);
       check(walled.controller.skips.size() == MineBlockTask.MAX_REJECTIONS, "skipped " + walled.controller.skips.size());
-      check(all.progress().startsWith("path_material_route_unknown: skipped 8 block(s) with no route"), all.progress());
-      check(walled.controller.lines.stream().filter(line -> line.startsWith(
-            "message.playerengine.mine.skipped_block.no_route[")).count() == 8, "one line per block");
+      check(all.progress().startsWith("mine_blocks_skipped: mine failed: no route to 8 minecraft:dirt"), all.progress());
+      check(walled.controller.lines.equals(List.of("message.playerengine.mine.failed_blocks_skipped.no_route[dirt, 8]")),
+            "one line for all: " + walled.controller.lines);
+      check(all.task.isTerminal() && !all.task.isSuccessful()
+            && all.task.controlledReason().equals("mine_no_route.8"), all.task.controlledReason());
+      check(all.state.isFailureToldToPlayer(), "the plan would add a second line");
+   }
+
+   /** Blocks that touch each other have one answer. What is found elsewhere is still mined. */
+   private static void veinIsGivenUpAsOne() throws Exception {
+      BlockPos[] vein = {A, A.above(), A.offset(1, 1, 1), A.offset(2, 2, 1), A.offset(3, 2, 1), new BlockPos(3, 1, 14)};
+      Site game = new Site(vein);
+      game.live.routesTo = to -> to.equals(vein[5]) ? null : "path_material_route_unknown";
+      Run run = game.mine();
+      run.tickUntil(() -> vein[5].equals(game.live.target), 200);
+      check(game.live.checkedTargets.equals(List.of(A, vein[5])), "checked " + game.live.checkedTargets);
+      check(game.controller.skips.size() == 5, "skipped " + game.controller.skips.size());
+      check(game.controller.lines.equals(List.of(
+            "message.playerengine.mine.skipped_group.no_route[5, block.minecraft.dirt, 5, 1, 5]")),
+            "lines " + game.controller.lines);
+      check(run.progress().endsWith(" skipNoRoute=5"), run.progress());
+   }
+
+   private static void farTargetIsWalkedToFirst() throws Exception {
+      Site game = new Site(FAR);
+      Run run = game.mine();
+      run.tickUntil(() -> FAR.equals(game.live.target), 50);
+      check(game.live.walks.equals(List.of(12)), "walks " + game.live.walks);
+      check(game.live.checks.equals(List.of(FAR.below(12))), "checked from " + game.live.checks);
+      check(game.controller.lines.equals(List.of("message.playerengine.mine.walking[block.minecraft.dirt, 21]")),
+            "lines " + game.controller.lines);
+      Site near = new Site(A);
+      Run direct = near.mine();
+      direct.tickUntil(() -> A.equals(near.live.target), 20);
+      check(near.live.walks.isEmpty() && near.controller.lines.isEmpty(), "a near block needs no walk");
+   }
+
+   private static void failedCheckWalksNearer() throws Exception {
+      Site game = new Site(FAR);
+      game.live.routes = from -> from.equals(FAR.below(6)) ? null : "path_material_route_unknown";
+      Run run = game.mine();
+      run.tickUntil(() -> FAR.equals(game.live.target), 50);
+      check(game.live.walks.equals(List.of(12, 6)), "walks " + game.live.walks);
+      check(game.live.checks.equals(List.of(FAR.below(12), FAR.below(6))), "checked from " + game.live.checks);
+      check(game.controller.lines.size() == 1, "one line for the whole way: " + game.controller.lines);
+   }
+
+   /** Only a check that ran out of time or met a missing chunk can answer differently from the same place. */
+   private static void sameCheckIsNotRepeated() throws Exception {
+      for (MinePathMaterialProbe.SearchEnd end : List.of(MinePathMaterialProbe.SearchEnd.EXHAUSTED,
+            MinePathMaterialProbe.SearchEnd.NODE_LIMIT, MinePathMaterialProbe.SearchEnd.TIME_LIMIT,
+            MinePathMaterialProbe.SearchEnd.MISSING_CHUNK)) {
+         Site game = new Site(FAR);
+         game.live.routes = from -> "path_material_route_unknown";
+         game.live.end = end;
+         Run run = game.mine();
+         run.tickUntil(run.task::stopped, 500);
+         check(game.live.walks.equals(List.of(12, 6, 3)), end + " walks " + game.live.walks);
+         int last = switch (end) {
+            case TIME_LIMIT -> MineBlockTask.MAX_SLOW_CHECKS;
+            case MISSING_CHUNK -> 2;
+            default -> 1;
+         };
+         check(game.live.checks.size() == 2 + last
+               && game.live.checks.get(game.live.checks.size() - 1).equals(FAR.below(3)),
+               end + " checked from " + game.live.checks);
+         boolean sure = end == MinePathMaterialProbe.SearchEnd.EXHAUSTED;
+         check(game.controller.lines.equals(List.of("message.playerengine.mine.walking[block.minecraft.dirt, 21]",
+               "message.playerengine.mine.failed_blocks_skipped." + (sure ? "no_route" : "unknown") + "[dirt, 1]")),
+               end + " lines " + game.controller.lines);
+         check(run.task.controlledReason().equals(sure ? "mine_no_route.1" : "mine_route_unknown.1"),
+               end + " told the AI " + run.task.controlledReason());
+      }
+   }
+
+   /** Whatever leaves the way unknown is never told as "no route", also beside a block that really has none. */
+   private static void checksWithoutAnAnswer() throws Exception {
+      for (String reason : List.of("path_material_route_uncountable", "path_material_route_too_large",
+            "path_material_probe_failed", "path_material_route_protected")) {
+         Site game = new Site(A);
+         game.live.routes = from -> reason;
+         Run run = game.mine();
+         run.tickUntil(run.task::stopped, 200);
+         check(run.task.controlledReason().equals("mine_route_unknown.1"), reason + " became " + run.task.controlledReason());
+         check(game.controller.lines.equals(List.of("message.playerengine.mine.failed_blocks_skipped.unknown[dirt, 1]")),
+               reason + " lines " + game.controller.lines);
+      }
+      Site both = new Site(A, B);
+      both.live.routes = from -> "path_material_route_unknown";
+      both.live.endOf = to -> to.equals(A) ? MinePathMaterialProbe.SearchEnd.EXHAUSTED
+            : MinePathMaterialProbe.SearchEnd.NODE_LIMIT;
+      Run run = both.mine();
+      run.tickUntil(run.task::stopped, 200);
+      check(run.task.controlledReason().equals("mine_mixed.0.1.1"), run.task.controlledReason());
+      check(both.controller.lines.get(both.controller.lines.size() - 1).equals(
+            "message.playerengine.mine.failed_blocks_skipped.no_route[dirt, 1]"
+            + "message.playerengine.mine.skipped_unknown_suffix[1]"), "lines " + both.controller.lines);
+   }
+
+   /** Something other than the pathfinder ended the builder: the block is looked at again, not given up. */
+   private static void digEndedFromOutside() throws Exception {
+      Site game = new Site(A);
+      Run run = game.mine();
+      run.tickUntil(() -> A.equals(game.live.target), 20);
+      for (int times = 1; times < MineBlockTask.MAX_BREAK_PATH_FAILURES; times++) {
+         int before = game.live.targets.size();
+         game.live.child.cleared = true;
+         run.tickUntil(() -> game.live.targets.size() > before, 50);
+         check(game.controller.skips.size() == 0 && !run.task.stopped(), "given up after " + times);
+      }
+      game.live.child.cleared = true;
+      run.tickUntil(run.task::stopped, 50);
+      check(run.task.controlledReason().equals("mine_route_unknown.1"), run.task.controlledReason());
+   }
+
+   /** In a saved plan the ledger answers one tick later. The mine waits for it and uses no check meanwhile. */
+   private static void stockThatIsStillWritten() throws Exception {
+      Site game = new Site(A);
+      game.live.supports = 2;
+      game.live.stock = new MinePathMaterialProbe.Stock(0, "path_material_reservation_unavailable", true);
+      Run run = game.mine();
+      run.tick(30);
+      check(!run.task.stopped() && game.live.checks.isEmpty(), "didn't wait: " + run.progress() + game.live.checks);
+      game.live.stock = new MinePathMaterialProbe.Stock(64, null);
+      run.tickUntil(() -> A.equals(game.live.target), 5);
+      check(game.live.checks.size() == 1, "checks " + game.live.checks);
+
+      Site never = new Site(A);
+      never.live.stock = new MinePathMaterialProbe.Stock(0, "path_material_reservation_unavailable", true);
+      Run waiting = never.mine();
+      waiting.tickUntil(waiting.task::stopped, MineBlockTask.STOCK_WAIT_TICKS + 50);
+      check(waiting.progress().startsWith("path_material_reservation_unavailable "), waiting.progress());
+   }
+
+   /** Where entities don't tick a companion freezes. Such a block counts as too far away, and nothing is skipped. */
+   private static void nothingMovesThere() throws Exception {
+      Site game = new Site(FAR);
+      game.live.workable = pos -> pos.getX() < 12;
+      Run run = game.mine();
+      run.tickUntil(run.task::stopped, 20);
+      check(game.live.walks.isEmpty() && game.live.checks.isEmpty(), "went for it: " + game.live.walks);
+      check(game.controller.lines.equals(List.of("message.playerengine.mine.failed_too_far[dirt, 21, 15, 15, 15]")),
+            "lines " + game.controller.lines);
+      check(run.task.controlledReason().equals("mine_out_of_area.21.15.15.15"), run.task.controlledReason());
+      check(run.progress().startsWith("no_target_block_in_range (the nearest known one is 21 blocks away at 15 15 15,"
+            + " too far from every player for me to move there; a player has to come nearer first) "), run.progress());
+
+      Site choice = new Site(A, B);
+      choice.live.workable = pos -> !pos.equals(A);
+      Run other = choice.mine();
+      other.tickUntil(() -> choice.live.target != null, 20);
+      check(choice.live.targets.equals(List.of(B)), "chose " + choice.live.targets);
+
+      Site left = new Site(FAR);
+      left.live.walkEndless = true;
+      Run walking = left.mine();
+      walking.tickUntil(() -> left.live.walks.size() == 1, 20);
+      left.live.workable = pos -> false;
+      walking.tickUntil(walking.task::stopped, 20);
+      check(walking.task.controlledReason().equals("mine_out_of_area.21.15.15.15") && left.controller.skips.size() == 0,
+            walking.task.controlledReason() + ", skipped " + left.controller.skips.size());
+   }
+
+   /** Another companion's check has used this tick: this one waits and loses nothing. */
+   private static void checksWaitForEachOther() throws Exception {
+      Site game = new Site(A);
+      game.live.checkFree = false;
+      Run run = game.mine();
+      run.tick(30);
+      check(game.live.checks.isEmpty() && !run.task.stopped(), "checked in a tick that was taken");
+      game.live.checkFree = true;
+      run.tickUntil(() -> A.equals(game.live.target), 5);
+      check(game.live.checks.size() == 1 && game.controller.skips.size() == 0, "checks " + game.live.checks);
+   }
+
+   private static void blockedWalkEndsWithOneCheck() throws Exception {
+      Site game = new Site(FAR);
+      game.live.walkBlocked = true;
+      game.live.routes = from -> "path_material_route_unknown";
+      Run run = game.mine();
+      run.tickUntil(run.task::stopped, 200);
+      check(game.live.walks.equals(List.of(12)) && game.live.checks.equals(List.of(FEET)),
+            "walks " + game.live.walks + ", checked from " + game.live.checks);
+
+      Site stuck = new Site(FAR);
+      stuck.live.walkEndless = true;
+      stuck.live.routes = from -> "path_material_route_unknown";
+      Run waiting = stuck.mine();
+      int ticks = waiting.tickUntil(waiting.task::stopped, 2_000);
+      check(ticks > MineBlockProgressLimit.STALL_FLOOR_TICKS && ticks < 1_300, "a walk that stands still took " + ticks);
+   }
+
+   private static void walkSurvivesAPause() throws Exception {
+      Site game = new Site(FAR);
+      game.live.walkEndless = true;
+      Run run = game.mine();
+      run.tickUntil(() -> game.live.walks.size() == 1, 20);
+      run.task.interrupt(null);
+      check(run.task.isTransientlySuspended(), "the walk did not suspend");
+      game.live.walkEndless = false;
+      run.task.reset();
+      run.tickUntil(() -> FAR.equals(game.live.target), 50);
+      check(game.live.walks.equals(List.of(12, 12)), "walks " + game.live.walks);
+      check(game.controller.lines.size() == 1, "the walk was announced twice: " + game.controller.lines);
+   }
+
+   private static void walkHasItsOwnTime() throws Exception {
+      Site far = new Site(FAR);
+      Run walked = far.mine();
+      walked.tickUntil(() -> FAR.equals(far.live.target), 50);
+      walked.age(130_000L);
+      walked.tick(1);
+      check(!walked.task.stopped(), "the walk used up the time for the work");
+      walked.age(145_000L);
+      walked.tick(1);
+      check(walked.task.stopped() && walked.progress().startsWith("mine_timeout "), walked.progress());
+      Site near = new Site(A);
+      Run direct = near.mine();
+      direct.tickUntil(() -> A.equals(near.live.target), 20);
+      direct.age(121_000L);
+      direct.tick(1);
+      check(direct.task.stopped(), "a near block keeps the normal time");
+   }
+
+   private static void targetGoneDuringTheWalk() throws Exception {
+      Site game = new Site(FAR, A);
+      game.world.states.put(A, Blocks.OAK_PLANKS.defaultBlockState());
+      game.live.walkEndless = true;
+      Run run = game.mine();
+      run.tickUntil(() -> game.live.walks.size() == 1, 20);
+      game.world.states.remove(FAR);
+      game.world.states.put(A, Blocks.DIRT.defaultBlockState());
+      run.tickUntil(() -> A.equals(game.live.target), 10);
+      check(game.controller.skips.size() == 0, "a block that is gone is no reason to skip it");
+   }
+
+   private static void beyondTheRadius() throws Exception {
+      Site game = new Site(FAR);
+      Run run = new Run(game, 10.0);
+      run.tickUntil(run.task::stopped, 20);
+      MineBlockTask.Reach reach = run.task.outcome().reach();
+      check(reach.radius() == 10 && reach.distance() == 21 && FAR.equals(reach.farther()), "reach " + reach);
+      check(run.progress().startsWith("no_target_block_in_range (the nearest known one is 21 blocks away at 15 15 15,"
+            + " beyond the 10-block reach of one job; goto 15 15 15 first, then mine) mined=0 "), run.progress());
+      check(game.controller.lines.equals(List.of("message.playerengine.mine.failed_too_far[dirt, 21, 15, 15, 15]")),
+            "lines " + game.controller.lines);
+      check(run.task.controlledReason().equals("mine_out_of_reach.10.21.15.15.15"), run.task.controlledReason());
+
+      Site empty = new Site();
+      Run none = empty.mine();
+      none.tickUntil(none.task::stopped, 20);
+      check(empty.controller.lines.equals(List.of("message.playerengine.mine.failed_none_known[dirt, 32]")),
+            "lines " + empty.controller.lines);
+      check(none.task.controlledReason().equals("mine_none_known.32"), none.task.controlledReason());
+   }
+
+   /** A route was found, but the builder's own path keeps ending before the block. */
+   private static void shortBuilderPath() throws Exception {
+      Site game = new Site(A);
+      Run run = game.mine();
+      run.tickUntil(() -> A.equals(game.live.target), 20);
+      for (int i = 0; i < 2; i++) {
+         run.fellShort();
+         run.tick(1);
+         check(!run.task.stopped(), "one short path ended the run");
+         run.tickUntil(() -> game.live.childRunning, 20);
+      }
+      run.fellShort();
+      run.tickUntil(run.task::stopped, 20);
+      check(run.task.controlledReason().equals("mine_route_unknown.1"), run.task.controlledReason());
    }
 
    private static void missingChunk() throws Exception {
@@ -216,7 +501,9 @@ public final class MineBlockTaskStallSelfTest {
       if (!(line.getContents() instanceof TranslatableContents text)) return line.getString();
       List<String> args = new ArrayList<>();
       for (Object arg : text.getArgs()) args.add(arg instanceof Component part ? show(part) : String.valueOf(arg));
-      return text.getKey() + (args.isEmpty() ? "" : args.toString());
+      StringBuilder shown = new StringBuilder(text.getKey() + (args.isEmpty() ? "" : args.toString()));
+      line.getSiblings().forEach(part -> shown.append(show(part)));
+      return shown.toString();
    }
 
    // Skip constructors that require a running server. Only the overridden boundaries are used.
@@ -243,6 +530,7 @@ public final class MineBlockTaskStallSelfTest {
          world.chunks.chunk.sections = new LevelChunkSection[]{section};
          controller.mob = stub(Mob.class);
          controller.mob.world = world;
+         controller.mob.feet = FEET;
          controller.lines = new ArrayList<>();
          controller.skips = new MineTargetSkipList();
          controller.scanner = stub(Scanner.class);
@@ -260,7 +548,11 @@ public final class MineBlockTaskStallSelfTest {
       final TaskChain chain;
 
       Run(Site game) {
-         task = new MineBlockTask(new MineBlockParams("minecraft:dirt", 5, 32.0, 120.0, 8, 6), state, null)
+         this(game, 32.0);
+      }
+
+      Run(Site game, double radius) {
+         task = new MineBlockTask(new MineBlockParams("minecraft:dirt", 5, radius, 120.0, 8, 6), state, null)
                .withLiveAccess(game.live);
          chain = new Chain(new TaskRunner(game.controller), task);
       }
@@ -284,9 +576,24 @@ public final class MineBlockTaskStallSelfTest {
 
       /** Moves the start of the mine back beyond its deadline. */
       void expire() throws Exception {
-         Field start = MineBlockTask.class.getDeclaredField("startMs");
-         start.setAccessible(true);
-         start.setLong(task, 1L);
+         set("startMs", 1L);
+      }
+
+      /** The mine began this long ago. */
+      void age(long millis) throws Exception {
+         set("startMs", System.currentTimeMillis() - millis);
+      }
+
+      /** What the path admission notes for a path that ends before the block. */
+      void fellShort() throws Exception {
+         set("pathRecheckRequested", true);
+         set("pathFellShort", true);
+      }
+
+      private void set(String name, Object value) throws Exception {
+         Field field = MineBlockTask.class.getDeclaredField(name);
+         field.setAccessible(true);
+         field.set(task, value);
       }
    }
 
@@ -311,27 +618,65 @@ public final class MineBlockTaskStallSelfTest {
       final List<BlockPos> targets = new ArrayList<>();
       BlockPos target;
       BooleanSupplier pathFailure;
-      String routeReason;
+      /** The reason why there is no route, by start and by target; null for a route. */
+      Function<BlockPos, String> routes = from -> null;
+      Function<BlockPos, String> routesTo = to -> null;
+      MinePathMaterialProbe.SearchEnd end = MinePathMaterialProbe.SearchEnd.EXHAUSTED;
+      final List<BlockPos> checks = new ArrayList<>();
+      final List<BlockPos> checkedTargets = new ArrayList<>();
+      final List<Integer> walks = new ArrayList<>();
+      boolean walkBlocked;
+      boolean walkEndless;
+      boolean childRunning;
+      boolean checkFree = true;
       boolean paused;
+      int supports;
+      MinePathMaterialProbe.Stock stock = new MinePathMaterialProbe.Stock(64, null);
+      Predicate<BlockPos> workable = pos -> true;
+      Function<BlockPos, MinePathMaterialProbe.SearchEnd> endOf = to -> end;
+      EndlessBreak child;
 
       Live(Site game) {
          this.game = game;
       }
 
       @Override public boolean canBreak(BlockPos pos) { return true; }
-      @Override public void installScopes(Object owner, Predicate<ItemStack> throwaway, Predicate<IPath> admission) {}
+      @Override public void installScopes(Object owner, Predicate<ItemStack> throwaway, Predicate<IPath> admission,
+            Predicate<BlockPos> breakable) {}
       @Override public void clearScopes(Object owner) {}
 
       @Override public MinePathMaterialProbe.Result probe(BlockPos start, BlockPos end, double radius, int generation) {
-         return new MinePathMaterialProbe.Result(routeReason, start, end, start, generation, List.of(), Set.of(start.below()));
+         checks.add(start);
+         checkedTargets.add(end);
+         String reason = routes.apply(start) != null ? routes.apply(start) : routesTo.apply(end);
+         List<BlockPos> placed = new ArrayList<>();
+         for (int i = 0; reason == null && i < supports; i++) placed.add(start.offset(0, 1 + i, 1));
+         return new MinePathMaterialProbe.Result(reason, start, end, start, generation, placed, Set.of(start.below()),
+               new MinePathMaterialProbe.Search(reason == null || !reason.equals("path_material_route_unknown")
+                     ? MinePathMaterialProbe.SearchEnd.FOUND : endOf.apply(end), 1, 1L));
       }
 
-      @Override public MinePathMaterialProbe.Stock stock() { return new MinePathMaterialProbe.Stock(64, null); }
+      @Override public BlockPos standing() { return game.controller.mob.blockPosition(); }
+
+      @Override public int stepOf(IPath path) { return 0; }
+
+      @Override public boolean claimCheck() { return checkFree; }
+
+      @Override public Predicate<BlockPos> workable() { return workable; }
+
+      @Override public MineApproachTask newApproachChild(BlockPos to, int range) {
+         walks.add(range);
+         return new Walk(game, to, range);
+      }
+
+      @Override public MinePathMaterialProbe.Stock stock() { return stock; }
 
       @Override public DestroyBlockTask newBreakChild(BlockPos pos, BooleanSupplier stopAfterPathFailure) {
          target = pos;
          targets.add(pos);
-         EndlessBreak child = new EndlessBreak(pos, game.world);
+         childRunning = true;
+         EndlessBreak child = new EndlessBreak(pos, this);
+         this.child = child;
          pathFailure = () -> child.failed = stopAfterPathFailure.getAsBoolean();
          return child;
       }
@@ -341,22 +686,47 @@ public final class MineBlockTaskStallSelfTest {
       }
    }
 
+   /** Arrives straight below the target on its first tick, unless there is no way or no end. */
+   private static final class Walk extends MineApproachTask {
+      private final Site game;
+      private final BlockPos to;
+      private final int range;
+
+      Walk(Site game, BlockPos to, int range) {
+         super(to, range);
+         this.game = game;
+         this.to = to;
+         this.range = range;
+      }
+
+      @Override protected void onStart() {}
+      @Override protected void onStop(Task next) {}
+      @Override public boolean isFinished() { return false; }
+      @Override boolean noWayOn() { return game.live.walkBlocked; }
+      @Override protected Task onTick() {
+         if (!game.live.walkBlocked && !game.live.walkEndless) game.controller.mob.feet = to.below(range);
+         return null;
+      }
+   }
+
    /** A break that shows the same crack stage for ever. */
    private static final class EndlessBreak extends DestroyBlockTask {
       private final BlockPos pos;
-      private final World world;
+      private final Live live;
       private boolean failed;
+      /** The builder has lost its work, as after a forced cancel. */
+      private boolean cleared;
 
-      EndlessBreak(BlockPos pos, World world) {
+      EndlessBreak(BlockPos pos, Live live) {
          super(pos);
          this.pos = pos;
-         this.world = world;
+         this.live = live;
       }
 
       @Override protected void onStart() {}
       @Override protected Task onTick() { return null; }
-      @Override protected void onStop(Task next) {}
-      @Override public boolean isFinished() { return !failed && world.getBlockState(pos).isAir(); }
+      @Override protected void onStop(Task next) { live.childRunning = false; }
+      @Override public boolean isFinished() { return cleared || !failed && live.game.world.getBlockState(pos).isAir(); }
       @Override public boolean pathFailed() { return failed; }
    }
 
@@ -391,10 +761,11 @@ public final class MineBlockTaskStallSelfTest {
 
    private static final class Mob extends Zombie {
       World world;
+      BlockPos feet;
       private Mob() { super(null); }
       @Override public ServerLevel level() { return world; }
-      @Override public Vec3 position() { return Vec3.atBottomCenterOf(FEET); }
-      @Override public BlockPos blockPosition() { return FEET; }
+      @Override public Vec3 position() { return Vec3.atBottomCenterOf(feet); }
+      @Override public BlockPos blockPosition() { return feet; }
    }
 
    private static final class World extends ServerLevel {

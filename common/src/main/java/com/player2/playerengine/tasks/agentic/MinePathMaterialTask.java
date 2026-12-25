@@ -20,6 +20,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -94,6 +95,8 @@ public final class MinePathMaterialTask extends Task {
                 && ItemStack.isSameItemSameComponents(actual, expected.getDefaultInstance());
     }
 
+    /** The one route check a server tick has for everybody. Without it this task waits and uses nothing up. */
+    private final BooleanSupplier claimCheck;
     private final MaterialReservationService ledger;
     private final BlockPos primary;
     private final BlockPos origin;
@@ -114,7 +117,8 @@ public final class MinePathMaterialTask extends Task {
 
     public MinePathMaterialTask(MaterialReservationService ledger, BlockPos primary, BlockPos origin,
             double radius, long deadline, int mutationAllowance, Set<BlockPos> protectedRoute,
-            MaterialAcquisition checkpoint, Evidence transientEvidence) {
+            MaterialAcquisition checkpoint, Evidence transientEvidence, BooleanSupplier claimCheck) {
+        this.claimCheck = claimCheck;
         this.ledger = ledger;
         this.primary = primary.immutable();
         this.origin = origin.immutable();
@@ -167,6 +171,7 @@ public final class MinePathMaterialTask extends Task {
                 return null;
             }
             MinePathMaterialProbe.Stock stock = MinePathMaterialProbe.stock(controller, ledger);
+            if (stock.pending() && now < receipt.deadlineEpochMs()) return breaking;
             if (!stock.available()) return failGathering(stock.reason());
             AcquisitionDecision decision = decision(stock.units());
             if (decision == AcquisitionDecision.SHORT) return failGathering("path_material_stock_short");
@@ -185,6 +190,7 @@ public final class MinePathMaterialTask extends Task {
             return breaking;
         }
         MinePathMaterialProbe.Stock stock = MinePathMaterialProbe.stock(controller, ledger);
+        if (stock.pending()) return null; // The excursion's own time limit ends the wait.
         if (!stock.available()) return failGathering(stock.reason());
         AcquisitionDecision decision = decision(stock.units());
         if (decision == AcquisitionDecision.SHORT) return failGathering("path_material_stock_short");
@@ -192,6 +198,7 @@ public final class MinePathMaterialTask extends Task {
         if (state.excavated() >= mutationAllowance || state.candidates() >= MAX_CANDIDATES) {
             return failGathering("path_material_source_exhausted");
         }
+        if (!claimCheck.getAsBoolean()) return null;
         if (candidate == null) {
             candidate = chooseSource();
             if (candidate == null) return failGathering("path_material_source_exhausted");
@@ -220,6 +227,7 @@ public final class MinePathMaterialTask extends Task {
             return failGathering("path_material_inventory_full");
         }
         var authority = MinePathMaterialProbe.usableItem(controller, ledger, item);
+        if (authority.pending()) return null;
         if (!authority.available()) return failGathering(authority.reason());
         SourceReceipt receipt = new SourceReceipt(coordinate(candidate),
                 BuiltInRegistries.BLOCK.getKey(block).toString(),
@@ -247,6 +255,7 @@ public final class MinePathMaterialTask extends Task {
             return null;
         }
         if (walkGoal == null) {
+            if (!claimCheck.getAsBoolean()) return null;
             var back = MinePathMaterialProbe.returnProbe(controller,
                     controller.getPlayer().blockPosition(), origin, radius, Set.of(primary));
             if (!back.complete() || back.required() != 0) return failGathering("path_material_return_blocked");
@@ -273,10 +282,10 @@ public final class MinePathMaterialTask extends Task {
             }
             owned.drop = created.get(0);
             owned.dropStack = owned.drop.getItem();
-            owned.insertion = owned.inventory.watchInsertion(owned, owned.dropStack, () -> {
-                var available = MinePathMaterialProbe.usableItem(controller, ledger, item);
-                return available.available() ? available.units() : -1;
-            });
+            // Counted in the inventory itself: the ledger of a saved plan has no answer right after a pickup. What is
+            // reserved for others is still left out of the stock that decides whether the companion has enough.
+            owned.insertion = owned.inventory.watchInsertion(owned, owned.dropStack,
+                    () -> MinePathMaterialProbe.usableUnits(controller, item));
         });
     }
 
@@ -285,6 +294,7 @@ public final class MinePathMaterialTask extends Task {
         SourceReceipt receipt = state.pending();
         if (receipt == null || done || failure != null) return false;
         var stock = MinePathMaterialProbe.stock(controller, ledger);
+        if (stock.pending()) return false; // Asked again when the dig goes on.
         if (!stock.available()) { failure = stock.reason(); return false; }
         BlockPos pos = position(receipt.position());
         boolean same = MinePathMaterialProbe.loaded(controller.getWorld(), pos)
@@ -334,13 +344,11 @@ public final class MinePathMaterialTask extends Task {
         }
         if (!live.isAir()) { failGathering("path_material_source_changed"); return; }
         Item item = BuiltInRegistries.ITEM.get(ResourceLocation.parse(receipt.itemId()));
-        var available = MinePathMaterialProbe.usableItem(controller, ledger, item);
-        if (!available.available()) { failGathering(available.reason()); return; }
         boolean owned = evidence != null && evidence.mutation != null && evidence.mutation.removed();
         boolean present = owned && evidence.drop != null && !evidence.drop.isRemoved()
                 && evidence.drop.getItem() == evidence.dropStack && evidence.dropStack.getCount() == 1;
         CreditDecision credit = creditDecision(owned, evidence == null ? null : evidence.insertion,
-                present, available.units());
+                present, MinePathMaterialProbe.usableUnits(controller, item));
         if (credit == CreditDecision.REJECT) { failGathering("path_material_pickup_unverified"); return; }
         if (credit == CreditDecision.CREDIT) {
             state = state.credit();
@@ -448,9 +456,8 @@ public final class MinePathMaterialTask extends Task {
         int liveFree = -1;
         if (owned && state.pending() != null && evidence.insertion != null && evidence.insertion.verifiedUnit()) {
             try {
-                Item item = BuiltInRegistries.ITEM.get(ResourceLocation.parse(state.pending().itemId()));
-                var available = MinePathMaterialProbe.usableItem(controller, ledger, item);
-                if (available.available()) liveFree = available.units();
+                liveFree = MinePathMaterialProbe.usableUnits(controller,
+                        BuiltInRegistries.ITEM.get(ResourceLocation.parse(state.pending().itemId())));
             } catch (RuntimeException unavailable) {
                 // Keep the original terminal reason and the unresolved receipt; never infer a credit.
             }

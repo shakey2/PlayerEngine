@@ -27,6 +27,7 @@ public class StepExecution {
     private final long startTimeMs;
     private StepState state;
     private final List<String> log;
+    private Runnable beforeCancel;
 
     StepExecution(String stepId, String stepKind) {
         this(stepId, stepKind, null, null);
@@ -63,6 +64,38 @@ public class StepExecution {
         this.log.add(entry);
         this.state = next;
         Debug.logInternal("[StepExecution] " + stepId + " [" + stepKind + "] " + entry);
+    }
+
+    /**
+     * Runs once when a stop or another job is about to end this step, before its task is stopped. The owner of the job
+     * marks it as cancelled here, so that the task doesn't report a failure on its way out.
+     */
+    public void beforeCancel(Runnable action) {
+        this.beforeCancel = action;
+    }
+
+    void cancelling() {
+        Runnable action = this.beforeCancel;
+        this.beforeCancel = null;
+        if (action != null) {
+            action.run();
+        }
+    }
+
+    /** Why somebody ended this step from outside; null when the step ended by itself. */
+    public StopReason cancellation() {
+        if (this.state != StepState.FAILED && this.state != StepState.BLOCKED) {
+            return null;
+        }
+        String entry = getLastLogEntry();
+        String detail = entry.substring(entry.indexOf("] ") + 2);
+        for (StopReason reason : StopReason.values()) {
+            if (reason.name().startsWith("CANCELLED_")
+                    && (detail.equals(reason.name()) || detail.startsWith(reason.name() + ":"))) {
+                return reason;
+            }
+        }
+        return null;
     }
 
     private static boolean isValidTransition(StepState from, StepState to) {

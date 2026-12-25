@@ -214,6 +214,12 @@ public class LivingEntityInteractionManager {
       }
    }
 
+   /** The dig waits: the next tick doesn't count for the block in work. */
+   public void holdMining() {
+      if (this.mining) this.startMiningTime++;
+      if (this.failedToMine) this.failedStartMiningTime++;
+   }
+
    private float continueMining(BlockState state, BlockPos pos, int progress) {
       int i = this.tickCounter - progress;
       float f = this.calcBlockBreakingDelta(state, this.livingEntity, this.livingEntity.level(), pos) * (i + 1);
