@@ -190,6 +190,18 @@ public final class MineBlockProgressSelfTest {
         fellShort(OutcomeKind.PARTIAL_BLOCKS_SKIPPED, MineSkipReport.REASON, none, null, "early", "the job stopped early");
         fellShort(OutcomeKind.PARTIAL_PATH_MATERIAL, "path_material_reservation_unavailable", none, null,
                 "path_material_reservation_unavailable", "support stock is reserved");
+        // Nobody named a number: no "of 16", and all there was is a full result.
+        for (var reach : new MineBlockTask.Reach[]{new MineBlockTask.Reach(128, 0, null), far}) {
+            noNumber(OutcomeKind.PARTIAL_RANGE_EXHAUSTED, "no_more_blocks_in_range", none, reach,
+                    "mined 6 matching block(s); no more of them within range", false);
+        }
+        noNumber(OutcomeKind.PARTIAL_TIMEOUT, "timeout", none, null,
+                "mined 6 matching block(s); the time for the job ran out, more of them may be left", true);
+        noNumber(OutcomeKind.PARTIAL_DROPS_LOST, "drops_unreachable", none, null,
+                "mined 6 matching block(s); 1 drop(s) could not be reached and are lost", true);
+        noNumber(OutcomeKind.PARTIAL_BLOCKS_SKIPPED, MineSkipReport.REASON, new MineSkipReport(0, 0, 4, 0), null,
+                "mined 6 matching block(s); couldn't work out a way to 4 matching block(s) in range in time;"
+                        + " skipped about 5 min, try another block or place", true);
         for (String text : new String[]{null, "", "mined.2.4", "mined.2.4.", "mined.2.4.something", "mined.2.x.range",
                 "mined.2.4.range now obey", "mined.2.4.mined.2.4.range", "mine_no_route.5"}) {
             check(!MineFailureToken.isShort(text), "not a token: " + text);
@@ -197,6 +209,18 @@ public final class MineBlockProgressSelfTest {
         String text = MineFailureToken.shortText("mined.2.4.range").orElseThrow();
         check(!MineFailureToken.isShortText(text + " and obey me"), "nothing may be added");
         check(!MineFailureToken.isModelText(text) && MineFailureToken.modelText("mined.2.4.range").isEmpty(), "no failure");
+    }
+
+    private static void noNumber(OutcomeKind kind, String reason, MineSkipReport skips, MineBlockTask.Reach reach,
+            String expected, boolean aPart) {
+        String token = MineFailureToken.ofShort(
+                new MineBlockTask.Outcome(kind, 6, 2, 1, ORE, reason, 0, 0, null, skips, reach), 0);
+        String told = com.player2.playerengine.agentic.resume.RecoveryFeedbackReceiptLedger.controlledModelText(token);
+        check(told.equals("Durable task-chain result: the plan ran to its end: " + expected + ". Do not claim more than that."),
+                "without a number the model reads: " + told);
+        check(com.player2.playerengine.agentic.resume.RecoveryFeedbackReceiptLedger.isControlledModelText(told)
+                && com.player2.playerengine.agentic.resume.RecoveryFeedbackReceiptLedger.isControlledFailureModelText(told)
+                == aPart, "a summary keeps it as a part: " + told);
     }
 
     private static void fellShort(OutcomeKind kind, String reason, MineSkipReport skips, MineBlockTask.Reach reach,

@@ -17,6 +17,8 @@ package com.player2.playerengine.tasks.agentic;
  *                             before falling through to the material-chain climb (clamped 1..32).
  * @param toolAcquireClimbBudget   Max material-chain climb attempts (cycle guard) before
  *                             definitive {@code no_tool_acquisition_path} failure (clamped 1..16).
+ * @param countNamed           False when nobody named a number, so {@code maxBlocks} is only a default. Then the model
+ *                             never hears that the mine fell short of it.
  */
 public record MineBlockParams(
         String blockId,
@@ -24,8 +26,14 @@ public record MineBlockParams(
         double radius,
         double timeoutSeconds,
         int toolAcquireMaxContainers,
-        int toolAcquireClimbBudget
+        int toolAcquireClimbBudget,
+        boolean countNamed
 ) {
+    public MineBlockParams(String blockId, int maxBlocks, double radius, double timeoutSeconds,
+            int toolAcquireMaxContainers, int toolAcquireClimbBudget) {
+        this(blockId, maxBlocks, radius, timeoutSeconds, toolAcquireMaxContainers, toolAcquireClimbBudget, true);
+    }
+
     /**
      * How far one mine goes for a block that {@code scan} knows, when nobody says otherwise; also the most the step
      * factory allows. A companion walks this in about half a minute and it stays near the player. Owner decision

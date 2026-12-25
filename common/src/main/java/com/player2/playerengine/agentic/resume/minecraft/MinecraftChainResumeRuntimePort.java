@@ -1336,11 +1336,12 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         return PortResult.ok();
     }
 
+    /** No matter which chain interrupted the plan: a meal right after a fight is still the same pause. */
     public boolean reactionIsComplete(UUID operationId) {
         Session session = sessions.get(operationId);
         return session != null && ((session.reactionHandle != null
-                && (session.controlledReactionComplete
-                || (session.interruptingChain != null && !session.interruptingChain.isActive())))
+                && (session.controlledReactionComplete || session.controller.getTaskRunner()
+                .leavesBodyTo(session.controller.getUserTaskChain())))
                 || session.lastTerminalReaction != null);
     }
 
@@ -1522,7 +1523,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                 spec.targetBlockToken(), spec.maximumBlocks(), Math.round(spec.radius() * 1000.0),
                 Math.round(spec.timeoutSeconds() * 1000.0), spec.toolAcquireMaximumContainers(),
                 spec.toolAcquireClimbBudget(),
-                LiveTaskRecoverySupport.token(checkpoint.state(), "local_phase"), priorMutated,
+                MineBlockLiveTaskRecoveryBridge.phase(checkpoint), priorMutated,
                 LiveTaskRecoverySupport.count(checkpoint.state(), "credited_units"),
                 pending == null ? List.of() : List.of(pending), checkpoint.hardDeadlineEpochMs(),
                 checkpoint.remainingActiveTickBudget());

@@ -72,6 +72,8 @@ public final class MineSkipReportingSelfTest {
                 "mine partial: timed out after 2 minecraft:dirt \u2014 more may remain, retrying can continue",
                 "message.playerengine.mine.partial_timeout[2, 5, block.minecraft.dirt]",
                 "partial: mined 2 of 5 minecraft:dirt; timed out before finishing (more may remain \u2014 retrying can continue)");
+        equal(show(MineCommand.playerLine(new Outcome(OutcomeKind.PARTIAL_TIMEOUT, 2, 0, 0, BLOCK, "timeout", 0, 0, null), 0)),
+                "message.playerengine.mine.success[2, block.minecraft.dirt]"); // Nobody named a number.
         same(OutcomeKind.PARTIAL_TIMEOUT, 2, 0, 0, "timeout", 5, 6, null,
                 "mined=2 noDrops=0 lostDrops=0 block=minecraft:dirt pathAcquired=5 pathExcavated=6",
                 "mine partial: timed out after 2 minecraft:dirt \u2014 more may remain, retrying can continue; incidentally excavated 6 extra path-material blocks and collected 5 support blocks; these do not count as requested mined blocks",

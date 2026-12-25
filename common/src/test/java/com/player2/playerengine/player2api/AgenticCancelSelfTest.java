@@ -4,16 +4,25 @@ import static com.player2.playerengine.player2api.AutonomyCommandsSelfTest.*;
 import static com.player2.playerengine.player2api.AutonomyFixture.EMPTY;
 import static com.player2.playerengine.player2api.AutonomyFixture.require;
 
+import com.player2.playerengine.agentic.AgenticExecutionContext;
+import com.player2.playerengine.agentic.AgenticPlan;
 import com.player2.playerengine.agentic.AgenticRunRegistry;
+import com.player2.playerengine.agentic.AgenticStepFactoryRegistry;
+import com.player2.playerengine.agentic.AgenticStepSpec;
 import com.player2.playerengine.agentic.resume.ChainResumeWorldRuntime;
 import com.player2.playerengine.agentic.resume.ChainTicket;
 import com.player2.playerengine.agentic.resume.ChainTicketStore;
 import com.player2.playerengine.agentic.resume.DesiredClaim;
+import com.player2.playerengine.agentic.resume.MinecraftRecoveryStepContractEnvironment;
 import com.player2.playerengine.agentic.resume.OperationMutationGate;
+import com.player2.playerengine.agentic.resume.RecoveryBudgetPolicy;
+import com.player2.playerengine.agentic.resume.RecoveryContractCompiler;
 import com.player2.playerengine.agentic.resume.RecoveryOverlay;
+import com.player2.playerengine.agentic.resume.RecoverySchema;
 import com.player2.playerengine.agentic.resume.RecoverySupplyPlan;
 import com.player2.playerengine.agentic.resume.ResourceReceipt;
 import com.player2.playerengine.agentic.resume.minecraft.TaskChainRecoveryRuntimeManager;
+import com.player2.playerengine.agentic.resume.protocol.RecoveryProtocolRegistry;
 import com.player2.playerengine.automaton.api.utils.input.Input;
 import com.player2.playerengine.commands.ChainTicketCommands;
 import com.player2.playerengine.commands.ChainTicketCommandService.BoundedTicketView;
@@ -103,6 +112,13 @@ public final class AgenticCancelSelfTest {
                 run(failures, "mining, no way to the rest" + when, () -> noWayToTheRest(fight));
                 run(failures, "mining, a drop is lost" + when, () -> aDropIsLost(fight));
             }
+            for (boolean fight : new boolean[]{false, true}) {
+                String when = fight ? ", with a fight" : "";
+                run(failures, "mining without a number, all there was" + when, () -> allThereWas(fight));
+                run(failures, "mining, all done as the time ends" + when, () -> allDoneAsTheTimeEnds(fight));
+                run(failures, "mining, her drop is in an unloaded chunk, lost one: " + fight, () -> aDropInAnUnloadedChunk(fight));
+            }
+            run(failures, "mining, no pickaxe after a fight", AgenticCancelSelfTest::noPickaxeAfterAFight);
             run(failures, "mining falls short, then a gather", AgenticCancelSelfTest::aShortMineBeforeAnotherStep);
             for (String kind : SAVED_PLANS) {
                 run(failures, "a new job during a fight, " + kind, () -> aNewJobDuringAFight(kind, false, false));
@@ -110,7 +126,19 @@ public final class AgenticCancelSelfTest {
                 run(failures, "a new job as a fight begins, " + kind, () -> aNewJobAsAFightBegins(kind));
                 run(failures, "a new job before the first step, " + kind, () -> aNewJobBeforeTheFirstStep(kind));
                 run(failures, "a stop during a fight, " + kind, () -> aStopDuringAFight(kind));
+                for (boolean fight : new boolean[]{false, true}) {
+                    String when = (fight ? " in a fight, " : ", ") + kind;
+                    for (String again : List.of("at once", "as the old plan ends", "later")) {
+                        run(failures, "stop and a new job, next stop " + again + when,
+                                () -> aNewJobInTheMessageOfTheStop(kind, fight, again));
+                    }
+                    run(failures, "stop and a nod" + when, () -> aNodInTheMessageOfTheStop(kind, fight));
+                }
             }
+            run(failures, "a meal right after a fight", () -> aMealRightAfterAFight(false));
+            run(failures, "a meal right after a fight over a drop", () -> aMealRightAfterAFight(true));
+            run(failures, "a fight of one tick", AgenticCancelSelfTest::aFightOfOneTick);
+            run(failures, "a fight past the deadline", AgenticCancelSelfTest::aFightPastTheDeadline);
             run(failures, "an order during a fight in her own plan", () -> aNewJobDuringAFight("gather_loose_items", true, false));
             run(failures, "a new plan over a saved one", () -> aNewPlanOverASavedOne(false));
             run(failures, "a new plan over a saved one, in a fight", () -> aNewPlanOverASavedOne(true));
@@ -147,6 +175,7 @@ public final class AgenticCancelSelfTest {
             ownerStop(f);
             settle(f);
             requireOneEnd(f, kind, run, "CANCELLED", told, STOP_ANSWER);
+            requireStopped(f);
         }
     }
 
@@ -353,6 +382,111 @@ public final class AgenticCancelSelfTest {
         }
     }
 
+    /** Nobody named a number, so one block is a full result and no reason to mine more. */
+    private static void allThereWas(boolean fight) throws Exception {
+        try (var f = running(planned(false, plan("mine_block").replace("\"args\":{}",
+                "\"args\":{\"blockId\":\"minecraft:iron_ore\"}")))) {
+            f.placeChest(new BlockPos(500, 64, 500));
+            var run = planRun(f);
+            int told = oneOfThree(f, fight);
+            setPhase((MineBlockTask) f.controller.getUserTaskChain().getCurrentTask(), "FINDING_BLOCK");
+            List<String> lines = linesOfSuccess(f, run, told);
+            require(lines.size() == 1 && lines.get(0).startsWith("message.playerengine.mine.partial_range_exhausted[1,"),
+                    "the player reads " + lines);
+            requireMined(f, run, 1);
+            requireModelReads(f, "Durable task-chain result: the plan ran to its end: mined 1 matching block(s);"
+                    + " no more of them within range. Do not claim more than that.");
+            require(run.getMineDegradation() == AgenticRunRegistry.DegradationLevel.CLEAN, "a full result");
+        }
+    }
+
+    /** She has all of them, and the time for the job ends in the half second before she says so. */
+    private static void allDoneAsTheTimeEnds(boolean fight) throws Exception {
+        try (var f = mining(2)) {
+            var run = planRun(f);
+            takeOre(f, breakOre(f, new BlockPos(1, 64, 1)));
+            if (fight) pauseForAFight(f, null);
+            takeOre(f, breakOre(f, new BlockPos(1, 64, 2)));
+            int told = f.owner.lines.size();
+            AutonomyFixture.set(f.controller.getUserTaskChain().getCurrentTask(), "startMs", 1L);
+            requireMineSuccess(f, run, told, "success[2,", 2);
+        }
+    }
+
+    /**
+     * The fight led her away from a drop. The plan waits for its chunk and doesn't guess what became of the drop.
+     * {@code lostOne}: such a step is saved with two more numbers.
+     */
+    private static void aDropInAnUnloadedChunk(boolean lostOne) throws Exception {
+        try (var f = mining(2)) {
+            var run = planRun(f);
+            if (lostOne) {
+                ItemEntity lost = breakOre(f, new BlockPos(1, 64, 1));
+                f.world.drops.remove(lost);
+                f.ticks(1);
+                AutonomyFixture.set(f.controller.getUserTaskChain().getCurrentTask(), "pickupStartMs", 1L);
+                f.ticks(1);
+            }
+            ItemEntity ore = breakOre(f, new BlockPos(1, 64, 2));
+            var fight = startFight(f);
+            Object chunks = field(f.world, "chunks");
+            Object chunk = field(chunks, "loaded");
+            AutonomyFixture.set(chunks, "loaded", null);
+            fight.on = false;
+            var store = (ChainTicketStore) field(TaskChainRecoveryRuntimeManager.forServer(f.server), "store");
+            List<String> waits = new ArrayList<>();
+            for (int i = 0; i < 100; i++) {
+                f.ticks(1);
+                Thread.sleep(2);
+                String reason = store.get(ticket(f).operationId()).orElseThrow().recovery().statusReasonToken();
+                if (ticket(f).state() == TicketState.WAITING_CONTEXT && !waits.contains(reason)) waits.add(reason);
+                require(f.controller.getUserTaskChain().getCurrentTask() == null, "the plan waits for the chunk: " + ticket(f));
+            }
+            require(waits.equals(List.of("cash_in_mine_chunk_unloaded")), "why the plan waits: " + waits);
+            AutonomyFixture.set(chunks, "loaded", chunk);
+            for (int i = 0; i < 400 && !f.controller.getUserTaskChain().hasActiveForegroundTask(); i++) {
+                f.ticks(1);
+                Thread.sleep(2);
+            }
+            int told = f.owner.lines.size();
+            takeOre(f, ore);
+            if (!lostOne) breakAndTake(f, new BlockPos(1, 64, 1));
+            if (lostOne) {
+                requirePartOfTheMine(f, run, told, "partial_drops_lost[2,", 2, 1,
+                        "mined 2 of 2 matching block(s); 1 drop(s) could not be reached and are lost");
+            } else {
+                requireMineSuccess(f, run, told, "success[2,", 2);
+            }
+        }
+    }
+
+    private static void breakAndTake(AutonomyFixture f, BlockPos pos) throws Exception {
+        takeOre(f, breakOre(f, pos));
+    }
+
+    /** Her pickaxe is gone after the fight and she finds no other one. The plan fails, and the model hears of the first block. */
+    private static void noPickaxeAfterAFight() throws Exception {
+        try (var f = mining(2)) {
+            int told = oneOfThree(f, true);
+            Task climb = null;
+            for (int i = 0; i < 400 && climb == null; i++) {
+                if (field(f.controller.getUserTaskChain().getCurrentTask(), "acquireChild") instanceof ToolAcquisitionTask tool) {
+                    climb = (Task) field(tool, "climbChild");
+                }
+                if (climb == null) f.ticks(1);
+                Thread.sleep(2);
+            }
+            require(climb != null, "she tries to make the pickaxe " + readable(f, 0));
+            climb.stop();
+            requireTicket(f, TicketState.FAILED);
+            settle(f);
+            requireModelReads(f, "Durable task-chain result: the plan stopped at its mining step. mining failed: could not get"
+                    + " a diamond pickaxe or better; 1 matching block(s) were mined before that. Do not claim it succeeded.");
+            require(readable(f, told).stream().filter(line -> line.startsWith("message.playerengine.mine.failed")).count() == 1,
+                    "one line, the job's: " + readable(f, told));
+        }
+    }
+
     /** One of three, then she can't work out a way to the others. */
     private static void noWayToTheRest(boolean fight) throws Exception {
         try (var f = mining(3)) {
@@ -527,6 +661,7 @@ public final class AgenticCancelSelfTest {
                 == DesiredClaim.DurableLifecycle.RELEASED), "no claim is open " + saved.claims().desiredClaims());
         require(((ChainResumeWorldRuntime) field(manager, "runtime")).runtimes().get(saved.operationId()).isEmpty(),
                 "nothing of it still runs");
+        require(!TaskChainRecoveryRuntimeManager.hasSavedPlan(f.controller), "the plan has let go of her");
         List<String> ends = log(f).stream().filter(line -> line.startsWith("agentic")).toList();
         require(ends.size() == 1 && ends.get(0).startsWith("agentic do it " + end), "one end, " + end + ": " + ends);
     }
@@ -593,7 +728,7 @@ public final class AgenticCancelSelfTest {
         require(saved.isDone() && saved.join().committed(), "the change is on record " + saved);
     }
 
-    /** Takes the body while it is on, as a fight does. */
+    /** Takes the body while it is on, as the real safety chains do: always active, and only the priority changes. */
     private static final class Fight extends TaskChain {
         private boolean on = true;
 
@@ -604,8 +739,8 @@ public final class AgenticCancelSelfTest {
         @Override protected void onStop() {}
         @Override public void onInterrupt(TaskChain other) {}
         @Override protected void onTick() {}
-        @Override public float getPriority() { return on ? 1_000 : Float.NEGATIVE_INFINITY; }
-        @Override public boolean isActive() { return on; }
+        @Override public float getPriority() { return on ? 55 : 0; }
+        @Override public boolean isActive() { return true; }
         @Override public String getName() { return "fight"; }
     }
 
@@ -627,6 +762,91 @@ public final class AgenticCancelSelfTest {
             require(run.isTerminal(), "the plan ends at once, not after the fight: " + ticket(f));
             requireLeftToTheNewJob(f, fight, done);
             requireOneEnd(f, kind, run, "REPLACED", told, CANCELLED);
+        }
+    }
+
+    /** The fight is over, but in the same tick she begins to eat: still the same pause. */
+    private static void aMealRightAfterAFight(boolean mine) throws Exception {
+        try (var f = mine ? mining(1) : running(false, "gather_loose_items")) {
+            var run = planRun(f);
+            ItemEntity ore = mine ? breakOre(f, new BlockPos(1, 64, 1)) : null;
+            var fight = startFight(f);
+            var meal = new Fight(f);
+            fight.on = false;
+            for (int i = 0; i < 40; i++) {
+                f.ticks(1);
+                Thread.sleep(2);
+                require(ticket(f).state() == TicketState.INTERRUPTION_ACTIVE
+                        && f.controller.getUserTaskChain().getCurrentTask() == null, "the plan waits for the meal: " + ticket(f));
+            }
+            int told = f.owner.lines.size();
+            meal.on = false;
+            if (mine) {
+                for (int i = 0; i < 400 && !f.controller.getUserTaskChain().hasActiveForegroundTask(); i++) {
+                    f.ticks(1);
+                    Thread.sleep(2);
+                }
+                takeOre(f, ore);
+                requireMineSuccess(f, run, told, "success[1,", 1);
+            } else {
+                requireSuccess(f, run, told, List.of(GATHERED));
+                requireClosed(f, "DONE", null);
+            }
+        }
+    }
+
+    /** As with a change of gear: it is over before the pause is on record. */
+    private static void aFightOfOneTick() throws Exception {
+        try (var f = running(false, "gather_loose_items")) {
+            var run = planRun(f);
+            int told = f.owner.lines.size();
+            var fight = new Fight(f);
+            f.ticks(1);
+            fight.on = false;
+            f.ticks(1);
+            require(ticket(f).state() != TicketState.INTERRUPTION_ACTIVE, "the pause is not on record yet");
+            requireSuccess(f, run, told, List.of(GATHERED));
+        }
+    }
+
+    /** The fight goes on after the plan's own deadline. Nobody waits for its end to hear that the plan has failed. */
+    private static void aFightPastTheDeadline() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            meet(f);
+            var step = new AgenticStepSpec("gather", "gather_loose_items",
+                    Map.of("itemfilters", "minecraft:dirt"), "none");
+            var plan = new AgenticPlan(1, "do it", List.of(step), "");
+            long now = System.currentTimeMillis();
+            var budget = new RecoveryBudgetPolicy.FrozenBudget(now, now + 3_000, 6_000);
+            var compiled = new RecoveryContractCompiler(new AgenticStepFactoryRegistry()
+                    .createRecoveryContractRegistry(new MinecraftRecoveryStepContractEnvironment(f.controller)),
+                    RecoveryProtocolRegistry.standard()).compile(plan, RecoveryContractCompiler.CompilationRequest.create(
+                    budget.hardDeadlineEpochMs(), budget.originalActiveTickBudget(), RecoverySchema.MAX_STEPS));
+            var run = new AgenticRunRegistry.AgenticRunState(compiled.snapshot().operationId().toString(), "do it", "test");
+            AgenticRunRegistry.register(f.controller.getEntity().getUUID(), run);
+            List<String> ends = new ArrayList<>();
+            require(TaskChainRecoveryRuntimeManager.forServer(f.server).accept(f.controller, plan,
+                    new AgenticExecutionContext(f.controller, run), compiled.snapshot(),
+                    budget, (success, reason) -> ends.add(success + " " + reason)), "the plan is saved");
+            for (int i = 0; i < 400 && !f.controller.getUserTaskChain().hasActiveForegroundTask(); i++) {
+                f.ticks(1);
+                Thread.sleep(2);
+            }
+            startFight(f);
+            int told = f.owner.lines.size();
+            require(System.currentTimeMillis() < budget.hardDeadlineEpochMs(), "the pause began before the deadline");
+            while (System.currentTimeMillis() < budget.hardDeadlineEpochMs()) {
+                f.ticks(1);
+                Thread.sleep(2);
+                require(ends.isEmpty(), "the plan waits until its deadline: " + ends);
+            }
+            requireTicket(f, TicketState.FAILED); // she still fights
+            settle(f);
+            require(ends.equals(List.of("false deadline_expired")), "one report: " + ends);
+            require(readable(f, told).equals(List.of("message.playerengine.recovery.deadline_expired")),
+                    "one line: " + readable(f, told));
+            requireModelReads(f, "Durable task-chain result: the original operation deadline expired before completion.");
+            require(!TaskChainRecoveryRuntimeManager.hasSavedPlan(f.controller), "nothing of the plan is left");
         }
     }
 
@@ -737,9 +957,56 @@ public final class AgenticCancelSelfTest {
             ownerStop(f);
             fight.on = false;
             settle(f);
-            require(f.controller.getUserTaskChain().getCurrentTask() == null, "nothing comes back after the stop");
             requireOneEnd(f, kind, run, "CANCELLED", told, STOP_ANSWER);
+            requireStopped(f);
         }
+    }
+
+    /**
+     * "stop; goto ...": the end of the old plan is still being saved when the new job is there. The stop is for the old
+     * plan only. {@code again}: when the next stop comes, which is for the new job.
+     */
+    private static void aNewJobInTheMessageOfTheStop(String kind, boolean fighting, String again) throws Exception {
+        try (var f = saved(false, kind)) {
+            var run = planRun(f);
+            var fight = fighting ? startFight(f) : null;
+            int told = f.owner.lines.size();
+            say(f, "stop that and go there", command("stop; goto 500 64 500"));
+            f.controller.getBaritone().holdWhile(JOB_WAITS);
+            if (again.equals("later")) {
+                requireLeftToTheNewJob(f, fight, false);
+                requireOneEnd(f, kind, run, "CANCELLED", told, List.of()); // the stop has its own answer
+                require(f.controller.getUserTaskChain().getCurrentTask()
+                        instanceof com.player2.playerengine.tasks.movement.GetToBlockTask
+                        && f.controller.getTaskRunner().isActive(), "the new job goes on after the old plan's end " + log(f));
+            }
+            for (int i = 0; i < 2_000 && again.equals("as the old plan ends") && !run.isTerminal(); i++) {
+                f.ticks(1); // then only its result is still being saved
+                Thread.sleep(2);
+            }
+            ownerStop(f);
+            settle(f);
+            requireStopped(f);
+        }
+    }
+
+    /** "stop" with a nod: that is no new job, so nothing goes on. */
+    private static void aNodInTheMessageOfTheStop(String kind, boolean fighting) throws Exception {
+        try (var f = saved(false, kind)) {
+            var run = planRun(f);
+            var fight = fighting ? startFight(f) : null;
+            say(f, "stop that", command("stop; bodylang nod_head"));
+            if (fighting) fight.on = false;
+            requireTicket(f, TicketState.CANCELLED);
+            settle(f);
+            require(run.toSnapshot().state().equals("cancelled"), "the plan ended as " + run.toSnapshot());
+            requireStopped(f);
+        }
+    }
+
+    private static void requireStopped(AutonomyFixture f) {
+        require(f.controller.getUserTaskChain().getCurrentTask() == null && !f.controller.getTaskRunner().isActive(),
+                "the stop ends everything " + log(f));
     }
 
     /** A nod is no new job: the plan goes on after the fight. */

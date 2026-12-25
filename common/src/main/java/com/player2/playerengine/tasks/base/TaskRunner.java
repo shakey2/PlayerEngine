@@ -18,6 +18,8 @@ public class TaskRunner {
    private final Runnable disableEffects;
    private boolean active;
    private TaskChain cachedCurrentTaskChain = null;
+   /** Null until the first tick, and while the runner is off. */
+   private PrioritySelection lastSelection = null;
    public String statusReport = " (no chain running) ";
    /** Tracks last-logged winning chain name so CHAIN-CHANGE fires only on transitions, not every tick. */
    private String lastLoggedChainName = null;
@@ -48,6 +50,7 @@ public class TaskRunner {
             }
          }
          PrioritySelection selection = selectHighestPriority(this.chains);
+         this.lastSelection = selection;
          TaskChain maxChain = selection.chain();
          float maxPriority = selection.priority();
 
@@ -115,6 +118,7 @@ public class TaskRunner {
       }
 
       this.active = false;
+      this.lastSelection = null;
       this.cachedCurrentTaskChain = null;
       this.lastLoggedChainName = null;
       Debug.logMessage("Stopped");
@@ -126,6 +130,15 @@ public class TaskRunner {
 
    public TaskChain getCurrentTaskChain() {
       return this.cachedCurrentTaskChain;
+   }
+
+   /**
+    * For a job that waits until a fight, a meal or a change of gear is over: true when the runner is on and its last tick
+    * chose no chain that goes before {@code chain}. The chains for these are always active and only lower their priority,
+    * and asking them for it a second time in a tick would change their state.
+    */
+   public boolean leavesBodyTo(TaskChain chain) {
+      return this.lastSelection != null && this.lastSelection.priority() <= chain.getPriority();
    }
 
    public boolean isCurrentChain(TaskChain chain) {

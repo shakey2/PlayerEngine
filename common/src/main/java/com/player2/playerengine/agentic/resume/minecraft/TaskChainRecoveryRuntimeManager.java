@@ -516,7 +516,12 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
         UUID operationId = port.operationForBot(controller.getEntity().getUUID());
         if (operationId == null) return false;
         Session session = sessions.get(operationId);
-        if (session != null) session.stopReasonToken = bounded(reasonToken);
+        if (session != null) {
+            // The plan is over and only its result is under way: this stop is for what came after it.
+            if (session.durableStopCompleted.get()) return false;
+            session.jobsAtStop = controller.getUserTaskChain().jobsAskedFor();
+            session.stopReasonToken = bounded(reasonToken);
+        }
         runtime.runtimes().get(operationId).ifPresent(entry -> entry.gate().close());
         submitTerminal(operationId, () -> runtime.cancelAsync(
                 operationId, bounded(reasonToken), System.currentTimeMillis()));
@@ -669,7 +674,8 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
             } else if (ticket.state() == ChainTicketState.COMPLETING) {
                 action = () -> runtime.finalizeCompletingAsync(operationId);
             } else if (ticket.state() == ChainTicketState.INTERRUPTION_ACTIVE
-                    && port.reactionIsComplete(operationId)) {
+                    // Past its deadline the plan waits for no fight. The next action then ends it.
+                    && (now >= ticket.budget().absoluteHardDeadlineEpochMs() || port.reactionIsComplete(operationId))) {
                 action = () -> runtime.reactionCompletedAsync(operationId);
             } else if (ticket.state() == ChainTicketState.PENDING_CASH_IN
                     || ticket.state() == ChainTicketState.WAITING_CONTEXT
@@ -1672,7 +1678,9 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
                 AgenticRunRegistry.clear(botUuid);
             }
             String stopReason = session.stopReasonToken;
-            if (terminalStopMayRun(session.durableStopCompleted, stopReason)) {
+            if (terminalStopMayRun(session.durableStopCompleted, stopReason)
+                    // "stop; goto ...": the stop is for the work that was there, not for what she was told after it.
+                    && session.jobsAtStop == session.controller.getUserTaskChain().jobsAskedFor()) {
                 session.controller.completeDurableStop(stopReason);
             }
             if (session.callbackDelivered.compareAndSet(false, true) && session.onTerminal != null) {
@@ -2730,6 +2738,8 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
         private final boolean retainedSchematic;
         private volatile ChainTicket.TerminalOutcome pendingOutcome;
         private volatile String stopReasonToken;
+        /** {@link com.player2.playerengine.chains.UserTaskChain#jobsAskedFor} when that stop was asked for. */
+        private volatile int jobsAtStop;
         private volatile boolean repairTold;
 
         private Session(PlayerEngineController controller, AgenticExecutionContext context,

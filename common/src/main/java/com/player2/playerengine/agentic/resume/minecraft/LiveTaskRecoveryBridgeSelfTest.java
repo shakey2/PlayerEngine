@@ -252,6 +252,16 @@ public final class LiveTaskRecoveryBridgeSelfTest {
                         && oldRestart.pendingHarvest() == null,
                 "previously valid expanded version-two checkpoint no longer decodes");
 
+        var withLosses = new LinkedHashMap<>(primaryCapture.checkpoint().state());
+        withLosses.put("mine_parameters", new TypedValue.TokenValue(
+                LiveTaskRecoverySupport.token(withLosses, "mine_parameters") + ",0,1"));
+        String phase = MineBlockLiveTaskRecoveryBridge.phase(primaryCapture.checkpoint());
+        require(LiveTaskRecoverySupport.token(primaryCapture.checkpoint().state(), "mine_parameters").endsWith("," + phase)
+                        && MineBlockLiveTaskRecoveryBridge.phase(checkpointWithState(primaryCapture.checkpoint(),
+                                RecoveryCheckpoint.Phase.MUTATING, withLosses)).equals(phase)
+                        && MineBlockLiveTaskRecoveryBridge.phase(legacyCheckpoint).equals("collecting"),
+                "the live check must read the phase of compact and of older checkpoints");
+
         Map<String, TypedValue> compact = materialCapture.checkpoint().state();
         for (String invalidCounters : List.of("1,0,0", "01,0,0,0", "1000000001,0,0,0",
                 "1,1,0,0,17,17,0,1,1,1000,false,0,1,50000")) {

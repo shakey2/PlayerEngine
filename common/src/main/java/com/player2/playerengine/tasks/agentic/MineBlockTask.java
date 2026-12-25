@@ -560,7 +560,8 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
 
     /** For the model when the step succeeded but fell short, as one bounded token; null otherwise. */
     public String shortResult() {
-        return phase == Phase.PARTIAL ? MineFailureToken.ofShort(outcome, durableMaximumBlocks) : null;
+        return phase == Phase.PARTIAL
+                ? MineFailureToken.ofShort(outcome, params.countNamed() ? durableMaximumBlocks : 0) : null;
     }
 
     /** Durable state contains exact world facts, never child tasks or drop entity identity. */
@@ -665,7 +666,9 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
                 || elapsedSec >= params.timeoutSeconds() + walkAllowanceMs / 1000.0 && phase != Phase.RESOLVING) {
             skipIdleTargetAtDeadline();
             snapshotMaterialChild();
-            if (mined() > 0) {
+            if (minedTotal >= params.maxBlocks() && (phase == Phase.FINDING_BLOCK || phase == Phase.SETTLING)) {
+                finishAll(); // The last drop is settled too, so nothing was left to do in more time.
+            } else if (mined() > 0) {
                 finishPartial("timeout after partial mine", PartialCause.TIMEOUT);
             } else {
                 terminateFailed("mine_timeout");
@@ -2056,7 +2059,8 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         if (MineSkipReport.REASON.equals(outcome.reasonToken())) untoldCount = 0; // That line has the count.
         tellGivenUp();
         if (runState != null && runState.isTerminal()) return;
-        controller.reportAgenticProgress(MineResultText.playerLine(outcome, durableMaximumBlocks), true);
+        controller.reportAgenticProgress(
+                MineResultText.playerLine(outcome, params.countNamed() ? durableMaximumBlocks : 0), true);
         if (runState != null && outcome.kind() == OutcomeKind.FAILED) runState.setFailureToldToPlayer();
     }
 
@@ -2105,6 +2109,12 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         if (settled < 0.5) {
             return null;
         }
+        finishAll();
+        return null;
+    }
+
+    /** Every block asked for is broken, and each drop is taken or known to be lost. */
+    private void finishAll() {
         if (minedNoDrops > 0) {
             // Reached only when minedTotal >= maxBlocks with some no-drops breaks: the no-drops branch
             // in finishPartial wins, so the passed cause is unused here.
@@ -2115,7 +2125,6 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         } else {
             finishDone();
         }
-        return null;
     }
 
     // ----------------------------------------------------------------------------------- terminal
@@ -2177,7 +2186,8 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
             } else if (cause == PartialCause.BLOCKS_SKIPPED) {
                 runState.setMineDegraded(DegradationLevel.PARTIAL, MineSkipReport.REASON);
             } else if (cause == PartialCause.RANGE_EXHAUSTED) {
-                runState.setMineDegraded(DegradationLevel.PARTIAL, "no_more_blocks_in_range");
+                // Everything in reach is a full result when nobody asked for a number.
+                if (params.countNamed()) runState.setMineDegraded(DegradationLevel.PARTIAL, "no_more_blocks_in_range");
             } else {
                 runState.setMineDegraded(DegradationLevel.PARTIAL, "timeout");
             }
