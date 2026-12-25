@@ -366,7 +366,8 @@ public final class AutonomyOrdersSelfTest {
                     "fixD: her own follow is cut off, the player's is not refused " + log(f));
             require(count(f, "message.playerengine.autonomy.order_waiting") == 0
                     && count(f, "message.playerengine.autonomy.order_follow_owner") == 1, "fixD: the order's line " + keys(f));
-            require(count(f, "message.playerengine.executor.step_stopped_unexpectedly") == 0, "fixD: no red line " + keys(f));
+            require(count(f, "message.playerengine.executor.step_stopped_unexpectedly") == 0
+                    && count(f, "message.playerengine.executor.stopped_without_reason") == 0, "fixD: no red line " + keys(f));
             f.ticks(3);
             require(body(f) == ACTIVE.get(CompanionDefaultState.FOLLOW_OWNER), "fixD: she follows the owner");
             silent(f, AutonomyPulse.MAX_OWN_FOLLOW_TICKS + 100, "fixD: past her own follow limit");
@@ -443,7 +444,8 @@ public final class AutonomyOrdersSelfTest {
             require(log(f).stream().filter(line -> line.startsWith(job)).toList().equals(List.of(job + " CANCELLED")), "12b: " + log(f));
             require(count(f, "message.playerengine.autonomy.order_waiting") == 0, "12b: nothing to wait for " + keys(f));
             // Playtest 1 (owner decision 2026-12-24): the order's cancel is a cancel, no red "stopped unexpectedly" line.
-            require(count(f, "message.playerengine.executor.step_stopped_unexpectedly") == 0,
+            require(count(f, "message.playerengine.executor.step_stopped_unexpectedly") == 0
+                    && count(f, "message.playerengine.executor.stopped_without_reason") == 0,
                     "12b: the order's cancel is no unexpected stop: " + keys(f));
             if (job.equals("follow")) {
                 var step = ((com.player2.playerengine.executor.TaskStepExecutorAdapter) f.controller.getStepExecutorAdapter())
@@ -733,10 +735,8 @@ public final class AutonomyOrdersSelfTest {
                     f.ticks(1);
                     require(working(f), "37: the planned job runs");
                     if (on) require(f.pulse().hold() == AutonomyHold.NONE, "37: it ends the hold");
-                    int asked = f.chats().size();
-                    if (!on) f.transport.script(EMPTY, false);
+                    // A cancelled plan ends like every cancelled job: no prompt.
                     f.controller.getUserTaskChain().cancel(f.controller);
-                    if (!on) followUp(f, asked, "agentic");
                 } else {
                     say(f, "mine 3 dirt", command("mine dirt 3"));
                     require(working(f), "37: mining");

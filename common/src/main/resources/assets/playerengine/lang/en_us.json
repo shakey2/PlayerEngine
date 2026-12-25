@@ -509,6 +509,7 @@
   "message.playerengine.elliegps.polish_save_failed": "EllieGPS kept the existing description because the refined description couldn't be saved.",
   "message.playerengine.farming.setup.success": "Farm ready at %1$s: cleared %2$s, filled %3$s, tilled %4$s.",
   "message.playerengine.farming.setup.success_index_degraded": "Farm ready at %1$s: cleared %2$s, filled %3$s, tilled %4$s. The waypoint was saved, but search indexing is degraded.",
+  "message.playerengine.farming.setup.ready": "Farm ready at %1$s.",
   "message.playerengine.farming.setup.cancelled": "Farm setup was cancelled before it completed.",
   "message.playerengine.farming.setup.not_started": "Farm setup could not start because the NPC is not currently available in-game.",
   "message.playerengine.farming.setup.invalid_arguments": "Use setup_farm [bot|owner|x y z] or setup_farm sugar_cane [bot|owner|x y z] (here and player are aliases).",

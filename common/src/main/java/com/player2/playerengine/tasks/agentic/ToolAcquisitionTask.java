@@ -390,8 +390,8 @@ public final class ToolAcquisitionTask extends Task {
         if (climbChild != null && !climbChild.stopped()) {
             climbChild.stop(this);
         }
+        // For the log only: the mining job this belongs to tells the player why it ended.
         this.controller.log("[Agentic] tool_acquisition: " + reason + " (req=" + requirement + ")");
-        report("couldn't get a " + tierWord() + " pickaxe: " + reason, true);
         if (!this.stopped()) {
             this.stop(this);
         }

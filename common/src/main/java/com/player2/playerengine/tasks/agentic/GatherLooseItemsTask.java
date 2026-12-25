@@ -82,6 +82,9 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
     /**
      * The one count, outcome and reason both the player line and the AI feedback use. {@code countsVerified}
      * is false when the last receipt check could not run, so the counts are only those confirmed so far.
+     * {@code playerLine} is null after an outside stop: whoever stopped the run tells the player.
+     * {@code acquired} holds this attempt's receipts only. The line and the outcome count the whole step: a saved
+     * plan that was paused goes on with a new task, which knows how much the earlier attempts confirmed.
      */
     public record EndingFacts(
             Ending ending, String reason, String playerLine, Map<String, Integer> acquired, boolean countsVerified) {
@@ -265,7 +268,7 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
                 Locale.ROOT,
                 "phase=%s gathered=%d skipped=%d remaining=%d target=%s",
                 phase.name().toLowerCase(Locale.ROOT),
-                gatheredItems,
+                confirmedUnitTotal(),
                 skippedUnreachable,
                 remaining,
                 target);
@@ -492,7 +495,7 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
         lifecycle = Lifecycle.FINALIZED;
         clearCurrentTarget();
         quiesceMovement();
-        boolean pickedUp = currentAttemptConfirmedUnits() > 0;
+        boolean pickedUp = confirmedUnitTotal() > 0;
         finishRun(
                 pickedUp ? endCause.withPickups : endCause.withoutPickups,
                 pickedUp ? endCause.withPickupsReason : endCause.withoutPickupsReason,
@@ -710,6 +713,7 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
         return Math.min(inventoryIncrease, Math.max(0, priorEntityUnits - liveEntityUnits));
     }
 
+    /** Everything confirmed in this step, earlier attempts included. */
     private long confirmedUnitTotal() {
         long total = priorConfirmedUnits;
         for (int units : confirmedAcquired.values()) total = Math.addExact(total, units);
@@ -815,16 +819,21 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
         String prefix = switch (endPhase) {
             case PARTIAL -> "gather partial: ";
             case FAILED -> "gather failed: ";
-            default -> "gathered " + gatheredItems + " item(s): ";
+            default -> "gathered " + confirmedUnitTotal() + " item(s): ";
         };
-        String playerLine = prefix + message;
+        // Whoever stops a run from outside tells the player so. A line from here would be a second one, and wrong:
+        // a run that was replaced or cancelled did not fail.
+        boolean stoppedFromOutside = endCause == EndCause.INTERRUPTED || endCause == EndCause.CANCELLED;
+        String playerLine = stoppedFromOutside ? null : prefix + message;
         // Freeze before reporting: the player line and the AI feedback read the same record.
         this.terminalFacts = new EndingFacts(
                 Ending.valueOf(endPhase.name()), message, playerLine,
                 java.util.Collections.unmodifiableMap(new LinkedHashMap<>(confirmedAcquired)), countsVerified);
-        report(playerLine, true);
-        if (!countsVerified && (runState == null || !runState.isTerminal()) && this.controller != null) {
-            this.controller.reportAgenticProgress(Component.translatable("message.playerengine.gather.counts_unverified"), true);
+        if (playerLine != null) {
+            report(playerLine, true);
+            if (!countsVerified && (runState == null || !runState.isTerminal()) && this.controller != null) {
+                this.controller.reportAgenticProgress(Component.translatable("message.playerengine.gather.counts_unverified"), true);
+            }
         }
         // An outside stop is already stopping this task; only an ending decided here self-stops.
         if (failure && selfStopOnFailure && !this.stopped()) {

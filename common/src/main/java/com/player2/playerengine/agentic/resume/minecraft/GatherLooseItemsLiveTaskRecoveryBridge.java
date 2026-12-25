@@ -56,9 +56,10 @@ public final class GatherLooseItemsLiveTaskRecoveryBridge implements LiveTaskRec
             ResourceEffect output = LiveTaskRecoverySupport.uniqueOutput(request.contract(), key)
                     .orElse(null);
             if (output == null) return CaptureResult.failed("gather_output_contract_ambiguous");
+            // After a pause the next attempt can gather more of the same item: that is another receipt.
             receipts.add(LiveTaskRecoverySupport.inventoryCredit(
                     request, output, key, acquired.units(), sequence++,
-                    acquired.itemId()));
+                    request.current().attemptId() + ":" + acquired.itemId()));
         }
         Map<String, TypedValue> state = new LinkedHashMap<>();
         state.put("identity", new TypedValue.DigestValue("sha256", identity));
@@ -78,7 +79,9 @@ public final class GatherLooseItemsLiveTaskRecoveryBridge implements LiveTaskRec
                 : RecoveryCheckpoint.Phase.VERIFYING;
         RecoveryCheckpoint checkpoint = LiveTaskRecoverySupport.checkpoint(
                 request, phase, state, receipts);
-        return CaptureResult.ok(checkpoint, receipts, List.of(identity));
+        // The ticket takes each identity once, and an earlier attempt of this step has given it already.
+        boolean known = state.get("identity").equals(request.current().state().get("identity"));
+        return CaptureResult.ok(checkpoint, receipts, known ? List.of() : List.of(identity));
     }
 
     @Override
