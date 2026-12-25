@@ -44,6 +44,12 @@ import sun.misc.Unsafe;
  * level and server are inert. No pulse transition is injected to make a ways-in check pass. */
 final class AutonomyFixture implements AutoCloseable {
     private static final ThreadLocal<Server> AWAIT_SERVER = new ThreadLocal<>();
+
+    /** Round 5: runs one queued server task while a test waits on the server thread (call 1's commit, say). */
+    static void drainWhileWaiting() {
+        Server server = AWAIT_SERVER.get();
+        if (server != null && server.isSameThread()) server.drainOne();
+    }
     static final String EMPTY = "{\"message\":\"\",\"command\":\"\"}";
     final Path root;
     final Server server;
@@ -539,6 +545,8 @@ final class AutonomyFixture implements AutoCloseable {
         }
         void drain() { Runnable next; while (!pauseDrain && (next = queue.poll()) != null) next.run(); }
         @Override public void execute(Runnable job) { queue.add(job); }
+        // A task for a later tick (the command decision's continuation) runs from the same queue.
+        @Override public void tell(net.minecraft.server.TickTask task) { queue.add(task); }
         @Override public boolean isRunning() { return !stopped; }
         @Override public boolean isStopped() { return stopped; }
         @Override public boolean isSameThread() { return Thread.currentThread() == thread; }
@@ -560,6 +568,8 @@ final class AutonomyFixture implements AutoCloseable {
         @Override public boolean isCommandBlockEnabled() { return false; }
         @Override public boolean isPublished() { return false; }
         @Override public boolean shouldInformAdmins() { return false; }
-        @Override public boolean isSingleplayerOwner(com.mojang.authlib.GameProfile profile) { return false; }
+        /** Round 5: a test of the command decision makes the owner the host of this world (the payer rules ask). */
+        boolean singleplayerOwner;
+        @Override public boolean isSingleplayerOwner(com.mojang.authlib.GameProfile profile) { return singleplayerOwner; }
     }
 }

@@ -40,6 +40,7 @@ public class AgentStatus extends ObjectStatus {
                   String.format("%.2f/20", mod.getBaritone().getEntityContext().hungerManager().getSaturationLevel()))
             .add("isStarving", String.valueOf(mod.getFoodChain().isStarving()))
             .add("inventory", StatusUtils.getInventoryString(mod))
+            .add("inventorySlots", StatusUtils.getInventorySlotsString(mod))
             .add("taskStatus", StatusUtils.getTaskStatusString(mod))
             .add("oxygenLevel", StatusUtils.getOxygenString(mod))
             .add("armor", StatusUtils.getEquippedArmorStatusString(mod))

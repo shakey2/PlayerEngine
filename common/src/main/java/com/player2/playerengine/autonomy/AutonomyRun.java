@@ -40,6 +40,8 @@ public final class AutonomyRun {
    long jobTick;
    boolean planning;
    long planningTick;
+   /** A job of this run was installed (round 5: a failure before that can end a stop step's hold). */
+   boolean jobSeen;
    /**
     * The bounded reason of the free-time reply that started an own run, or null (owner decision 2026-12-24, playtest
     * 3). Model output, shown back to the model as data in its lastActions line; it never changes what runs.

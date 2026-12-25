@@ -45,6 +45,8 @@ final class AutonomySession {
    private boolean worldStart;
    private final Map<UUID, OwnerOverride> overrides = new HashMap<>();
    private final Map<UUID, Boolean> setupHolds = new HashMap<>();
+   /** How often each owner's setup hold began, counted where it is set; never reset, also not when the owner leaves. */
+   private final Map<UUID, Long> setupStarts = new HashMap<>();
    private final Map<Key, Companion> companions = new HashMap<>();
 
    AutonomySession(Path worldRoot) {
@@ -292,6 +294,14 @@ final class AutonomySession {
       return owner != null && setupHolds.containsKey(owner);
    }
 
+   /**
+    * How often the owner's setup hold has begun (round 5). A change between two moments means it held in between, also
+    * when it opened and closed between two pulse ticks.
+    */
+   synchronized long setupStarts(UUID owner) {
+      return owner == null ? 0L : setupStarts.getOrDefault(owner, 0L);
+   }
+
    void setSetupHold(UUID owner, boolean held) {
       List<AutonomyPulse> released = new ArrayList<>();
       synchronized (this) {
@@ -299,7 +309,9 @@ final class AutonomySession {
             return;
          }
          if (held) {
-            setupHolds.put(owner, Boolean.TRUE);
+            if (setupHolds.put(owner, Boolean.TRUE) == null) {
+               setupStarts.merge(owner, 1L, Long::sum);
+            }
          } else if (setupHolds.remove(owner) != null) {
             companions.forEach((key, companion) -> {
                if (key.owner().equals(owner) && companion.pulse != null) {

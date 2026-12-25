@@ -49,7 +49,12 @@ final class OfflineChatService extends Player2APIService {
             this.release = new CountDownLatch(held ? 1 : 0);
         }
         void awaitCaptured() throws InterruptedException {
-            if (!captured.await(10, TimeUnit.SECONDS)) throw new AssertionError("scripted reply was not requested");
+            // Round 5: her own decision's call 2 follows call 1's commit on the server thread; let it run meanwhile.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (!captured.await(2, TimeUnit.MILLISECONDS)) {
+                if (System.nanoTime() > deadline) throw new AssertionError("scripted reply was not requested");
+                AutonomyFixture.drainWhileWaiting();
+            }
         }
         @Override public void close() { release.countDown(); }
     }
@@ -75,6 +80,56 @@ final class OfflineChatService extends Player2APIService {
     boolean followActiveBilling;
     /** Answers a request by its body, before any scripted reply; null leaves it to the script. */
     volatile java.util.function.@Nullable Function<JsonObject, String> answers;
+    /**
+     * Round 5: her own decision asks first what she wants (call 1), then the step (call 2). With autoWant on, a test that
+     * scripts one reply per own decision keeps working: call 1 is answered here, hidden from {@link #chatRequests},
+     * when the next scripted reply has a command or a line (the step takes it); else the next reply is that turn's one
+     * call and the want is "settled" (a held reply stays held, a failure fails). Tests of the two calls switch it off.
+     */
+    volatile boolean autoWant = true;
+    static final String AUTO_WANT = "do what I planned next";
+    static final String WANT_CHAT = CHAT + "#want";
+
+    /** The request is call 1 of her own decision: its envelope's autonomy text is the want question. */
+    static boolean isWantRequest(@Nullable JsonObject body) {
+        try {
+            var messages = body == null ? null : body.getAsJsonArray("messages");
+            if (messages == null || messages.isEmpty()) return false;
+            String content = messages.get(messages.size() - 1).getAsJsonObject().get("content").getAsString();
+            if (!content.contains("\"autonomy\"")) return false;
+            var envelope = com.google.gson.JsonParser.parseString(content).getAsJsonObject();
+            return envelope.has("autonomy")
+                    && com.player2.playerengine.autonomy.AutonomyMessage.WANT_TEXT.equals(envelope.get("autonomy").getAsString());
+        } catch (RuntimeException notAnEnvelope) {
+            return false;
+        }
+    }
+
+    /** A scripted reply that a step would act on: a command or a spoken line. */
+    private static boolean stepReply(@Nullable String content) {
+        try {
+            var reply = com.google.gson.JsonParser.parseString(content).getAsJsonObject();
+            return reply.has("command") && !reply.get("command").getAsString().isBlank()
+                    || reply.has("message") && !reply.get("message").getAsString().isBlank();
+        } catch (RuntimeException notJson) {
+            return false;
+        }
+    }
+
+    private static Map<String, JsonElement> chatResponse(String text) {
+        JsonObject content = new JsonObject();
+        content.addProperty("role", "assistant");
+        content.addProperty("content", text);
+        JsonObject choice = new JsonObject();
+        choice.add("message", content);
+        JsonArray choices = new JsonArray();
+        choices.add(choice);
+        Map<String, JsonElement> response = new LinkedHashMap<>();
+        response.put("choices", choices);
+        response.put("model", new JsonPrimitive("selftest-model"));
+        return response;
+    }
+
     /** Of a captured copy: the service whose requests and replies it shares. */
     private @Nullable OfflineChatService live;
 
@@ -137,6 +192,17 @@ final class OfflineChatService extends Player2APIService {
             }
             return live.dispatch(captured, method, endpoint, body, routing);
         }
+        boolean want = autoWant && "POST".equals(method) && CHAT.equals(endpoint) && isWantRequest(body);
+        if (want) {
+            var byBody = answers;
+            String answer = byBody == null ? null : byBody.apply(body);
+            Reply next = answer != null ? new Reply(answer, null, false) : replies.peek();
+            if (next != null && next.failure == null && stepReply(next.content)) {
+                endpoints.add(method + " " + WANT_CHAT);
+                requests.add(new CapturedRequest(method, WANT_CHAT, body == null ? null : body.deepCopy(), routing, captured));
+                return chatResponse("{\"want\":\"" + AUTO_WANT + "\"}");
+            }
+        }
         endpoints.add(method + " " + endpoint);
         requests.add(new CapturedRequest(method, endpoint, body == null ? null : body.deepCopy(), routing, captured));
         if ("POST".equals(method) && CHAT.equals(endpoint)) {
@@ -151,6 +217,7 @@ final class OfflineChatService extends Player2APIService {
                 }
                 if (reply.failure != null) throw reply.failure;
             }
+            if (want) return chatResponse("{\"want\":\"settled\"}");
             JsonObject content = new JsonObject();
             content.addProperty("role", "assistant");
             content.addProperty("content", reply == null ? "ok" : reply.content);

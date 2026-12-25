@@ -104,6 +104,7 @@ public final class ActionLog {
          case CANCELLED -> text.equals(BEFORE_START) ? "cancelled " + BEFORE_START : "cancelled";
          case REPLACED -> "replaced by another job";
          case NO_REPORT -> "ended without a report";
+         case UNMET -> "no command can do that";
       };
    }
 

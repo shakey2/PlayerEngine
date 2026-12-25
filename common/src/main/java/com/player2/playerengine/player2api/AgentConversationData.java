@@ -54,6 +54,7 @@ import com.player2.playerengine.player2api.decision.DecisionFacts;
 import com.player2.playerengine.player2api.decision.DecisionFactsCollector;
 import com.player2.playerengine.player2api.decision.DecisionOutcome;
 import com.player2.playerengine.player2api.decision.DecisionPayerMatrix;
+import com.player2.playerengine.player2api.decision.DecisionRanking;
 import com.player2.playerengine.player2api.decision.DecisionTurnLease;
 import com.player2.playerengine.player2api.manager.ConversationManager;
 import com.player2.playerengine.player2api.routing.Player2Feature;
@@ -120,6 +121,15 @@ public class AgentConversationData {
     private String lastPlayerText;
     private String lastAutonomyLine;
     private int autonomyLookups;
+    /** The command decision's ranked commands for this autonomy turn's lookup, detailed first (round 5). */
+    private List<String> autonomyLookupIds = List.of();
+    /** The billing context of this autonomy turn; its lookup's command decision is billed with it (round 5). */
+    private Player2PayerResolution.ApiBillingContext autonomyBilling;
+    /** Which call of this autonomy turn is under way, and her want from call 1 (owner decision 2026-12-24, round 5). */
+    private AutonomyPhase autonomyPhase = AutonomyPhase.SINGLE;
+    private String autonomyWant;
+    /** The owner's setup-hold starts when this message began (round 5): a change means the guide held her meanwhile. */
+    private long autonomySetupStarts;
     private int outgoingAutonomyHop = -1;
     private boolean periodicAutonomy;
     private Optional<String> autonomyMemory = Optional.empty();
@@ -1133,6 +1143,12 @@ public class AgentConversationData {
                     : new AutonomyMessage(null, null, null, 0, null, pulse.log().lines(autonomyTick), List.of(),
                             List.of(AutonomyPulse.boundedHeardLine(peer.sendingCharacterData().getName(), peer.message())));
             autonomyLookups = 0;
+            autonomyLookupIds = List.of();
+            autonomyBilling = null;
+            // Her own periodic decision asks first what she wants, with no commands (round 5).
+            autonomyPhase = peer == null && autonomyMessage.requester() == null ? AutonomyPhase.WANT : AutonomyPhase.SINGLE;
+            autonomyWant = null;
+            autonomySetupStarts = AutonomyService.setupStarts(mod.getPlayer().getServer(), mod.getCompanionOwnerUuid());
             autonomyMemory = Optional.empty();
             outgoingAutonomyHop = peer == null ? 0 : peer.autonomyHop() + 1;
             acceptedAutonomyRun = AutonomyRun.NONE;
@@ -1143,6 +1159,7 @@ public class AgentConversationData {
             chainInitiatorUsername = activeTurnOrigin.username();
             var billing = Player2PayerResolution.resolve(mod, chainInitiatorUsername, mod.getPlayer2APIService().getClientId());
             mod.getPlayer2APIService().setActiveBillingContext(billing);
+            autonomyBilling = billing;
             var stats = pulse.lastMessage();
             LOGGER.info("Autonomy companion={} n={} wait={} calls={} payer={}", mod.getCompanionCharacterId().value(),
                     stats.n(), stats.waitTicks(), stats.recentCalls(), autonomyMessage.requester() == null ? "owner" : "requester");
@@ -1151,29 +1168,73 @@ public class AgentConversationData {
                 return;
             }
             maybeUpdateRagSystemPrompt(null);
-            sendAutonomy(ticket, onCharacterEvent, completer, null, false);
+            sendAutonomy(ticket, onCharacterEvent, completer, null, false, null);
         } catch (RuntimeException partialConstruction) {
             if (periodicAutonomy) pulse.turnEnded(AutonomyPulse.Outcome.CALL_FAILED);
             releaseProcessing(ticket);
         }
     }
 
-    private void sendAutonomy(long ticket, Consumer<Event.CharacterMessage> onCharacterEvent,
-            LLMCompleter completer, String lookupResult, boolean handoff) {
+    /**
+     * One autonomy chat call. handoff: a later call of the same turn (the envelope's statuses are kept). Her own
+     * decision (owner decision 2026-12-24, round 5) is call 1, what she wants, with no commands, then call 2, the step,
+     * with the commands for her want detailed. With a command decision's lease the call is handed over while call 1's
+     * request is still active and submitted fresh, carrying the lease's chat-slot reservation, once it was released; the
+     * caller closes the lease. True when the call was accepted.
+     */
+    private boolean sendAutonomy(long ticket, Consumer<Event.CharacterMessage> onCharacterEvent,
+            LLMCompleter completer, String lookupResult, boolean handoff, @Nullable DecisionTurnLease decisionLease) {
+        boolean submitted = false;
+        try {
+            submitted = sendAutonomyRequest(ticket, onCharacterEvent, completer, lookupResult, handoff, decisionLease);
+            return submitted;
+        } finally {
+            // A follow-up call (her step, a lookup's) kept its place under the call limit since the reply that asked for
+            // it: dated now that it went out, else given back (round 5).
+            var pulse = handoff ? autonomyPulse() : null;
+            if (pulse != null) {
+                if (submitted) pulse.useReservedCall(autonomyTick);
+                else pulse.returnReservedCall();
+            }
+        }
+    }
+
+    private boolean sendAutonomyRequest(long ticket, Consumer<Event.CharacterMessage> onCharacterEvent,
+            LLMCompleter completer, String lookupResult, boolean handoff, @Nullable DecisionTurnLease decisionLease) {
         boolean lookupAvailable = autonomyLookupAvailable();
         Set<String> hidden = activeTurnOrigin.requester() == null ? AutonomyCommands.PLAYER_ONLY : Set.of();
-        var rendered = RagPromptBuilder.renderAutonomyCommands(retrievalService == null ? null : retrievalService.getRegistry(),
-                cachedRetrievalHits, mod.getCommandExecutor(), hidden);
-        pendingFullCommandCatalog = lookupAvailable ? null
-                : RagPromptBuilder.renderAutonomyFullCommandCatalog(mod.getCommandExecutor(), hidden);
-        pendingValidCommandsBlock = pendingFullCommandCatalog == null ? rendered.block() : pendingFullCommandCatalog.block();
+        var registry = retrievalService == null ? null : retrievalService.getRegistry();
+        if (autonomyPhase == AutonomyPhase.WANT) {
+            pendingFullCommandCatalog = null;
+            pendingValidCommandsBlock = null;
+        } else if (autonomyPhase == AutonomyPhase.STEP && (lookupAvailable || !autonomyLookupIds.isEmpty())) {
+            pendingFullCommandCatalog = null;
+            pendingValidCommandsBlock = RagPromptBuilder.renderWantCommands(registry, mod.getCommandExecutor(), hidden,
+                    autonomyLookupIds).block();
+        } else if (autonomyPhase == AutonomyPhase.STEP) {
+            // No search and no decision: the full list without the hidden commands, as a turn without lookups has it.
+            pendingFullCommandCatalog = RagPromptBuilder.renderAutonomyFullCommandCatalog(mod.getCommandExecutor(), hidden);
+            pendingValidCommandsBlock = pendingFullCommandCatalog == null
+                    ? RagPromptBuilder.renderWantCommands(registry, mod.getCommandExecutor(), hidden, List.of()).block()
+                    : pendingFullCommandCatalog.block();
+        } else {
+            var rendered = RagPromptBuilder.renderAutonomyCommands(registry, cachedRetrievalHits, mod.getCommandExecutor(),
+                    hidden, autonomyLookupIds);
+            pendingFullCommandCatalog = lookupAvailable ? null
+                    : RagPromptBuilder.renderAutonomyFullCommandCatalog(mod.getCommandExecutor(), hidden);
+            pendingValidCommandsBlock = pendingFullCommandCatalog == null ? rendered.block() : pendingFullCommandCatalog.block();
+        }
         JsonObject envelope = new JsonObject();
         envelope.addProperty("userMessage", autonomyMessage.userMessage(getCharacter().name()));
         // A turn started because another companion named this one (no requester, not periodic) is spoken to: it keeps
         // the ordinary system prompt and may answer (fix round 1). Periodic free-time turns are unchanged.
         boolean spokenTo = activeTurnOrigin.requester() == null && !periodicAutonomy;
-        envelope.addProperty("autonomy", autonomyMessage.autonomyText(lookupAvailable
-                ? AutonomyPulse.MAX_LOOKUPS - autonomyLookups : AutonomyMessage.NO_LOOKUP, spokenTo));
+        envelope.addProperty("autonomy", switch (autonomyPhase) {
+            case WANT -> AutonomyMessage.WANT_TEXT;
+            case STEP -> AutonomyMessage.stepText(autonomyWant);
+            case SINGLE -> autonomyMessage.autonomyText(lookupAvailable
+                    ? AutonomyPulse.MAX_LOOKUPS - autonomyLookups : AutonomyMessage.NO_LOOKUP, spokenTo);
+        });
         if (!handoff) {
             observeOwnerAndTime();
             autonomyWorldStatus = WorldStatus.fromMod(mod).toString();
@@ -1184,7 +1245,7 @@ public class AgentConversationData {
         if (autonomyTimeLine != null) envelope.addProperty("time", autonomyTimeLine);
         envelope.addProperty("worldStatus", autonomyWorldStatus);
         envelope.addProperty("agentStatus", autonomyAgentStatus);
-        envelope.addProperty("validCommands", pendingValidCommandsBlock);
+        if (pendingValidCommandsBlock != null) envelope.addProperty("validCommands", pendingValidCommandsBlock);
         envelope.addProperty("lastActions", String.join("\n", autonomyMessage.lastActions()));
         envelope.addProperty("reports", String.join("\n", autonomyReports()));
         envelope.addProperty("heardNearby", String.join("\n", autonomyMessage.heardNearby()));
@@ -1196,16 +1257,25 @@ public class AgentConversationData {
         autonomyMood.ifPresent(value -> envelope.addProperty("currentMood", value));
         mod.getAIPersistantData().additionalPromptBlock().ifPresent(value -> envelope.addProperty("additionalPrompt", value));
         ConversationHistory request = responseHistoryData().copyForAutonomy(envelope, pendingFullCommandCatalog,
-                activeTurnOrigin.requester() == null && periodicAutonomy);
+                activeTurnOrigin.requester() == null && periodicAutonomy, autonomyPhase == AutonomyPhase.WANT);
         if (request == null) {
             failAutonomy(ticket, Player2FailureMessages.PREFIX + "request_too_large");
-            return;
+            return false;
         }
-        boolean submitted = submitDecisionIfCurrent(ticket, completer, request,
-                reply -> acceptAutonomyReply(ticket, reply, onCharacterEvent, completer),
-                error -> failAutonomy(ticket, error), "autonomy", handoff);
+        boolean submitted;
+        // The completer's monitor makes the check and the submission one step (round 5, review item 6): while call 1's
+        // worker has not released its request, this call is handed over from it; once released, it is submitted fresh.
+        synchronized (completer) {
+            boolean handoffNow = handoff && !completer.isAvailible();
+            // The decision's chat slot goes with the request in both cases (round 5, review note).
+            submitted = submitDecisionIfCurrent(ticket, completer, request,
+                    reply -> acceptAutonomyReply(ticket, reply, onCharacterEvent, completer),
+                    error -> failAutonomy(ticket, error), "autonomy", handoffNow,
+                    decisionLease == null ? null : decisionLease.chatSlot(), null);
+        }
         if (submitted && !handoff && periodicAutonomy) clearPendingFinish();
         if (!submitted && conversationTurnGate.accepts(ticket)) failAutonomy(ticket, "submission_refused");
+        return submitted;
     }
 
     private boolean autonomyLookupAvailable() {
@@ -1345,6 +1415,348 @@ public class AgentConversationData {
                 && CompanionWorkGate.allowsInFlightWork(this);
     }
 
+    /** At most this many characters of a want or a lookup are searched or sent to the command decision. */
+    static final int MAX_AIM_CHARS = 200;
+    /** A command the decision gave at least this share is detailed for a want (owner decision 2026-12-24, round 5). */
+    static final double MIN_WANT_SHARE = 0.05;
+    /** Detailed for a want when the decision gave fewer than three commands (round 5). */
+    static final List<String> WANT_FILL_IDS = List.of("goto", "follow", "get");
+    /** At most this many commands are detailed from the decision and the local search together for a weak answer. */
+    static final int MAX_WANT_DETAILED = 5;
+
+    /** Which call of an autonomy turn is under way (round 5): one call, or her own want and then its step. */
+    enum AutonomyPhase { SINGLE, WANT, STEP }
+
+    /** Flattened and cut text of a want or lookup, or null when nothing is left. */
+    static @Nullable String boundedAim(@Nullable String text) {
+        if (text == null) return null;
+        String aim = text.replaceAll("\\p{Cntrl}", " ").replaceAll("\\s+", " ").strip();
+        if (aim.isEmpty()) return null;
+        return aim.length() <= MAX_AIM_CHARS ? aim : aim.substring(0, MAX_AIM_CHARS);
+    }
+
+    /** Her want from call 1, or null when she is content ("settled" in any case or punctuation, or nothing). */
+    static @Nullable String autonomyWant(@Nullable String want) {
+        String aim = boundedAim(want);
+        if (aim == null) return null;
+        String words = aim.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", " ").strip();
+        return words.isEmpty() || words.equals("settled") || words.startsWith("settled ") ? null : aim;
+    }
+
+    /** A player's message waits in the queue: it goes first (round 5, review item 4). */
+    /** The setup guide holds her now, or held her since the count {@code starts} was taken (round 5). */
+    private boolean setupHeldSince(long starts) {
+        MinecraftServer server = mod.getPlayer() == null ? null : mod.getPlayer().getServer();
+        UUID owner = mod.getCompanionOwnerUuid();
+        return AutonomyService.setupHeld(server, owner) || AutonomyService.setupStarts(server, owner) != starts;
+    }
+
+    private boolean playerMessageWaiting() {
+        for (Event event : eventQueue) {
+            if (event instanceof Event.UserMessage) return true;
+        }
+        return false;
+    }
+
+    /** The local search's best commands for the aim, without the hidden ones; empty when there is no search. */
+    private List<String> localCommandIds(String aim, Set<String> offered) {
+        if (!autonomyLookupAvailable()) return List.of();
+        var config = Player2ServerConfigHolder.get();
+        var found = retrievalService.retrieveWithConfidence(aim, config.getRagTopKClamped(), null,
+                RetrievalConfidenceThresholds.fromConfig(config));
+        if (found == null || found.hits() == null) return List.of();
+        List<String> ids = new ArrayList<>();
+        for (var hit : found.hits()) {
+            if (hit != null && hit.toolId() != null && offered.contains(hit.toolId()) && !ids.contains(hit.toolId())) {
+                ids.add(hit.toolId());
+            }
+        }
+        return ids;
+    }
+
+    /** The commands an autonomy turn may use, without the hidden player-only ones on her own turn. */
+    private Set<String> offeredAutonomyCommands() {
+        Set<String> allowed = new java.util.TreeSet<>(DecisionCatalogueStamp.liveCommandIds(decisionCommandExecutor()));
+        if (activeTurnOrigin.requester() == null) allowed.removeAll(AutonomyCommands.PLAYER_ONLY);
+        return Set.copyOf(allowed);
+    }
+
+    /** Today's lookup (a request turn or a turn another companion started): the local search for the aim. */
+    private void lookUpLocally(String aim) {
+        var config = Player2ServerConfigHolder.get();
+        var found = retrievalService.retrieveWithConfidence(aim, config.getRagTopKClamped(), null,
+                RetrievalConfidenceThresholds.fromConfig(config));
+        cachedRetrievalHits = found == null ? List.of() : found.hits();
+        autonomyLookupIds = List.of();
+    }
+
+    /** The lookupResult of a lookup: the bounded aim is named here, not in saved history (round 5, review item 3). */
+    private static String lookupResult(String aim) {
+        return "Command details for \"" + aim.replace("\"", "'") + "\" are in validCommands.";
+    }
+
+    /**
+     * Owner decision 2026-12-24 (round 5): the command decision ranks the commands allowed on this autonomy turn for
+     * her want or a lookup's aim (hidden player-only commands are never offered). Billed like the autonomy call (its
+     * billing context), inside the decision cap (her own decisions at most {@link DecisionGate#ownShare} of it), the
+     * budget guards and one per turn ticket; the requester of a request it continues can opt out. Sends the aim and
+     * nothing else: no history, no facts that need a player. True when it runs; the turn goes on in
+     * {@link #resumeAutonomyDecision} on the server thread. False: not eligible, the caller uses the local search.
+     */
+    private boolean startAutonomyDecision(long ticket, String aim, Consumer<Event.CharacterMessage> onCharacterEvent,
+            LLMCompleter completer) {
+        try {
+            Player2ServerRuntimeConfig config = Player2ServerConfigHolder.get();
+            MinecraftServer server = mod.getPlayer() == null ? null : mod.getPlayer().getServer();
+            Player2PayerResolution.ApiBillingContext billing = autonomyBilling;
+            var pulse = autonomyPulse();
+            if (!config.isEnableCommandDecisions() || server == null || billing == null || pulse == null) return false;
+            Set<String> offered = offeredAutonomyCommands();
+            if (offered.isEmpty()) return false;
+            boolean own = activeTurnOrigin.requester() == null;
+            String language = retrievalTurn == null || retrievalTurn.snapshot() == null ? "en_us"
+                    : retrievalTurn.snapshot().activeRetrievalLocale();
+            DecisionEligibility.Turn turn = new DecisionEligibility.Turn(getUUID(), ticket, billing,
+                    own || autonomyMessage == null ? null : autonomyMessage.requester(), true,
+                    RagPromptBuilder.hasSubstantiveGoalText(aim, 1), false, DecisionPayerMatrix.inputFor(billing),
+                    decisionBaseUrl(config), own);
+            UUID companion = getUUID();
+            long setupStarts = autonomySetupStarts;
+            CommandDecisionService.Admission admission = new CommandDecisionService.Admission(turn,
+                    Player2NpcOwnerSettingsReader.decisionSettings(server), mod.getPlayer2APIService(),
+                    () -> autonomyDecisionFacts(server::isSameThread, aim, language, companion, offered),
+                    List.copyOf(offered), config.getDecisionModel(), config.getDecisionDeadlineMsClamped(),
+                    server::isSameThread, task -> scheduleOnServer(server, task), this::releaseProcessing,
+                    (lease, resolution) -> resumeAutonomyDecision(ticket, aim, offered, setupStarts, lease, resolution,
+                            onCharacterEvent, completer));
+            CommandDecisionService.Started started = decisionService().admitAndStart(admission);
+            if (started instanceof CommandDecisionService.Running running) {
+                activeDecisionLease = running.lease();
+                return true;
+            }
+            LOGGER.debug("Autonomy decision skipped companion={} skip={}", mod.getCompanionCharacterId().value(),
+                    ((CommandDecisionService.Skipped) started).reason().code());
+            return false;
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    /**
+     * Server-thread continuation of an autonomy decision, at most once while the lease is open. A newer state wins
+     * (ticket, autonomy revision, stop, order, setup hold also when it began and ended during the wait, relocation,
+     * logout, server stop) and nothing is applied; so does a player's message waiting in the queue. For her want
+     * (round 5) every answer leads to call 2: the decision's commands with a real share first, the local search's best
+     * as well when the answer is weak, and goto, follow and get when it gave fewer than three. For a lookup "no action"
+     * ends the turn as nothing started, a ranking details its commands first, anything else is today's local search.
+     */
+    void resumeAutonomyDecision(long ticket, String aim, Set<String> offered, long setupStarts, DecisionTurnLease lease,
+            CommandDecisionService.Resolution resolution, Consumer<Event.CharacterMessage> onCharacterEvent,
+            LLMCompleter completer) {
+        try {
+            synchronized (this) {
+                if (lease.isClosed()) return;
+                var pulse = autonomyPulse();
+                boolean setupMeanwhile = setupHeldSince(setupStarts);
+                if (!autonomyReplyCurrent(ticket, pulse) || setupMeanwhile) {
+                    logAutonomyDecision(aim, "stale", List.of());
+                    // The guide's hold is no failure: she starts again as after any release (round 5).
+                    if (activeTurnTicket == ticket && pulse != null && periodicAutonomy) {
+                        if (setupMeanwhile) pulse.turnRetired();
+                        else pulse.turnEnded(AutonomyPulse.Outcome.CALL_FAILED);
+                    }
+                    lease.close(DecisionOutcome.TerminalCause.STALE_TICKET);
+                    return;
+                }
+                if (playerMessageWaiting()) {
+                    logAutonomyDecision(aim, "player_first", List.of());
+                    lease.close(DecisionOutcome.TerminalCause.CANCELLED);
+                    return;
+                }
+                String result = null;
+                if (autonomyPhase == AutonomyPhase.STEP) {
+                    WantPlan plan = wantPlan(resolution, offered);
+                    List<String> local = plan.weak() ? localCommandIdsQuietly(aim, offered) : List.of();
+                    // Without the search and without the decision's commands: the full list (see sendAutonomy).
+                    autonomyLookupIds = !autonomyLookupAvailable() && plan.ids().isEmpty() ? List.of()
+                            : wantCommandIds(plan.ids(), plan.weak(), local, offered);
+                    logAutonomyDecision(aim, plan.outcome() + (plan.weak() && !local.isEmpty() ? "+local" : ""),
+                            autonomyLookupIds);
+                } else {
+                    AutonomyLookupPlan plan = autonomyLookupPlan(resolution, offered);
+                    // Review item 2: a weak ranking gets the local search's best as well, the decision's first.
+                    List<String> local = plan.weak() && !plan.ids().isEmpty() ? localCommandIdsQuietly(aim, offered) : List.of();
+                    List<String> ids = withLocalHits(plan.ids(), local, offered);
+                    logAutonomyDecision(aim, plan.outcome() + (ids.size() > plan.ids().size() ? "+local" : ""), ids);
+                    if (plan.noAction()) {
+                        if (periodicAutonomy) pulse.turnEnded(AutonomyPulse.Outcome.NOTHING_STARTED);
+                        lease.close(DecisionOutcome.TerminalCause.SUBMISSION_REFUSED);
+                        return;
+                    }
+                    if (!ids.isEmpty()) {
+                        autonomyLookupIds = ids;
+                    } else {
+                        try {
+                            lookUpLocally(aim);
+                        } catch (RuntimeException unavailable) {
+                            failAutonomy(ticket, Player2FailureMessages.PREFIX + "request_failed");
+                            lease.close(DecisionOutcome.TerminalCause.SUBMISSION_REFUSED);
+                            return;
+                        }
+                    }
+                    result = lookupResult(aim);
+                }
+                boolean submitted = sendAutonomy(ticket, onCharacterEvent, completer, result, true, lease);
+                lease.close(submitted ? DecisionOutcome.TerminalCause.SUBMITTED
+                        : conversationTurnGate.accepts(ticket) ? DecisionOutcome.TerminalCause.SUBMISSION_REFUSED
+                                : DecisionOutcome.TerminalCause.STALE_TICKET);
+            }
+        } finally {
+            if (activeDecisionLease == lease && lease.isClosed()) activeDecisionLease = null;
+        }
+    }
+
+    private List<String> localCommandIdsQuietly(String aim, Set<String> offered) {
+        try {
+            return localCommandIds(aim, offered);
+        } catch (RuntimeException unavailable) {
+            return List.of();
+        }
+    }
+
+    /**
+     * What a lookup's decision does (round 5): noAction ends the turn as nothing started; ids are the ranked commands
+     * allowed on the turn (the same choice as for her want, core controls included), detailed first; weak adds the
+     * local search's best to them; empty ids fall back to the local lookup. outcome is the code for the log.
+     */
+    record AutonomyLookupPlan(boolean noAction, List<String> ids, boolean weak, String outcome) {
+        AutonomyLookupPlan {
+            ids = List.copyOf(ids);
+        }
+    }
+
+    static AutonomyLookupPlan autonomyLookupPlan(CommandDecisionService.Resolution resolution, Set<String> offered) {
+        DecisionRanking ranking = resolution.kind() == DecisionOutcome.Kind.ANSWERED ? resolution.ranking() : null;
+        if (ranking != null && ranking.controlSignal() == DecisionOutcome.ControlSignal.NO_ACTION) {
+            return new AutonomyLookupPlan(true, List.of(), false, "no_action");
+        }
+        WantPlan ranked = wantPlan(resolution, offered);
+        List<String> ids = ranking == null || ranking.controlSignal() == DecisionOutcome.ControlSignal.FALLBACK
+                ? List.of() : ranked.ids();
+        return new AutonomyLookupPlan(false, ids, ranked.weak(),
+                (ids.isEmpty() ? "fallback_" : ranked.weak() ? "weak_" : "") + resolution.reason().code());
+    }
+
+    /**
+     * What the decision gives her want (round 5): the commands with at least {@link #MIN_WANT_SHARE}, core controls
+     * included, at most three; weak when there was no answer, it was not informative, a control option won, or no
+     * command qualified. No answer never ends the turn here.
+     */
+    record WantPlan(List<String> ids, boolean weak, String outcome) {
+        WantPlan {
+            ids = List.copyOf(ids);
+        }
+    }
+
+    static WantPlan wantPlan(CommandDecisionService.Resolution resolution, Set<String> offered) {
+        DecisionRanking ranking = resolution.kind() == DecisionOutcome.Kind.ANSWERED ? resolution.ranking() : null;
+        List<String> ids = List.of();
+        if (ranking != null) {
+            List<String> source = ranking.shares().isEmpty() ? ranking.top3() : ranking.shares().entrySet().stream()
+                    .filter(e -> e.getValue() != null && e.getValue() >= MIN_WANT_SHARE)
+                    .sorted(java.util.Map.Entry.<String, Double>comparingByValue().reversed())
+                    .map(java.util.Map.Entry::getKey).toList();
+            ids = source.stream().filter(offered::contains).limit(3).toList();
+        }
+        boolean weak = ranking == null || !resolution.informative()
+                || ranking.controlSignal() != DecisionOutcome.ControlSignal.NONE || ids.isEmpty();
+        String outcome = (ranking == null ? "local_" : weak ? "weak_" : "") + resolution.reason().code();
+        return new WantPlan(ids, weak, outcome);
+    }
+
+    /**
+     * The commands detailed in call 2 for her want: the decision's first, then for a weak answer the local search's best
+     * (together at most {@link #MAX_WANT_DETAILED}), then goto, follow and get when the decision gave fewer than three.
+     */
+    static List<String> wantCommandIds(List<String> decided, boolean weak, List<String> local, Set<String> offered) {
+        java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>(withLocalHits(decided, weak ? local : List.of(),
+                offered));
+        if (decided.size() < 3) {
+            for (String id : WANT_FILL_IDS) if (offered.contains(id)) ids.add(id);
+        }
+        return List.copyOf(ids);
+    }
+
+    /** The decision's commands, then the local search's best, together at most {@link #MAX_WANT_DETAILED}. */
+    static List<String> withLocalHits(List<String> decided, List<String> local, Set<String> offered) {
+        java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
+        for (String id : decided) if (offered.contains(id)) ids.add(id);
+        for (String id : local) {
+            if (ids.size() >= MAX_WANT_DETAILED) break;
+            if (offered.contains(id)) ids.add(id);
+        }
+        return List.copyOf(ids);
+    }
+
+    /** The facts of an autonomy decision: the aim and its language only (no history, no player facts). */
+    static DecisionFactsCollector.Collected autonomyDecisionFacts(BooleanSupplier onServerThread, String aim,
+            String language, UUID companion, Set<String> offered) {
+        DecisionFactsCollector.Scope none = new DecisionFactsCollector.Scope(new UUID(0L, 0L), companion,
+                new UUID(0L, 0L), "", 0L, 0L, 0L);
+        return new DecisionFactsCollector(onServerThread).collect(aim, language, none, null, offered);
+    }
+
+    /** One disk line per autonomy decision that ran: the aim's length, the outcome and the ids; never the aim. */
+    private void logAutonomyDecision(String aim, String outcome, List<String> ids) {
+        LOGGER.info("Autonomy decision companion={} aimChars={} outcome={} ids={}",
+                mod.getCompanionCharacterId().value(), aim.length(), outcome, ids);
+    }
+
+    /**
+     * Call 1 of her own decision answered (owner decision 2026-12-24, round 5): "settled" or nothing ends the turn as
+     * nothing started. Else a player's waiting message goes first; call 2 must still fit under the call limit (a
+     * command's own paid call may have taken the slot); then the decision for her want, or the local search.
+     */
+    private void commitWantReply(long ticket, JsonObject reply, AutonomyPulse pulse,
+            Consumer<Event.CharacterMessage> onCharacterEvent, LLMCompleter completer) {
+        String want = autonomyWant(Utils.getStringJsonSafely(reply, "want"));
+        if (want == null) {
+            if (periodicAutonomy) pulse.turnEnded(AutonomyPulse.Outcome.NOTHING_STARTED);
+            releaseProcessing(ticket);
+            return;
+        }
+        if (playerMessageWaiting()) {
+            releaseProcessing(ticket);
+            return;
+        }
+        // No new call (decision or step) while the setup guide holds her, or held her since call 1 went out; no longer
+        // wait for it either (round 5, review of want first).
+        if (setupHeldSince(autonomySetupStarts)) {
+            pulse.turnRetired();
+            releaseProcessing(ticket);
+            return;
+        }
+        // The step's place under the call limit is kept from now on and dated when it is sent (sendAutonomy).
+        if (!pulse.reserveCall(autonomyTick)) {
+            pulse.turnEnded(AutonomyPulse.Outcome.NOTHING_STARTED);
+            releaseProcessing(ticket);
+            return;
+        }
+        autonomyWant = want;
+        autonomyPhase = AutonomyPhase.STEP;
+        // Call 2 starts another worker call; player messages may preempt it as usual.
+        queuedReplyCommitTicket = NO_ACTIVE_TURN;
+        if (startAutonomyDecision(ticket, want, onCharacterEvent, completer)) return;
+        try {
+            Set<String> offered = offeredAutonomyCommands();
+            autonomyLookupIds = autonomyLookupAvailable()
+                    ? wantCommandIds(List.of(), true, localCommandIdsQuietly(want, offered), offered) : List.of();
+            sendAutonomy(ticket, onCharacterEvent, completer, null, true, null);
+        } catch (RuntimeException unavailable) {
+            failAutonomy(ticket, Player2FailureMessages.PREFIX + "request_failed");
+        }
+    }
+
     private void commitAutonomyReply(long ticket, JsonObject reply,
             Consumer<Event.CharacterMessage> onCharacterEvent, LLMCompleter completer) {
         Event.CharacterMessage emitted = null;
@@ -1357,22 +1769,31 @@ public class AgentConversationData {
                 return;
             }
             autonomyFailureReported = false;
+            if (autonomyPhase == AutonomyPhase.WANT) {
+                commitWantReply(ticket, reply, pulse, onCharacterEvent, completer);
+                return;
+            }
             String command = Utils.getStringJsonSafely(reply, "command");
-            String lookup = Utils.getStringJsonSafely(reply, "lookup");
-            if ((command == null || command.isBlank()) && lookup != null && !lookup.isBlank()
-                    && autonomyLookupAvailable()
+            // An explicit lookup, on a turn of a player's request or one another companion started (round 5: her own
+            // decision asks for her want first and has no lookup; its step never makes a third call).
+            String aim = autonomyPhase == AutonomyPhase.SINGLE && (command == null || command.isBlank())
+                    ? boundedAim(Utils.getStringJsonSafely(reply, "lookup")) : null;
+            if (aim != null && autonomyLookupAvailable() && !playerMessageWaiting()
                     && pulse.armed() && !AutonomyService.setupHeld(mod.getPlayer().getServer(), mod.getCompanionOwnerUuid())
-                    && autonomyLookups < AutonomyPulse.MAX_LOOKUPS && pulse.tryCountCall(autonomyTick)) {
+                    && autonomyLookups < AutonomyPulse.MAX_LOOKUPS && pulse.reserveCall(autonomyTick)) {
+                autonomyLookups++;
+                // A lookup starts another worker call; player messages may preempt that call as usual.
+                queuedReplyCommitTicket = NO_ACTIVE_TURN;
+                // On a turn of a player's request the command decision ranks the commands for the aim; the turn goes on
+                // in resumeAutonomyDecision. Another companion's words never buy a decision: local search (round 5).
+                if (autonomyMessage.requester() != null && startAutonomyDecision(ticket, aim, onCharacterEvent, completer)) {
+                    return;
+                }
                 try {
-                    autonomyLookups++;
-                    var config = Player2ServerConfigHolder.get();
-                    var found = retrievalService.retrieveWithConfidence(lookup.substring(0, Math.min(200, lookup.length())),
-                            config.getRagTopKClamped(), null, RetrievalConfidenceThresholds.fromConfig(config));
-                    cachedRetrievalHits = found == null ? List.of() : found.hits();
-                    // A lookup starts another worker call; player messages may preempt that call as usual.
-                    queuedReplyCommitTicket = NO_ACTIVE_TURN;
-                    sendAutonomy(ticket, onCharacterEvent, completer, "Command details are in validCommands.", true);
+                    lookUpLocally(aim);
+                    sendAutonomy(ticket, onCharacterEvent, completer, lookupResult(aim), true, null);
                 } catch (RuntimeException unavailable) {
+                    pulse.returnReservedCall();
                     failAutonomy(ticket, Player2FailureMessages.PREFIX + "request_failed");
                 }
                 return;
@@ -1389,15 +1810,23 @@ public class AgentConversationData {
             try {
                 if (command != null && !command.isBlank()) {
                     acceptedAutonomyRun = acceptAutonomyCommand(command, activeTurnOrigin, AutonomyPulse.TurnKind.AUTONOMY);
-                    // Its own run keeps the reply's reason for its lastActions line (owner decision 2026-12-24,
-                    // playtest 3); the pulse ignores it for a step of a player's request.
+                    // Its own run keeps its aim for its lastActions line (owner decision 2026-12-24, playtest 3): her
+                    // want for the step of her own decision (round 5), else the reply's reason; the pulse ignores it
+                    // for a step of a player's request.
                     var reason = reply.get("reason");
-                    pulse.aim(acceptedAutonomyRun, reason != null && reason.isJsonPrimitive() ? reason.getAsString() : null);
+                    pulse.aim(acceptedAutonomyRun, autonomyPhase == AutonomyPhase.STEP ? autonomyWant
+                            : reason != null && reason.isJsonPrimitive() ? reason.getAsString() : null);
                     if (repeatedCommandFailureGuard.heldBack(command)) {
                         pulse.refused(acceptedAutonomyRun, "this failed twice with the same error");
                         command = null;
                     }
-                } else if (periodicAutonomy) pulse.turnEnded(AutonomyPulse.Outcome.NOTHING_STARTED);
+                } else {
+                    // Round 5: what she wanted had no command and she said nothing: one line for her next want.
+                    if (autonomyPhase == AutonomyPhase.STEP && autonomyWant != null && spoken.isBlank()) {
+                        pulse.wantUnmet(autonomyWant);
+                    }
+                    if (periodicAutonomy) pulse.turnEnded(AutonomyPulse.Outcome.NOTHING_STARTED);
+                }
                 if (!pendingInvalidMarkers.isEmpty()) pulse.report("An invalid gesture was not performed. Valid gestures are greeting, nod_head, shake_head, victory.");
                 if (!spoken.isBlank()) {
                     lastAutonomyLine = spoken;
@@ -2530,7 +2959,7 @@ public class AgentConversationData {
                 : handoffFromActiveRequest
                 ? completer.processToJsonAfter(activeSubmission,
                         service, history, onResponse, onError, true, AiTaskClass.DECISION,
-                        feature)
+                        feature, reservation)
                 : reservation != null
                 ? completer.processToJson(
                         service, history, onResponse, onError, true, AiTaskClass.DECISION,

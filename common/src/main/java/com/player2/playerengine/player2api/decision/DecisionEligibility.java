@@ -56,18 +56,30 @@ public final class DecisionEligibility {
      *
      * @param starterUuid player who typed or spoke the message (privacy opt-out); null if unknown
      * @param playerTurn  a real player {@code UserMessage} (not info-only, autonomous, greeting, parse-retry carry,
-     *                    command-feedback or continuation)
+     *                    command-feedback or continuation), or the aim of an autonomy lookup (owner decision
+     *                    2026-12-24, round 5: its instruction is the aim; {@code starterUuid} is the requester of a
+     *                    request it continues, else null)
+     * @param companionOwn a companion's own decision (an autonomy want or lookup): it may use only
+     *                    {@link DecisionGate#ownShare} of the decision window (round 5)
      * @param payer       {@link DecisionPayerMatrix#inputFor} for {@code billing}
      * @param baseUrl     where the decision would be sent (unsupported marks and criteria format are per URL)
      */
     public record Turn(UUID botUuid, long turnTicket, ApiBillingContext billing, @Nullable UUID starterUuid,
                        boolean playerTurn, boolean substantiveGoal, boolean deepCheckAttempted,
-                       DecisionPayerMatrix.Input payer, String baseUrl) {
+                       DecisionPayerMatrix.Input payer, String baseUrl, boolean companionOwn) {
         public Turn {
             Objects.requireNonNull(botUuid, "botUuid");
             Objects.requireNonNull(billing, "billing");
             Objects.requireNonNull(payer, "payer");
             Objects.requireNonNull(baseUrl, "baseUrl");
+        }
+
+        /** A player's turn (not a companion's own decision). */
+        public Turn(UUID botUuid, long turnTicket, ApiBillingContext billing, @Nullable UUID starterUuid,
+                boolean playerTurn, boolean substantiveGoal, boolean deepCheckAttempted,
+                DecisionPayerMatrix.Input payer, String baseUrl) {
+            this(botUuid, turnTicket, billing, starterUuid, playerTurn, substantiveGoal, deepCheckAttempted, payer,
+                    baseUrl, false);
         }
     }
 
@@ -195,7 +207,7 @@ public final class DecisionEligibility {
         }
         long floor = joulesFloor(budget);
         DecisionGate.Result gated = gate.tryAdmit(billingKey, turn.baseUrl(), settings.callsPerWindow(),
-                budget.getBudgetWindowMinutes(), reading, floor);
+                budget.getBudgetWindowMinutes(), reading, floor, turn.companionOwn());
         if (!gated.admitted()) {
             return new Skip<>(gated.skip());
         }

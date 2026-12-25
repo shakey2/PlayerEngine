@@ -68,7 +68,10 @@ public final class AutonomyOrdersSelfTest {
         run(failures, "12f order report", () -> aLaterStepEndsTheHold(false, "read_signs"));
         run(failures, "12f stop report", () -> aLaterStepEndsTheHold(true, "read_signs"));
         run(failures, "12g scan", AutonomyOrdersSelfTest::aNewerScanDoesNotLendItsNumber);
-        run(failures, "12g stop and go", AutonomyOrdersSelfTest::aJobOfTheSameLineLeavesTheStop);
+        // Owner decision 2026-12-24 (round 5, playtest 4): a stop step of a player's request ends with its job.
+        run(failures, "12g stop and go", AutonomyOrdersSelfTest::aJobOfTheSameLineEndsTheStop);
+        run(failures, "12g stop then a later job", AutonomyOrdersSelfTest::aJobOfALaterReplyEndsTheStop);
+        run(failures, "12g only a stop", AutonomyOrdersSelfTest::aStopWithoutAJobHolds);
         run(failures, "12g same request", AutonomyOrdersSelfTest::aJobOfTheSameRequestLeavesTheOrder);
         run(failures, "12g gesture", AutonomyOrdersSelfTest::aGestureLeavesTheOrder);
         run(failures, "12g only a gesture", AutonomyOrdersSelfTest::aGestureIsNoJobToWaitFor);
@@ -580,19 +583,50 @@ public final class AutonomyOrdersSelfTest {
         }
     }
 
-    private static void aJobOfTheSameLineLeavesTheStop() throws Exception {
+    /**
+     * Owner decision 2026-12-24 (round 5, playtest 4): the model used stop as the first step of the player's request,
+     * in the same line as the job. The job ends STOPPED, so its end brings the next decision.
+     */
+    private static void aJobOfTheSameLineEndsTheStop() throws Exception {
         try (var f = started()) {
             say(f, "stop and come here", command("stop; goto 500 64 500"));
-            require(working(f) && f.pulse().stopHeld(), "12g: the job of the line runs and the stop stays " + log(f));
+            require(working(f) && !f.pulse().stopHeld(), "12g: the job of the line runs and ends the stop " + log(f));
             silent(f, 100, "12g: during the job");
-            moveTo(f, 500, 64, 500);
+            arrive(f);
+            tellsWithin(f, "12g: after the job");
+        }
+    }
+
+    /** The same with the job in a later reply of the request ("stop; scan", then "mine" in playtest 4). */
+    private static void aJobOfALaterReplyEndsTheStop() throws Exception {
+        try (var f = started()) {
+            int before = f.chats().size();
+            say(f, "go there for me", command("stop; probe info"), command("goto 500 64 500"));
+            for (int i = 0; i < 20 && !working(f); i++) {
+                f.conversation.clearTtsCooldown();
+                f.ticks(1);
+                f.settle();
+            }
+            require(f.chats().size() == before + 2 && !f.isAutonomy(before + 1) && working(f),
+                    "12g: the job is a later step of the request " + log(f));
+            require(!f.pulse().stopHeld(), "12g: the job of the same request ends the stop");
+            silent(f, 100, "12g: during the job");
+            arrive(f);
+            tellsWithin(f, "12g: after the later job");
+        }
+    }
+
+    /** The player asked to stop and the reply only stops (with a line to say so): STOPPED stays as before. */
+    private static void aStopWithoutAJobHolds() throws Exception {
+        try (var f = started()) {
+            say(f, "stop", "{\"reason\":\"stop\",\"command\":\"stop\",\"message\":\"Okay, stopping.\"}");
             f.transport.script(EMPTY, false);
             for (int i = 0; i < 400; i++) {
                 f.conversation.clearTtsCooldown();
                 f.ticks(1);
                 if (f.conversation.isProcessingForSelfTest()) f.settle();
             }
-            require(!working(f) && f.pulse().stopHeld(), "12g: then it waits for the player");
+            require(!working(f) && f.pulse().stopHeld(), "12g: it waits for the player");
             require(!f.isAutonomy(f.chats().size() - 1), "12g: no autonomy message");
         }
     }

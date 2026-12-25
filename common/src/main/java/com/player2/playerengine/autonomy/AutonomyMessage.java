@@ -91,6 +91,28 @@ public record AutonomyMessage(UUID requester, String requesterName, String payer
    }
 
    /**
+    * Call 1 of her own decision (owner decision 2026-12-24, round 5, tuned in live calls): what she wants, with no
+    * commands shown; the reply is {"want": ...}.
+    */
+   public static final String WANT_TEXT = """
+         This is your free time. Nobody is waiting for an answer, and earlier player messages were already handled; do not repeat them.
+         What, if anything, would you personally want to be different a few minutes from now?
+         Let your character, relationships, memories and what just happened decide what matters to you.
+         First check whether you are already content. Things nearby are not things you need just because they are there; do not invent chores, shortages or reasons to stockpile.
+         If nothing interests or worries you right now, reply {"want":"settled"}.
+         Resting where you are or simply enjoying the moment also means "settled".
+         Otherwise say the one thing you want to do next, concretely. You could go somewhere, keep someone company, gather, mine, craft, smelt, farm, fish, fight, build, or put things away in a chest.
+         Keep at an unfinished aim while it still matters, stop when you have enough, and do not repeat a failed attempt unless something changed.""";
+
+   /** Call 2 of her own decision (round 5): one step toward her want, with the commands that fit it detailed. */
+   public static String stepText(String want) {
+      return "This is your free time. Nobody is waiting for an answer.\nWhat you want to do now: " + want
+            + "\nTake one achievable step toward it with one command. The commands that fit it best are described in "
+            + "full in `validCommands`. If none of them can do it, leave \"command\" empty.\nDecide separately "
+            + "whether to speak. Usually leave \"message\" empty, even when acting.";
+   }
+
+   /**
     * The envelope's {@code owner} while the owner is in the companion's dimension (heartbeat round 1).
     * previousDistance is negative when there is no earlier value; elapsedTicks is the game time since it.
     */

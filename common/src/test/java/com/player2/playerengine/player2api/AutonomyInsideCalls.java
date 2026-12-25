@@ -59,7 +59,9 @@ final class AutonomyInsideCalls {
             AutonomyCommandsSelfTest.turn(f, true, command(TWO_PLANS));
             finish(f);
             require(inside(f, from).equals(ALL), "18: all calls are sent " + inside(f, from));
-            require(AutonomyCommandsSelfTest.recentCalls(f) == before + 1 + ALL.size(), "18: the message and its calls count, "
+            // Round 5: her own decision is two calls (her want, then the step).
+            require(AutonomyCommandsSelfTest.recentCalls(f) == before + AutonomyPulse.OWN_DECISION_CALLS + ALL.size(),
+                    "18: the message and its calls count, "
                     + AutonomyCommandsSelfTest.recentCalls(f));
             require(log(f).get(0).startsWith(TWO_PLANS + " DONE"), "18: " + log(f).get(0));
             require(count(f, LIMIT_LINE) == 0, "18: no limit line " + keys(f));
@@ -80,7 +82,7 @@ final class AutonomyInsideCalls {
                 boolean planned = limit.free() > 0;
                 String line = planned ? ONE_PLAN : "agentic store the dirt";
                 if (!planned) f.body.inventory.setItem(0, ItemStack.EMPTY);
-                use(f, AutonomyPulse.CALL_LIMIT - 1 - limit.free());
+                use(f, AutonomyPulse.CALL_LIMIT - AutonomyPulse.OWN_DECISION_CALLS - limit.free());
                 int from = f.chats().size();
                 AutonomyCommandsSelfTest.turn(f, true, command(line));
                 finish(f);
@@ -96,7 +98,7 @@ final class AutonomyInsideCalls {
     /** A command that needs the plan does fail, and that is told once. */
     static void aCommandThatNeededTheCallFailsOnce() throws Exception {
         try (var f = stage()) {
-            use(f, AutonomyPulse.CALL_LIMIT - 1);
+            use(f, AutonomyPulse.CALL_LIMIT - AutonomyPulse.OWN_DECISION_CALLS);
             int from = f.chats().size();
             AutonomyCommandsSelfTest.turn(f, true, command("agentic build a farm"));
             finish(f);
@@ -284,11 +286,15 @@ final class AutonomyInsideCalls {
 
     /** Own instant commands until this many calls are in the window. */
     private static void use(AutonomyFixture f, int calls) throws Exception {
-        for (int i = 0; AutonomyCommandsSelfTest.recentCalls(f) < calls; i++) {
+        // Own decisions of two calls each (round 5), then single counted calls to reach the number exactly.
+        for (int i = 0; AutonomyCommandsSelfTest.recentCalls(f) + AutonomyPulse.OWN_DECISION_CALLS <= calls; i++) {
             f.transport.script(command("probe clean " + i), false);
             f.advanceToRequest(f.chats().size());
             f.settle();
             f.conversation.clearTtsCooldown();
+        }
+        while (AutonomyCommandsSelfTest.recentCalls(f) < calls) {
+            require(f.pulse().tryCountCall(f.server.ticks), "18: one more counted call");
         }
         require(AutonomyCommandsSelfTest.recentCalls(f) == calls, "18: " + calls + " calls are used");
     }

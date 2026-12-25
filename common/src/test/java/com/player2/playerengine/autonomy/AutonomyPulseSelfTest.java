@@ -51,6 +51,9 @@ public final class AutonomyPulseSelfTest {
       runningJobEndsUnderOrder();
       newerJobEndsHold();
       otherJobsKeepHold();
+      stopStepOfARequest();
+      roundFiveReviewFixes();
+      keptPlacesAndRetiredMessages();
       commandWithoutJobKeepsHold();
       planAfterStop();
       playerSaysStop();
@@ -598,17 +601,21 @@ public final class AutonomyPulseSelfTest {
             equal(AutonomyHold.NONE, rig.pulse.jobInstalled(older), "an older request");
             check(rig.pulse.openRun() == older, "its job runs");
          }
-         AutonomyRun same = rig.pulse.accept("mine dirt 3", PLAYER, "B", "B", by.request(), TurnKind.FOLLOW_UP);
-         rig.pulse.start(same);
-         equal(AutonomyHold.NONE, rig.pulse.jobInstalled(order ? same : by), "the same request");
          AutonomyRun nobody = rig.pulse.accept("mine dirt 3", null, null, "A", 0, TurnKind.FOLLOW_UP);
          rig.pulse.start(nobody);
          equal(AutonomyHold.NONE, rig.pulse.jobInstalled(nobody), "request 0");
          equal(hold, rig.pulse.hold(), "the hold stays");
+         AutonomyRun same = rig.pulse.accept("mine dirt 3", PLAYER, "B", "B", by.request(), TurnKind.FOLLOW_UP);
+         rig.pulse.start(same);
+         // Owner decision 2026-12-24 (round 5): a job of the request whose stop step began STOPPED ends it; an
+         // order of the same request stays.
+         equal(order ? AutonomyHold.NONE : AutonomyHold.STOPPED, rig.pulse.jobInstalled(order ? same : by),
+               "the same request");
+         equal(order ? hold : AutonomyHold.NONE, rig.pulse.hold(), "the hold after a job of the same request");
          rig.end(nobody, Result.DONE, null);
          rig.end(same, Result.DONE, null);
          rig.end(by, Result.DONE, null);
-         rig.expectNothing(10_000, "no autonomy message after the job");
+         if (order) rig.expectNothing(10_000, "no autonomy message after the job");
       }
       // The same order again moves its number forward.
       Rig again = new Rig();
@@ -617,6 +624,139 @@ public final class AutonomyPulseSelfTest {
       again.pulse.ordered(again.playerRun("hero"));
       equal(AutonomyHold.NONE, again.pulse.jobInstalled(between), "a request between the two orders");
       equal(AutonomyHold.ORDER, again.pulse.hold(), "the hold stays");
+   }
+
+   /**
+    * Owner decision 2026-12-24 (round 5, playtest 4): the model used stop as the first step of a player's request
+    * ("I'll stop following", then the job). A job of that same request ends STOPPED, in one line or in a later reply;
+    * a stop with nothing after it, the player's own stop and a stop nobody asked for keep it.
+    */
+   private static void stopStepOfARequest() {
+      Rig line = new Rig();
+      AutonomyRun stopAndGo = line.playerRun("stop; mine dirt 3");
+      line.pulse.stopped(stopAndGo);
+      check(line.pulse.stopHeld(), "round 5: the stop holds");
+      equal(AutonomyHold.STOPPED, line.pulse.jobInstalled(stopAndGo), "round 5: the job of the same line ends it");
+      check(!line.pulse.stopHeld(), "round 5: no longer held");
+      Rig later = new Rig();
+      AutonomyRun stop = later.playerRun("stop");
+      later.pulse.stopped(stop);
+      later.end(stop, Result.DONE, null);
+      AutonomyRun scan = later.pulse.accept("scan", PLAYER, "Bob", "Bob-pays", stop.request(), TurnKind.FOLLOW_UP);
+      check(later.pulse.start(scan), "round 5: a later step starts");
+      later.end(scan, Result.DONE, null);
+      check(later.pulse.stopHeld(), "round 5: a step without a job keeps the stop");
+      AutonomyRun job = later.pulse.accept("mine dirt 3", PLAYER, "Bob", "Bob-pays", stop.request(), TurnKind.FOLLOW_UP);
+      check(later.pulse.start(job), "round 5: the job of a later reply starts");
+      equal(AutonomyHold.STOPPED, later.pulse.jobInstalled(job), "round 5: a job of the same request in a later reply");
+      later.foreground = true;
+      later.ticks(100);
+      later.foreground = false;
+      later.end(job, Result.FAILED, "no route");
+      later.expectDueAfter(40, "round 5: the end of that job brings the next decision");
+      // The player's own stop keeps the hold; so does a stop command after it.
+      Rig player = new Rig();
+      long stopRequest = player.pulse.newRequest() + 1;
+      player.pulse.stopped(AutonomyRun.NONE);
+      AutonomyRun alsoStop = player.pulse.accept("stop; mine dirt 3", PLAYER, "Bob", "Bob-pays", stopRequest,
+            TurnKind.FOLLOW_UP);
+      check(player.pulse.start(alsoStop), "round 5: a stop step after the player's stop");
+      player.pulse.stopped(alsoStop);
+      equal(AutonomyHold.NONE, player.pulse.jobInstalled(alsoStop), "round 5: the player's stop is not ended by it");
+      check(player.pulse.stopHeld(), "round 5: the player's stop holds");
+      // A stop nobody asked for (no requester) keeps the hold.
+      Rig own = Rig.inFlight();
+      AutonomyRun self = own.run("stop; mine dirt 3");
+      own.pulse.stopped(self);
+      equal(AutonomyHold.NONE, own.pulse.jobInstalled(self), "round 5: a stop nobody asked for");
+      check(own.pulse.stopHeld(), "round 5: it holds");
+   }
+
+   /** Round 5 review fixes in the pulse: N1, a newer request that begins with stop, two calls, the unmet want, setup. */
+   private static void roundFiveReviewFixes() {
+      Rig failed = new Rig();
+      AutonomyRun stopAndGet = failed.playerRun("stop; get iron 5");
+      failed.pulse.stopped(stopAndGet);
+      failed.end(stopAndGet, Result.FAILED, "unknown item");
+      check(!failed.pulse.stopHeld(), "round 5: a step of the stopping request that fails before any job ends the hold");
+      Rig onlyStop = new Rig();
+      AutonomyRun alone = onlyStop.playerRun("stop");
+      onlyStop.pulse.stopped(alone);
+      onlyStop.end(alone, Result.FAILED, "x");
+      check(onlyStop.pulse.stopHeld(), "round 5: a failed stop alone keeps the hold");
+      Rig phrase = new Rig();
+      long phraseRequest = phrase.pulse.newRequest() + 1;
+      phrase.pulse.stopped(AutonomyRun.NONE);
+      AutonomyRun step = phrase.pulse.accept("get iron 5", PLAYER, "Bob", "Bob-pays", phraseRequest, TurnKind.FOLLOW_UP);
+      check(phrase.pulse.start(step), "round 5: a step after the player's stop");
+      phrase.end(step, Result.FAILED, "unknown item");
+      check(phrase.pulse.stopHeld(), "round 5: a failure never ends the player's own stop");
+      Rig newer = new Rig();
+      newer.pulse.stopped(AutonomyRun.NONE);
+      AutonomyRun again = newer.playerRun("stop; mine dirt 3");
+      newer.pulse.stopped(again);
+      equal(AutonomyHold.STOPPED, newer.pulse.jobInstalled(again),
+            "round 5: a newer request that begins with stop ends the player's earlier stop with its job");
+      Rig cap = new Rig();
+      for (int i = 0; i < AutonomyPulse.CALL_LIMIT - 1; i++) check(cap.pulse.tryCountCall(cap.now), "fill the limit");
+      cap.expectNothing(5_000, "round 5: one call left is not enough for her two");
+      Rig unmet = new Rig();
+      unmet.pulse.wantUnmet("sleep in my bed");
+      unmet.ticks(40);
+      unmet.pulse.wantUnmet("sleep in my bed");
+      equal("wanted \"sleep in my bed\": no command can do that, 0 s ago", unmet.line(0), "round 5: the unmet want");
+      check(unmet.pulse.log().lines(unmet.now).stream().filter(l -> l.contains("no command can do that")).count() == 1,
+            "round 5: the same want is one line");
+   }
+
+   /**
+    * Round 5, third pass (Astra 1): the place of her step under the limit is kept from the want on and dated when the
+    * step is sent, so no 6,000 ticks hold 21 calls; a place that is not used is given back. Astra 3: a message dropped
+    * for the setup guide ends without a longer wait.
+    */
+   private static void keptPlacesAndRetiredMessages() {
+      Rig kept = Rig.inFlight();
+      long start = kept.now;
+      check(kept.pulse.reserveCall(kept.now), "round 5: the step's place is kept");
+      kept.ticks(100);
+      kept.pulse.useReservedCall(kept.now);
+      List<Long> sent = new ArrayList<>(List.of(start, start + 100));
+      for (int i = 0; i < 18; i++) {
+         kept.ticks(100);
+         check(kept.pulse.tryCountCall(kept.now), "round 5: room for call " + (i + 3));
+         sent.add(kept.now);
+      }
+      kept.ticks((int) (start + AutonomyPulse.CALL_WINDOW_TICKS - kept.now));
+      for (int i = 0; i < 300; i++, kept.ticks(1)) {
+         if (kept.pulse.tryCountCall(kept.now)) sent.add(kept.now);
+      }
+      for (int i = AutonomyPulse.CALL_LIMIT; i < sent.size(); i++) {
+         check(sent.get(i) - sent.get(i - AutonomyPulse.CALL_LIMIT) >= AutonomyPulse.CALL_WINDOW_TICKS,
+               "round 5: 21 calls within 6,000 ticks: " + sent);
+      }
+      check(sent.get(AutonomyPulse.CALL_LIMIT) == start + AutonomyPulse.CALL_WINDOW_TICKS
+            && sent.get(AutonomyPulse.CALL_LIMIT + 1) == start + 100 + AutonomyPulse.CALL_WINDOW_TICKS,
+            "round 5: the step's call counts from when it was sent: " + sent);
+
+      Rig back = Rig.inFlight();
+      for (int i = 0; i < AutonomyPulse.CALL_LIMIT - 2; i++) check(back.pulse.tryCountCall(back.now), "fill");
+      check(back.pulse.reserveCall(back.now) && !back.pulse.tryCountCall(back.now),
+            "round 5: a kept place is taken");
+      back.pulse.returnReservedCall();
+      check(back.pulse.tryCountCall(back.now), "round 5: a place that was not used is free again");
+      Rig ended = Rig.inFlight();
+      for (int i = 0; i < AutonomyPulse.CALL_LIMIT - 2; i++) check(ended.pulse.tryCountCall(ended.now), "fill");
+      check(ended.pulse.reserveCall(ended.now), "round 5: kept");
+      ended.reply(Outcome.NOTHING_STARTED);
+      check(ended.pulse.tryCountCall(ended.now), "round 5: the end of the message gives its kept place back");
+
+      Rig retired = Rig.withN(2);
+      retired.waitUntilDue();
+      retired.begin();
+      retired.turn = false;
+      retired.pulse.turnRetired();
+      retired.expectDueAfter(40, "round 5: a message dropped for the guide waits 40 ticks, not longer");
+      check(retired.beginN() == 2, "round 5: and keeps its n");
    }
 
    private static void commandWithoutJobKeepsHold() {
@@ -1039,18 +1179,20 @@ public final class AutonomyPulseSelfTest {
 
    /** Test 10: every number of "How many calls". */
    private static void costTable() {
-      row("busy, 10-second tasks", 240, 240, sim -> sim.job("mine dirt 5", 200));
-      row("busy, 5-minute tasks", 12, 12, sim -> sim.job("mine diamond 5", 6_000));
-      // Ended after 2 minutes since 2026-12-24: 2 + 3 + 120 = 125 s a cycle.
-      row("following its owner by its own choice", 29, 29, sim -> sim.job("follow", Integer.MAX_VALUE));
-      row("fishing by its own choice", 12, 12, sim -> sim.job("fish", Integer.MAX_VALUE));
-      row("agentic: plan 10 s, work 60 s, 2 signs", 192, 192, sim -> sim.agentic(200, 1_200));
+      // Owner decision 2026-12-24 (round 5): a decision that does something takes two calls, her want and the step.
+      row("busy, 10-second tasks", 240, 240, sim -> sim.step(() -> sim.job("mine dirt 5", 200)));
+      row("busy, 5-minute tasks", 24, 24, sim -> sim.step(() -> sim.job("mine diamond 5", 6_000)));
+      // Ended after 2 minutes since 2026-12-24: 2 + 3 + 3 + 120 = 128 s a cycle.
+      row("following its owner by its own choice", 58, 58, sim -> sim.step(() -> sim.job("follow", Integer.MAX_VALUE)));
+      row("fishing by its own choice", 24, 24, sim -> sim.step(() -> sim.job("fish", Integer.MAX_VALUE)));
+      row("agentic: plan 10 s, work 60 s, 2 signs", 233, 233, sim -> sim.step(() -> sim.agentic(200, 1_200)));
 
       Simulation idle = row("idle", 15, 12, sim -> sim.reply(Outcome.NOTHING_STARTED));
       idle.expectStart(2, 35, 98, 221, 464, 767, 1_070, 1_373);
-      Simulation same = row("the same command fails at once", 17, 12, new SameFailure());
-      same.expectStart(2, 7, 12, 45, 108, 231, 474, 777, 1_080);
-      row("different commands that are over at once", 240, 240, sim -> sim.job("scan", 0));
+      Simulation same = row("the same command fails at once", 34, 24, new SameFailure());
+      // Round 5: 3 s for each of the two calls, then 2 s; after the third try the waits as before.
+      same.expectStart(2, 10, 18, 54, 120, 246, 492, 798, 1_104);
+      row("different commands that are over at once", 240, 240, sim -> sim.step(() -> sim.job("scan", 0)));
 
       Simulation failing = new Simulation(sim -> sim.reply(Outcome.CALL_FAILED));
       failing.callTicks = 0;
@@ -1094,16 +1236,16 @@ public final class AutonomyPulseSelfTest {
       }
 
       // Companions of one owner: each has its own pulse.
-      companions(1, 12, 12, 240);
-      companions(3, 36, 36, 720);
-      companions(5, 60, 60, 1_200);
+      companions(1, 12, 24, 240);
+      companions(3, 36, 72, 720);
+      companions(5, 60, 120, 1_200);
    }
 
    private static void companions(int count, int idle, int fiveMinutes, int tenSeconds) {
       int[] sums = new int[3];
       for (int i = 0; i < count; i++) {
          List<Script> scripts = List.of(sim -> sim.reply(Outcome.NOTHING_STARTED),
-               sim -> sim.job("mine diamond 5", 6_000), sim -> sim.job("mine dirt 5", 200));
+               sim -> sim.step(() -> sim.job("mine diamond 5", 6_000)), sim -> sim.step(() -> sim.job("mine dirt 5", 200)));
          for (int row = 0; row < sums.length; row++) {
             Simulation simulation = new Simulation(scripts.get(row));
             simulation.run(3 * HOUR);
@@ -1195,6 +1337,14 @@ public final class AutonomyPulseSelfTest {
             AutonomyMessage.EMPTY.autonomyText(0), "the last call");
       equal(own.substring(0, own.indexOf("\nTo see how")), AutonomyMessage.EMPTY.autonomyText(AutonomyMessage.NO_LOOKUP),
             "lookup not offered");
+      // Owner decision 2026-12-24 (round 5): her own decision asks first what she wants, then the step.
+      check(AutonomyMessage.WANT_TEXT.contains("reply {\"want\":\"settled\"}") && !AutonomyMessage.WANT_TEXT.contains("command"),
+            "the want question names no command");
+      equal("This is your free time. Nobody is waiting for an answer.\nWhat you want to do now: smelt my raw iron\n"
+            + "Take one achievable step toward it with one command. The commands that fit it best are described in full "
+            + "in `validCommands`. If none of them can do it, leave \"command\" empty.\nDecide separately whether to "
+            + "speak. Usually leave \"message\" empty, even when acting.", AutonomyMessage.stepText("smelt my raw iron"),
+            "the step text");
       AutonomyMessage step = new AutonomyMessage(PLAYER, "Bob", "Bob", 3, null, List.of(), List.of(), List.of());
       equal("""
             You are still working on a request from Bob. Take the next step toward finishing it with one command.
@@ -1483,6 +1633,10 @@ public final class AutonomyPulseSelfTest {
 
       @Override
       public void reply(Simulation sim) {
+         sim.step(() -> act(sim));
+      }
+
+      private void act(Simulation sim) {
          AutonomyRun run = sim.rig.accept("mine bedrock 1");
          if (failures == 2) {
             sim.rig.pulse.refused(run, "this failed twice with the same error");
@@ -1551,6 +1705,16 @@ public final class AutonomyPulseSelfTest {
          if (rig.pulse.tryCountCall(rig.now)) {
             sent.add(rig.now);
          }
+      }
+
+      /** Call 2 of her own decision (round 5): counted like a lookup; its action follows one call later. */
+      private void step(Runnable action) {
+         if (!rig.pulse.tryCountCall(rig.now)) {
+            rig.reply(Outcome.NOTHING_STARTED);
+            return;
+         }
+         if (sends) sent.add(rig.now);
+         later(callTicks, action);
       }
 
       private void paidCall(AutonomyRun run) {
