@@ -107,7 +107,8 @@ public final class MineBlockTaskStallSelfTest {
             + " block=minecraft:dirt pathAcquired=0 pathExcavated=0 skipEarlier=1"), third.progress());
       check(third.task.outcome().kind() == MineBlockTask.OutcomeKind.FAILED, "outcome " + third.task.outcome());
       check(game.controller.lines.get(game.controller.lines.size() - 1).equals(
-            "message.playerengine.mine.failed_blocks_skipped.earlier[dirt, 1]"), "result line " + game.controller.lines);
+            "message.playerengine.mine.failed_blocks_skipped.earlier[block.minecraft.dirt, 1]"),
+            "result line " + game.controller.lines);
 
       game.world.time += MineTargetSkipList.SKIP_TICKS - 1;
       Run early = game.mine();
@@ -196,7 +197,8 @@ public final class MineBlockTaskStallSelfTest {
       all.tickUntil(all.task::stopped, 2_000);
       check(walled.controller.skips.size() == MineBlockTask.MAX_REJECTIONS, "skipped " + walled.controller.skips.size());
       check(all.progress().startsWith("mine_blocks_skipped: mine failed: no route to 8 minecraft:dirt"), all.progress());
-      check(walled.controller.lines.equals(List.of("message.playerengine.mine.failed_blocks_skipped.no_route[dirt, 8]")),
+      check(walled.controller.lines.equals(List.of(
+            "message.playerengine.mine.failed_blocks_skipped.no_route[block.minecraft.dirt, 8]")),
             "one line for all: " + walled.controller.lines);
       check(all.task.isTerminal() && !all.task.isSuccessful()
             && all.task.controlledReason().equals("mine_no_route.8"), all.task.controlledReason());
@@ -263,7 +265,7 @@ public final class MineBlockTaskStallSelfTest {
                end + " checked from " + game.live.checks);
          boolean sure = end == MinePathMaterialProbe.SearchEnd.EXHAUSTED;
          check(game.controller.lines.equals(List.of("message.playerengine.mine.walking[block.minecraft.dirt, 21]",
-               "message.playerengine.mine.failed_blocks_skipped." + (sure ? "no_route" : "unknown") + "[dirt, 1]")),
+               "message.playerengine.mine.failed_blocks_skipped." + (sure ? "no_route" : "unknown") + "[block.minecraft.dirt, 1]")),
                end + " lines " + game.controller.lines);
          check(run.task.controlledReason().equals(sure ? "mine_no_route.1" : "mine_route_unknown.1"),
                end + " told the AI " + run.task.controlledReason());
@@ -279,7 +281,8 @@ public final class MineBlockTaskStallSelfTest {
          Run run = game.mine();
          run.tickUntil(run.task::stopped, 200);
          check(run.task.controlledReason().equals("mine_route_unknown.1"), reason + " became " + run.task.controlledReason());
-         check(game.controller.lines.equals(List.of("message.playerengine.mine.failed_blocks_skipped.unknown[dirt, 1]")),
+         check(game.controller.lines.equals(List.of(
+               "message.playerengine.mine.failed_blocks_skipped.unknown[block.minecraft.dirt, 1]")),
                reason + " lines " + game.controller.lines);
       }
       Site both = new Site(A, B);
@@ -290,7 +293,7 @@ public final class MineBlockTaskStallSelfTest {
       run.tickUntil(run.task::stopped, 200);
       check(run.task.controlledReason().equals("mine_mixed.0.1.1"), run.task.controlledReason());
       check(both.controller.lines.get(both.controller.lines.size() - 1).equals(
-            "message.playerengine.mine.failed_blocks_skipped.no_route[dirt, 1]"
+            "message.playerengine.mine.failed_blocks_skipped.no_route[block.minecraft.dirt, 1]"
             + "message.playerengine.mine.skipped_unknown_suffix[1]"), "lines " + both.controller.lines);
    }
 
@@ -336,7 +339,8 @@ public final class MineBlockTaskStallSelfTest {
       Run run = game.mine();
       run.tickUntil(run.task::stopped, 20);
       check(game.live.walks.isEmpty() && game.live.checks.isEmpty(), "went for it: " + game.live.walks);
-      check(game.controller.lines.equals(List.of("message.playerengine.mine.failed_too_far[dirt, 21, 15, 15, 15]")),
+      check(game.controller.lines.equals(List.of(
+            "message.playerengine.mine.failed_too_far[block.minecraft.dirt, 21, 15, 15, 15]")),
             "lines " + game.controller.lines);
       check(run.task.controlledReason().equals("mine_out_of_area.21.15.15.15"), run.task.controlledReason());
       check(run.progress().startsWith("no_target_block_in_range (the nearest known one is 21 blocks away at 15 15 15,"
@@ -439,14 +443,16 @@ public final class MineBlockTaskStallSelfTest {
       check(reach.radius() == 10 && reach.distance() == 21 && FAR.equals(reach.farther()), "reach " + reach);
       check(run.progress().startsWith("no_target_block_in_range (the nearest known one is 21 blocks away at 15 15 15,"
             + " beyond the 10-block reach of one job; goto 15 15 15 first, then mine) mined=0 "), run.progress());
-      check(game.controller.lines.equals(List.of("message.playerengine.mine.failed_too_far[dirt, 21, 15, 15, 15]")),
+      check(game.controller.lines.equals(List.of(
+            "message.playerengine.mine.failed_too_far[block.minecraft.dirt, 21, 15, 15, 15]")),
             "lines " + game.controller.lines);
       check(run.task.controlledReason().equals("mine_out_of_reach.10.21.15.15.15"), run.task.controlledReason());
 
       Site empty = new Site();
       Run none = empty.mine();
       none.tickUntil(none.task::stopped, 20);
-      check(empty.controller.lines.equals(List.of("message.playerengine.mine.failed_none_known[dirt, 32]")),
+      check(empty.controller.lines.equals(List.of(
+            "message.playerengine.mine.failed_none_known[block.minecraft.dirt, 32]")),
             "lines " + empty.controller.lines);
       check(none.task.controlledReason().equals("mine_none_known.32"), none.task.controlledReason());
    }
