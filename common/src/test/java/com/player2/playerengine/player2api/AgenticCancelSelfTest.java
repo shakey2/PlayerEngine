@@ -451,7 +451,7 @@ public final class AgenticCancelSelfTest {
             List<String> lines = new ArrayList<>(readable(f, told));
             lines.removeIf(line -> line.startsWith("mining ") || line.endsWith("...")); // what she is doing
             // Without the game's tags every ore asks for the best pickaxe.
-            require(lines.equals(List.of("message.playerengine.mine.failed[iron ore,"
+            require(lines.equals(List.of("message.playerengine.mine.failed[block.minecraft.iron_ore,"
                     + " message.playerengine.mine.reason.no_diamond_pickaxe]")), "one line, the job's: " + lines);
         }
     }
