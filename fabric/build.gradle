@@ -106,6 +106,7 @@ def verifyEnchantingOracleNotPackaged = tasks.register('verifyEnchantingOracleNo
                 entry.name.startsWith(
                         'com/player2/playerengine/gametest/schematic/SchematicHardeningGameTests')
                         || entry.name.startsWith('com/player2/playerengine/tasks/agentic/MineRouteGameTests')
+                        || entry.name.startsWith('com/player2/playerengine/tasks/agentic/PortalWithoutAJobGameTests')
                         || entry.name.startsWith('com/player2/playerengine/tasks/agentic/MineTestBody')
             }
             boolean oracleDataPresent = zip.entries().any { entry ->
