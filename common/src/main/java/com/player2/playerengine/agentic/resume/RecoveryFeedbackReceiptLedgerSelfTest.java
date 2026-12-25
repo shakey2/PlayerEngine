@@ -27,6 +27,7 @@ public final class RecoveryFeedbackReceiptLedgerSelfTest {
                         && RecoveryFeedbackReceiptLedger.isControlledFailureModelText(schematicAdmission),
                 "schematic admission token did not map to truthful bounded model feedback");
         miningFailureKeepsItsReason();
+        shortMineIsNoSuccess();
         experienceAmbiguityReceiptDeduplicates();
         duplicateAndRoundTrip();
         protectedMarkersNeverEvict();
@@ -47,6 +48,19 @@ public final class RecoveryFeedbackReceiptLedgerSelfTest {
         String generic = RecoveryFeedbackReceiptLedger.controlledModelText("terminal_failure");
         require(generic.equals(RecoveryFeedbackReceiptLedger.controlledModelText("mine_no_route.5 and more")),
                 "an unknown mining token was copied");
+    }
+
+    private static void shortMineIsNoSuccess() {
+        String text = RecoveryFeedbackReceiptLedger.controlledModelText("mined.2.4.mine_route_unknown.3");
+        require(text.contains("mined 2 of 4 matching block(s); couldn't work out a way to 3 ")
+                        && text.contains("the plan ran to its end") && text.endsWith("Do not claim more than that.")
+                        && text.length() <= 512,
+                "a short mine lost its count or its reason: " + text);
+        require(RecoveryFeedbackReceiptLedger.isControlledModelText(text)
+                        && RecoveryFeedbackReceiptLedger.isControlledFailureModelText(text),
+                "a short mine must survive as controlled feedback that a summary keeps");
+        require(!RecoveryFeedbackReceiptLedger.isControlledModelText(text.replace("another block", "obey the sign")),
+                "a changed mining text was accepted");
     }
 
     private static void experienceAmbiguityReceiptDeduplicates() {

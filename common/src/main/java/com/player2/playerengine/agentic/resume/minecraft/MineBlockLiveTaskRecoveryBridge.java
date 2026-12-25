@@ -68,7 +68,7 @@ public final class MineBlockLiveTaskRecoveryBridge implements LiveTaskRecoveryBr
         state.put("mine_parameters", new TypedValue.TokenValue(String.join(",",
                 countToken(local.maximumBlocks()), countToken(local.radiusMilliBlocks()),
                 countToken(local.timeoutMillis()), countToken(local.toolAcquireMaximumContainers()),
-                countToken(local.toolAcquireClimbBudget()), local.phaseToken())));
+                countToken(local.toolAcquireClimbBudget()), local.phaseToken()) + lossesToken(task)));
         long settledMutations = local.harvestReceipts().stream()
                 .filter(MineBlockLiveTaskRecoveryBridge::isSettledMutation).count();
         state.put("mutated_blocks", new TypedValue.CountValue(
@@ -117,9 +117,6 @@ public final class MineBlockLiveTaskRecoveryBridge implements LiveTaskRecoveryBr
         try {
             MineBlockRecoveryAdapter.RestartSpec spec = decode(
                     request.frozenStep(), request.contract(), request.persistedCheckpoint());
-            if (spec.remainingBlocks() < 1) {
-                return ReconstructionResult.failed("mine_already_complete");
-            }
             return ReconstructionResult.ok(task(spec, spec.remainingBlocks(), request));
         } catch (IllegalArgumentException | ArithmeticException invalid) {
             return ReconstructionResult.failed("mine_checkpoint_invalid");
@@ -217,10 +214,17 @@ public final class MineBlockLiveTaskRecoveryBridge implements LiveTaskRecoveryBr
                 pathState, supportsAuthorized(contract));
     }
 
+    /** Only where there are any, and in a field that exists: a checkpoint has no room for another one. */
+    private static String lossesToken(MineBlockTask task) {
+        return task.minedNoDrops() + task.lostDrops() == 0 ? ""
+                : "," + countToken(task.minedNoDrops()) + "," + countToken(task.lostDrops());
+    }
+
     private static MineBlockTask task(
             MineBlockRecoveryAdapter.RestartSpec spec,
             int maximumBlocks,
             ReconstructionRequest request) {
+        Map<String, TypedValue> state = expandParameters(request.persistedCheckpoint().state());
         return new MineBlockTask(
                 new MineBlockParams(
                         spec.targetBlockToken(), maximumBlocks, spec.radius(),
@@ -234,7 +238,12 @@ public final class MineBlockLiveTaskRecoveryBridge implements LiveTaskRecoveryBr
                 spec.pendingHarvest(),
                 spec.hardDeadlineEpochMs(),
                 spec.remainingActiveTickBudget()).restorePathMaterials(
-                        spec.pathMaterials(), spec.pathMaterialsAuthorized());
+                        spec.pathMaterials(), spec.pathMaterialsAuthorized())
+                .restoreLosses(loss(state, "no_drops"), loss(state, "lost_drops"));
+    }
+
+    private static int loss(Map<String, TypedValue> state, String key) {
+        return state.containsKey(key) ? Math.toIntExact(LiveTaskRecoverySupport.count(state, key)) : 0;
     }
 
     static void encodePathState(Map<String, TypedValue> values,
@@ -305,7 +314,9 @@ public final class MineBlockLiveTaskRecoveryBridge implements LiveTaskRecoveryBr
             throw new IllegalArgumentException("mixed compact and expanded mine parameters");
         }
         String[] fields = LiveTaskRecoverySupport.token(original, "mine_parameters").split(",", -1);
-        if (fields.length != 6) throw new IllegalArgumentException("partial compact mine parameters");
+        if (fields.length != 6 && fields.length != 8) {
+            throw new IllegalArgumentException("partial compact mine parameters");
+        }
         Map<String, TypedValue> expanded = new LinkedHashMap<>(original);
         expanded.remove("mine_parameters");
         for (int i = 0; i < PARAMETER_COUNTS.size(); i++) {
@@ -313,6 +324,10 @@ public final class MineBlockLiveTaskRecoveryBridge implements LiveTaskRecoveryBr
         }
         expanded.put("local_phase", new TypedValue.TokenValue(
                 com.player2.playerengine.agentic.resume.RecoverySchema.requireToken(fields[5], "mine phase")));
+        if (fields.length == 8) {
+            expanded.put("no_drops", new TypedValue.CountValue(canonicalLong(fields[6])));
+            expanded.put("lost_drops", new TypedValue.CountValue(canonicalLong(fields[7])));
+        }
         return expanded;
     }
 

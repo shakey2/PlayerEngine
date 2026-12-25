@@ -56,6 +56,9 @@ public final class ChainResumeCoordinatorSelfTest {
         completingJournalCleanupRetriesExactlyOnce();
         duplicateCashInIsSerializedAndResumesSameFrozenOperation();
         recoveryOverlayRetryAndCursorPersistOnTheSameTicket();
+        pausesWithNothingToRepairAllResume();
+        aRepairThatDoesNotHelpIsStopped(false);
+        aRepairThatDoesNotHelpIsStopped(true);
         gateOpenFaultNeverTicksAndTerminatesOnce();
         callbackCasFaultFailsClosedAndStillResolvesOnce();
         hardDeadlineNeverRenewsAcrossHandoff();
@@ -1460,6 +1463,76 @@ public final class ChainResumeCoordinatorSelfTest {
         } finally {
             deleteTree(root);
         }
+    }
+
+    /** A long step can meet many fights. Only its time and its ticks end it. */
+    private static void pausesWithNothingToRepairAllResume() throws Exception {
+        Path root = Files.createTempDirectory("chain-resume-pauses-");
+        FakePort port = new FakePort();
+        try (ChainTicketStore store = store(root, RecoveryFaultInjector.NONE)) {
+            ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(store, port, RecoveryFaultInjector.NONE);
+            ChainTicket initial = fixture();
+            require(await(runtime.acceptAsync(initial, ignored -> {}, CREATED_MS + 1L)).committed(), "pauses: not accepted");
+            for (int pause = 1; pause <= 20; pause++) {
+                ChainResumeCoordinator.Result resumed = pauseAndCashIn(runtime, initial.operationId(), CREATED_MS + 10L * pause);
+                require(resumed.committed() && resumed.ticket().state() == ChainTicketState.RUNNING,
+                        "pause " + pause + " did not resume");
+            }
+            port.capturedRemainingTicks = 0L;
+            requireStopped(pauseAndCashIn(runtime, initial.operationId(), CREATED_MS + 1_000L), "a step without ticks went on");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    /** What is missing is fetched, and then it is missing again. {@code pauseBetween}: a pause with nothing to repair in between. */
+    private static void aRepairThatDoesNotHelpIsStopped(boolean pauseBetween) throws Exception {
+        Path root = Files.createTempDirectory("chain-resume-endless-repair-");
+        FakePort port = new FakePort();
+        ResourceKey resource = ResourceKey.simple("minecraft:item", "test:external");
+        port.providers = RecoveryProvider.Registry.of(List.of(provider("test:external_provider", 3L)));
+        try (ChainTicketStore store = store(root, RecoveryFaultInjector.NONE)) {
+            ChainResumeWorldRuntime runtime = new ChainResumeWorldRuntime(store, port, RecoveryFaultInjector.NONE);
+            ChainTicket initial = recoveryFixture(resource);
+            UUID id = initial.operationId();
+            require(await(runtime.acceptAsync(initial, ignored -> {}, CREATED_MS + 1L)).committed(), "endless: not accepted");
+            long now = CREATED_MS + 10L;
+            ChainResumeCoordinator.Result next = pauseAndCashIn(runtime, id, now);
+            int repairs = 0;
+            while (next.ticket().state() == ChainTicketState.RECOVERY_PLANNED && repairs < 10) {
+                repairs++;
+                port.serverTick += 1_000L;
+                require(await(runtime.cashInAsync(id, ++now)).ticket().state() == ChainTicketState.REACQUIRING, "endless: no repair");
+                port.tickModes.addLast(TickMode.CONTINUE);
+                require(await(runtime.tickAsync(id, ++now)).ticket().state() == ChainTicketState.VALIDATING, "endless: not repaired");
+                if (pauseBetween) {
+                    port.liveCounts = Map.of(resource, 3L);
+                    require(await(runtime.cashInAsync(id, ++now)).ticket().state() == ChainTicketState.RUNNING, "endless: not resumed");
+                    require(pauseAndCashIn(runtime, id, now += 10L).ticket().state() == ChainTicketState.RUNNING, "endless: not paused");
+                    port.liveCounts = Map.of();
+                    next = pauseAndCashIn(runtime, id, now += 10L);
+                } else {
+                    next = await(runtime.cashInAsync(id, ++now));
+                }
+            }
+            // After a pause in between everything looks as it did before the first repair, so the first repeat ends it.
+            require(repairs >= 1 && repairs <= (pauseBetween ? 1 : RecoveryRetryBudget.MAX_RECOVERY_ROUNDS),
+                    "endless: " + repairs + " repairs");
+            requireStopped(next, "an endless repair went on");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static ChainResumeCoordinator.Result pauseAndCashIn(ChainResumeWorldRuntime runtime, UUID id, long now) throws Exception {
+        require(await(runtime.beginHandoffAsync(id, "defense", "defense_reaction", now)).committed(), "no hand-over");
+        require(await(runtime.reactionCompletedAsync(id)).committed(), "the reaction did not end");
+        return await(runtime.cashInAsync(id, now + 1L));
+    }
+
+    private static void requireStopped(ChainResumeCoordinator.Result result, String message) {
+        require(result.committed() && result.ticket().state() == ChainTicketState.FAILED
+                && result.ticket().completion().terminalOutcome().reasonToken().equals("retry_exhausted"), message);
     }
 
     private static void hardDeadlineNeverRenewsAcrossHandoff() throws Exception {

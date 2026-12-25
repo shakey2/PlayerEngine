@@ -644,7 +644,7 @@ public final class ChainResumeCoordinator {
                     return terminalAsync(entry, installedTicket, ChainTicketState.FAILED,
                             "root_install_cleanup_failed", nowEpochMs);
                 }
-                return terminalAsync(entry, installedTicket, ChainTicketState.FAILED,
+                return terminalAsync(entry, installedTicket, refusalEnd(installed),
                         installed.reasonToken(), nowEpochMs);
             }
             boolean callbackOwned = callbackFrom == callbackTo
@@ -668,6 +668,11 @@ public final class ChainResumeCoordinator {
             }
             return completed(Result.committed(installedTicket));
         });
+    }
+
+    /** A stop or another job that came before the step is no failure of the plan. */
+    private static ChainTicketState refusalEnd(ChainResumeRuntimePort.PortResult refused) {
+        return "cancelled".equals(refused.reasonToken()) ? ChainTicketState.CANCELLED : ChainTicketState.FAILED;
     }
 
     private CompletionStage<Result> journalActiveTicksAsync(
@@ -930,7 +935,7 @@ public final class ChainResumeCoordinator {
                 }
                 if (!replaced.succeeded()) {
                     releaseLiveOwner(entry, root, acquired.owner());
-                    return terminalAsync(entry, activationTicket, ChainTicketState.FAILED,
+                    return terminalAsync(entry, activationTicket, refusalEnd(replaced),
                             replaced.reasonToken(), nowEpochMs);
                 }
                 if (!root.open(activationTicket, acquired.owner(), nowEpochMs, faults)) {
@@ -1137,8 +1142,11 @@ public final class ChainResumeCoordinator {
                     validating.plan().snapshot(), validating.checkpoint().originalResumeCursor(), revision,
                     validating.recovery().retryBudget().remainingActiveTickBudget(), progressCursor,
                     observation.liveObservation(), observation.providers()));
-            RecoveryRetryBudget.Update observed = validating.recovery().retryBudget()
-                    .observe(planned.fingerprint(), nowEpochMs);
+            // The guard against endless repairs counts repairs only: two pauses with nothing to repair always look alike.
+            RecoveryRetryBudget budget = validating.recovery().retryBudget();
+            RecoveryRetryBudget.Update observed = planned.outcome() == RecoveryPlanner.Outcome.SATISFIED
+                    ? budget.spendActiveTicks(nowEpochMs, 0L)
+                    : budget.observe(planned.fingerprint(), nowEpochMs);
             if (!observed.allowed()) {
                 return terminalAsync(entry, validating, ChainTicketState.FAILED,
                         observed.status().name().toLowerCase(), nowEpochMs);
@@ -1327,16 +1335,14 @@ public final class ChainResumeCoordinator {
             return completed(Result.noChange(ticket, "terminal_truth_reconciliation_pending"));
         }
         final SchematicBuildTruth durableTruth = capturedTruth;
-        final String durableReason = durableTruth == null ? terminalReason : durableTruth.reasonToken();
+        final String modelReason = durableTruth == null ? terminalReason : durableTruth.reasonToken();
+        // A mine that fell short is news for the model only: the player has the step's own line.
+        final String durableReason = durableTruth == null && target == ChainTicketState.SUCCEEDED ? "succeeded" : modelReason;
         if (ticket.state() == ChainTicketState.RUNNING) {
             ChainTicket.TerminalOutcome outcome = new ChainTicket.TerminalOutcome(
                     target, durableReason, nowEpochMs, durableTruth);
-            ChainTicket.CompletionOutbox outbox = durableTruth == null
-                    ? ChainTicket.CompletionOutbox.pending(
-                            ticket.identity().completionReceiptId(), durableReason)
-                    : ChainTicket.CompletionOutbox.pending(
-                            ticket.identity().completionReceiptId(), durableReason,
-                            durableReason, List.of(), durableTruth);
+            ChainTicket.CompletionOutbox outbox = ChainTicket.CompletionOutbox.pending(
+                    ticket.identity().completionReceiptId(), durableReason, modelReason, List.of(), durableTruth);
             ChainTicket.CompletionGroup completion = ChainTicket.CompletionGroup.complete(
                     ticket.operationId(), outcome, outbox);
             return transitionAsync(ticket, ChainTicketState.COMPLETING, terminalCheckpoint, ticket.claims(),
@@ -1357,12 +1363,9 @@ public final class ChainResumeCoordinator {
                 (current, nonce) -> {
                     ChainTicket.TerminalOutcome outcome = new ChainTicket.TerminalOutcome(
                             target, durableReason, nowEpochMs, durableTruth);
-                    ChainTicket.CompletionOutbox outbox = durableTruth == null
-                            ? ChainTicket.CompletionOutbox.pending(
-                                    current.identity().completionReceiptId(), durableReason)
-                            : ChainTicket.CompletionOutbox.pending(
-                                    current.identity().completionReceiptId(), durableReason,
-                                    durableReason, List.of(), durableTruth);
+                    ChainTicket.CompletionOutbox outbox = ChainTicket.CompletionOutbox.pending(
+                            current.identity().completionReceiptId(), durableReason, modelReason, List.of(),
+                            durableTruth);
                     ChainTicket.CompletionGroup completion = ChainTicket.CompletionGroup.complete(
                             current.operationId(), outcome, outbox);
                     return new ChainTicket(current.identity(), current.budget(), current.plan(),
@@ -1385,7 +1388,7 @@ public final class ChainResumeCoordinator {
 
     private static String normalizeTerminalReason(
             ChainTicket ticket, ChainTicketState target, String reasonToken) {
-        if (target == ChainTicketState.SUCCEEDED) return "succeeded";
+        if (target == ChainTicketState.SUCCEEDED) return MineFailureToken.isShort(reasonToken) ? reasonToken : "succeeded";
         String rawReason = reasonToken == null ? "" : reasonToken;
         String reason = rawReason.toLowerCase(java.util.Locale.ROOT);
         if (target == ChainTicketState.CANCELLED) {

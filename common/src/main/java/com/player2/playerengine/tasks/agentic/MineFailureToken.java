@@ -1,5 +1,6 @@
 package com.player2.playerengine.tasks.agentic;
 
+import com.player2.playerengine.agentic.resume.RecoverySchema;
 import com.player2.playerengine.tasks.agentic.MineBlockTask.Outcome;
 import java.util.ArrayList;
 import java.util.List;
@@ -11,8 +12,8 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * Why a mine failed, as one bounded token. The durable path keeps only such a token about a finished step, so the token
- * carries the few numbers the model needs, and nothing a player or a world could have written.
+ * Why a mine failed or fell short, as one bounded token. The durable path keeps only such a token about a finished step,
+ * so the token carries the few numbers the model needs, and nothing a player or a world could have written.
  */
 public final class MineFailureToken {
     private static final Pattern NUMBERS = Pattern.compile(
@@ -26,10 +27,15 @@ public final class MineFailureToken {
     private static final Pattern TOOL = Pattern.compile("mine_no_tool\\.(wood|stone|iron|diamond)");
     private static final Pattern PATH = Pattern.compile("path_material_[a-z_]{1,40}");
 
+    /** A mine that got some of the blocks: how many, of how many, and one of {@link #SHORT_REASONS} or a failure token. */
+    private static final Pattern SHORT = Pattern.compile("mined\\.(\\d{1,3})\\.(\\d{1,3})\\.([a-z].*)");
+    private static final Pattern LOSS = Pattern.compile("(lost|no_drops)\\.(\\d{1,3})");
+    private static final List<String> SHORT_REASONS = List.of("range", "time", "early", "lost.1", "no_drops.1");
+    private static final String FAILED = "mining failed: ";
+
     private static final Pattern NUMBER = Pattern.compile("-?\\d+");
     private static final int MAX_MODEL_TEXT = 400;
-    /** Every text of {@link #modelText} with its numbers taken out. */
-    private static final Set<String> SHAPES = Stream.of(
+    private static final List<String> FAILURES = List.of(
                     "mine_no_route.1", "mine_stalled.1", "mine_given_up_earlier.1", "mine_none_known.1", "mine_mixed.1.1",
                     "mine_route_unknown.1", "mine_mixed.1.1.1", "mine_mixed.1.0.1", "mine_mixed.0.1.1",
                     "mine_out_of_area.1.1.1.1",
@@ -39,8 +45,14 @@ public final class MineFailureToken {
                     "path_material_stock_short", "path_material_reservation_unavailable", "path_material_timeout",
                     "path_material_source_exhausted", "path_material_source_changed", "path_material_pickup_unverified",
                     "path_material_return_blocked", "path_material_chunk_unavailable", "path_material_limit",
-                    "path_material_legacy_contract", "path_material_route_unknown")
+                    "path_material_legacy_contract", "path_material_route_unknown");
+    /** Every text of {@link #modelText} with its numbers taken out. */
+    private static final Set<String> SHAPES = FAILURES.stream()
             .map(token -> shape(modelText(token).orElseThrow())).collect(Collectors.toUnmodifiableSet());
+    /** The same for {@link #shortText}. */
+    private static final Set<String> SHORT_SHAPES = Stream.concat(SHORT_REASONS.stream(), FAILURES.stream())
+            .flatMap(reason -> shortText("mined.1.1." + reason).stream()).map(MineFailureToken::shape)
+            .collect(Collectors.toUnmodifiableSet());
 
     private MineFailureToken() {}
 
@@ -60,11 +72,7 @@ public final class MineFailureToken {
             };
         }
         if ("no_target_block_in_range".equals(reason) && o.reach() != null) {
-            MineBlockTask.Reach reach = o.reach();
-            if (reach.farther() == null) return "mine_none_known." + reach.radius();
-            String place = reach.distance() + "." + reach.farther().getX() + "." + reach.farther().getY() + "."
-                    + reach.farther().getZ();
-            return reach.still() ? "mine_out_of_area." + place : "mine_out_of_reach." + reach.radius() + "." + place;
+            return o.reach().farther() == null ? "mine_none_known." + o.reach().radius() : fartherOne(o.reach());
         }
         if (reason.startsWith("could_not_acquire_tool:")) {
             String token = "mine_no_tool." + reason.substring("could_not_acquire_tool:".length());
@@ -76,6 +84,54 @@ public final class MineFailureToken {
             case "cancelled", "interrupted" -> "cancelled";
             default -> PATH.matcher(reason).matches() ? reason : "mine_failed";
         };
+    }
+
+    private static String fartherOne(MineBlockTask.Reach reach) {
+        String place = reach.distance() + "." + reach.farther().getX() + "." + reach.farther().getY() + "."
+                + reach.farther().getZ();
+        return reach.still() ? "mine_out_of_area." + place : "mine_out_of_reach." + reach.radius() + "." + place;
+    }
+
+    /** For a mine that ended with a part of the {@code asked} blocks, or without some of their drops. */
+    static String ofShort(Outcome o, int asked) {
+        String start = "mined." + o.mined() + "." + asked + ".";
+        String reason = switch (o.kind()) {
+            case PARTIAL_DROPS_LOST -> "lost." + o.lostDrops();
+            case PARTIAL_NO_DROPS -> "no_drops." + o.noDrops();
+            case PARTIAL_TIMEOUT -> "time";
+            case PARTIAL_RANGE_EXHAUSTED -> o.reach() == null || o.reach().farther() == null ? "range" : fartherOne(o.reach());
+            default -> of(o);
+        };
+        if (isShort(start + reason)) return start + reason;
+        return start + (o.kind() == MineBlockTask.OutcomeKind.PARTIAL_RANGE_EXHAUSTED ? "range" : "early");
+    }
+
+    /** True for a token of {@link #ofShort}. */
+    public static boolean isShort(String token) {
+        return shortText(token).isPresent();
+    }
+
+    /** The model's words for a token of {@link #ofShort}; empty for every other text. Printable ASCII. */
+    public static Optional<String> shortText(String token) {
+        Matcher part = token == null || token.length() > RecoverySchema.MAX_REASON_TOKEN_CHARS ? null : SHORT.matcher(token);
+        if (part == null || !part.matches()) return Optional.empty();
+        String reason = part.group(3);
+        Matcher loss = LOSS.matcher(reason);
+        Optional<String> why = loss.matches() ? Optional.of(loss.group(2) + (loss.group(1).equals("lost")
+                        ? " drop(s) could not be reached and are lost" : " of them gave no drops (tool too weak)"))
+                : switch (reason) {
+                    case "range" -> Optional.of("no more of them within range, move on to mine more");
+                    case "time" -> Optional.of("the time for the job ran out, more of them may be left");
+                    case "early" -> Optional.of("the job stopped early");
+                    default -> modelText(reason).filter(text -> text.startsWith(FAILED))
+                            .map(text -> text.substring(FAILED.length()));
+                };
+        return why.map(text -> "mined " + part.group(1) + " of " + part.group(2) + " matching block(s); " + text);
+    }
+
+    /** True only for a text {@link #shortText} can give. */
+    public static boolean isShortText(String text) {
+        return text != null && text.length() <= MAX_MODEL_TEXT && SHORT_SHAPES.contains(shape(text));
     }
 
     /** True only for a text {@link #modelText} can give. */
