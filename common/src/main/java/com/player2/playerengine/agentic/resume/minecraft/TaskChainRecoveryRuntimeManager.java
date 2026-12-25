@@ -56,6 +56,7 @@ import com.player2.playerengine.commands.RecoveryPilotFixtures;
 import com.player2.playerengine.commands.RecoveryPilotFixtures.PilotFixture;
 import com.player2.playerengine.commands.RecoveryPilotRuntime;
 import com.player2.playerengine.commands.RecoveryPilotRuntime.ControlRequest;
+import com.player2.playerengine.executor.StopReason;
 import com.player2.playerengine.automaton.api.experience.CompanionExperienceRewardFeedback;
 import com.player2.playerengine.player2api.AgentConversationData;
 import com.player2.playerengine.player2api.AiConversationFeedback;
@@ -243,6 +244,12 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
         if (server == null || operationId == null) return false;
         TaskChainRecoveryRuntimeManager manager = SERVER_RUNTIMES.get(server);
         return manager != null && manager.sessions.containsKey(operationId);
+    }
+
+    /** The companion has a saved plan, or one whose end is still being recorded. Until it is gone, no other one is accepted. */
+    public static boolean hasSavedPlan(PlayerEngineController controller) {
+        TaskChainRecoveryRuntimeManager manager = SERVER_RUNTIMES.get(controller.getWorld().getServer());
+        return manager != null && manager.port.operationForBot(controller.getEntity().getUUID()) != null;
     }
 
     public static boolean cancelExisting(PlayerEngineController controller, String reasonToken) {
@@ -643,7 +650,12 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
                 }
             }
             Supplier<CompletionStage<ChainResumeCoordinator.Result>> action = null;
-            if (SchematicBuildRecoveryContract.isRestartReattachEligible(ticket)
+            if (!ticket.state().isMutating() && !ticket.state().isTerminal()
+                    && ticket.state() != ChainTicketState.COMPLETING
+                    && runtime.runtimes().get(operationId).isPresent() && port.superseded(operationId)) {
+                // Somebody gave her another job during the pause: the plan ends now and never comes back over that job.
+                action = () -> runtime.cancelAsync(operationId, "cancelled", now);
+            } else if (SchematicBuildRecoveryContract.isRestartReattachEligible(ticket)
                     && ticket.state() == ChainTicketState.WAITING_CONTEXT
                     && runtime.runtimes().get(operationId).isEmpty()
                     // The retained scan owns context discovery.  Do not hand a ticket with no
@@ -1664,9 +1676,15 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
                 session.controller.completeDurableStop(stopReason);
             }
             if (session.callbackDelivered.compareAndSet(false, true) && session.onTerminal != null) {
+                Runnable report = () -> session.onTerminal.accept(outcome.terminalState() == ChainTicketState.SUCCEEDED,
+                        terminalCallbackReason(outcome));
                 try {
-                    session.onTerminal.accept(outcome.terminalState() == ChainTicketState.SUCCEEDED,
-                            terminalCallbackReason(outcome));
+                    if (outcome.terminalState() == ChainTicketState.CANCELLED) {
+                        session.controller.getUserTaskChain().reportCancelled(stopReason == null
+                                ? StopReason.CANCELLED_SUPERSEDED : StopReason.CANCELLED_OPERATOR, report);
+                    } else {
+                        report.run();
+                    }
                 } catch (RuntimeException ignored) { }
             }
             if (session.outboxStarted.compareAndSet(false, true)) {

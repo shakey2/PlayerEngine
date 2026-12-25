@@ -177,6 +177,19 @@ public final class LiveTaskRecoveryBridgeSelfTest {
                         && primaryRestart.remainingActiveTickBudget() == TICKS,
                 "compact primary capture lost identities, parameters, receipt, or budgets");
 
+        // What was broken without a drop before the pause goes along in the same fields.
+        var losses = new MineBlockTask(new MineBlockParams("minecraft:stone", 1, 32.0, 120.0, 8, 6), null, null, 3, 2)
+                .restorePathMaterials(path, true).restoreLosses(1, 1);
+        ((List<MineBlockRecoveryAdapter.HarvestReceipt>) field(losses, "harvestReceipts")).add(
+                new MineBlockRecoveryAdapter.HarvestReceipt(2, primary, "minecraft:stone",
+                        MineBlockRecoveryAdapter.HarvestStatus.OUTPUT_OBSERVED, "minecraft:cobblestone", 1L));
+        var lossCapture = bridge.capture(losses, request(contract));
+        require(lossCapture.succeeded()
+                        && lossCapture.checkpoint().state().size() == RecoverySchema.MAX_TYPED_ARGS_PER_STEP
+                        && MineBlockLiveTaskRecoveryBridge.decode(frozen, contract, lossCapture.checkpoint())
+                                .remainingBlocks() == 1,
+                "earlier losses must fit beside a fully populated receipt and path: " + lossCapture);
+
         var source = new MineBlockRecoveryAdapter.SourceReceipt(
                 new TypedValue.CoordinateValue("minecraft:overworld", 4, 63, 8),
                 "minecraft:grass_block", "minecraft:dirt", 1_000_000_000, true, Long.MAX_VALUE);
@@ -255,10 +268,12 @@ public final class LiveTaskRecoveryBridgeSelfTest {
         mixed.put("maximum_blocks", new TypedValue.CountValue(1));
         require(mineDecodeRejected(frozen, contract, materialCapture.checkpoint(), mixed),
                 "mixed compact/expanded parameters accepted");
-        var badParameters = new LinkedHashMap<>(compact);
-        badParameters.put("mine_parameters", new TypedValue.TokenValue("1,32000,120000,8,6"));
-        require(mineDecodeRejected(frozen, contract, materialCapture.checkpoint(), badParameters),
-                "truncated compact parameters accepted");
+        for (String truncated : List.of("1,32000,120000,8,6", "1,32000,120000,8,6,collecting,0")) {
+            var badParameters = new LinkedHashMap<>(compact);
+            badParameters.put("mine_parameters", new TypedValue.TokenValue(truncated));
+            require(mineDecodeRejected(frozen, contract, materialCapture.checkpoint(), badParameters),
+                    "truncated compact parameters accepted");
+        }
         for (int wrongVersion : List.of(1, 3)) {
             var wrong = new LinkedHashMap<>(compact);
             wrong.put("mine_checkpoint_version", new TypedValue.CountValue(wrongVersion));

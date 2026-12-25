@@ -50,6 +50,9 @@ public final class RecoveryFeedbackReceiptLedger {
             "Durable task-chain result: the operation ended without completing. Do not claim it succeeded.";
     private static final String FEEDBACK_MINING = "Durable task-chain result: the plan stopped at its mining step. ";
     private static final String FEEDBACK_MINING_END = ". Do not claim it succeeded.";
+    private static final String FEEDBACK_SHORT_MINE =
+            "Durable task-chain result: the plan ran to its end, but its mining fell short: ";
+    private static final String FEEDBACK_SHORT_MINE_END = ". Do not claim more than that.";
     private static final Set<String> CONTROLLED_MODEL_TEXT = Set.of(
             FEEDBACK_SUCCESS,
             FEEDBACK_CANCELLED,
@@ -110,25 +113,33 @@ public final class RecoveryFeedbackReceiptLedger {
                     FEEDBACK_SCHEMATIC_ADMISSION;
             default -> MineFailureToken.modelText(controlledReason)
                     .map(reason -> FEEDBACK_MINING + reason + FEEDBACK_MINING_END)
+                    .or(() -> MineFailureToken.shortText(controlledReason)
+                            .map(result -> FEEDBACK_SHORT_MINE + result + FEEDBACK_SHORT_MINE_END))
                     .orElse(FEEDBACK_GENERIC_FAILURE);
         };
     }
 
     public static boolean isControlledModelText(String text) {
-        return CONTROLLED_MODEL_TEXT.contains(text) || isMiningFailure(text);
+        return CONTROLLED_MODEL_TEXT.contains(text) || isMiningFailure(text) || isShortMine(text);
     }
 
     /** The mining template with a reason that the closed set of mining tokens can give. */
     private static boolean isMiningFailure(String text) {
-        return text.startsWith(FEEDBACK_MINING) && text.endsWith(FEEDBACK_MINING_END)
-                && text.length() > FEEDBACK_MINING.length() + FEEDBACK_MINING_END.length()
-                && MineFailureToken.isModelText(text.substring(
-                        FEEDBACK_MINING.length(), text.length() - FEEDBACK_MINING_END.length()));
+        return MineFailureToken.isModelText(between(FEEDBACK_MINING, text, FEEDBACK_MINING_END));
     }
 
-    /** True only for the closed non-success subset that summary compaction must preserve as failures. */
+    private static boolean isShortMine(String text) {
+        return MineFailureToken.isShortText(between(FEEDBACK_SHORT_MINE, text, FEEDBACK_SHORT_MINE_END));
+    }
+
+    private static String between(String start, String text, String end) {
+        return text.startsWith(start) && text.endsWith(end) && text.length() > start.length() + end.length()
+                ? text.substring(start.length(), text.length() - end.length()) : null;
+    }
+
+    /** True only for the closed subset that summary compaction must preserve as failures, in full or in part. */
     public static boolean isControlledFailureModelText(String text) {
-        return CONTROLLED_FAILURE_MODEL_TEXT.contains(text) || isMiningFailure(text);
+        return CONTROLLED_FAILURE_MODEL_TEXT.contains(text) || isMiningFailure(text) || isShortMine(text);
     }
 
     /** Reserve a protected slot before a durable operation is allowed to create side effects. */

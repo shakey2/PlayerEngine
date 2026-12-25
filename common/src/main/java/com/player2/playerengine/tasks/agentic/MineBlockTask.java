@@ -307,6 +307,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
     private int pickupExpected = -1;
     private ItemEntity pickupTarget;
 
+    /** Since the last pause; {@link #mined()} is the count of the whole step. */
     private int minedTotal;
     /** Blocks broken with an insufficient tool (vanilla suppressed their drops). Never fabricated. */
     private int minedNoDrops;
@@ -557,6 +558,11 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         return outcome == null || outcome.reasonToken() == null ? "mine_failed" : MineFailureToken.of(outcome);
     }
 
+    /** For the model when the step succeeded but fell short, as one bounded token; null otherwise. */
+    public String shortResult() {
+        return phase == Phase.PARTIAL ? MineFailureToken.ofShort(outcome, durableMaximumBlocks) : null;
+    }
+
     /** Durable state contains exact world facts, never child tasks or drop entity identity. */
     public MineBlockRecoveryAdapter.Checkpoint durableRecoveryCheckpoint(
             UUID operationId, long hardDeadlineEpochMs, long remainingActiveTickBudget) {
@@ -659,7 +665,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
                 || elapsedSec >= params.timeoutSeconds() + walkAllowanceMs / 1000.0 && phase != Phase.RESOLVING) {
             skipIdleTargetAtDeadline();
             snapshotMaterialChild();
-            if (minedTotal > 0) {
+            if (mined() > 0) {
                 finishPartial("timeout after partial mine", PartialCause.TIMEOUT);
             } else {
                 terminateFailed("mine_timeout");
@@ -790,7 +796,8 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
                 this.requirement = req;
             }
         }
-        this.phase = ToolRequirementResolver.isHandOnly(requirement)
+        // Nothing is left to mine when the pause came right after the last block.
+        this.phase = params.maxBlocks() < 1 || ToolRequirementResolver.isHandOnly(requirement)
                 ? Phase.FINDING_BLOCK
                 : Phase.ACQUIRING_TOOL;
         setDebugState(phase.name() + " req=" + requirement);
@@ -928,11 +935,11 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
     /** Nothing can be chosen, or too many targets in a row were given up. */
     private void endWithoutTarget() {
         boolean skippedInRange = lastGivenUp == null && getClosestBlock(false).isPresent();
-        String result = resultWithoutTarget(lastGivenUp, skippedInRange, minedTotal > 0);
+        String result = resultWithoutTarget(lastGivenUp, skippedInRange, mined() > 0);
         if (result.endsWith("_in_range")) reach = findReach();
         if (result.startsWith("path_material_")) {
             terminatePathFailure(result);
-        } else if (minedTotal == 0) {
+        } else if (mined() == 0) {
             terminateFailed(result);
         } else if (result.equals(MineSkipReport.REASON)) {
             finishPartial("the blocks left in range are skipped", PartialCause.BLOCKS_SKIPPED);
@@ -1193,6 +1200,11 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         rejections = 0;
         lastGivenUp = null;
         beginHarvestReceipt();
+    }
+
+    /** The blocks of the whole step, those from before a pause included. */
+    private int mined() {
+        return priorMutatedBlocks + minedTotal;
     }
 
     /** What was skipped; the earlier requests' part is known only at the end of the run. */
@@ -2001,6 +2013,24 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         return this;
     }
 
+    /** What the step broke without a drop before a pause; it counts for the end of the whole step. */
+    public MineBlockTask restoreLosses(int noDrops, int lost) {
+        if (noDrops < 0 || lost < 0 || noDrops + lost > priorMutatedBlocks) {
+            throw new IllegalArgumentException("invalid recovered mine losses");
+        }
+        minedNoDrops = noDrops;
+        lostDrops = lost;
+        return this;
+    }
+
+    public int minedNoDrops() {
+        return minedNoDrops;
+    }
+
+    public int lostDrops() {
+        return lostDrops;
+    }
+
     private Outcome newOutcome(OutcomeKind kind, int mined, int noDrops, int lost,
             String block, String reason) {
         snapshotMaterialChild();
@@ -2017,7 +2047,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         snapshotMaterialChild();
         pathFailure = reason;
         stopChildren();
-        if (minedTotal > 0) finishPartial(reason, PartialCause.PATH_MATERIAL);
+        if (mined() > 0) finishPartial(reason, PartialCause.PATH_MATERIAL);
         else terminateFailed(reason);
     }
 
@@ -2026,7 +2056,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         if (MineSkipReport.REASON.equals(outcome.reasonToken())) untoldCount = 0; // That line has the count.
         tellGivenUp();
         if (runState != null && runState.isTerminal()) return;
-        controller.reportAgenticProgress(MineResultText.playerLine(outcome, params.maxBlocks()), true);
+        controller.reportAgenticProgress(MineResultText.playerLine(outcome, durableMaximumBlocks), true);
         if (runState != null && outcome.kind() == OutcomeKind.FAILED) runState.setFailureToldToPlayer();
     }
 
@@ -2093,12 +2123,12 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
     private void finishDone() {
         this.phase = Phase.DONE;
         this.finished = true;
-        this.outcome = newOutcome(OutcomeKind.CLEAN_SUCCESS, minedTotal, 0, 0, targetLabel(), null);
+        this.outcome = newOutcome(OutcomeKind.CLEAN_SUCCESS, mined(), 0, 0, targetLabel(), null);
         recordProgress();
         // Clean success: no degradation set, factual count only (AgenticDegradationSummary mine arm
         // reads mined= for the clean factual clause). minedNoDrops==0 guaranteed on this path.
         setDebugState(Phase.DONE.name());
-        this.controller.log("[Agentic] mine_block: done (mined=" + minedTotal + " block=" + targetLabel() + ")");
+        this.controller.log("[Agentic] mine_block: done (mined=" + mined() + " block=" + targetLabel() + ")");
         tellResult();
     }
 
@@ -2107,28 +2137,28 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         this.finished = true; // PARTIAL maps to a SUCCEEDED step with a visible degradation note.
         if (minedNoDrops > 0) {
             // No-drops degradation always wins regardless of why we stopped iterating.
-            this.outcome = newOutcome(OutcomeKind.PARTIAL_NO_DROPS, minedTotal, minedNoDrops, lostDrops,
+            this.outcome = newOutcome(OutcomeKind.PARTIAL_NO_DROPS, mined(), minedNoDrops, lostDrops,
                     targetLabel(), "incorrect_tool_no_drops");
         } else if (cause == PartialCause.DROPS_UNREACHABLE || lostDrops > 0) {
             // Ore WAS broken but one or more drops could not be reached (water/void) — a truthful partial
             // SUCCESS, never a failure and never CLEAN. Wins over range/timeout so the model is told the
             // drops were lost, not merely that the bot ran out of blocks or time.
-            this.outcome = newOutcome(OutcomeKind.PARTIAL_DROPS_LOST, minedTotal, 0, lostDrops,
+            this.outcome = newOutcome(OutcomeKind.PARTIAL_DROPS_LOST, mined(), 0, lostDrops,
                     targetLabel(), "drops_unreachable");
         } else if (cause == PartialCause.PATH_MATERIAL) {
-            this.outcome = newOutcome(OutcomeKind.PARTIAL_PATH_MATERIAL, minedTotal, 0, 0,
+            this.outcome = newOutcome(OutcomeKind.PARTIAL_PATH_MATERIAL, mined(), 0, 0,
                     targetLabel(), pathFailure);
         } else if (cause == PartialCause.BLOCKS_SKIPPED) {
             // Matching blocks are left in range, but all of them were given up on. Never "no more blocks".
-            this.outcome = newOutcome(OutcomeKind.PARTIAL_BLOCKS_SKIPPED, minedTotal, 0, 0,
+            this.outcome = newOutcome(OutcomeKind.PARTIAL_BLOCKS_SKIPPED, mined(), 0, 0,
                     targetLabel(), MineSkipReport.REASON);
         } else if (cause == PartialCause.RANGE_EXHAUSTED) {
             // No more matching blocks within range — NOT a timeout; the bot must relocate to mine more.
-            this.outcome = newOutcome(OutcomeKind.PARTIAL_RANGE_EXHAUSTED, minedTotal, 0, 0,
+            this.outcome = newOutcome(OutcomeKind.PARTIAL_RANGE_EXHAUSTED, mined(), 0, 0,
                     targetLabel(), "no_more_blocks_in_range");
         } else {
             // Genuine overall timeout — more blocks may remain; retrying can continue.
-            this.outcome = newOutcome(OutcomeKind.PARTIAL_TIMEOUT, minedTotal, 0, 0,
+            this.outcome = newOutcome(OutcomeKind.PARTIAL_TIMEOUT, mined(), 0, 0,
                     targetLabel(), "timeout");
         }
         recordProgress();
@@ -2154,7 +2184,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         }
         setDebugState(Phase.PARTIAL.name());
         this.controller.log("[Agentic] mine_block: partial: " + message
-                + " (mined=" + minedTotal + " noDrops=" + minedNoDrops + " lostDrops=" + lostDrops
+                + " (mined=" + mined() + " noDrops=" + minedNoDrops + " lostDrops=" + lostDrops
                 + " block=" + targetLabel() + ")");
         tellResult();
     }
@@ -2162,13 +2192,13 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
     private void terminateFailed(String reason) {
         this.phase = Phase.FAILED;
         this.finished = false; // forced-stop path: stopped()==true && isFinished()==false => FAILED step.
-        this.outcome = newOutcome(OutcomeKind.FAILED, minedTotal, minedNoDrops, lostDrops,
+        this.outcome = newOutcome(OutcomeKind.FAILED, mined(), minedNoDrops, lostDrops,
                 targetLabel(), reason);
         // Hard-failure channel (B1): write the reason to mineProgress so the executor's
         // progressForKind("mine_block") surfaces the SPECIFIC reason to the model (DESIGN.md §3).
         if (runState != null) {
             String said = reach == null ? reason : reason + " (" + MineResultText.reachNote(reach) + ")";
-            runState.setMineProgress(MineSkipReport.failureLine(said, minedTotal, minedNoDrops, lostDrops,
+            runState.setMineProgress(MineSkipReport.failureLine(said, mined(), minedNoDrops, lostDrops,
                     targetLabel(), pathProgress(), skipReport()));
         }
         stopChildren();
@@ -2207,7 +2237,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         if (!finished && !isTerminalPhase()) {
             snapshotMaterialChild();
             this.phase = Phase.FAILED;
-            this.outcome = newOutcome(OutcomeKind.FAILED, minedTotal, minedNoDrops, lostDrops,
+            this.outcome = newOutcome(OutcomeKind.FAILED, mined(), minedNoDrops, lostDrops,
                     targetLabel(), pathFailure != null ? pathFailure : "interrupted");
             if (runState != null) {
                 runState.setMineProgress(MineSkipReport.interruptedLine(pathProgress(), skipReport()));
@@ -2286,14 +2316,14 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
     private void recordProgress() {
         if (runState != null) {
             String next = reach == null || reach.farther() == null ? "" : MineSkipReport.nextField(reach);
-            runState.setMineProgress(MineSkipReport.progressLine(minedTotal, minedNoDrops, lostDrops,
+            runState.setMineProgress(MineSkipReport.progressLine(mined(), minedNoDrops, lostDrops,
                     targetLabel(), pathProgress() + next, skipReport()));
         }
     }
 
     private void updateProgress() {
         recordProgress();
-        setDebugState(phase.name() + " mined=" + minedTotal);
+        setDebugState(phase.name() + " mined=" + mined());
     }
 
     private String tierWord() {

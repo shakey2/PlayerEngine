@@ -52,6 +52,7 @@ import com.player2.playerengine.executor.DurableStepOutcome;
 import com.player2.playerengine.executor.RollbackPolicy;
 import com.player2.playerengine.executor.StepState;
 import com.player2.playerengine.executor.TaskStepExecutorAdapter;
+import com.player2.playerengine.tasks.agentic.MineBlockTask;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TaskChain;
 import com.player2.playerengine.tasks.base.TaskSuspensionCause;
@@ -171,6 +172,12 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
 
     public UUID operationForBot(UUID botId) {
         return operationByBot.get(botId);
+    }
+
+    /** Somebody gave her another job since this plan had the chain last, or since it was accepted. */
+    public boolean superseded(UUID operationId) {
+        Session session = sessions.get(operationId);
+        return session != null && session.jobsSeen != session.controller.getUserTaskChain().jobsAskedFor();
     }
 
     /** Registers the per-operation schematic bridge; the durable ticket remains the authority. */
@@ -752,8 +759,9 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                 ? null : session.handles.get(prepared.opaqueHandleId());
         if (handle == null || handle.installed) return PortResult.failed("prepared_handle_missing");
         AutonomyRun run = session.context.runState().autonomyRun();
-        // A stop came after the ticket was saved: the operation ends here, before any task can say that it failed.
-        if (run.dropped()) return PortResult.failed("cancelled");
+        // A stop or another job came after the ticket was saved: the operation ends here, before any task can say that
+        // it failed, and it leaves the other job alone.
+        if (run.dropped() || superseded(root.operationId())) return PortResult.failed("cancelled");
         if (session.activeHandle != null && session.activeHandle != handle) {
             closeSchematicCapability(session.activeHandle);
         }
@@ -904,6 +912,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             }
             handle.installed = true;
             session.activeHandle = handle;
+            session.jobsSeen = session.controller.getUserTaskChain().jobsAskedFor();
             return PortResult.ok();
         } catch (RuntimeException schedulingFailure) {
             session.controller.getStepExecutorAdapter().forgetDurableOperation(root.operationId());
@@ -949,6 +958,12 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         Session session = sessions.get(root.operationId());
         Handle handle = session == null ? null : session.activeHandle;
         if (handle == null) return PortResult.ok();
+        if (!handle.detachedFromChain && replacedByAnotherJob(session, handle)) {
+            // That job came while the pause was being saved, and the chain has let the step go already.
+            session.controller.getUserTaskChain().clearDurableRoot(root, handle.task);
+            handle.detachedFromChain = true;
+            return PortResult.ok();
+        }
         if (!handle.detachedFromChain) {
             boolean detached = session.controller.getUserTaskChain().detachForDurableHandoff(handle.task);
             if (!detached) return PortResult.failed("exact_root_detach_failed");
@@ -1040,11 +1055,13 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
     /**
      * The step has reported its end, and another job has the chain since. The chain let the step go when it installed that
      * job, so the path and the controls belong to the job now. Without this the clean-up of the ended operation is retried
-     * on every tick until the job ends, and each try takes the job's path away.
+     * on every tick until the job ends, and each try takes the job's path away. The same for a step that was never
+     * installed because the other job came first.
      */
     private static boolean replacedByAnotherJob(Session session, Handle handle) {
         Task current = session.controller.getUserTaskChain().getCurrentTask();
-        return handle.outcome.get() != null && current != null && current != handle.task;
+        return current != null && current != handle.task && (handle.outcome.get() != null
+                || !handle.installed && session.handles.values().stream().noneMatch(own -> own.task == current));
     }
 
     /**
@@ -1066,8 +1083,8 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         Session session = sessions.get(task.operationId());
         if (session == null) return PortResult.failed("quiesce_session_missing");
         Handle handle = session.handles.get(task.opaqueHandleId());
-        session.controller.getBaritone().holdWhile(null);
         if (handle != null && replacedByAnotherJob(session, handle)) return PortResult.ok();
+        session.controller.getBaritone().holdWhile(null);
         session.controller.getBaritone().getPathingBehavior().forceCancel();
         session.controller.getBaritone().getInputOverrideHandler().clearAllKeys();
         return PortResult.ok();
@@ -1155,6 +1172,10 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         SchematicBuildTruth terminalTruth = outcome.schematicTruth() == null
                 ? null : outcome.schematicTruth().withDeliveryId(
                         ticket.identity().completionReceiptId());
+        if (outcome.successful() && task.kind() == TaskKind.ORIGINAL && handle.task instanceof MineBlockTask mine
+                && mine.shortResult() != null) {
+            session.shortMine = mine.shortResult();
+        }
         BoundaryEvidence evidence;
         try {
             evidence = completedBoundary(handle, ticket, outcome);
@@ -1169,7 +1190,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                 return new TickResult(outcome.successful()
                         ? TickStatus.TERMINAL_SUCCEEDED : unsuccessfulEnd(outcome),
                         task.operationId(), task.stepId(), task.attemptId(), null, null, spent,
-                        List.of(), List.of(), outcome.successful() ? "succeeded" : outcome.controlledReason(),
+                        List.of(), List.of(), outcome.successful() ? session.successToken() : outcome.controlledReason(),
                         terminalTruth);
             }
             return terminalTick(task, TickStatus.TERMINAL_FAILED, handle.unfitEvidence != null
@@ -1190,7 +1211,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         if (nextCursor >= session.plan.steps().size()) {
             return new TickResult(TickStatus.TERMINAL_SUCCEEDED, task.operationId(), task.stepId(),
                     task.attemptId(), boundary, null, spent, evidence.receipts(),
-                    evidence.fingerprints(), "succeeded", terminalTruth);
+                    evidence.fingerprints(), session.successToken(), terminalTruth);
         }
         StepRecoveryContract nextContract = contractAt(ticket, nextCursor);
         UUID nextAttempt = UUID.randomUUID();
@@ -1273,14 +1294,15 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         if (captured.status() != LiveTaskRecoveryBridge.Status.OK) {
             return new HandoffCapture(Status.FAILED, null, captured.reasonToken());
         }
-        ArrayList<ResourceReceipt> receipts = new ArrayList<>(ticket.checkpoint().receiptLedger());
+        // A second pause of the same step brings what the first one saved again. The ticket refuses doubles.
+        LinkedHashSet<ResourceReceipt> receipts = new LinkedHashSet<>(ticket.checkpoint().receiptLedger());
         receipts.addAll(captured.receipts());
-        ArrayList<String> fingerprints = new ArrayList<>(ticket.checkpoint().frozenIdentityFingerprints());
+        LinkedHashSet<String> fingerprints = new LinkedHashSet<>(ticket.checkpoint().frozenIdentityFingerprints());
         fingerprints.addAll(captured.frozenIdentityFingerprints());
         ChainTicket.CheckpointGroup checkpoint = new ChainTicket.CheckpointGroup(
                 ticket.checkpoint().originalResumeCursor(), ticket.checkpoint().originalResumeStepId(),
                 ticket.checkpoint().lastStableBoundary(), captured.checkpoint(), ticket.state(),
-                ticket.checkpoint().boundaryRecords(), receipts, fingerprints);
+                ticket.checkpoint().boundaryRecords(), List.copyOf(receipts), List.copyOf(fingerprints));
         return new HandoffCapture(Status.OK, checkpoint, "handoff_captured");
     }
 
@@ -3088,6 +3110,8 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         private final AgenticExecutionContext context;
         private final ClaimBackedReservationService reservations;
         private final Map<UUID, Handle> handles = new HashMap<>();
+        /** {@link com.player2.playerengine.chains.UserTaskChain#jobsAskedFor} when this plan came or had the chain last. */
+        private int jobsSeen;
         private Handle activeHandle;
         private String activeReservationStep;
         private UUID activeReservationAttempt;
@@ -3096,6 +3120,13 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         private ReactionHandle lastTerminalReaction;
         private boolean controlledReactionComplete;
         private RecoveryProvider.Registry providers = RecoveryProvider.Registry.empty();
+
+        /** What the last mine that fell short tells the model at the end of the plan, or null. */
+        private String shortMine;
+
+        private String successToken() {
+            return shortMine == null ? "succeeded" : shortMine;
+        }
 
         private void closeSchematicCapabilities() {
             for (Handle handle : handles.values()) closeSchematicCapability(handle);
@@ -3109,6 +3140,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
             this.plan = Objects.requireNonNull(plan, "plan");
             this.context = Objects.requireNonNull(context, "context");
             this.reservations = Objects.requireNonNull(reservations, "reservations");
+            this.jobsSeen = controller.getUserTaskChain().jobsAskedFor();
         }
     }
 

@@ -104,6 +104,8 @@ public class UserTaskChain extends SingleTaskChain {
     * nothing in this chain reads it.
     */
    private long taskGeneration;
+   /** See {@link #jobsAskedFor()}. */
+   private volatile int jobsAskedFor;
    /**
     * Per generation (ring index {@code generation % TASK_BOUNDARY_LOG_SIZE}): the captured model command whose
     * dispatch scope ({@link TaskOutcomeTelemetry#currentDispatch()}) caused the boundary, or null when none did (a
@@ -245,6 +247,14 @@ public class UserTaskChain extends SingleTaskChain {
       }
    }
 
+   /**
+    * Counts the jobs that this chain got, except those she chose herself in her free time. By it a saved plan that paused
+    * for a fight sees that somebody gave her another job meanwhile. A gesture and the resume after it are no jobs.
+    */
+   public int jobsAskedFor() {
+      return this.jobsAskedFor;
+   }
+
    /** The current task generation and the origins of up to {@link #TASK_BOUNDARY_LOG_SIZE} newest boundaries. */
    public TaskBoundaries taskBoundaries() {
       synchronized (this.taskBoundaryLock) {
@@ -271,6 +281,17 @@ public class UserTaskChain extends SingleTaskChain {
                () -> finishReplacedCallback(onFinish, cancellationReason));
       } finally {
          if (capturedGate != null) clearDurableRoot(capturedGate, task);
+         this.currentCompletionContext = previous;
+      }
+   }
+
+   /** Reports the end of a saved plan that was cancelled while no step of it was here: its command ends as cancelled too. */
+   public void reportCancelled(StopReason reason, Runnable report) {
+      CompletionContext previous = this.currentCompletionContext;
+      this.currentCompletionContext = new CompletionContext(reason);
+      try {
+         report.run();
+      } finally {
          this.currentCompletionContext = previous;
       }
    }
@@ -716,6 +737,7 @@ public class UserTaskChain extends SingleTaskChain {
          // A genuine start or replacement is a task boundary, recorded before any replaced or dropped task's callback
          // fires; a gesture overlay and the resume of its suspended task are transient and are not.
          advanceTaskGeneration();
+         if (!AutonomyRun.current().ownChoice()) this.jobsAskedFor++;
       }
 
       // Transient-overlay rule: only a statically safe legacy task, or a typed task assigned before

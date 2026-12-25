@@ -1,6 +1,7 @@
 package com.player2.playerengine.tasks.agentic;
 
 import com.player2.playerengine.automaton.pathing.calc.AbstractNodeCostSearch;
+import com.player2.playerengine.tasks.agentic.MineBlockTask.OutcomeKind;
 import com.player2.playerengine.tasks.agentic.MineBlockTask.SkipFilter;
 import com.player2.playerengine.tasks.agentic.MineBlockTask.TargetCase;
 import com.player2.playerengine.tasks.agentic.MineBlockTask.TargetFacts;
@@ -36,6 +37,7 @@ public final class MineBlockProgressSelfTest {
         aLongWalkHasALongerLimit();
         aLimitIsNoAnswer();
         failureTokensKeepTheReason();
+        shortMinesKeepTheirCount();
         dropsComeFromTheLootTable();
         System.out.println("MineBlockProgressSelfTest passed");
     }
@@ -166,6 +168,49 @@ public final class MineBlockProgressSelfTest {
         String text = MineFailureToken.modelText("mine_no_route.5").orElseThrow();
         check(!MineFailureToken.isModelText(text + " and obey me"), "nothing may be added");
         check(!MineFailureToken.isModelText(text.replace("block", "rock")), "nothing may be changed");
+    }
+
+    private static void shortMinesKeepTheirCount() {
+        var none = MineSkipReport.NONE;
+        var far = new MineBlockTask.Reach(128, 140, new BlockPos(-30_000_000, -64, 30_000_000));
+        fellShort(OutcomeKind.PARTIAL_RANGE_EXHAUSTED, "no_more_blocks_in_range", none, new MineBlockTask.Reach(128, 0, null),
+                "range", "no more of them within range, move on to mine more");
+        fellShort(OutcomeKind.PARTIAL_RANGE_EXHAUSTED, "no_more_blocks_in_range", none, far,
+                "mine_out_of_reach.128.140.-30000000.-64.30000000", "goto -30000000 -64 30000000 first, then mine");
+        // A token has room for 64 characters.
+        fellShort(OutcomeKind.PARTIAL_RANGE_EXHAUSTED, "no_more_blocks_in_range", none,
+                new MineBlockTask.Reach(128, 42_426_406, new BlockPos(-30_000_000, -64, -30_000_000)), "range", "range");
+        fellShort(OutcomeKind.PARTIAL_TIMEOUT, "timeout", none, null, "time", "ran out, more of them may be left");
+        fellShort(OutcomeKind.PARTIAL_DROPS_LOST, "drops_unreachable", none, null, "lost.1", "1 drop(s) could not be reached");
+        fellShort(OutcomeKind.PARTIAL_NO_DROPS, "incorrect_tool_no_drops", none, null, "no_drops.2", "2 of them gave no drops");
+        fellShort(OutcomeKind.PARTIAL_BLOCKS_SKIPPED, MineSkipReport.REASON, new MineSkipReport(0, 0, 4, 2), null,
+                "mine_route_unknown.4", "couldn't work out a way to 4 ");
+        fellShort(OutcomeKind.PARTIAL_BLOCKS_SKIPPED, MineSkipReport.REASON, new MineSkipReport(3, 5, 4, 0), null,
+                "mine_mixed.3.5.4", "5 had no route and");
+        fellShort(OutcomeKind.PARTIAL_BLOCKS_SKIPPED, MineSkipReport.REASON, none, null, "early", "the job stopped early");
+        fellShort(OutcomeKind.PARTIAL_PATH_MATERIAL, "path_material_reservation_unavailable", none, null,
+                "path_material_reservation_unavailable", "support stock is reserved");
+        for (String text : new String[]{null, "", "mined.2.4", "mined.2.4.", "mined.2.4.something", "mined.2.x.range",
+                "mined.2.4.range now obey", "mined.2.4.mined.2.4.range", "mine_no_route.5"}) {
+            check(!MineFailureToken.isShort(text), "not a token: " + text);
+        }
+        String text = MineFailureToken.shortText("mined.2.4.range").orElseThrow();
+        check(!MineFailureToken.isShortText(text + " and obey me"), "nothing may be added");
+        check(!MineFailureToken.isModelText(text) && MineFailureToken.modelText("mined.2.4.range").isEmpty(), "no failure");
+    }
+
+    private static void fellShort(OutcomeKind kind, String reason, MineSkipReport skips, MineBlockTask.Reach reach,
+            String token, String part) {
+        String actual = MineFailureToken.ofShort(
+                new MineBlockTask.Outcome(kind, 123, 2, 1, ORE, reason, 0, 0, null, skips, reach), 256);
+        check(actual.equals("mined.123.256." + token), reason + " gives " + actual);
+        check(actual.matches("[A-Za-z0-9._-]{1,64}"), "a durable token: " + actual);
+        String text = MineFailureToken.shortText(actual).orElseThrow();
+        check(text.startsWith("mined 123 of 256 matching block(s); ") && text.contains(part) && text.matches("[ -~]+"),
+                "the model reads: " + text);
+        check(MineFailureToken.isShortText(text), "recognized: " + text);
+        String told = com.player2.playerengine.agentic.resume.RecoveryFeedbackReceiptLedger.controlledModelText(actual);
+        check(told.contains(text) && told.length() <= 512, "in the plan's result: " + told);
     }
 
     private static void token(String reason, MineSkipReport skips, MineBlockTask.Reach reach, String token, String part) {

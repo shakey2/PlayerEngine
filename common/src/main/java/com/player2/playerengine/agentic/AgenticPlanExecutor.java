@@ -81,7 +81,9 @@ public final class AgenticPlanExecutor {
                 REGISTRY.createRecoveryContractRegistry(
                         new MinecraftRecoveryStepContractEnvironment(controller)),
                 RecoveryProtocolRegistry.standard()).compile(plan, compilationRequest);
-        boolean saved = compilation.eligible() && canBeSaved(plan);
+        // Only one saved plan at a time: a plan that takes over from one runs unsaved, and replaces it like any other job.
+        boolean saved = compilation.eligible() && canBeSaved(plan)
+                && !TaskChainRecoveryRuntimeManager.hasSavedPlan(controller);
         String runId = saved
                 ? compilation.snapshot().operationId().toString() : UUID.randomUUID().toString();
         AgenticRunState state = new AgenticRunState(runId, plan.goalSummary(), planningSource);
