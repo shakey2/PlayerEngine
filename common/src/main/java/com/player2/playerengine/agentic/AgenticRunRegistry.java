@@ -67,6 +67,8 @@ public final class AgenticRunRegistry {
         private String smeltProgress = "";
         private String smithProgress = "";
         private String mineProgress = "";
+        /** How many she had of the drop she goes for, or -1. For the task that goes on after a pause; never saved. */
+        private volatile int mineDropBaseline = -1;
         private volatile boolean failureToldToPlayer;
         private String farmProgress = "";
         private String storageTargetSummary = "";
@@ -264,6 +266,8 @@ public final class AgenticRunRegistry {
         public String getSmeltProgress() { return smeltProgress; }
         public String getSmithProgress() { return smithProgress; }
         public String getMineProgress() { return mineProgress; }
+        public int getMineDropBaseline() { return mineDropBaseline; }
+        public void setMineDropBaseline(int count) { mineDropBaseline = count; }
         public String getFarmProgress() { return farmProgress; }
         public String getStorageTargetSummary() { return storageTargetSummary; }
 
