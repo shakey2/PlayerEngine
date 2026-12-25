@@ -2,9 +2,13 @@ package com.player2.playerengine.tasks.agentic;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.block.Block;
 
 /**
  * Every text about blocks the mine task skipped, for the player and the model, on both paths: the agentic step (through
@@ -247,12 +251,18 @@ public record MineSkipReport(int stalled, int noRoute, int unknown, int earlier)
                 pos.getX(), pos.getY(), pos.getZ());
     }
 
-    /** Strips the namespace and replaces underscores with spaces for a human-readable block name. */
+    /**
+     * A block's name for the player: the game's own, in their language, also for a block of another mod. A tag or an
+     * unknown id becomes readable words.
+     */
     public static Component blockName(String id) {
         if (id == null || id.isBlank()) {
             return Component.translatable("message.playerengine.mine.block_fallback");
         }
         String s = id.trim();
+        ResourceLocation blockId = ResourceLocation.tryParse(s); // null for "#a_tag"
+        Optional<Block> block = blockId == null ? Optional.empty() : BuiltInRegistries.BLOCK.getOptional(blockId);
+        if (block.isPresent()) return block.get().getName();
         int colon = s.indexOf(':');
         if (colon >= 0 && colon + 1 < s.length()) {
             s = s.substring(colon + 1);

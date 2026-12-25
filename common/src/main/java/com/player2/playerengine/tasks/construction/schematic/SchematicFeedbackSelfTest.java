@@ -206,6 +206,26 @@ public final class SchematicFeedbackSelfTest {
                         "runner_shutdown", SchematicBuildTruth.OwnerCategory.RUNNER_SHUTDOWN)).toString()
                         .contains("message.playerengine.recovery.reason.orderly_shutdown"),
                 "external terminal causes were not distinct in keyed player feedback");
+        stopReasonsAreTranslated();
+    }
+
+    /** Why a build stopped, in the languages that are kept up to date. */
+    private static void stopReasonsAreTranslated() throws Exception {
+        for (String language : List.of("fr_fr", "es_es", "es_mx", "es_cl")) {
+            try (var file = SchematicFeedbackSelfTest.class.getResourceAsStream(
+                    "/assets/playerengine/lang/" + language + ".json")) {
+                var texts = com.google.gson.JsonParser.parseReader(new java.io.InputStreamReader(file,
+                        java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+                var wrapper = texts.get("command.playerengine.schematic.terminal_owner");
+                require(wrapper != null && wrapper.getAsString().endsWith(": %s."),
+                        language + " has no usable stop-reason text: " + wrapper);
+                for (String reason : List.of("owner_cancelled", "replacement", "owner_disconnected",
+                        "owner_despawned", "orderly_shutdown")) {
+                    require(texts.has("message.playerengine.recovery.reason." + reason),
+                            language + " has no text for the stop reason " + reason);
+                }
+            }
+        }
     }
 
     private static SchematicBuildTruth terminalTruth(
