@@ -40,7 +40,7 @@ public class AttackPlayerOrMobCommand extends Command {
       mod.runUserTask(new AttackPlayerOrMobCommand.AttackAndGetDropsTask(nameToAttack, countToAttack), () -> this.finish());
    }
 
-   private static class AttackAndGetDropsTask extends ResourceTask {
+   private static class AttackAndGetDropsTask extends ResourceTask implements com.player2.playerengine.tasks.entity.FightingOrder {
       private final String toKill;
       private final Task killTask;
       private int mobsKilledCount;

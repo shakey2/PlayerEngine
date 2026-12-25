@@ -819,7 +819,8 @@ public final class AutonomyWaysInSelfTest {
     }
 
     private static void conversationCommandsEnableRunner() throws Exception {
-        for (String command : new String[]{"chatclef", "set_attack_hostiles"}) {
+        // Round 6: set_attack_hostiles no longer turns the runner off (its own switch, autonomyCommandsSelfTest).
+        for (String command : new String[]{"chatclef"}) {
             try (var f = new AutonomyFixture()) {
                 f.backedOff();
                 f.controller.getCommandExecutor().execute("@" + command + " off", failure -> { throw new AssertionError(failure); });

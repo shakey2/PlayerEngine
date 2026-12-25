@@ -107,6 +107,56 @@ public class MobDefenseChain extends SingleTaskChain {
       super(runner);
    }
 
+   /**
+    * Owner request 2026-12-25 (round 6): whether this chain may pick a mob to fight by itself (the annoying hostiles, the
+    * locked-on mob). Off with her attack switch, whatever the follow mode; getting away, shields and fire are not fights.
+    */
+   public static boolean ownFightsAllowed(PlayerEngineController mod) {
+      return mod.isAttackHostilesOn();
+   }
+
+   /**
+    * Owner request 2026-12-25 (round 6, A1 review): whether a swing at a hostile mob may land, by the force field or by any
+    * task. With her attack switch off only while a player's order to fight runs: a job whose purpose is fighting that she
+    * did not choose herself, for its whole length. Getting away, the shield and fire are not strikes.
+    */
+   public static boolean strikesAllowed(PlayerEngineController mod) {
+      return mod.isAttackHostilesOn() || playersFightingJobRuns(mod);
+   }
+
+   /** Owner request 2026-12-25 (round 6): the force field strikes only where {@link #strikesAllowed} says so. */
+   public static boolean forceFieldAllowed(PlayerEngineController mod) {
+      return strikesAllowed(mod);
+   }
+
+   static boolean playersFightingJobRuns(PlayerEngineController mod) {
+      com.player2.playerengine.tasks.base.Task task = mod.getUserTaskChain() == null ? null
+            : mod.getUserTaskChain().getCurrentTask();
+      if (task == null || !task.thisOrChildSatisfies(t -> t instanceof com.player2.playerengine.tasks.entity.FightingOrder
+            || t instanceof com.player2.playerengine.tasks.entity.AbstractKillEntityTask
+            || t instanceof com.player2.playerengine.tasks.entity.KillEntitiesTask)) {
+         return false;
+      }
+      // The origin the pulse recorded for the job: her own choice (free time, a peer's call) is no player's order.
+      return !mod.currentAutonomyRun().ownChoice();
+   }
+
+   /**
+    * Owner request 2026-12-25 (round 6, A1 review): at or below this health an angry hostile close by makes her get away
+    * while she may not strike, whatever her armour (the chain's other "nearly dead" limit is the same 10).
+    */
+   public static final float FLEE_HEALTH_WITHOUT_STRIKES = 10.0F;
+
+   /** Owner request 2026-12-25 (round 6, A1 review): she gets away instead of standing there; armour is not asked. */
+   public static boolean getsAwayWithoutStrikes(float health, boolean angryHostileClose) {
+      return angryHostileClose && health <= FLEE_HEALTH_WITHOUT_STRIKES;
+   }
+
+   /** More danger than she can deal with: she runs, whether she may strike or not (round 6, A1 review: also while off). */
+   static boolean outmatched(int canDealWith, int dangerousness, boolean needsChangeOnAttack) {
+      return canDealWith < dangerousness && !needsChangeOnAttack;
+   }
+
    public static double getCreeperSafety(Vec3 pos, Creeper creeper) {
       double distance = creeper.distanceToSqr(pos);
       float fuse = creeper.getSwelling(1.0F);
@@ -155,6 +205,7 @@ public class MobDefenseChain extends SingleTaskChain {
       if(this.controller.getShouldDefendFromHostiles()){
          return 0.0F;
       }
+      this.retireOwnFightWhenOff();
       this.cachedLastPriority = this.getPriorityInner();
       if (this.getCurrentTask() == null) {
          this.cachedLastPriority = 0.0F;
@@ -162,6 +213,21 @@ public class MobDefenseChain extends SingleTaskChain {
 
       this.prevHealth = this.controller.getPlayer().getHealth();
       return this.cachedLastPriority;
+   }
+
+   /**
+    * Round 6 (A1 review): with her attack switch off the chain's own fight (a kill task it chose itself) ends at once,
+    * before any of the defences below can keep the chain on with that old task still in it.
+    */
+   void retireOwnFightWhenOff() {
+      if (ownFightsAllowed(this.controller)) {
+         return;
+      }
+      this.needsChangeOnAttack = false;
+      this.lockedOnEntity = null;
+      if (this.mainTask instanceof KillEntitiesTask) {
+         this.setTask(null);
+      }
    }
 
    private void stopShielding(PlayerEngineController mod) {
@@ -279,7 +345,8 @@ public class MobDefenseChain extends SingleTaskChain {
                   && !mod.getMLGBucketChain().isFalling(mod)
                   && mod.getMLGBucketChain().doneMLG()
                   && !mod.getMLGBucketChain().isChorusFruiting()) {
-                  this.doForceField(mod);
+                  // Round 6 (A1 review): while she may not strike, the force field only shields and bats back a fireball.
+                  this.doForceField(mod, strikesAllowed(mod));
                   if (mod.getPlayer().getHealth() <= 10.0F && !hasShield(mod)) {
                      if (StorageHelper.getNumberOfThrowawayBlocks(mod) > 0
                         && !mod.getFoodChain().needsToEat()
@@ -298,10 +365,15 @@ public class MobDefenseChain extends SingleTaskChain {
                      }
                   }
 
-                  if (!this.isInDanger(mod)
+                  // Round 6 (A1 review): while she may not strike, an angry hostile close by and low health are danger
+                  // whatever her armour.
+                  boolean danger = this.isInDanger(mod) || !strikesAllowed(mod)
+                     && getsAwayWithoutStrikes(mod.getPlayer().getHealth(), this.angryHostileWithin(mod, SAFE_KEEP_DISTANCE));
+                  if (!danger
                      || this.escapeDragonBreath(mod)
                      || mod.getFoodChain().isShouldStop()
                      || this.targetEntity != null && !WorldHelper.isSurroundedByHostiles(mod)) {
+                     // Round 6 (A1 review): the list is made also while off, so that a horde still makes her leave.
                      if (mod.getModSettings().shouldDealWithAnnoyingHostiles()) {
                         List<LivingEntity> hostiles = mod.getEntityTracker().getHostiles();
                         List<LivingEntity> toDealWithList = new ArrayList<>();
@@ -351,22 +423,24 @@ public class MobDefenseChain extends SingleTaskChain {
                            float damage = bestWeapon == null ? 0.0F : bestWeapon.getTier().getAttackDamageBonus() + 1.0F;
                            int shield = hasShield(mod) && bestWeapon != null ? 3 : 0;
                            int canDealWith = (int)Math.ceil(armor * 3.6 / 20.0 + damage * 0.8 + shield);
-                           if (canDealWith < getDangerousnessScore(toDealWithList) && !this.needsChangeOnAttack) {
+                           if (outmatched(canDealWith, getDangerousnessScore(toDealWithList), this.needsChangeOnAttack)) {
                               this.runAwayTask = new RunAwayFromHostilesTask(30.0, true);
                               this.runAwayTask.controller = this.controller;
                               this.setTask(this.runAwayTask);
                               return 80.0F;
                            }
 
-                           if (!(this.mainTask instanceof KillEntitiesTask)) {
-                              this.needsChangeOnAttack = true;
-                           }
+                           if (ownFightsAllowed(mod)) {
+                              if (!(this.mainTask instanceof KillEntitiesTask)) {
+                                 this.needsChangeOnAttack = true;
+                              }
 
-                           this.runAwayTask = null;
-                           Entity toKill = (Entity)toDealWithList.get(0);
-                           this.lockedOnEntity = toKill;
-                           this.setTask(new KillEntitiesTask(toKill.getClass()));
-                           return 65.0F;
+                              this.runAwayTask = null;
+                              Entity toKill = (Entity)toDealWithList.get(0);
+                              this.lockedOnEntity = toKill;
+                              this.setTask(new KillEntitiesTask(toKill.getClass()));
+                              return 65.0F;
+                           }
                         }
                      }
 
@@ -375,7 +449,8 @@ public class MobDefenseChain extends SingleTaskChain {
                         return this.cachedLastPriority;
                      } else {
                         this.runAwayTask = null;
-                        if (this.needsChangeOnAttack && this.lockedOnEntity != null && this.lockedOnEntity.isAlive()) {
+                        if (ownFightsAllowed(mod) && this.needsChangeOnAttack && this.lockedOnEntity != null
+                              && this.lockedOnEntity.isAlive()) {
                            this.setTask(new KillEntitiesTask(this.lockedOnEntity.getClass()));
                            return 65.0F;
                         } else {
@@ -474,7 +549,8 @@ public class MobDefenseChain extends SingleTaskChain {
       }
    }
 
-   private void doForceField(PlayerEngineController mod) {
+   /** strikes false (round 6, A1 review): the same targets, but only the shield and a fireball, no strike on a mob. */
+   private void doForceField(PlayerEngineController mod, boolean strikes) {
       this.killAura.tickStart();
       List<Entity> entities = mod.getEntityTracker().getCloseEntities();
 
@@ -503,7 +579,11 @@ public class MobDefenseChain extends SingleTaskChain {
          var6.printStackTrace();
       }
 
-      this.killAura.tickEnd(mod);
+      if (strikes) {
+         this.killAura.tickEnd(mod);
+      } else {
+         this.killAura.tickEndWithoutStrikes(mod);
+      }
    }
 
    private Creeper getClosestFusingCreeper(PlayerEngineController mod) {
@@ -599,6 +679,27 @@ public class MobDefenseChain extends SingleTaskChain {
       }
 
       return Optional.empty();
+   }
+
+   /** Round 6 (A1 review): an angry hostile within the distance, as {@link #isInDanger} looks for, whatever her armour. */
+   private boolean angryHostileWithin(PlayerEngineController mod, double distance) {
+      try {
+         LivingEntity player = mod.getPlayer();
+         List<LivingEntity> hostiles = mod.getEntityTracker().getHostiles();
+         synchronized (BaritoneHelper.MINECRAFT_LOCK) {
+            for (Entity entity : hostiles) {
+               if (entity.closerThan(player, distance)
+                  && !mod.getBehaviour().shouldExcludeFromForcefield(entity)
+                  && EntityHelper.isAngryAtPlayer(mod, entity)
+                  && entity != mod.getPlayer()) {
+                  return true;
+               }
+            }
+         }
+      } catch (Exception multithread) {
+         Debug.logWarning("Weird multithread exception. Will fix later. " + multithread.getMessage());
+      }
+      return false;
    }
 
    private boolean isInDanger(PlayerEngineController mod) {

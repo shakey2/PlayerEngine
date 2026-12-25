@@ -266,6 +266,19 @@ public final class DefaultStateChain extends TaskChain {
                 this.desiredRevision, reason, hero);
     }
 
+    /**
+     * Round 6 (A1 review): she means to follow her owner: the state that her body takes (an order or the saved default
+     * state) is FOLLOW_OWNER, also while she waits for the owner, a safety overlay runs or the state is still pending; not
+     * after a stop, unloaded or a failed application.
+     */
+    public synchronized boolean followsOwnerIntent() {
+        CompanionDefaultExecutionStatus status = observedStatus();
+        return this.bound && bodyState() == CompanionDefaultState.FOLLOW_OWNER
+                && status != CompanionDefaultExecutionStatus.STOPPED
+                && status != CompanionDefaultExecutionStatus.UNLOADED
+                && status != CompanionDefaultExecutionStatus.APPLY_FAILED;
+    }
+
     public synchronized boolean isHeroActuallyExecuting() {
         return heroExecutionGate(bodyState(), this.executorStarted,
                 this.lifecycleActive, this.runner.isActive(), this.runner.isCurrentChain(this),

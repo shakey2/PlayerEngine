@@ -98,6 +98,10 @@ public final class SetDefaultStateCommand extends Command {
             Consumer<String> finishWithInfo,
             Consumer<String> finishWithNote,
             Consumer<String> finishWithError) {
+        // Round 6 (A1 review): the last thing the player said wins; a new guard order means "fight" again.
+        if (desired == CompanionDefaultState.HERO) {
+            mod.setAttackHostiles(true);
+        }
         if (mod.isAutonomyOn()) {
             applyOrder(mod, desired, finishWithInfo, finishWithNote, finishWithError);
             return;

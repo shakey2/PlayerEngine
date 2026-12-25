@@ -64,35 +64,9 @@ public class KillAura {
    }
 
    public void tickEnd(PlayerEngineController mod) {
-      Optional<Entity> entities = this.targets.stream().min(StlHelper.compareValues(entity -> entity.distanceToSqr(mod.getPlayer())));
-      if (entities.isPresent()
-         && !mod.getEntityTracker().entityFound(ThrownPotion.class)
-         && (
-            Double.isInfinite(this.forceFieldRange)
-               || entities.get().distanceToSqr(mod.getPlayer()) < this.forceFieldRange * this.forceFieldRange
-               || entities.get().distanceToSqr(mod.getPlayer()) < 40.0
-         )
-         && !mod.getMLGBucketChain().isFalling(mod)
-         && mod.getMLGBucketChain().doneMLG()
-         && !mod.getMLGBucketChain().isChorusFruiting()) {
-         Slot offhandSlot = PlayerSlot.getOffhandSlot(mod.getInventory());
-         Item offhandItem = StorageHelper.getItemStackInSlot(offhandSlot).getItem();
-         if (entities.get().getClass() != Creeper.class
-            && entities.get().getClass() != Hoglin.class
-            && entities.get().getClass() != Zoglin.class
-            && entities.get().getClass() != Warden.class
-            && entities.get().getClass() != WitherBoss.class
-            && (mod.getItemStorage().hasItem(Items.SHIELD) || mod.getItemStorage().hasItemInOffhand(mod, Items.SHIELD))
-            && mod.getBaritone().getPathingBehavior().isSafeToCancel()) {
-            LookHelper.lookAt(mod, entities.get().getEyePosition());
-            ItemStack shieldSlot = StorageHelper.getItemStackInSlot(PlayerSlot.getOffhandSlot(mod.getInventory()));
-            if (shieldSlot.getItem() != Items.SHIELD) {
-               mod.getSlotHandler().forceEquipItemToOffhand(Items.SHIELD);
-            } else if (!WorldHelper.isSurroundedByHostiles(mod)) {
-               this.startShielding(mod);
-            }
-         }
-
+      Optional<Entity> entities = this.closestInReach(mod);
+      if (entities.isPresent()) {
+         this.shieldAgainst(mod, entities.get());
          this.performDelayedAttack(mod);
       } else {
          this.stopShielding(mod);
@@ -114,6 +88,61 @@ public class KillAura {
                && !mod.getMLGBucketChain().isChorusFruiting()) {
                this.performDelayedAttack(mod);
             }
+      }
+   }
+
+   /**
+    * Owner request 2026-12-25 (round 6, A1 review): the force field without a strike on a mob, for her attack switch off:
+    * the same shield against the closest target as {@link #tickEnd}, and a fireball batted back, which is no mob.
+    */
+   public void tickEndWithoutStrikes(PlayerEngineController mod) {
+      Optional<Entity> closest = this.closestInReach(mod);
+      if (closest.isPresent()) {
+         this.shieldAgainst(mod, closest.get());
+      } else {
+         this.stopShielding(mod);
+      }
+      if (this.forceHit != null
+         && !mod.getFoodChain().needsToEat()
+         && !mod.getMLGBucketChain().isFalling(mod)
+         && mod.getMLGBucketChain().doneMLG()
+         && !mod.getMLGBucketChain().isChorusFruiting()) {
+         this.attack(mod, this.forceHit, true);
+      }
+   }
+
+   private Optional<Entity> closestInReach(PlayerEngineController mod) {
+      Optional<Entity> entities = this.targets.stream().min(StlHelper.compareValues(entity -> entity.distanceToSqr(mod.getPlayer())));
+      if (entities.isPresent()
+         && !mod.getEntityTracker().entityFound(ThrownPotion.class)
+         && (
+            Double.isInfinite(this.forceFieldRange)
+               || entities.get().distanceToSqr(mod.getPlayer()) < this.forceFieldRange * this.forceFieldRange
+               || entities.get().distanceToSqr(mod.getPlayer()) < 40.0
+         )
+         && !mod.getMLGBucketChain().isFalling(mod)
+         && mod.getMLGBucketChain().doneMLG()
+         && !mod.getMLGBucketChain().isChorusFruiting()) {
+         return entities;
+      }
+      return Optional.empty();
+   }
+
+   private void shieldAgainst(PlayerEngineController mod, Entity target) {
+      if (target.getClass() != Creeper.class
+         && target.getClass() != Hoglin.class
+         && target.getClass() != Zoglin.class
+         && target.getClass() != Warden.class
+         && target.getClass() != WitherBoss.class
+         && (mod.getItemStorage().hasItem(Items.SHIELD) || mod.getItemStorage().hasItemInOffhand(mod, Items.SHIELD))
+         && mod.getBaritone().getPathingBehavior().isSafeToCancel()) {
+         LookHelper.lookAt(mod, target.getEyePosition());
+         ItemStack shieldSlot = StorageHelper.getItemStackInSlot(PlayerSlot.getOffhandSlot(mod.getInventory()));
+         if (shieldSlot.getItem() != Items.SHIELD) {
+            mod.getSlotHandler().forceEquipItemToOffhand(Items.SHIELD);
+         } else if (!WorldHelper.isSurroundedByHostiles(mod)) {
+            this.startShielding(mod);
+         }
       }
    }
 

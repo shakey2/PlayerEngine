@@ -271,7 +271,9 @@ public class TimeoutWanderTask extends Task implements ITaskRequiresGrounded {
          return this.unstuckTask;
       } else {
          if (!this.progressChecker.check(mod) || !this.stuckCheck.check(mod)) {
-            for (Entity CloseEntities : mod.getEntityTracker().getCloseEntities()) {
+            // Owner request 2026-12-25 (round 6): with her attack switch off she strikes nothing in her way.
+            for (Entity CloseEntities : mod.isAttackHostilesOn() ? mod.getEntityTracker().getCloseEntities()
+                  : java.util.List.<Entity>of()) {
                if (CloseEntities instanceof Mob
                   && !EntityHelper.isZombifiedPiglinFamily(CloseEntities)
                   && CloseEntities.position().closerThan(mod.getPlayer().position(), 1.0)

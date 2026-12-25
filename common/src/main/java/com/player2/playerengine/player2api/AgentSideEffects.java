@@ -41,6 +41,8 @@ public class AgentSideEffects {
     static final String PROTECTED_RECOVERY_MINE_MODEL_ERROR =
             "automatic command follow-up will not mine placed chests or brick blocks; wait for an explicit user request";
     static final String PLAYER_ONLY_MODEL_ERROR = "only a player can ask for this";
+    /** Round 6 (A1 review): her own attack on a mob while a player switched her attacks off. */
+    static final String ATTACK_OFF_MODEL_ERROR = "you do not attack mobs by yourself now: a player switched that off";
     static final String HERO_GESTURE_MODEL_NOTE =
             "gesture animation was skipped because the HERO default state was actually running";
     static final String ACTIVE_TASK_GESTURE_MODEL_NOTE =
@@ -244,6 +246,16 @@ public class AgentSideEffects {
                 onStop.accept(new CommandExecutionStopReason.Error(
                         com.player2.playerengine.commands.base.Command.boundFeedbackLabel(commandWithPrefix),
                         PLAYER_ONLY_MODEL_ERROR, CommandFailureCode.REJECTED));
+            });
+            return;
+        }
+        if (run.ownChoice() && !mod.isAttackHostilesOn()
+                && attacksAMob(commandWithPrefix, cmdExecutor.getCommandPrefix(), mod)) {
+            onServerThread(mod, run, () -> {
+                refuse(run, pulse, ATTACK_OFF_MODEL_ERROR);
+                onStop.accept(new CommandExecutionStopReason.Error(
+                        com.player2.playerengine.commands.base.Command.boundFeedbackLabel(commandWithPrefix),
+                        ATTACK_OFF_MODEL_ERROR, CommandFailureCode.REJECTED));
             });
             return;
         }
@@ -617,6 +629,27 @@ public class AgentSideEffects {
                     (space < 0 ? part : part.substring(0, space)).toLowerCase(Locale.ROOT)));
         }
         return ids;
+    }
+
+    /**
+     * Round 6 (A1 review): whether a line has an {@code attack} on a mob, that is on a name that is no online player. Her
+     * other own commands do not fight mobs on purpose: {@code hero} is a player's command, DEFENDER obeys the switch.
+     */
+    static boolean attacksAMob(String commandWithPrefix, String commandPrefix, PlayerEngineController mod) {
+        String line = commandWithPrefix.startsWith(commandPrefix) ? commandWithPrefix.substring(commandPrefix.length())
+                : commandWithPrefix;
+        for (String part : line.split(";")) {
+            String[] words = part.strip().replaceFirst("^@", "").split("\\s+");
+            if (words.length == 0 || !"attack".equals(CommandExecutor.resolveName(words[0].toLowerCase(Locale.ROOT)))) {
+                continue;
+            }
+            var server = mod.getPlayer() == null ? null : mod.getPlayer().getServer();
+            boolean player = words.length > 1 && server != null && server.getPlayerList().getPlayerByName(words[1]) != null;
+            if (!player) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static boolean containsPlayerOnlyCommand(String commandWithPrefix, String commandPrefix) {

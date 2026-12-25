@@ -11,7 +11,7 @@ public class SetHostileAttackCommand extends Command {
    public SetHostileAttackCommand() throws CommandException {
       super(
          "set_attack_hostiles",
-         "will disable automatic attacking of hostiles. Only use when the user tells you to stop attacking/etc.",
+         "turns her own attacks on hostile mobs on or off; nothing else changes. Only use when the user tells you to stop attacking/etc.",
          new Arg<>(SetHostileAttackCommand.ToggleState.class, "onOrOff")
       );
    }
@@ -24,11 +24,12 @@ public class SetHostileAttackCommand extends Command {
             Debug.logMessage(
                "Enabling attack hostiles! You will now automatically attack nearby hostiles"
             );
-            mod.setChatClefEnabled(true);
+            // Owner request 2026-12-25 (round 6): only her own fighting; before, this switched the chat bridge too.
+            mod.setAttackHostiles(true);
             break;
          case OFF:
             Debug.logMessage("Disabling attack hostiles! You will NOT attack nearby hostiles automatically.");
-            mod.setChatClefEnabled(false);
+            mod.setAttackHostiles(false);
       }
 
       this.finish();

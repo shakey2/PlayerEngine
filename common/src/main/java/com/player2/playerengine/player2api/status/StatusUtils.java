@@ -52,6 +52,17 @@ public class StatusUtils {
       return status.toString();
    }
 
+   /** Free slots of the main inventory (round 6): the 36 hotbar and backpack slots that hold nothing. */
+   public static int getFreeMainSlots(PlayerEngineController mod) {
+      int free = 0;
+      for (ItemStack stack : mod.getBaritone().getEntityContext().inventory().main) {
+         if (stack.isEmpty()) {
+            free++;
+         }
+      }
+      return free;
+   }
+
    /**
     * Used slots of the main inventory (the 36 hotbar and backpack slots; armor and the off hand are not counted), for
     * example "31/36 used", and "36/36 used (full: no room for new kinds of items)" (owner decision 2026-12-24, round 5).

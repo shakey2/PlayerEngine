@@ -439,8 +439,8 @@ public final class SeedToolMetadata {
 
             doc("set_attack_hostiles",
                 "set_attack_hostiles",
-                "Enable or disable automatic hostile mob attack behavior. It shares one switch with the chat bridge: OFF also cancels the current job and turns off the task runner and the replies to player messages; ON turns the replies on again.",
-                "Use when the owner explicitly wants to change whether the NPC automatically engages nearby hostile mobs. Turning this OFF is appropriate in contexts where combat is unwanted. The agent should only call this when the owner explicitly asks. With autonomous mode on, ON also starts the task runner again, unless the companion was stopped.",
+                "Enable or disable the NPC's own attacks on hostile mobs. OFF: it no longer starts fights with mobs by itself; a direct attack order still works, and nothing else changes. Saved with the companion; ON by default.",
+                "Use when the owner explicitly wants to change whether the NPC automatically engages nearby hostile mobs. Turning this OFF is appropriate in contexts where combat is unwanted. The agent should only call this when the owner explicitly asks.",
                 list("set_attack_hostiles ON", "set_attack_hostiles OFF"),
                 list("auto attack", "attack toggle", "stop attacking", "disable attack",
                      "enable attack", "hostile attack", "peaceful mode", "passive mode",

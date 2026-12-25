@@ -104,6 +104,37 @@ public record AutonomyMessage(UUID requester, String requesterName, String payer
          Otherwise say the one thing you want to do next, concretely. You could go somewhere, keep someone company, gather, mine, craft, smelt, farm, fish, fight, build, or put things away in a chest.
          Keep at an unfinished aim while it still matters, stop when you have enough, and do not repeat a failed attempt unless something changed.""";
 
+   /**
+    * Owner request 2026-12-25 (round 6): the one sentence for a full bag, and for a nearly full one (at most
+    * {@link #NEARLY_FULL_FREE_SLOTS} free main slots: one gathering step often brings that many new kinds of items).
+    */
+   public static final String FULL_BAG_TEXT = "Your bag is full: new kinds of things you mine or pick up will be left "
+         + "on the ground. You can put things away in a chest.";
+   public static final String NEARLY_FULL_BAG_TEXT = "Your bag is nearly full: new kinds of things you mine or pick up "
+         + "will soon be left on the ground. You can put things away in a chest.";
+   public static final int NEARLY_FULL_FREE_SLOTS = 2;
+
+   /** Call 1's question while her attacks are switched off: "fight" is not offered (round 6, A1 review). */
+   public static final String WANT_TEXT_WITHOUT_FIGHT = WANT_TEXT.replace(" fish, fight, build,", " fish, build,");
+
+   /** Call 1's question; with the bag sentence only when her bag is full or nearly full (round 6). */
+   public static String wantText(int freeMainSlots) {
+      return wantText(freeMainSlots, true);
+   }
+
+   /** As {@link #wantText(int)}; without "fight" while a player switched her attacks off (round 6, A1 review). */
+   public static String wantText(int freeMainSlots, boolean attackHostiles) {
+      String question = attackHostiles ? WANT_TEXT : WANT_TEXT_WITHOUT_FIGHT;
+      if (freeMainSlots <= 0) return question + "\n" + FULL_BAG_TEXT;
+      if (freeMainSlots <= NEARLY_FULL_FREE_SLOTS) return question + "\n" + NEARLY_FULL_BAG_TEXT;
+      return question;
+   }
+
+   /** Whether an envelope's autonomy text is call 1's question, in any of its forms (round 6). */
+   public static boolean isWantQuestion(String text) {
+      return text != null && (text.startsWith(WANT_TEXT) || text.startsWith(WANT_TEXT_WITHOUT_FIGHT));
+   }
+
    /** Call 2 of her own decision (round 5): one step toward her want, with the commands that fit it detailed. */
    public static String stepText(String want) {
       return "This is your free time. Nobody is waiting for an answer.\nWhat you want to do now: " + want

@@ -39,7 +39,20 @@ public class PlayerExtraController {
       return this.mod.getPlayer().closerThan(entity, this.mod.getModSettings().getEntityReachRange());
    }
 
+   /**
+    * Owner request 2026-12-25 (round 6, A1 review): with her attack switch off no swing lands on a hostile mob unless a
+    * player's order to fight runs; an animal, a player or a fireball is not stopped here. Every hit of the body passes
+    * here, also one the force field queued before the switch went off.
+    */
+   public static boolean mayStrike(PlayerEngineController mod, Entity entity) {
+      return !(entity instanceof net.minecraft.world.entity.monster.Enemy)
+            || com.player2.playerengine.chains.MobDefenseChain.strikesAllowed(mod);
+   }
+
    public void attack(Entity entity) {
+      if (!mayStrike(this.mod, entity)) {
+         return;
+      }
       if (this.inRange(entity)) {
          this.mod.getPlayer().doHurtTarget(entity);
          this.mod.getPlayer().swing(InteractionHand.MAIN_HAND);
