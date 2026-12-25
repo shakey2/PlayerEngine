@@ -52,6 +52,8 @@ public final class RecoveryFeedbackReceiptLedger {
     private static final String FEEDBACK_MINING_END = ". Do not claim it succeeded.";
     private static final String FEEDBACK_SHORT_MINE =
             "Durable task-chain result: the plan ran to its end, but its mining fell short: ";
+    /** The same when the plan named no number that it could fall short of. */
+    private static final String FEEDBACK_MINED = "Durable task-chain result: the plan ran to its end: ";
     private static final String FEEDBACK_SHORT_MINE_END = ". Do not claim more than that.";
     private static final Set<String> CONTROLLED_MODEL_TEXT = Set.of(
             FEEDBACK_SUCCESS,
@@ -114,7 +116,8 @@ public final class RecoveryFeedbackReceiptLedger {
             default -> MineFailureToken.modelText(controlledReason)
                     .map(reason -> FEEDBACK_MINING + reason + FEEDBACK_MINING_END)
                     .or(() -> MineFailureToken.shortText(controlledReason)
-                            .map(result -> FEEDBACK_SHORT_MINE + result + FEEDBACK_SHORT_MINE_END))
+                            .map(result -> (MineFailureToken.namesNumber(controlledReason) ? FEEDBACK_SHORT_MINE
+                                    : FEEDBACK_MINED) + result + FEEDBACK_SHORT_MINE_END))
                     .orElse(FEEDBACK_GENERIC_FAILURE);
         };
     }
@@ -129,7 +132,8 @@ public final class RecoveryFeedbackReceiptLedger {
     }
 
     private static boolean isShortMine(String text) {
-        return MineFailureToken.isShortText(between(FEEDBACK_SHORT_MINE, text, FEEDBACK_SHORT_MINE_END));
+        return MineFailureToken.isShortText(between(FEEDBACK_SHORT_MINE, text, FEEDBACK_SHORT_MINE_END))
+                || MineFailureToken.isShortText(between(FEEDBACK_MINED, text, FEEDBACK_SHORT_MINE_END));
     }
 
     private static String between(String start, String text, String end) {
@@ -139,7 +143,8 @@ public final class RecoveryFeedbackReceiptLedger {
 
     /** True only for the closed subset that summary compaction must preserve as failures, in full or in part. */
     public static boolean isControlledFailureModelText(String text) {
-        return CONTROLLED_FAILURE_MODEL_TEXT.contains(text) || isMiningFailure(text) || isShortMine(text);
+        return CONTROLLED_FAILURE_MODEL_TEXT.contains(text) || isMiningFailure(text) || isShortMine(text)
+                && !MineFailureToken.isAllThereWas(between(FEEDBACK_MINED, text, FEEDBACK_SHORT_MINE_END));
     }
 
     /** Reserve a protected slot before a durable operation is allowed to create side effects. */

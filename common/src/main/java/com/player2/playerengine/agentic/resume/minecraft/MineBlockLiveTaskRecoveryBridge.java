@@ -12,6 +12,7 @@ import com.player2.playerengine.agentic.resume.ResourceKey;
 import com.player2.playerengine.agentic.resume.ResourceReceipt;
 import com.player2.playerengine.agentic.resume.StepRecoveryContract;
 import com.player2.playerengine.agentic.resume.TypedValue;
+import com.player2.playerengine.agentic.steps.MineBlockStepFactory;
 import com.player2.playerengine.tasks.agentic.MineBlockParams;
 import com.player2.playerengine.tasks.agentic.MineBlockTask;
 import com.player2.playerengine.tasks.base.Task;
@@ -214,6 +215,11 @@ public final class MineBlockLiveTaskRecoveryBridge implements LiveTaskRecoveryBr
                 pathState, supportsAuthorized(contract));
     }
 
+    /** The phase in a saved step, compact or not. */
+    static String phase(RecoveryCheckpoint checkpoint) {
+        return LiveTaskRecoverySupport.token(expandParameters(checkpoint.state()), "local_phase");
+    }
+
     /** Only where there are any, and in a field that exists: a checkpoint has no room for another one. */
     private static String lossesToken(MineBlockTask task) {
         return task.minedNoDrops() + task.lostDrops() == 0 ? ""
@@ -229,7 +235,7 @@ public final class MineBlockLiveTaskRecoveryBridge implements LiveTaskRecoveryBr
                 new MineBlockParams(
                         spec.targetBlockToken(), maximumBlocks, spec.radius(),
                         spec.timeoutSeconds(), spec.toolAcquireMaximumContainers(),
-                        spec.toolAcquireClimbBudget()),
+                        spec.toolAcquireClimbBudget(), MineBlockStepFactory.countNamed(request.frozenStep().args())),
                 request.context().runState(),
                 request.context().reservations(),
                 spec.maximumBlocks(),

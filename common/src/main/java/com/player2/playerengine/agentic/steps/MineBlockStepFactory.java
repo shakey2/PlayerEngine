@@ -39,9 +39,15 @@ public final class MineBlockStepFactory implements AgenticStepFactory {
                 parseDouble(args, "radius", MineBlockParams.DEFAULT_RADIUS, 4.0, 128.0),
                 parseDouble(args, "timeoutseconds", 120.0, 10.0, 600.0),
                 parseInt(args, "toolacquiremaxcontainers", 8, 1, 32),
-                parseInt(args, "toolacquireclimbbudget", 6, 1, 16));
+                parseInt(args, "toolacquireclimbbudget", 6, 1, 16),
+                countNamed(args));
 
         return Optional.of(new MineBlockTask(params, context.runState(), context.reservations()));
+    }
+
+    /** Whether the plan's own words for the step have a number of blocks, not only the default. */
+    public static boolean countNamed(Map<String, String> args) {
+        return parseInt(args, "maxblocks", 0, 1, 256) > 0;
     }
 
     private static String firstNonBlank(String a, String b) {

@@ -12,7 +12,7 @@ public final class MineResultText {
 
     private MineResultText() {}
 
-    /** @param count the number of blocks asked for */
+    /** @param count the number of blocks asked for, or 0 when nobody named one: then no line may say "of 16" */
     public static Component playerLine(Outcome o, int count) {
         if (MineSkipReport.REASON.equals(o.reasonToken())) {
             return o.skips().playerLine(o.mined(), o.blockId());
@@ -21,7 +21,8 @@ public final class MineResultText {
         return switch (o.kind()) {
             case CLEAN_SUCCESS -> Component.translatable(KEY + "success", o.mined(), block);
             case PARTIAL_NO_DROPS -> Component.translatable(KEY + "partial_no_drops", o.mined(), block, o.noDrops());
-            case PARTIAL_TIMEOUT -> Component.translatable(KEY + "partial_timeout", o.mined(), count, block);
+            case PARTIAL_TIMEOUT -> count == 0 ? Component.translatable(KEY + "success", o.mined(), block)
+                    : Component.translatable(KEY + "partial_timeout", o.mined(), count, block);
             case PARTIAL_RANGE_EXHAUSTED -> Component.translatable(KEY + "partial_range_exhausted", o.mined(), block);
             case PARTIAL_DROPS_LOST -> Component.translatable(
                     KEY + "partial_drops_lost", o.mined(), block, o.lostDrops());
