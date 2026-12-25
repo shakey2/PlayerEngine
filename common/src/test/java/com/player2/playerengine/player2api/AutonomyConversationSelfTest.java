@@ -77,6 +77,7 @@ public final class AutonomyConversationSelfTest {
         run(failures, "r5 call 2 hand-over", AutonomyConversationSelfTest::callTwoIsHandedOverOrSubmittedFresh);
         run(failures, "r5 want and the guide", AutonomyConversationSelfTest::theGuideStopsTheStep);
         run(failures, "r5 inventory slots", AutonomyConversationSelfTest::agentStatusCountsInventorySlots);
+        run(failures, "r6 full bag", AutonomyConversationSelfTest::aFullBagIsToldInHerWant);
         if (failures.getSuppressed().length != 0) throw failures;
         require(!AutonomyFixture.hasCaseSelector() || executedCases > 0, "case selector matched no conversation case");
         System.out.println("AutonomyConversationSelfTest: " + (AutonomyFixture.hasCaseSelector() ? "selected" : "all") + " checks passed");
@@ -479,6 +480,27 @@ public final class AutonomyConversationSelfTest {
     }
 
     /** Owner decision 2026-12-24 (round 5): agentStatus says how many main inventory slots are used. */
+    /**
+     * Owner request 2026-12-25 (round 6, item 10): her want question gets one sentence when her bag is full (36 of 36
+     * main slots used) or nearly full (at most 2 free), and none otherwise.
+     */
+    private static void aFullBagIsToldInHerWant() throws Exception {
+        record Case(int used, String sentence) {}
+        for (Case c : List.of(new Case(33, null), new Case(34, com.player2.playerengine.autonomy.AutonomyMessage.NEARLY_FULL_BAG_TEXT),
+                new Case(36, com.player2.playerengine.autonomy.AutonomyMessage.FULL_BAG_TEXT))) {
+            try (var f = wantFixture()) {
+                for (int slot = 0; slot < c.used(); slot++)
+                    f.body.inventory.setItem(slot, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIRT));
+                f.transport.script(want("settled"), false);
+                waitForTheTurn(f, 1);
+                String question = f.envelope(0).get("autonomy").getAsString();
+                String expected = c.sentence() == null ? com.player2.playerengine.autonomy.AutonomyMessage.WANT_TEXT
+                        : com.player2.playerengine.autonomy.AutonomyMessage.WANT_TEXT + "\n" + c.sentence();
+                require(question.equals(expected), "r6: " + c.used() + " of 36 used: " + question);
+            }
+        }
+    }
+
     private static void agentStatusCountsInventorySlots() throws Exception {
         try (var f = new AutonomyFixture()) {
             String empty = com.player2.playerengine.player2api.status.AgentStatus.fromMod(f.controller).toString();

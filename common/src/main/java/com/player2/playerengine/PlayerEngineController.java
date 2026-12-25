@@ -135,7 +135,7 @@ public class PlayerEngineController {
    private volatile AutonomyPulse autonomyPulse;
    /** The autonomy value that the body shows now. */
    private volatile boolean autonomyOn;
-   /** Set by {@code chatclef off} and {@code set_attack_hostiles off}. */
+   /** Set by {@code chatclef off} (since round 6 no longer by {@code set_attack_hostiles off}). */
    private volatile boolean chatClefDisabled;
    private CompanionDefaultStateView defaultStateBindingView;
    private final java.util.Set<UUID> queuedDefaultStateActions = ConcurrentHashMap.newKeySet();
@@ -197,6 +197,12 @@ public class PlayerEngineController {
          new IdentityHashMap<>();
    private static final AtomicLong SETTINGS_PUBLICATION_GENERATION = new AtomicLong();
    private boolean shouldDefendFromHostiles = false;
+   /**
+    * Owner request 2026-12-25 (round 6): whether she attacks mobs by herself (set_attack_hostiles). Off: no strike of
+    * her own; she still gets away, shields and puts out fire, and a direct order or a fighting job still fights.
+    * Per companion, saved with her by the companion entity like the follow mode; on by default.
+    */
+   private volatile boolean attackHostiles = true;
    /** FollowDiag beta logging (state-change-only); mirrors the LOGGER field on the other FollowDiag classes. */
    private static final Logger LOGGER = LogManager.getLogger();
    /** Per-companion follow behavior. Default NORMAL; setter drives shouldDefendFromHostiles as a derived side-effect. */
@@ -2292,6 +2298,45 @@ public class PlayerEngineController {
          return character.shortName();
       }
       return this.getEntity().getName().getString();
+   }
+
+   /**
+    * Owner request 2026-12-25 (round 6, item 19): a portal takes her only on her way through it: a job or an order runs,
+    * or she follows her owner. Standing or pushed into one while idle (no job, any other state) does nothing. The body
+    * asks this before the game moves it through a portal; a relocation to her owner is not a portal and is not asked.
+    */
+   public boolean onHerWayThroughPortals() {
+      // Round 6 (A1 review): a gesture alone (a nod) is no job; a job paused under an overlay still counts.
+      if (this.getUserTaskChain() != null && this.getUserTaskChain().hasActiveJob()) return true;
+      // The follow intent with her owner online, also while she waits for the owner who already crossed.
+      DefaultStateChain chain = this.getDefaultStateChain();
+      return chain != null && chain.followsOwnerIntent() && this.companionOwnerUuid != null && this.getWorld() != null
+            && this.getWorld().getServer() != null
+            && this.getWorld().getServer().getPlayerList().getPlayer(this.companionOwnerUuid) != null;
+   }
+
+   /** Owner request 2026-12-25 (round 6): see {@link #attackHostiles}. */
+   public boolean isAttackHostilesOn() {
+      return this.attackHostiles;
+   }
+
+   /** Owner request 2026-12-25 (round 6): changes only her own attacks; job, following, chat and autonomy go on. */
+   public void setAttackHostiles(boolean on) {
+      if (on != this.attackHostiles) {
+         LOGGER.info("[FollowDiag] ATTACK-HOSTILES: {} -> {}", this.attackHostiles ? "on" : "off", on ? "on" : "off");
+      }
+      this.attackHostiles = on;
+      // Round 6 (A1 review): a fight she chose herself ends with the switch; a player's order to fight goes on.
+      AutonomyPulse pulse = this.autonomyPulse;
+      AutonomyRun open = pulse == null ? AutonomyRun.NONE : pulse.openRun();
+      com.player2.playerengine.tasks.base.Task job = this.getUserTaskChain() == null ? null
+            : this.getUserTaskChain().getCurrentTask();
+      if (!on && open != AutonomyRun.NONE && open.ownChoice() && job != null
+            && job.thisOrChildSatisfies(t -> t instanceof com.player2.playerengine.tasks.entity.FightingOrder
+                  || t instanceof com.player2.playerengine.tasks.entity.AbstractKillEntityTask
+                  || t instanceof com.player2.playerengine.tasks.entity.KillEntitiesTask)) {
+         AutonomyRun.inScope(open, () -> this.getUserTaskChain().cancel(this));
+      }
    }
 
    public boolean getShouldDefendFromHostiles(){

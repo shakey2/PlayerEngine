@@ -52,9 +52,14 @@ public class AgentStatus extends ObjectStatus {
       projectActiveEffects(effectViews(player)).ifPresent(v -> status.add(ACTIVE_EFFECTS_KEY, v));
       HeroGuardStatusProjection.project(defaultStateView).forEach(status::add);
       autonomyStatus(mod).ifPresent(value -> status.add("autonomy", value));
+      // Owner request 2026-12-25 (round 6): only while her attack switch is off, so she does not promise to fight.
+      if (!mod.isAttackHostilesOn()) status.add("attackMobs", ATTACK_MOBS_OFF);
       return status;
       // .add("taskTree", StatusUtils.getTaskTree(mod));
    }
+
+   /** The agentStatus line while she does not attack mobs by herself (round 6). */
+   public static final String ATTACK_MOBS_OFF = "off: you do not attack mobs by yourself; only a direct order to fight does";
 
    static Optional<String> autonomyStatus(PlayerEngineController mod) {
       var owner = mod.getCompanionOwnerUuid();

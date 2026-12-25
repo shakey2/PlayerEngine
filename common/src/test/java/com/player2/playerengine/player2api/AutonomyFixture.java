@@ -411,6 +411,14 @@ final class AutonomyFixture implements AutoCloseable {
             com.player2.playerengine.automaton.utils.accessor.ILivingEntityAccessor,
             com.player2.playerengine.automaton.api.entity.IInteractionManagerProvider {
         World world; UUID id; boolean alive; boolean burning; IBaritone baritone;
+        /** Round 6 (A1 review tests): the entities this body swung at; a swing is recorded, nothing is hurt. */
+        List<Entity> struck;
+        @Override public boolean doHurtTarget(Entity target) {
+            if (struck == null) struck = new CopyOnWriteArrayList<>();
+            struck.add(target);
+            return true;
+        }
+        @Override public void swing(net.minecraft.world.InteractionHand hand) { }
         com.player2.playerengine.automaton.api.entity.LivingEntityInteractionManager hands;
         @Override public com.player2.playerengine.automaton.api.entity.LivingEntityInteractionManager getInteractionManager() { return hands; }
         LivingEntityInventory inventory; LivingEntityHungerManager hunger;

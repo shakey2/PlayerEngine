@@ -99,7 +99,7 @@ final class OfflineChatService extends Player2APIService {
             if (!content.contains("\"autonomy\"")) return false;
             var envelope = com.google.gson.JsonParser.parseString(content).getAsJsonObject();
             return envelope.has("autonomy")
-                    && com.player2.playerengine.autonomy.AutonomyMessage.WANT_TEXT.equals(envelope.get("autonomy").getAsString());
+                    && com.player2.playerengine.autonomy.AutonomyMessage.isWantQuestion(envelope.get("autonomy").getAsString());
         } catch (RuntimeException notAnEnvelope) {
             return false;
         }

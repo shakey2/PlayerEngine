@@ -84,6 +84,16 @@ public final class AutonomyCommandsSelfTest {
         run(failures, "place_sign", AutonomyCommandsSelfTest::placeSignReportsACancel);
         run(failures, "read_signs", AutonomyCommandsSelfTest::aReportComesInTheOneMessage);
         run(failures, "bridge commands", AutonomyCommandsSelfTest::theBridgeCommandsHoldAndResume);
+        run(failures, "r6 attack switch", AutonomyCommandsSelfTest::theAttackSwitchOnlyStopsHerFighting);
+        run(failures, "r6 portals", AutonomyCommandsSelfTest::aPortalTakesHerOnlyOnHerWay);
+        run(failures, "r6a1 swing gate", AutonomyCommandsSelfTest::noSwingLandsOnAMobWhileOff);
+        run(failures, "r6a1 shield without strikes", AutonomyCommandsSelfTest::sheShieldsWithoutStriking);
+        run(failures, "r6a1 getting away", AutonomyCommandsSelfTest::sheGetsAwayWhateverHerArmour);
+        run(failures, "r6a1 old fight ends", AutonomyCommandsSelfTest::theChainsOwnFightEndsWithTheSwitch);
+        run(failures, "r6a1 her own attack", AutonomyCommandsSelfTest::herOwnAttackIsRefusedWhileOff);
+        run(failures, "r6a1 guard order", AutonomyCommandsSelfTest::theLastWordAboutFightingWins);
+        run(failures, "r6a1 portals nod", AutonomyCommandsSelfTest::aNodIsNoJobForAPortal);
+        run(failures, "r6a1 portals follow", AutonomyCommandsSelfTest::aPortalFollowsTheIntent);
         if (failures.getSuppressed().length != 0) throw failures;
         require(!AutonomyFixture.hasCaseSelector() || executedCases > 0, "case selector matched no command case");
         System.out.println("AutonomyCommandsSelfTest: " + (AutonomyFixture.hasCaseSelector() ? "selected" : "all") + " checks passed");
@@ -857,7 +867,8 @@ public final class AutonomyCommandsSelfTest {
     }
 
     private static void theBridgeCommandsHoldAndResume() throws Exception {
-        for (String name : List.of("chatclef", "set_attack_hostiles")) {
+        // Round 6: only chatclef; set_attack_hostiles has a switch of its own (next test).
+        for (String name : List.of("chatclef")) {
             try (var f = new AutonomyFixture()) {
                 meet(f);
                 say(f, "go there", command("goto 500 64 500"));
@@ -872,6 +883,269 @@ public final class AutonomyCommandsSelfTest {
                 var message = tellsWithin(f, name + " on");
                 require(actions(message).get(0).startsWith(name + " off: done"), "bridge: " + actions(message));
             }
+        }
+    }
+
+    /**
+     * Owner request 2026-12-25 (round 6, item 20): "don't attack mobs" turns off only her own fighting. Her job, her
+     * runner, her replies and autonomy go on; she sees the state in agentStatus; the combat chain picks no fight of its
+     * own and its force field strikes only while a job whose purpose is fighting runs; ON turns it back.
+     */
+    private static void theAttackSwitchOnlyStopsHerFighting() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            meet(f);
+            require(f.controller.isAttackHostilesOn(), "r6: on by default");
+            say(f, "go there", command("goto 500 64 500"));
+            require(f.controller.getUserTaskChain().hasActiveForegroundTask(), "r6: a job runs");
+            say(f, "don't attack mobs", command("set_attack_hostiles off"));
+            f.ticks(2);
+            require(!f.controller.isAttackHostilesOn(), "r6: her attack switch is off");
+            require(f.controller.getTaskRunner().isActive() && f.controller.getUserTaskChain().hasActiveForegroundTask(),
+                    "r6: her job goes on");
+            require(f.pulse().hold() != AutonomyHold.INACTIVE, "r6: autonomy is not held: " + f.pulse().hold());
+            int before = f.chats().size();
+            say(f, "are you still there?", EMPTY);
+            require(f.chats().size() > before, "r6: she still answers");
+            String status = com.player2.playerengine.player2api.status.AgentStatus.fromMod(f.controller).toString();
+            require(status.contains("attackMobs") && status.contains(
+                    com.player2.playerengine.player2api.status.AgentStatus.ATTACK_MOBS_OFF), "r6: she sees it: " + status);
+            require(!com.player2.playerengine.chains.MobDefenseChain.ownFightsAllowed(f.controller)
+                    && !com.player2.playerengine.chains.MobDefenseChain.forceFieldAllowed(f.controller),
+                    "r6: no fight of her own, no force field during a job that is no fight");
+            f.controller.runUserTask(new com.player2.playerengine.tasks.entity.KillEntitiesTask(
+                    net.minecraft.world.entity.monster.Zombie.class), () -> {});
+            require(com.player2.playerengine.chains.MobDefenseChain.forceFieldAllowed(f.controller)
+                    && !com.player2.playerengine.chains.MobDefenseChain.ownFightsAllowed(f.controller),
+                    "r6: a direct order to fight still fights, the chain still picks nothing itself: "
+                            + f.controller.getUserTaskChain().getCurrentTask());
+            f.controller.getUserTaskChain().cancel(f.controller);
+            f.conversation.clearTtsCooldown();
+            say(f, "you may fight again", command("set_attack_hostiles on"));
+            f.ticks(2);
+            require(f.controller.isAttackHostilesOn() && com.player2.playerengine.chains.MobDefenseChain.ownFightsAllowed(f.controller)
+                    && !com.player2.playerengine.player2api.status.AgentStatus.fromMod(f.controller).toString().contains("attackMobs"),
+                    "r6: on again, and the status line is gone");
+        }
+    }
+
+    /**
+     * Owner request 2026-12-25 (round 6, item 19): what the body asks before a portal takes her. Idle (no job, the idle
+     * state): no. A job or an order: yes. Following her owner: yes.
+     */
+    private static void aPortalTakesHerOnlyOnHerWay() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            meet(f);
+            require(body(f) != CompanionDefaultExecutionStatus.ACTIVE_FOLLOW_OWNER
+                    && f.controller.getUserTaskChain().getCurrentTask() == null, "r6: idle to begin with");
+            require(!f.controller.onHerWayThroughPortals(), "r6: idle, a portal does not take her");
+            say(f, "go there", command("goto 500 64 500"));
+            require(f.controller.onHerWayThroughPortals(), "r6: on a job she goes through");
+            f.controller.getUserTaskChain().cancel(f.controller);
+            f.ticks(2);
+            require(!f.controller.onHerWayThroughPortals(), "r6: the job is over, idle again");
+            switchTo(f, false);
+            f.conversation.clearTtsCooldown();
+            say(f, "follow me", command("follow"), EMPTY);
+            f.ticks(5);
+            f.settle();
+            require(body(f) == CompanionDefaultExecutionStatus.ACTIVE_FOLLOW_OWNER, "r6: she follows her owner");
+            require(f.controller.onHerWayThroughPortals(), "r6: following her owner she goes through");
+        }
+    }
+
+    /** The fixture body of another companion: a Zombie, so a hostile mob, standing beside her. */
+    private static net.minecraft.world.entity.LivingEntity aHostileBeside(AutonomyFixture f) throws Exception {
+        var peer = f.addPeer("Bea", false);
+        AutonomyService.setOwn(f.server, f.owner.id, peer.controller().getCompanionCharacterId().value(), false);
+        net.minecraft.world.entity.LivingEntity mob = peer.controller().getPlayer();
+        require(mob instanceof net.minecraft.world.entity.monster.Enemy, "a hostile mob");
+        return mob;
+    }
+
+    private static List<net.minecraft.world.entity.Entity> struck(AutonomyFixture f) {
+        return f.body.struck == null ? List.of() : List.copyOf(f.body.struck);
+    }
+
+    /**
+     * Round 6, A1 review (Opus FIX 1, Astra 1 and 2): every swing passes one gate. With her attack switch off none lands on a
+     * hostile mob, also not one the force field queued before; a player's order to fight still lands; her own fight does
+     * not, and switching off ends it.
+     */
+    private static void noSwingLandsOnAMobWhileOff() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            meet(f);
+            var mob = aHostileBeside(f);
+            f.controller.getControllerExtras().attack(mob);
+            require(struck(f).size() == 1, "r6a1: with the switch on a swing lands");
+            f.controller.setAttackHostiles(false);
+            f.controller.getControllerExtras().attack(mob);
+            require(struck(f).size() == 1, "r6a1: off, no swing lands on a mob");
+            f.controller.runUserTask(new com.player2.playerengine.tasks.entity.KillEntitiesTask(
+                    net.minecraft.world.entity.monster.Zombie.class), () -> {});
+            f.controller.getControllerExtras().attack(mob);
+            require(struck(f).size() == 2, "r6a1: a player's order to fight still lands");
+            f.controller.getUserTaskChain().cancel(f.controller);
+            f.controller.setAttackHostiles(true);
+            var pulse = f.pulse();
+            var own = pulse.accept("attack zombie", null, null, "Owner", 0L, AutonomyPulse.TurnKind.AUTONOMY);
+            require(pulse.start(own), "r6a1: her own fight starts");
+            AutonomyRun.inScope(own, () -> f.controller.runUserTask(new com.player2.playerengine.tasks.entity.KillEntitiesTask(
+                    net.minecraft.world.entity.monster.Zombie.class), () -> {}));
+            require(pulse.openRun() == own, "r6a1: her own fight is the open run");
+            f.controller.setAttackHostiles(false);
+            require(f.controller.getUserTaskChain().getCurrentTask() == null, "r6a1: switching off ends her own fight");
+            f.controller.getControllerExtras().attack(mob);
+            require(struck(f).size() == 2, "r6a1: and no swing of it lands");
+        }
+    }
+
+    /** Round 6, A1 review: off, a hostile close and a shield in her bag: she shields, she never strikes. */
+    private static void sheShieldsWithoutStriking() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            meet(f);
+            var mob = aHostileBeside(f);
+            // In her off hand already, as the real body keeps it after the first equip (the fixture body has no Mob hands).
+            f.body.inventory.offHand.set(0, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.SHIELD));
+            f.controller.setAttackHostiles(false);
+            var aura = new com.player2.playerengine.control.KillAura();
+            for (int tick = 0; tick < 3; tick++) {
+                f.ticks(1);
+                aura.tickStart();
+                aura.applyAura(mob);
+                aura.tickEndWithoutStrikes(f.controller);
+            }
+            require(aura.isShielding(), "r6a1: she raises the shield against the mob beside her: has "
+                    + f.controller.getItemStorage().hasItem(net.minecraft.world.item.Items.SHIELD) + ", offhand "
+                    + f.body.inventory.offHand.get(0) + ", safe " + f.controller.getBaritone().getPathingBehavior().isSafeToCancel()
+                    + ", surrounded " + com.player2.playerengine.util.helpers.WorldHelper.isSurroundedByHostiles(f.controller)
+                    + ", falling " + f.controller.getMLGBucketChain().isFalling(f.controller));
+            require(struck(f).isEmpty(), "r6a1: and strikes nothing");
+        }
+    }
+
+    /**
+     * Round 6, A1 review: while she may not strike, an angry hostile close by and health at or below 10 make her get away,
+     * whatever her armour (the old rule asked for it: iron at 9 health or diamond never counted as vulnerable); a horde
+     * she cannot deal with makes her leave, as before and now also while off.
+     */
+    private static void sheGetsAwayWhateverHerArmour() throws Exception {
+        var chain = com.player2.playerengine.chains.MobDefenseChain.class;
+        require(com.player2.playerengine.chains.MobDefenseChain.FLEE_HEALTH_WITHOUT_STRIKES == 10.0F, "r6a1: the limit");
+        for (float health : new float[]{9.0F, 10.0F}) {
+            require(com.player2.playerengine.chains.MobDefenseChain.getsAwayWithoutStrikes(health, true),
+                    "r6a1: an angry mob close at " + health + " health: she gets away");
+        }
+        require(!com.player2.playerengine.chains.MobDefenseChain.getsAwayWithoutStrikes(11.0F, true)
+                && !com.player2.playerengine.chains.MobDefenseChain.getsAwayWithoutStrikes(9.0F, false),
+                "r6a1: not with more health, not without an angry mob close");
+        var outmatched = chain.getDeclaredMethod("outmatched", int.class, int.class, boolean.class);
+        outmatched.setAccessible(true);
+        require((boolean) outmatched.invoke(null, 0, 2, false) && !(boolean) outmatched.invoke(null, 3, 2, false),
+                "r6a1: a horde she cannot deal with");
+        try (var f = new AutonomyFixture()) {
+            meet(f);
+            require(com.player2.playerengine.chains.MobDefenseChain.strikesAllowed(f.controller), "r6a1: on, as before");
+            f.controller.setAttackHostiles(false);
+            require(!com.player2.playerengine.chains.MobDefenseChain.strikesAllowed(f.controller),
+                    "r6a1: off without a player's order, the rules above apply");
+        }
+    }
+
+    /** Round 6, A1 review (Astra 3): the chain's own fight from before the switch went off ends at its next look. */
+    private static void theChainsOwnFightEndsWithTheSwitch() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            meet(f);
+            var chain = f.controller.getMobDefenseChain();
+            chain.setTask(new com.player2.playerengine.tasks.entity.KillEntitiesTask(net.minecraft.world.entity.monster.Zombie.class));
+            require(chain.getCurrentTask() != null, "r6a1: the chain fights");
+            chain.getPriority();
+            require(chain.getCurrentTask() != null, "r6a1: on, the fight goes on");
+            f.controller.setAttackHostiles(false);
+            chain.getPriority();
+            require(chain.getCurrentTask() == null, "r6a1: off, the old fight is dropped");
+        }
+    }
+
+    /**
+     * Round 6, A1 review (Opus FIX 2): with the switch off her own attack on a mob is refused with a plain reason, in her
+     * free time; a player's attack is not; her want question has no "fight".
+     */
+    private static void herOwnAttackIsRefusedWhileOff() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            meet(f);
+            f.controller.setAttackHostiles(false);
+            turn(f, true, command("attack zombie"));
+            require(actionLines(f).get(0).startsWith("attack zombie: refused: you do not attack mobs by yourself now"),
+                    "r6a1: her own attack is refused: " + actionLines(f));
+            require(f.controller.getUserTaskChain().getCurrentTask() == null, "r6a1: nothing runs");
+            var wants = f.transport.requests.stream().filter(r -> OfflineChatService.WANT_CHAT.equals(r.endpoint())).toList();
+            var messages = wants.get(wants.size() - 1).body().getAsJsonArray("messages");
+            String question = com.google.gson.JsonParser.parseString(messages.get(messages.size() - 1).getAsJsonObject()
+                    .get("content").getAsString()).getAsJsonObject().get("autonomy").getAsString();
+            require(question.equals(com.player2.playerengine.autonomy.AutonomyMessage.WANT_TEXT_WITHOUT_FIGHT),
+                    "r6a1: her want question while off has no fight: " + question);
+            say(f, "attack the zombie", command("attack zombie"));
+            require(actionLines(f).stream().noneMatch(line -> line.startsWith("attack zombie: refused")
+                    && actionLines(f).indexOf(line) == 0), "r6a1: a player's attack is not refused: " + actionLines(f));
+            require(com.player2.playerengine.autonomy.AutonomyMessage.wantText(10, false)
+                    .equals(com.player2.playerengine.autonomy.AutonomyMessage.WANT_TEXT_WITHOUT_FIGHT)
+                    && !com.player2.playerengine.autonomy.AutonomyMessage.WANT_TEXT_WITHOUT_FIGHT.contains("fight")
+                    && com.player2.playerengine.autonomy.AutonomyMessage.WANT_TEXT.contains(" fish, fight, build,"),
+                    "r6a1: no fight in her want question while off");
+        }
+    }
+
+    /** Round 6, A1 review (N1): the last word about fighting wins: off after a guard order, on again with a new one. */
+    private static void theLastWordAboutFightingWins() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            meet(f);
+            var mob = aHostileBeside(f);
+            say(f, "guard here", command("hero"));
+            f.ticks(5);
+            say(f, "don't attack mobs", command("set_attack_hostiles off"));
+            require(!f.controller.isAttackHostilesOn(), "r6a1: off after the guard order");
+            int before = struck(f).size();
+            f.controller.getControllerExtras().attack(mob);
+            require(struck(f).size() == before, "r6a1: as a guard she does not strike either");
+            say(f, "guard here again", command("hero"));
+            require(f.controller.isAttackHostilesOn(), "r6a1: a new guard order turns her attacks on again");
+        }
+    }
+
+    /**
+     * Round 6, A1 review (Astra 4): the portal rule asks for her intent. Following her owner who crossed a tick ahead (she
+     * waits for him): yes. A nod alone while idle is no job: no.
+     */
+    private static void aNodIsNoJobForAPortal() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            meet(f);
+            f.controller.getCommandExecutor().execute("@bodylang nod_head");
+            require(f.controller.getUserTaskChain().getCurrentTask() != null, "r6a1: the nod runs");
+            require(!f.controller.onHerWayThroughPortals(), "r6a1: a nod alone is no job for a portal");
+        }
+    }
+
+    private static void aPortalFollowsTheIntent() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            meet(f);
+            switchTo(f, false);
+            f.conversation.clearTtsCooldown();
+            say(f, "follow me", command("follow"), EMPTY);
+            f.ticks(5);
+            f.settle();
+            require(body(f) == CompanionDefaultExecutionStatus.ACTIVE_FOLLOW_OWNER, "r6a1: she follows");
+            AutonomyFixture.World nether = AutonomyFixture.allocate(AutonomyFixture.World.class);
+            for (var field : AutonomyFixture.World.class.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+                field.setAccessible(true);
+                field.set(nether, field.get(f.world));
+            }
+            nether.key = net.minecraft.world.level.Level.NETHER;
+            f.owner.world = nether;
+            f.ticks(5);
+            require(body(f) != CompanionDefaultExecutionStatus.ACTIVE_FOLLOW_OWNER, "r6a1: the owner crossed, she waits: " + body(f));
+            require(f.controller.onHerWayThroughPortals(), "r6a1: following her owner who crossed, she goes through");
+            f.owner.world = f.world;
         }
     }
 

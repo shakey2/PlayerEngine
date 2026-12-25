@@ -1230,7 +1230,9 @@ public class AgentConversationData {
         // the ordinary system prompt and may answer (fix round 1). Periodic free-time turns are unchanged.
         boolean spokenTo = activeTurnOrigin.requester() == null && !periodicAutonomy;
         envelope.addProperty("autonomy", switch (autonomyPhase) {
-            case WANT -> AutonomyMessage.WANT_TEXT;
+            // Round 6: one sentence more when her bag is full or nearly full.
+            case WANT -> AutonomyMessage.wantText(com.player2.playerengine.player2api.status.StatusUtils.getFreeMainSlots(mod),
+                    mod.isAttackHostilesOn());
             case STEP -> AutonomyMessage.stepText(autonomyWant);
             case SINGLE -> autonomyMessage.autonomyText(lookupAvailable
                     ? AutonomyPulse.MAX_LOOKUPS - autonomyLookups : AutonomyMessage.NO_LOOKUP, spokenTo);

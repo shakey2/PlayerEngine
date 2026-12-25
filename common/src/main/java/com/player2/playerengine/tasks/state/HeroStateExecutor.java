@@ -214,7 +214,9 @@ public final class HeroStateExecutor implements DefaultStateExecutor {
             this.ticksUntilScan = Math.max(0, HeroGuardRuntimePolicy.SOFT_SCAN_INTERVAL_TICKS - 1);
             if (query.status() == LiveEntityQueryResult.QueryStatus.OK) {
                 clearScanAndTargetReasonOnOk();
-                if (query.target().isPresent() && bodyInsideHard) {
+                // Round 6 (A1 review): with her attack switch off after the guard order, she guards without chasing.
+                if (query.target().isPresent() && bodyInsideHard
+                        && (this.controller == null || this.controller.isAttackHostilesOn())) {
                     this.pursuit = this.pursuitFactory.create(query.target().orElseThrow(), this.anchorDimension,
                             new Vec3(this.anchor.x(), this.anchor.y(), this.anchor.z()), HERO_HARD_RADIUS);
                     this.activity = HeroGuardView.HeroGuardActivity.PURSUING;
