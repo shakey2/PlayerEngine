@@ -67,6 +67,9 @@ public final class AgenticCancelSelfTest {
     private static final List<String> STOP_ANSWER = List.of("message.playerengine.agent.owner_stop_ack[Ada]");
     private static final String GATHERED = "gathered 0 item(s): no eligible drops nearby";
     private static final String REPAIRED = "message.playerengine.recovery.repair_succeeded";
+    /** What she is doing right now. The player reads it only if the last line is 1.5 s old, so a slow PC shows more. */
+    private static final List<String> DOING = List.of("gathering loose ", "moving to ", "inventory full; ", "mining ",
+            "breaking ", "collecting ");
     /** The second line is the guard's own: there is nothing to scan in this empty world. */
     private static final List<String> GUARD_ANSWER = List.of("message.playerengine.autonomy.order_hero[Ada]",
             "message.playerengine.default_state.runtime.hero_scan_unavailable");
@@ -1284,8 +1287,7 @@ public final class AgenticCancelSelfTest {
             climb.stop(); // how a try that found no way ends
             settle(f);
             if (planned) requireTicket(f, TicketState.FAILED);
-            List<String> lines = new ArrayList<>(readable(f, told));
-            lines.removeIf(line -> line.startsWith("mining ") || line.endsWith("...")); // what she is doing
+            List<String> lines = readable(f, told);
             // Without the game's tags every ore asks for the best pickaxe.
             require(lines.equals(List.of("message.playerengine.mine.failed[block.minecraft.iron_ore,"
                     + " message.playerengine.mine.reason.no_diamond_pickaxe]")), "one line, the job's: " + lines);
@@ -1366,6 +1368,7 @@ public final class AgenticCancelSelfTest {
             lines.add(text(line.getContents() instanceof TranslatableContents outer
                     && outer.getKey().equals("message.playerengine.agent.progress_prefix") ? outer.getArgs()[1] : line));
         }
+        lines.removeIf(line -> line.endsWith("...") || DOING.stream().anyMatch(line::startsWith));
         return lines;
     }
 
