@@ -1,6 +1,18 @@
 package com.player2.playerengine.tasks.agentic;
 
 import com.player2.playerengine.agentic.AgenticRunRegistry;
+import com.player2.playerengine.agentic.AgenticSchemas;
+import com.player2.playerengine.agentic.resume.RecoveryCheckpoint;
+import com.player2.playerengine.agentic.resume.ReplayClass;
+import com.player2.playerengine.agentic.resume.ResourceEffect;
+import com.player2.playerengine.agentic.resume.ResourceKey;
+import com.player2.playerengine.agentic.resume.ResourceReceipt;
+import com.player2.playerengine.agentic.resume.ResourceSelector;
+import com.player2.playerengine.agentic.resume.RetryContract;
+import com.player2.playerengine.agentic.resume.StepRecoveryContract;
+import com.player2.playerengine.agentic.resume.YieldContract;
+import com.player2.playerengine.agentic.resume.minecraft.GatherLooseItemsLiveTaskRecoveryBridge;
+import com.player2.playerengine.agentic.resume.minecraft.LiveTaskRecoveryBridge;
 import com.player2.playerengine.agentic.steps.GatherLooseItemsParams;
 import com.player2.playerengine.commands.PickupDropsCommand;
 import com.player2.playerengine.commands.PickupDropsCommandSelfTest;
@@ -10,6 +22,7 @@ import com.player2.playerengine.tasks.base.TaskSuspensionCause;
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -32,11 +45,97 @@ public final class GatherLooseItemsTerminalReconcileSelfTest {
         repeatedReconcileAfterFinalizeChangesNothing();
         transientSuspensionKeepsRootAndSendsNoTerminal();
         failedFinalCheckIsNotACertainClaim();
+        anAttemptAfterAPauseEndsWithTheWholeStep();
+        everyAttemptHasItsOwnReceipts();
     }
 
     private static GatherLooseItemsTask newTask(AgenticRunRegistry.AgenticRunState runState) {
         return new GatherLooseItemsTask(
                 new GatherLooseItemsParams(16.0, 8, 4, 1.0, 30.0, true, List.of()), runState);
+    }
+
+    /** Three were confirmed before the pause. The new attempt runs out of time without another one: not a failure. */
+    private static void anAttemptAfterAPauseEndsWithTheWholeStep() throws Exception {
+        AgenticRunRegistry.AgenticRunState runState = newRunState();
+        GatherLooseItemsTask task = new GatherLooseItemsTask(
+                new GatherLooseItemsParams(16.0, 5, 3, 1.0, 30.0, true, List.of()), runState, 8, 4, 3L, 1);
+        pastTimeout(task);
+        task.onTick();
+        GatherLooseItemsTask.EndingFacts facts = task.endingFacts();
+        require(facts.ending() == GatherLooseItemsTask.Ending.PARTIAL && task.isFinished()
+                        && "gather partial: timeout after partial gather".equals(facts.playerLine()),
+                "the step has three items: " + facts);
+        require(runState.getGatherProgress().contains("gathered=3"), "progress: " + runState.getGatherProgress());
+        var saved = task.durableRecoveryCheckpoint(java.util.UUID.randomUUID(), Long.MAX_VALUE, 100L);
+        require(facts.acquired().isEmpty() && saved.acquiredReceipts().isEmpty()
+                        && saved.confirmedAcquiredUnits() == 3L,
+                "this attempt has no receipt of its own: " + facts + saved);
+    }
+
+    /**
+     * What the ticket saves of a pickup. The count of one attempt can still grow while its receipt keeps the same id;
+     * the next attempt picks up more of the same item under another id. Two kinds of item are two receipts.
+     */
+    @SuppressWarnings("unchecked")
+    private static void everyAttemptHasItsOwnReceipts() throws Exception {
+        List<String> items = List.of("minecraft:dirt", "minecraft:gravel");
+        List<ResourceEffect> outputs = new java.util.ArrayList<>();
+        for (String item : items) {
+            outputs.add(new ResourceEffect(UUID.randomUUID(), UUID.randomUUID(),
+                    new ResourceSelector.Exact(ResourceKey.simple("minecraft:item", item)),
+                    new YieldContract.BoundedLiveTarget(16L, 3, 16, new YieldContract.MinProgressPolicy(1L, 2)),
+                    16L, "playerengine:selftest_output_verifier"));
+        }
+        var contract = new StepRecoveryContract("gather", 0, AgenticSchemas.STEP_GATHER_LOOSE_ITEMS, 1, Map.of(),
+                List.of(), outputs, List.of(), ReplayClass.RECEIPT_GUARDED, RetryContract.none(),
+                "playerengine:selftest_checkpoint", "playerengine:selftest_reconciler");
+        var start = new RecoveryCheckpoint(UUID.randomUUID(), 0, "gather",
+                RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS, UUID.randomUUID(), Long.MAX_VALUE, 100L,
+                contract.checkpointCodecId(), contract.codecVersion(), Map.of(), List.of());
+        var task = new GatherLooseItemsTask(
+                new GatherLooseItemsParams(16.0, 8, 4, 1.0, 30.0, true, items), newRunState());
+        Field field = GatherLooseItemsTask.class.getDeclaredField("confirmedAcquired");
+        field.setAccessible(true);
+        var acquired = (Map<String, Integer>) field.get(task);
+        require(task.prepareForTransientResume(TaskSuspensionCause.HIGHER_PRIORITY_CHAIN), "the gather pauses");
+        task.afterChildrenStopped();
+        UUID operation = UUID.randomUUID();
+        UUID execution = UUID.randomUUID();
+        var bridge = new GatherLooseItemsLiveTaskRecoveryBridge();
+        java.util.function.Function<RecoveryCheckpoint, LiveTaskRecoveryBridge.CaptureResult> capture = current ->
+                bridge.capture(task, new LiveTaskRecoveryBridge.CaptureRequest(
+                        operation, execution, contract, current, Long.MAX_VALUE, 100L, "scheduler_preemption"));
+
+        acquired.put("minecraft:dirt", 3);
+        var three = capture.apply(start);
+        acquired.put("minecraft:dirt", 5);
+        acquired.put("minecraft:gravel", 1);
+        var five = capture.apply(start);
+        require(three.receipts().size() == 1 && units(three.receipts().get(0)) == 3L, "three: " + three);
+        require(five.receipts().size() == 2 && five.checkpoint().settledReceipts().equals(five.receipts())
+                        && !five.receipts().get(0).receiptId().equals(five.receipts().get(1).receiptId()),
+                "two kinds, two receipts: " + five);
+        ResourceReceipt grown = five.receipts().stream()
+                .filter(receipt -> receipt.receiptId().equals(three.receipts().get(0).receiptId()))
+                .findFirst().orElseThrow(() -> new AssertionError("the receipt of this attempt changed its id: " + five));
+        require(units(grown) == 5L, "the same receipt with the new count: " + grown);
+
+        var saved = five.checkpoint();
+        acquired.clear(); // what a new task starts with
+        acquired.put("minecraft:dirt", 2);
+        var next = capture.apply(new RecoveryCheckpoint(saved.checkpointId(), saved.cursor(), saved.activeStepId(),
+                saved.phase(), UUID.randomUUID(), saved.hardDeadlineEpochMs(), saved.remainingActiveTickBudget(),
+                saved.checkpointCodecId(), saved.checkpointCodecVersion(), saved.state(), saved.settledReceipts()));
+        require(next.receipts().size() == 1 && units(next.receipts().get(0)) == 2L
+                        && next.checkpoint().settledReceipts().size() == 3
+                        && next.checkpoint().settledReceipts().stream().mapToLong(receipt -> units(receipt)).sum() == 8L,
+                "the next attempt adds its own two: " + next);
+        require(five.frozenIdentityFingerprints().size() == 1 && next.frozenIdentityFingerprints().isEmpty(),
+                "the ticket gets the step's identity once: " + five + next);
+    }
+
+    private static long units(ResourceReceipt receipt) {
+        return ((ResourceReceipt.ResourceDelta) receipt.payload()).units();
     }
 
     private static AgenticRunRegistry.AgenticRunState newRunState() {
@@ -222,6 +321,7 @@ public final class GatherLooseItemsTerminalReconcileSelfTest {
         GatherLooseItemsTask.EndingFacts facts = task.endingFacts();
         require(facts.ending() == GatherLooseItemsTask.Ending.FAILED && "interrupted".equals(facts.reason()),
                 "operator stop keeps interruption semantics");
+        require(facts.playerLine() == null, "whoever stopped it tells the player, not the gather: " + facts);
         String ai = aiFor(task, runState, StepState.FAILED, "CANCELLED_OPERATOR:stop");
         System.out.println("GatherLooseItemsTerminalReconcileSelfTest stop: " + ai);
         require(ai.contains("interrupted (stopped on request)"), "stop named");
@@ -294,6 +394,7 @@ public final class GatherLooseItemsTerminalReconcileSelfTest {
         require(end.ending() == GatherLooseItemsTask.Ending.FAILED && "cancelled".equals(end.reason())
                         && Map.of("minecraft:stick", 2).equals(end.acquired()),
                 "abandoned root finalizes once with its counts: " + end);
+        require(end.playerLine() == null, "a cancelled gather is not told as a failure: " + end);
         String ai = aiFor(task, runState, StepState.FAILED, "CANCELLED_OPERATOR");
         require(ai.contains("Picked up 2 item(s): 2x minecraft:stick"), "AI sees the kept counts: " + ai);
     }

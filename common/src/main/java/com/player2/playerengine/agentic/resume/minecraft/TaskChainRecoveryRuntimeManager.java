@@ -87,6 +87,7 @@ import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TaskSuspensionCause;
 import com.player2.playerengine.tasks.agentic.GatherLooseItemsTask;
 import com.player2.playerengine.tasks.cooking.FurnaceStateReader;
+import com.player2.playerengine.tasks.farming.FarmFeedback;
 import com.player2.playerengine.tasks.farming.FarmPlotRepairPlan;
 import com.player2.playerengine.tasks.construction.schematic.SchematicFeedback;
 import net.minecraft.core.BlockPos;
@@ -686,6 +687,7 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
                             result.ticket().state(), result.ticket().checkpoint().current() == null
                                     ? -1 : result.ticket().checkpoint().current().cursor(),
                             result.ticket().checkpoint().originalResumeCursor())) {
+                        liveSession.repairTold = true;
                         liveSession.notifier.notifyFirst(RecoveryStatusNotifier.Notice.REPAIR_SUCCEEDED);
                     }
                 });
@@ -1364,11 +1366,9 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
         boolean failureTold = stopped != null && stopped.context.runState().isFailureToldToPlayer()
                 && ticket.completion().terminalOutcome().terminalState() == ChainTicketState.FAILED;
         if (!droppedByStop && !failureTold && playerOutboxDelivered.add(attempting.receiptId())) {
-            String reason = ticket.completion().outbox().playerReasonToken();
-            target.controller.reportAgenticProgress(
-                    truth == null ? playerTerminalComponent(reason)
-                            : SchematicFeedback.terminalPlayer(truth),
-                    true);
+            for (Component line : terminalPlayerLines(ticket, stopped != null && stopped.repairTold)) {
+                target.controller.reportAgenticProgress(line, true);
+            }
         }
         ConversationHistory.AppendOnceResult result = target.destination.enqueueRecoveryFeedbackOnce(
                 attempting.receiptId(), truth == null
@@ -1907,6 +1907,36 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
     static String terminalCallbackReason(ChainTicket.TerminalOutcome outcome) {
         Objects.requireNonNull(outcome, "outcome");
         return outcome.terminalState() == ChainTicketState.SUCCEEDED ? "" : outcome.reasonToken();
+    }
+
+    /**
+     * What the player still has to hear when a saved plan ends. The steps of a successful plan have told their results
+     * already, so a plain success adds nothing. A farm has not: only a plan without a ticket tells its result. A plan
+     * that the ticket records as repaired says so, unless the player heard it when the plan went on.
+     */
+    static List<Component> terminalPlayerLines(ChainTicket ticket, boolean repairTold) {
+        ChainTicket.CompletionOutbox outbox = ticket.completion().outbox();
+        if (outbox.truth() != null) return List.of(SchematicFeedback.terminalPlayer(outbox.truth()));
+        if (ticket.completion().terminalOutcome().terminalState() != ChainTicketState.SUCCEEDED) {
+            return List.of(playerTerminalComponent(outbox.playerReasonToken()));
+        }
+        List<Component> lines = new ArrayList<>();
+        for (StepRecoveryContract step : ticket.plan().snapshot().steps()) {
+            if (AgenticSchemas.STEP_SETUP_FARM.equals(step.kind())
+                    && step.canonicalArgs().get("center") instanceof TypedValue.CoordinateValue center) {
+                lines.add(Component.translatable("message.playerengine.farming.setup.ready",
+                        FarmFeedback.formatCenter(new BlockPos(center.x(), center.y(), center.z()))));
+            }
+        }
+        if (!repairTold && repaired(ticket.recovery().retryBudget())) {
+            lines.add(playerTerminalComponent(outbox.playerReasonToken()));
+        }
+        return lines;
+    }
+
+    /** A repair leaves a round and its attempts. A pause for a fight leaves only fingerprints, which do not count. */
+    private static boolean repaired(RecoveryRetryBudget budget) {
+        return budget.recoveryRounds() > 0 || budget.totalExecutions() > 0;
     }
 
     private static Component playerTerminalComponent(String reason) {
@@ -2682,6 +2712,7 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
         private final boolean retainedSchematic;
         private volatile ChainTicket.TerminalOutcome pendingOutcome;
         private volatile String stopReasonToken;
+        private volatile boolean repairTold;
 
         private Session(PlayerEngineController controller, AgenticExecutionContext context,
                          AgentConversationData destination, BiConsumer<Boolean, String> onTerminal,

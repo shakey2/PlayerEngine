@@ -471,6 +471,7 @@ final class AutonomyFixture implements AutoCloseable {
     static final class World extends ServerLevel {
         Server server; ResourceKey<Level> key; EmptyChunks chunks; BlockPos fireCell; BlockPos solidCell;
         net.minecraft.world.level.block.entity.ChestBlockEntity chest;
+        List<Entity> drops; // null: nothing lies on the ground
         net.minecraft.world.level.dimension.DimensionType type;
         net.minecraft.world.level.border.WorldBorder border;
         private World() { super(null, null, null, null, null, null, null, false, 0, null, false, null); }
@@ -501,7 +502,11 @@ final class AutonomyFixture implements AutoCloseable {
         @Override public long getGameTime() { return server.ticks; }
         @Override public long getDayTime() { return 1000; }
         @Override public List<ServerPlayer> players() { return server.people.getPlayers(); }
-        @Override public Iterable<Entity> getAllEntities() { return server.people.getPlayers().stream().map(p -> (Entity) p).toList(); }
+        @Override public Iterable<Entity> getAllEntities() {
+            List<Entity> all = new ArrayList<>(server.people.getPlayers());
+            if (drops != null) all.addAll(drops);
+            return all;
+        }
         @Override public Entity getEntity(UUID id) {
             var controller = PlayerEngineController.staticControllers.get(id);
             return controller != null && controller.getWorld() == this ? controller.getEntity() : server.people.getPlayer(id);
