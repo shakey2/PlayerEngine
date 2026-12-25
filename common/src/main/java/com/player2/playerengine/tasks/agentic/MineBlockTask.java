@@ -1316,12 +1316,15 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
             // The nearest drop of this break (a wrong-tool break is handled above, so the drop is whatever the loot
             // table produced). The stone that was dug away before it lies around here too.
             double pickupRadius = Math.min(8.0, params.radius());
+            // She breaks blocks within reach, but a fight can end far away. The drop lies at the block then, not around her.
+            if (activePos != null && !activePos.closerToCenterThan(origin, 6.0)) origin = Vec3.atCenterOf(activePos);
+            Vec3 around = origin;
             Set<Item> usual = usualDrops();
             Optional<ItemEntity> nearby = this.controller.getEntityTracker()
-                    .getItemDropsWithin(origin, pickupRadius, e -> !e.isRemoved() && fromThisBreak(usual, e))
+                    .getItemDropsWithin(around, pickupRadius, e -> !e.isRemoved() && fromThisBreak(usual, e))
                     .stream()
                     .min(java.util.Comparator.comparing((ItemEntity e) -> !usual.contains(e.getItem().getItem()))
-                            .thenComparingDouble(e -> e.distanceToSqr(origin)));
+                            .thenComparingDouble(e -> e.distanceToSqr(around)));
             ticksSinceBreak++;
             if (nearby.isEmpty()) {
                 // Nothing left to pick up for this break — settle briefly, then continue mining.
@@ -1334,7 +1337,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
                     return null;
                 }
                 // minedTotal already counted at break.
-                finishHarvestReceipt(HarvestStatus.NO_OUTPUT_SEEN, null, 0L);
+                finishDropNotSeen();
                 activePos = null;
                 activeBlockId = null;
                 updateProgress();
@@ -1353,6 +1356,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
             pickupPreCount = this.controller.getItemStorage().getItemCount(item);
             pickupExpected = count;
             pickupTarget = target;
+            if (runState != null) runState.setMineDropBaseline(pickupPreCount);
             observeHarvestOutput(item, count);
             pickupChild = new PickupDroppedItemTask(new ItemTarget(item, count), true);
             report("collecting " + ItemHelper.stripItemName(item) + " drop", false);
@@ -1423,9 +1427,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
                 lostDrops++;
                 // Best-effort per-block progress line (report() is throttle- and terminal-gated; the
                 // TERMINAL dual-audience report is the truthfulness carrier, not this line).
-                report("broke " + describeTarget() + " but the drop is unreachable ("
-                        + (gone ? "gone — destroyed or taken by another entity" : "fell into water/void")
-                        + ") — lost the drop, moving on.", true);
+                reportLostDrop(gone);
                 updateProgress();
                 this.phase = Phase.FINDING_BLOCK;
                 setDebugState(phase.name());
@@ -1448,13 +1450,33 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         activeBlockId = null;
         settleStartMs = -1L; // stale-timer guard for the next break.
         lostDrops++;
-        report("broke " + describeTarget() + " but the drop is unreachable ("
-                + (gone ? "gone — destroyed or taken by another entity" : "fell into water/void")
-                + ") — lost the drop, moving on.", true);
+        reportLostDrop(gone);
         updateProgress();
         this.phase = Phase.FINDING_BLOCK;
         setDebugState(phase.name());
         return null;
+    }
+
+    /** No drop lies there. She may have seen it before a fight: then she has it by now, or it is lost. */
+    private void finishDropNotSeen() {
+        var seen = pendingHarvestSequence < 0 ? null : harvestReceipts.get(pendingHarvestSequence);
+        int before = runState == null ? -1 : runState.getMineDropBaseline();
+        if (seen == null || seen.status() != HarvestStatus.OUTPUT_OBSERVED || before < 0) {
+            finishHarvestReceipt(HarvestStatus.NO_OUTPUT_SEEN, null, 0L);
+            return;
+        }
+        Item item = BuiltInRegistries.ITEM.get(ResourceLocation.tryParse(seen.outputItemId()));
+        boolean hers = controller.getItemStorage().getItemCount(item) - before >= seen.outputUnits();
+        finishHarvestReceipt(hers ? HarvestStatus.CREDITED : HarvestStatus.LOST_OUTPUT, seen.outputItemId(), seen.outputUnits());
+        if (hers) return;
+        lostDrops++;
+        reportLostDrop(true);
+    }
+
+    private void reportLostDrop(boolean gone) {
+        report("broke " + describeTarget() + " but the drop is unreachable ("
+                + (gone ? "gone — destroyed or taken by another entity" : "fell into water/void")
+                + ") — lost the drop, moving on.", true);
     }
 
     /** An item that this block leaves behind, or anything as young as the break: a mod may have changed the loot. */

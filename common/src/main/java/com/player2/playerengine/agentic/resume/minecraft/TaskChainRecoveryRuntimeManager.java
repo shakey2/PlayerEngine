@@ -520,7 +520,9 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
             // The plan is over and only its result is under way: this stop is for what came after it.
             if (session.durableStopCompleted.get()) return false;
             session.jobsAtStop = controller.getUserTaskChain().jobsAskedFor();
+            session.statesAtStop = controller.defaultStatesAskedFor();
             session.stopReasonToken = bounded(reasonToken);
+            port.refuseNextStep(operationId);
         }
         runtime.runtimes().get(operationId).ifPresent(entry -> entry.gate().close());
         submitTerminal(operationId, () -> runtime.cancelAsync(
@@ -1682,6 +1684,10 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
                     // "stop; goto ...": the stop is for the work that was there, not for what she was told after it.
                     && session.jobsAtStop == session.controller.getUserTaskChain().jobsAskedFor()) {
                 session.controller.completeDurableStop(stopReason);
+                // "stop", then "follow me": the state isn't part of the old work either.
+                if (session.statesAtStop != session.controller.defaultStatesAskedFor()) {
+                    session.controller.getTaskRunner().enable();
+                }
             }
             if (session.callbackDelivered.compareAndSet(false, true) && session.onTerminal != null) {
                 Runnable report = () -> session.onTerminal.accept(outcome.terminalState() == ChainTicketState.SUCCEEDED,
@@ -1802,7 +1808,8 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
     }
 
     static boolean terminalStopMayRun(AtomicBoolean completed, String stopReasonToken) {
-        return stopReasonToken != null && completed.compareAndSet(false, true);
+        // Also marked without a stop: the plan's work is over, and a stop that comes later is for what she does then.
+        return completed.compareAndSet(false, true) && stopReasonToken != null;
     }
 
     static TicketOutboxDispatcher.DeliveryRecord recoverOrphanedOutboxDelivery(
@@ -2740,6 +2747,8 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
         private volatile String stopReasonToken;
         /** {@link com.player2.playerengine.chains.UserTaskChain#jobsAskedFor} when that stop was asked for. */
         private volatile int jobsAtStop;
+        /** {@link PlayerEngineController#defaultStatesAskedFor} at that moment. */
+        private volatile int statesAtStop;
         private volatile boolean repairTold;
 
         private Session(PlayerEngineController controller, AgenticExecutionContext context,

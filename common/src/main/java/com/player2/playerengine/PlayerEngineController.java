@@ -143,6 +143,7 @@ public class PlayerEngineController {
    private volatile MinecraftServer defaultStateServer;
    /** Runtime ordering only; never a persisted policy revision. */
    private volatile long defaultStateStopGeneration;
+   private volatile int defaultStatesAskedFor;
    private TaskStepExecutorAdapter stepExecutorAdapter;
    private FoodChain foodChain;
    private MobDefenseChain mobDefenseChain;
@@ -993,6 +994,17 @@ public class PlayerEngineController {
       }
       completeDurableStop(trackedStepCancelReason == null
             ? "cancelled" : trackedStepCancelReason.name().toLowerCase(java.util.Locale.ROOT));
+   }
+
+   /** Counts the default states she was told to take, for the late stop of a saved plan. */
+   public int defaultStatesAskedFor() {
+      return this.defaultStatesAskedFor;
+   }
+
+   /** Somebody told her to follow, to guard or to stay: that ends an earlier stop. */
+   public void resumeForDefaultState() {
+      this.defaultStatesAskedFor++;
+      this.getTaskRunner().enable();
    }
 
    /** Durable admission may retain cleanup/outbox ownership after accepting this stop. */
@@ -1989,6 +2001,8 @@ public class PlayerEngineController {
       ConversationManager.getOrCreateEventQueueData(this).setEnabled(enabled);
 
       if (!enabled) {
+         // A saved plan that waits for the end of a fight has no task here to cancel, and would come back.
+         requestDurableStop(StopReason.CANCELLED_OPERATOR.name().toLowerCase(java.util.Locale.ROOT));
          this.getUserTaskChain().cancel(this);
          this.getTaskRunner().disable();
       }

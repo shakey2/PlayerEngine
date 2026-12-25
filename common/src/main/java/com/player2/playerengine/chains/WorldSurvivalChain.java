@@ -8,6 +8,7 @@ import com.player2.playerengine.tasks.movement.EnterNetherPortalTask;
 import com.player2.playerengine.tasks.movement.EscapeFromLavaTask;
 import com.player2.playerengine.tasks.movement.GetToBlockTask;
 import com.player2.playerengine.tasks.movement.SafeRandomShimmyTask;
+import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TaskRunner;
 import com.player2.playerengine.util.ItemTarget;
 import com.player2.playerengine.util.helpers.LookHelper;
@@ -145,8 +146,9 @@ public class WorldSurvivalChain extends SingleTaskChain {
    }
 
    private boolean isStuckInNetherPortal() {
-      return WorldHelper.isInNetherPortal(this.controller)
-         && !this.controller.getUserTaskChain().getCurrentTask().thisOrChildSatisfies(task -> task instanceof EnterNetherPortalTask);
+      if (!WorldHelper.isInNetherPortal(this.controller)) return false;
+      Task job = this.controller.getUserTaskChain().getCurrentTask(); // null without a job: then she isn't here on purpose
+      return job == null || !job.thisOrChildSatisfies(task -> task instanceof EnterNetherPortalTask);
    }
 
    @Override

@@ -180,6 +180,12 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         return session != null && session.jobsSeen != session.controller.getUserTaskChain().jobsAskedFor();
     }
 
+    /** A stop was asked for. The step that is being saved right now must not begin. */
+    void refuseNextStep(UUID operationId) {
+        Session session = sessions.get(operationId);
+        if (session != null) session.stopAskedFor = true;
+    }
+
     /** Registers the per-operation schematic bridge; the durable ticket remains the authority. */
     public boolean registerSchematicBridge(
             UUID operationId,
@@ -761,7 +767,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         AutonomyRun run = session.context.runState().autonomyRun();
         // A stop or another job came after the ticket was saved: the operation ends here, before any task can say that
         // it failed, and it leaves the other job alone.
-        if (run.dropped() || superseded(root.operationId())) return PortResult.failed("cancelled");
+        if (run.dropped() || session.stopAskedFor || superseded(root.operationId())) return PortResult.failed("cancelled");
         if (session.activeHandle != null && session.activeHandle != handle) {
             closeSchematicCapability(session.activeHandle);
         }
@@ -3113,6 +3119,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         private final Map<UUID, Handle> handles = new HashMap<>();
         /** {@link com.player2.playerengine.chains.UserTaskChain#jobsAskedFor} when this plan came or had the chain last. */
         private int jobsSeen;
+        private volatile boolean stopAskedFor;
         private Handle activeHandle;
         private String activeReservationStep;
         private UUID activeReservationAttempt;

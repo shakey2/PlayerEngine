@@ -776,7 +776,7 @@ public final class CompanionDefaultStateService implements AutoCloseable {
             return this.probe == null ? this.chain.applyPersistedPolicy(policy) : this.probe.apply(policy);
         }
         void resumeAutomation() {
-            if (this.probe == null) this.controller.getTaskRunner().enable();
+            if (this.probe == null) this.controller.resumeForDefaultState();
             else this.probe.resumeAutomation();
         }
         void detach() {

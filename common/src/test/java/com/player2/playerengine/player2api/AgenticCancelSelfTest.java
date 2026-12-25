@@ -118,6 +118,10 @@ public final class AgenticCancelSelfTest {
                 run(failures, "mining, all done as the time ends" + when, () -> allDoneAsTheTimeEnds(fight));
                 run(failures, "mining, her drop is in an unloaded chunk, lost one: " + fight, () -> aDropInAnUnloadedChunk(fight));
             }
+            run(failures, "mining, the drop is taken in a fight", AgenticCancelSelfTest::theDropIsTakenInAFight);
+            run(failures, "mining, she takes the drop in a fight", AgenticCancelSelfTest::sheTakesTheDropInAFight);
+            run(failures, "mining, a fight far away from the drop", AgenticCancelSelfTest::aFightFarFromTheDrop);
+            run(failures, "mining, a fight before she sees the drop", AgenticCancelSelfTest::aFightBeforeSheSeesTheDrop);
             run(failures, "mining, no pickaxe after a fight", AgenticCancelSelfTest::noPickaxeAfterAFight);
             run(failures, "mining falls short, then a gather", AgenticCancelSelfTest::aShortMineBeforeAnotherStep);
             for (String kind : SAVED_PLANS) {
@@ -133,8 +137,20 @@ public final class AgenticCancelSelfTest {
                                 () -> aNewJobInTheMessageOfTheStop(kind, fight, again));
                     }
                     run(failures, "stop and a nod" + when, () -> aNodInTheMessageOfTheStop(kind, fight));
+                    run(failures, "stop, then follow" + when, () -> aStateAfterTheStop(kind, fight, CompanionDefaultState.FOLLOW_OWNER));
+                    run(failures, "stop, then follow, then a job" + when, () -> aStateAndAJobAfterTheStop(kind, fight));
+                    run(failures, "follow, then stop" + when, () -> aStateBeforeTheStop(kind, fight));
+                    run(failures, "chat off" + when, () -> chatOffEndsAPlan(kind, fight));
+                }
+                for (boolean second : new boolean[]{false, true}) {
+                    String when = (second ? " before the second step, " : " before the first step, ") + kind;
+                    run(failures, "stop" + when, () -> aStopBeforeAStep(kind, second, false));
+                    run(failures, "stop and a new job" + when, () -> aStopBeforeAStep(kind, second, true));
                 }
             }
+            run(failures, "stop, then guard", () -> aStateAfterTheStop("mine_block", true, CompanionDefaultState.HERO));
+            run(failures, "stop, then stay", () -> aStateAfterTheStop("mine_block", false, CompanionDefaultState.IDLE));
+            run(failures, "the first stop as a result is saved", AgenticCancelSelfTest::theFirstStopIsForTheNewJob);
             run(failures, "a meal right after a fight", () -> aMealRightAfterAFight(false));
             run(failures, "a meal right after a fight over a drop", () -> aMealRightAfterAFight(true));
             run(failures, "a fight of one tick", AgenticCancelSelfTest::aFightOfOneTick);
@@ -527,6 +543,61 @@ public final class AgenticCancelSelfTest {
         }
     }
 
+    /** The last of two is broken and she goes for its drop. Then a fight comes, and somebody else takes the drop. */
+    private static void theDropIsTakenInAFight() throws Exception {
+        try (var f = mining(2)) {
+            var run = planRun(f);
+            breakAndTake(f, new BlockPos(1, 64, 1));
+            pauseForAFight(f, breakOre(f, new BlockPos(1, 64, 2)));
+            for (int i = 0; i < 400 && !run.getMineProgress().contains("lostDrops=1 "); i++) {
+                f.ticks(1);
+                Thread.sleep(2); // she waits half a second for the drop
+            }
+            int told = f.owner.lines.size();
+            requirePartOfTheMine(f, run, told, "partial_drops_lost[2,", 2, 1,
+                    "mined 2 of 2 matching block(s); 1 drop(s) could not be reached and are lost");
+        }
+    }
+
+    /** The same, but she walks over the drop herself as she fights. */
+    private static void sheTakesTheDropInAFight() throws Exception {
+        try (var f = mining(2)) {
+            var run = planRun(f);
+            breakAndTake(f, new BlockPos(1, 64, 1));
+            ItemEntity ore = breakOre(f, new BlockPos(1, 64, 2));
+            int told = f.owner.lines.size();
+            var fight = startFight(f);
+            pickUp(f, ore);
+            fight.on = false;
+            requireMineSuccess(f, run, told, "success[2,", 2);
+        }
+    }
+
+    /** The fight ends 30 blocks away from the drop. She goes back for it. */
+    private static void aFightFarFromTheDrop() throws Exception {
+        try (var f = mining(1)) {
+            var run = planRun(f);
+            ItemEntity ore = breakOre(f, new BlockPos(1, 64, 1));
+            AutonomyFixture.set(f.body, "position", new net.minecraft.world.phys.Vec3(30, 64, 0));
+            pauseForAFight(f, null);
+            int told = f.owner.lines.size();
+            takeOre(f, ore);
+            requireMineSuccess(f, run, told, "success[1,", 1);
+        }
+    }
+
+    /** The block has just been broken when the fight comes. */
+    private static void aFightBeforeSheSeesTheDrop() throws Exception {
+        try (var f = mining(1)) {
+            var run = planRun(f);
+            ItemEntity ore = justBroken(f, new BlockPos(1, 64, 1));
+            pauseForAFight(f, null);
+            int told = f.owner.lines.size();
+            takeOre(f, ore);
+            requireMineSuccess(f, run, told, "success[1,", 1);
+        }
+    }
+
     /** The plan goes on after a mine that fell short, and the model still hears of the mine. */
     private static void aShortMineBeforeAnotherStep() throws Exception {
         try (var f = running(planned(false, mine(3, "mine_block", "gather_loose_items")))) {
@@ -553,6 +624,12 @@ public final class AgenticCancelSelfTest {
 
     /** This world has nothing to dig: the block at {@code pos} counts as just broken, and she goes for its drop. */
     private static ItemEntity breakOre(AutonomyFixture f, BlockPos pos) throws Exception {
+        ItemEntity ore = justBroken(f, pos);
+        requireGoesForTheDrop(f);
+        return ore;
+    }
+
+    private static ItemEntity justBroken(AutonomyFixture f, BlockPos pos) throws Exception {
         var mine = (MineBlockTask) f.controller.getUserTaskChain().getCurrentTask();
         AutonomyFixture.set(mine, "activePos", pos);
         AutonomyFixture.set(mine, "activeBlockId", "minecraft:iron_ore");
@@ -560,9 +637,7 @@ public final class AgenticCancelSelfTest {
         var broken = MineBlockTask.class.getDeclaredMethod("countBrokenBlock");
         broken.setAccessible(true);
         broken.invoke(mine);
-        ItemEntity ore = drop(f, Items.IRON_ORE, 1);
-        requireGoesForTheDrop(f);
-        return ore;
+        return drop(f, Items.IRON_ORE, 1);
     }
 
     private static void takeOre(AutonomyFixture f, ItemEntity ore) throws Exception {
@@ -1004,6 +1079,121 @@ public final class AgenticCancelSelfTest {
         }
     }
 
+    /** "Stop", then "follow me" a moment later. The old plan's end is still being saved, and she follows after it, too. */
+    private static void aStateAfterTheStop(String kind, boolean fighting, CompanionDefaultState state) throws Exception {
+        try (var f = savedWithoutAutonomy(kind)) {
+            var run = planRun(f);
+            var fight = fighting ? startFight(f) : null;
+            ownerStop(f);
+            take(f, state);
+            require(!run.isTerminal(), "the plan's end is still being saved");
+            if (fighting) fight.on = false;
+            requireTicket(f, TicketState.CANCELLED);
+            settle(f);
+            require(f.controller.getUserTaskChain().getCurrentTask() == null, "nothing of the plan is left " + log(f));
+            require(body(f) == ACTIVE.get(state) && f.controller.getTaskRunner().isActive(), state + " holds: " + body(f));
+            ownerStop(f);
+            settle(f);
+            requireStopped(f);
+        }
+    }
+
+    private static void aStateAndAJobAfterTheStop(String kind, boolean fighting) throws Exception {
+        try (var f = savedWithoutAutonomy(kind)) {
+            var fight = fighting ? startFight(f) : null;
+            ownerStop(f);
+            take(f, CompanionDefaultState.FOLLOW_OWNER);
+            goThere(f);
+            requireLeftToTheNewJob(f, fight, false);
+            requireTicket(f, TicketState.CANCELLED);
+            f.controller.getUserTaskChain().cancel(f.controller);
+            f.ticks(5);
+            require(body(f) == ACTIVE.get(CompanionDefaultState.FOLLOW_OWNER), "she follows after the job: " + body(f));
+        }
+    }
+
+    /** Only what comes after the stop holds. */
+    private static void aStateBeforeTheStop(String kind, boolean fighting) throws Exception {
+        try (var f = savedWithoutAutonomy(kind)) {
+            var fight = fighting ? startFight(f) : null;
+            take(f, CompanionDefaultState.FOLLOW_OWNER);
+            ownerStop(f);
+            if (fighting) fight.on = false;
+            requireTicket(f, TicketState.CANCELLED);
+            settle(f);
+            requireStopped(f);
+        }
+    }
+
+    /** As the button in her screen does it. */
+    private static void take(AutonomyFixture f, CompanionDefaultState state) {
+        var result = f.controller.transitionDefaultState(state, "self_test", UUID.randomUUID());
+        require(result.outcome() != com.player2.playerengine.state.CompanionDefaultStateTransitionResult.Outcome.REJECTED,
+                state + " is accepted: " + result);
+    }
+
+    /** The plan's first or next step is being saved when the stop comes. It must not begin any more. */
+    private static void aStopBeforeAStep(String kind, boolean second, boolean newJob) throws Exception {
+        try (var f = withoutAutonomy(second ? mine(3, "gather_loose_items", kind) : mine(3, kind))) {
+            var run = planRun(f);
+            if (second) {
+                running(f);
+                for (int i = 0; i < 4_000 && f.controller.getUserTaskChain().getCurrentTask() != null; i++) {
+                    Thread.sleep(2);
+                    f.ticks(1);
+                }
+            }
+            require(f.controller.getUserTaskChain().getCurrentTask() == null, "no step yet");
+            ownerStop(f);
+            if (newJob) {
+                goThere(f);
+                requireLeftToTheNewJob(f, null, false);
+            } else {
+                settle(f);
+                requireStopped(f);
+            }
+            requireTicket(f, TicketState.CANCELLED);
+            require(run.toSnapshot().state().equals("cancelled"), "the plan ended as " + run.toSnapshot());
+        }
+    }
+
+    /** The plan has ended, its result is still being saved, and she has a new job. Her first stop is for that job. */
+    private static void theFirstStopIsForTheNewJob() throws Exception {
+        try (var f = running(false, "gather_loose_items")) {
+            var run = planRun(f);
+            for (int i = 0; i < 4_000 && !run.isTerminal(); i++) {
+                f.ticks(1);
+                Thread.sleep(2);
+            }
+            require(TaskChainRecoveryRuntimeManager.hasSavedPlan(f.controller), "the result is still being saved");
+            goThere(f);
+            ownerStop(f);
+            require(f.controller.getUserTaskChain().getCurrentTask() == null && !f.controller.getTaskRunner().isActive(),
+                    "the stop doesn't wait for the old plan");
+            settle(f);
+            requireStopped(f);
+        }
+    }
+
+    /** {@code chatclef off} ends a plan that waits for a fight like one that runs. Nothing of it is there after "on". */
+    private static void chatOffEndsAPlan(String kind, boolean fighting) throws Exception {
+        try (var f = savedWithoutAutonomy(kind)) {
+            var run = planRun(f);
+            var fight = fighting ? startFight(f) : null;
+            f.controller.setChatClefEnabled(false);
+            if (fighting) fight.on = false;
+            requireTicket(f, TicketState.CANCELLED);
+            settle(f);
+            require(run.toSnapshot().state().equals("cancelled"), "the plan ended as " + run.toSnapshot());
+            requireStopped(f);
+            f.controller.setChatClefEnabled(true);
+            f.controller.getTaskRunner().enable(); // as the next order does
+            settle(f);
+            require(f.controller.getUserTaskChain().getCurrentTask() == null
+                    && !TaskChainRecoveryRuntimeManager.hasSavedPlan(f.controller), "the plan doesn't come back " + log(f));
+        }
+    }
+
     private static void requireStopped(AutonomyFixture f) {
         require(f.controller.getUserTaskChain().getCurrentTask() == null && !f.controller.getTaskRunner().isActive(),
                 "the stop ends everything " + log(f));
@@ -1201,6 +1391,26 @@ public final class AgenticCancelSelfTest {
             }
             require(f.controller.getUserTaskChain().hasActiveForegroundTask(), "the step runs " + log(f));
             f.ticks(1);
+            return f;
+        } catch (Exception | AssertionError failure) {
+            f.close();
+            throw failure;
+        }
+    }
+
+    private static AutonomyFixture savedWithoutAutonomy(String kind) throws Exception {
+        var f = running(withoutAutonomy(mine(3, kind)));
+        if (kind.equals("mine_block")) f.placeChest(new BlockPos(500, 64, 500));
+        return f;
+    }
+
+    /** The planner has just answered with this plan, and autonomous mode is off. */
+    private static AutonomyFixture withoutAutonomy(String plan) throws Exception {
+        var f = new AutonomyFixture();
+        try {
+            meet(f);
+            switchTo(f, false);
+            release(f, plan(f, false, plan));
             return f;
         } catch (Exception | AssertionError failure) {
             f.close();
