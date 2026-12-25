@@ -476,6 +476,33 @@ public class LLMCompleter {
      */
     /**
      * As {@link #processToJsonAfter(Submission, Player2APIService, ConversationHistory, Consumer, Consumer, boolean,
+     * AiTaskClass, Player2Feature)}, carrying a command decision's chat-slot reservation into the request's budget check,
+     * as {@link #processToJson(Player2APIService, ConversationHistory, Consumer, Consumer, boolean, AiTaskClass,
+     * Player2Feature, ChatSlotReservation)} does (round 5: her step handed over from its want). A null reservation is the
+     * plain overload.
+     */
+    public Submission processToJsonAfter(
+            Submission predecessor,
+            Player2APIService player2apiService,
+            ConversationHistory history,
+            Consumer<JsonObject> extOnLLMResponse,
+            Consumer<String> extOnErrMsg,
+            boolean isConversation,
+            AiTaskClass taskClass,
+            Player2Feature feature,
+            @Nullable ChatSlotReservation reservation) {
+        if (reservation == null) {
+            return processToJsonAfter(predecessor, player2apiService, history, extOnLLMResponse, extOnErrMsg,
+                    isConversation, taskClass, feature);
+        }
+        Objects.requireNonNull(feature, "feature");
+        return process(player2apiService, history, extOnLLMResponse, extOnErrMsg,
+                h -> player2apiService.completeConversation(h, taskClass, feature, reservation), isConversation,
+                predecessor, 0, reservation, null);
+    }
+
+    /**
+     * As {@link #processToJsonAfter(Submission, Player2APIService, ConversationHistory, Consumer, Consumer, boolean,
      * AiTaskClass, Player2Feature)}, under a governing absolute {@link System#nanoTime()} deadline (a command
      * decision's guarded recovery): the continuation is never started after it, its watchdog fires no later, and a reply
      * returning after it is never forwarded.

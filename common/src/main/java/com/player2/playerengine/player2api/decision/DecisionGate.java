@@ -61,6 +61,8 @@ public final class DecisionGate {
         final Map<String, CriteriaFormat> criteriaFormats = new HashMap<>();
         long windowStartMs;
         int windowSlots;
+        /** Slots of this window taken by the companions' own decisions (round 5). */
+        int ownSlots;
         boolean operatorNotified;
     }
 
@@ -94,6 +96,20 @@ public final class DecisionGate {
      */
     public Result tryAdmit(String billingKey, String baseUrl, int callsPerWindow, int windowMinutes,
             @Nullable JoulesReading reading, long creditFloorJ) {
+        return tryAdmit(billingKey, baseUrl, callsPerWindow, windowMinutes, reading, creditFloorJ, false);
+    }
+
+    /**
+     * The companions' own decisions (an autonomy want or lookup, owner decision 2026-12-24, round 5) may take at most
+     * {@link #ownShare} of the window's slots, summed over every companion of the key, so player turns keep the rest.
+     */
+    public static int ownShare(int callsPerWindow) {
+        return Math.max(0, callsPerWindow) * 2 / 3;
+    }
+
+    /** As above; own: a companion's own decision, limited to {@link #ownShare} of the window. */
+    public Result tryAdmit(String billingKey, String baseUrl, int callsPerWindow, int windowMinutes,
+            @Nullable JoulesReading reading, long creditFloorJ, boolean own) {
         KeyState s = state(billingKey);
         synchronized (s) {
             long now = clockMs.getAsLong();
@@ -108,12 +124,14 @@ public final class DecisionGate {
                 return Result.skip(DecisionOutcome.UNSUPPORTED);
             }
             rollWindow(s, now, windowMinutes);
-            if (callsPerWindow <= 0 || s.windowSlots >= callsPerWindow) {
+            if (callsPerWindow <= 0 || s.windowSlots >= callsPerWindow
+                    || own && s.ownSlots >= ownShare(callsPerWindow)) {
                 return Result.skip(DecisionOutcome.WINDOW_CAP);
             }
             s.windowSlots++;
+            if (own) s.ownSlots++;
             s.leaseOpen = true;
-            return new Result(null, new Admission(this, billingKey, s, s.windowStartMs));
+            return new Result(null, new Admission(this, billingKey, s, s.windowStartMs, own));
         }
     }
 
@@ -135,6 +153,7 @@ public final class DecisionGate {
         if (s.windowStartMs == 0L || now > s.windowStartMs + windowMs) {
             s.windowStartMs = now;
             s.windowSlots = 0;
+            s.ownSlots = 0;
         }
     }
 
@@ -271,14 +290,16 @@ public final class DecisionGate {
         private final String billingKey;
         private final KeyState state;
         private final long windowStartMs;
+        private final boolean own;
         private final AtomicBoolean leaseClosed = new AtomicBoolean(false);
         private final AtomicReference<Slot> slot = new AtomicReference<>(Slot.HELD);
 
-        private Admission(DecisionGate gate, String billingKey, KeyState state, long windowStartMs) {
+        private Admission(DecisionGate gate, String billingKey, KeyState state, long windowStartMs, boolean own) {
             this.gate = gate;
             this.billingKey = billingKey;
             this.state = state;
             this.windowStartMs = windowStartMs;
+            this.own = own;
         }
 
         public String billingKey() {
@@ -311,6 +332,7 @@ public final class DecisionGate {
             synchronized (state) {
                 if (state.windowStartMs == windowStartMs && state.windowSlots > 0) {
                     state.windowSlots--;
+                    if (own && state.ownSlots > 0) state.ownSlots--;
                 }
             }
             return true;

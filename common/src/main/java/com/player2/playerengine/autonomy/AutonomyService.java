@@ -123,6 +123,11 @@ public final class AutonomyService {
       return server != null && session(server).setupHeld(owner);
    }
 
+   /** How often the owner's setup hold has begun, counted when it is set (round 5). */
+   public static long setupStarts(MinecraftServer server, UUID owner) {
+      return server == null ? 0L : session(server).setupStarts(owner);
+   }
+
    public static void forget(MinecraftServer server, UUID owner, String characterId) {
       if (server != null) {
          session(server).forget(owner, characterId);

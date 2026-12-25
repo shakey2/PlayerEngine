@@ -52,6 +52,22 @@ public class StatusUtils {
       return status.toString();
    }
 
+   /**
+    * Used slots of the main inventory (the 36 hotbar and backpack slots; armor and the off hand are not counted), for
+    * example "31/36 used", and "36/36 used (full: no room for new kinds of items)" (owner decision 2026-12-24, round 5).
+    */
+   public static String getInventorySlotsString(PlayerEngineController mod) {
+      var inventory = mod.getBaritone().getEntityContext().inventory();
+      int used = 0;
+      for (ItemStack stack : inventory.main) {
+         if (!stack.isEmpty()) {
+            used++;
+         }
+      }
+      int size = inventory.main.size();
+      return used + "/" + size + " used" + (used >= size ? " (full: no room for new kinds of items)" : "");
+   }
+
    public static String getDimensionString(PlayerEngineController mod) {
       return mod.getWorld().dimension().location().toString().replace("minecraft:", "");
    }

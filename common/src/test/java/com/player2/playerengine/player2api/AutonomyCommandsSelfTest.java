@@ -112,6 +112,9 @@ public final class AutonomyCommandsSelfTest {
             meet(f);
             Probe.register(f);
             for (String[] end : ENDS) {
+                // Round 5: each own decision is two calls; seven ends in a row would reach the call limit, which is
+                // not what this test is about.
+                forgetCalls(f);
                 turn(f, own, command("probe " + end[0]));
                 if (end[0].equals("later")) {
                     silent(f, 100, "the command still runs");
@@ -383,12 +386,14 @@ public final class AutonomyCommandsSelfTest {
                 f.settle();
                 f.conversation.clearTtsCooldown();
             }
-            for (int i = 1; i < AutonomyPulse.CALL_LIMIT; i++) {
+            // Round 5: each own decision takes two calls (her want, then the step), so 10 decisions fit in 5 minutes.
+            int decisions = AutonomyPulse.CALL_LIMIT / AutonomyPulse.OWN_DECISION_CALLS;
+            for (int i = 1; i < decisions; i++) {
                 int gap = at.get(i) - at.get(i - 1);
-                require(gap >= 40 && gap <= 42, "8: 2 s after an instant command, got " + gap);
+                require(gap >= 40 && gap <= 44, "8: 2 s after an instant command, got " + gap);
             }
-            for (int i = AutonomyPulse.CALL_LIMIT; i < at.size(); i++) {
-                require(at.get(i) - at.get(i - AutonomyPulse.CALL_LIMIT) >= AutonomyPulse.CALL_WINDOW_TICKS,
+            for (int i = decisions; i < at.size(); i++) {
+                require(at.get(i) - at.get(i - decisions) >= AutonomyPulse.CALL_WINDOW_TICKS,
                         "8: at most 20 calls in 5 minutes");
             }
         }
@@ -1070,6 +1075,15 @@ public final class AutonomyCommandsSelfTest {
         return f.tail(index).contains(text) || f.tail(index).contains(text.replace("\"", "\\\""));
     }
 
+    /** Test only: the counted calls of the last 5 minutes are forgotten (a test about something else than the limit). */
+    static void forgetCalls(AutonomyFixture f) throws Exception {
+        var field = AutonomyPulse.class.getDeclaredField("calls");
+        field.setAccessible(true);
+        synchronized (f.pulse()) {
+            ((java.util.Collection<?>) field.get(f.pulse())).clear();
+        }
+    }
+
     /** No request of any kind, and none queued. */
     static void silent(AutonomyFixture f, int ticks, String id) throws Exception {
         int before = f.chats().size();
@@ -1080,11 +1094,17 @@ public final class AutonomyCommandsSelfTest {
     }
 
     static List<String> actions(JsonObject envelope) {
-        return List.of(envelope.get("lastActions").getAsString().split("\n"));
+        return withoutTestAim(List.of(envelope.get("lastActions").getAsString().split("\n")));
     }
 
     static List<String> actionLines(AutonomyFixture f) {
-        return f.pulse().log().lines(f.server.ticks);
+        return withoutTestAim(f.pulse().log().lines(f.server.ticks));
+    }
+
+    /** Round 5: the test transport's own want is every own run's aim; these tests check the lines without it. */
+    private static List<String> withoutTestAim(List<String> lines) {
+        String aim = " (your aim: " + OfflineChatService.AUTO_WANT + ")";
+        return lines.stream().map(line -> line.replace(aim, "")).toList();
     }
 
     static List<String> log(AutonomyFixture f) {

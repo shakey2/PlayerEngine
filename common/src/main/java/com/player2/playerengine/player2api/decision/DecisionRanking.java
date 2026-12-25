@@ -4,19 +4,30 @@ import com.player2.playerengine.retrieval.RagPromptBuilder;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.List;
 import java.util.Set;
 
 /** Rank order is advisory. The chat model retains every live command through the name index. */
 public record DecisionRanking(List<String> top3, DecisionOutcome.ControlSignal controlSignal,
-                              boolean informative, DecisionOutcome.HintKind hintKind) {
+                              boolean informative, DecisionOutcome.HintKind hintKind, Map<String, Double> shares) {
     public static final double MIN_COMMAND_MASS = 0.50;
     public static final double CLARIFY_THRESHOLD = 0.40;
     public static final double CHAT_THRESHOLD = 0.60;
     public static final double CLOSE_CALL_GAP = 0.15;
 
-    public DecisionRanking { top3 = List.copyOf(top3); }
+    public DecisionRanking {
+        top3 = List.copyOf(top3);
+        shares = shares == null ? Map.of() : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(shares));
+    }
+
+    /** Without the shares (tests and callers that only need the top three). */
+    public DecisionRanking(List<String> top3, DecisionOutcome.ControlSignal controlSignal, boolean informative,
+            DecisionOutcome.HintKind hintKind) {
+        this(top3, controlSignal, informative, hintKind, Map.of());
+    }
 
     public static DecisionRanking from(DecisionReplyValidator.ValidReply reply) {
         var probabilities = reply.probabilities();
@@ -43,7 +54,13 @@ public record DecisionRanking(List<String> top3, DecisionOutcome.ControlSignal c
         // A core winner is itself an actionable, already-detailed answer (F11), not missing command mass.
         boolean informative = signal != DecisionOutcome.ControlSignal.FALLBACK
                 && (signal != DecisionOutcome.ControlSignal.NONE || coreFirst || mass >= MIN_COMMAND_MASS);
-        return new DecisionRanking(top, signal, informative, hint);
+        // Every command's share, highest first, the core controls included (an autonomy want details a core command
+        // that ranked high, owner decision 2026-12-24, round 5); the control options are left out.
+        Map<String, Double> shares = new LinkedHashMap<>();
+        for (String id : order) {
+            if (!DecisionRequestBuilder.CONTROLS.contains(id)) shares.put(id, probabilities.get(id));
+        }
+        return new DecisionRanking(top, signal, informative, hint, shares);
     }
 
     public DecisionOutcome source() {

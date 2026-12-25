@@ -49,4 +49,11 @@ public final class AutonomyCommands {
    static boolean startsNothing(String line) {
       return STARTS_NOTHING.containsAll(names(line));
    }
+
+   /** Only stop, gestures and idle: a line that asks for no work (round 5). */
+   static boolean onlyStopsOrGestures(String line) {
+      return STOP_OR_GESTURES.containsAll(names(line));
+   }
+
+   private static final Set<String> STOP_OR_GESTURES = Set.of("stop", "bodylang", "idle");
 }

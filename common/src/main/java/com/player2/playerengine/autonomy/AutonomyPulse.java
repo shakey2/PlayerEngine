@@ -37,6 +37,8 @@ public final class AutonomyPulse {
    public static final int CALL_WINDOW_TICKS = 6_000;
    /** Follow-up calls with {@code lookupResult} in one message. */
    public static final int MAX_LOOKUPS = 2;
+   /** Calls of her own decision: what she wants, then the step (owner decision 2026-12-24, round 5). */
+   public static final int OWN_DECISION_CALLS = 2;
    /** So many messages may continue one request of a player. */
    public static final int MAX_REQUEST_MESSAGES = 8;
    /** The safety net: idle ticks with an open run that nobody reports as ended. */
@@ -78,6 +80,18 @@ public final class AutonomyPulse {
    private AutonomyHold external = AutonomyHold.NONE;
    private boolean stopHold;
    private long stopRequest;
+   /**
+    * Round 5: the newest request of a stop the player gave (the stop phrase, or a stop nobody asked for), and the newest
+    * request whose own {@code stop} command started or joined this hold; -1 for none. A job of the stop command's
+    * request ends the hold when that request is newer than the player's own stop, see {@link #endsStopHold}.
+    */
+   private long playerStopRequest = -1L;
+   private long commandStopRequest = -1L;
+   /**
+    * Places under the call limit kept for a follow-up call of the message in flight (her step or a lookup), from the
+    * reply that asks for it until it is sent (round 5): dated when it goes out, given back when the message ends.
+    */
+   private int reservedCalls;
    private boolean orderHold;
    private long orderRequest;
    /** STOPPED, ORDER or SETUP applied since the pulse was last armed, so its next arming is an entry. */
@@ -152,6 +166,7 @@ public final class AutonomyPulse {
          waitLeft = CUT_OFF_WAIT_TICKS;
       }
       inFlight = false;
+      reservedCalls = 0;
       dropUnstartedAutonomyRuns(AutonomyRun.NONE);
       for (AutonomyRun run : List.copyOf(runs)) {
          closeByPulse(run, CommandNote.Result.CANCELLED, null);
@@ -230,6 +245,7 @@ public final class AutonomyPulse {
       on = false;
       authorityRevision++;
       inFlight = false;
+      reservedCalls = 0;
       stopHold = false;
       orderHold = false;
       holdToEnd = false;
@@ -266,6 +282,18 @@ public final class AutonomyPulse {
       }
       authorityRevision++;
       long request = by == AutonomyRun.NONE ? newRequest() : by.request();
+      // A stop command of a player's request (it has a requester and a request number); the player's own stop (NONE)
+      // and a stop nobody asked for are kept apart (round 5).
+      boolean byCommand = by != AutonomyRun.NONE && by.requester() != null && request != 0L;
+      if (!stopHold) {
+         playerStopRequest = -1L;
+         commandStopRequest = -1L;
+      }
+      if (byCommand) {
+         commandStopRequest = Math.max(commandStopRequest, request);
+      } else {
+         playerStopRequest = Math.max(playerStopRequest, request);
+      }
       stopRequest = stopHold ? Math.max(stopRequest, request) : request;
       stopHold = true;
       orderHold = false;
@@ -277,6 +305,7 @@ public final class AutonomyPulse {
       droppedUpTo = lastRunId;
       stopRun = by;
       inFlight = false;
+      reservedCalls = 0;
       quiet = false;
       forgetRequest();
       holdsChanged();
@@ -332,6 +361,7 @@ public final class AutonomyPulse {
          return AutonomyHold.NONE;
       }
       jobToCancel = AutonomyRun.NONE;
+      run.jobSeen = true;
       // A plan that is still to come, or a command that is still to start, keeps its run: it has no job to replace.
       if (open != null && open != run && open.stage == AutonomyRun.Stage.STARTED && !open.planning) {
          closeByPulse(open, CommandNote.Result.REPLACED, null);
@@ -346,7 +376,7 @@ public final class AutonomyPulse {
          setOpen(run);
       }
       AutonomyHold ended = AutonomyHold.NONE;
-      if (on && stopHold && run.request() > stopRequest) {
+      if (on && stopHold && endsStopHold(run)) {
          stopHold = false;
          ended = AutonomyHold.STOPPED;
       }
@@ -356,6 +386,50 @@ public final class AutonomyPulse {
       }
       holdsChanged();
       return ended;
+   }
+
+   /**
+    * A job of run ends STOPPED: run belongs to a request newer than every stop, or (owner decision 2026-12-24, round 5)
+    * to the request whose own {@code stop} command is the newest stop, when that request is newer than the player's own
+    * stop ("I'll stop following", then the job; also when a newer request begins with {@code stop}). The player's own
+    * stop is ended only by a newer request, as before.
+    */
+   private boolean endsStopHold(AutonomyRun run) {
+      long request = run.request();
+      return request > stopRequest || request != 0L && run.requester() != null && request == commandStopRequest
+            && request > playerStopRequest;
+   }
+
+   /**
+    * Round 5 (review N1): a command of the stopping request that fails or is refused before any job ran (a wrong item
+    * id, say) ends STOPPED like an installed job would, under the same rule. A line of stops, gestures or idle only
+    * does not.
+    */
+   private void failedStepOfTheStoppingRequest(AutonomyRun run) {
+      // Only the stopping request's own steps: a newer request's command that gets no job keeps the hold, as before.
+      long request = run.request();
+      boolean ofTheStoppingRequest = request != 0L && run.requester() != null && request == commandStopRequest
+            && request > playerStopRequest;
+      if (on && stopHold && ofTheStoppingRequest && !AutonomyCommands.onlyStopsOrGestures(run.commandLine())) {
+         stopHold = false;
+         holdsChanged();
+      }
+   }
+
+   /**
+    * Round 5: what she wanted had no command that could do it, and she said nothing. One bounded lastActions line, so
+    * her next want sees it; the same want again only moves that line to the front.
+    */
+   public synchronized void wantUnmet(String want) {
+      String text = ActionLog.cut(ActionLog.oneLine("wanted \"" + ActionLog.oneLine(want) + "\""), MAX_COMMAND_CHARS);
+      long id = 0L;
+      for (ActionLog.Entry entry : log.entries()) {
+         if (entry.note().result() == CommandNote.Result.UNMET && entry.note().command().equals(text)) {
+            id = entry.runId();
+            break;
+         }
+      }
+      log.record(id != 0L ? id : ++lastRunId, new CommandNote(text, null, 0L, CommandNote.Result.UNMET, null), lastTick);
    }
 
    private void holdsChanged() {
@@ -389,7 +463,10 @@ public final class AutonomyPulse {
 
    /** Wait over, quiet, call limit (not for a player's step). Quiet is that of the last tick. */
    public synchronized boolean due(long serverTick) {
-      return phase() == Phase.WAITING && quiet && waitLeft <= 0 && (continued != null || callAllowed(serverTick));
+      // Her own decision takes two calls, what she wants and then the step (owner decision 2026-12-24, round 5): it is
+      // due only while both fit under the limit. A step of a player's request does not wait.
+      return phase() == Phase.WAITING && quiet && waitLeft <= 0
+            && (continued != null || callAllowed(serverTick, OWN_DECISION_CALLS));
    }
 
    /** Read-only scheduling origin; begin remains the only consumer of a continued request. */
@@ -407,6 +484,7 @@ public final class AutonomyPulse {
       if (!due(serverTick)) {
          throw new IllegalStateException("no autonomy message is due");
       }
+      reservedCalls = 0;
       countCall(serverTick);
       lastMessage = new MessageStats(n, WAIT_TICKS[n], calls.size());
       AutonomyRun request = continued;
@@ -440,6 +518,7 @@ public final class AutonomyPulse {
          return;
       }
       inFlight = false;
+      reservedCalls = 0;
       switch (outcome) {
          case STARTED_AND_ENDED -> n = 0;
          case NOTHING_STARTED -> {
@@ -452,11 +531,25 @@ public final class AutonomyPulse {
       waitLeft = WAIT_TICKS[n];
    }
 
+   /**
+    * The message in flight is dropped because the setup guide holds her or held her meanwhile (round 5): no outcome, so
+    * no longer wait; she starts again as after any release, after the first wait.
+    */
+   public synchronized void turnRetired() {
+      if (!inFlight) {
+         return;
+      }
+      inFlight = false;
+      reservedCalls = 0;
+      waitLeft = WAIT_TICKS[0];
+   }
+
    /** A player's message reached the companion. An autonomy call in flight does not count any more. */
    public synchronized void playerSpoke() {
       n = 0;
       waitLeft = WAIT_TICKS[0];
       inFlight = false;
+      reservedCalls = 0;
       quiet = false;
       forgetRequest();
    }
@@ -485,10 +578,42 @@ public final class AutonomyPulse {
    }
 
    private boolean callAllowed(long serverTick) {
+      return callAllowed(serverTick, 1);
+   }
+
+   private boolean callAllowed(long serverTick, int needed) {
       while (!calls.isEmpty() && serverTick - calls.peekFirst() >= CALL_WINDOW_TICKS) {
          calls.removeFirst();
       }
-      return calls.size() < CALL_LIMIT;
+      return calls.size() + reservedCalls + needed <= CALL_LIMIT;
+   }
+
+   /**
+    * Keeps one place under the limit for a follow-up call of the message in flight (round 5): the place counts from
+    * now, the call gets its time when it is sent ({@link #useReservedCall}). The end of the message in flight, or the
+    * next message, gives it back if it was not used.
+    */
+   public synchronized boolean reserveCall(long serverTick) {
+      if (!callAllowed(serverTick)) {
+         return false;
+      }
+      reservedCalls++;
+      return true;
+   }
+
+   /** The follow-up call went out now: its kept place becomes a call of this tick (a call without a place counts too). */
+   public synchronized void useReservedCall(long serverTick) {
+      if (reservedCalls > 0) {
+         reservedCalls--;
+      }
+      countCall(serverTick);
+   }
+
+   /** The follow-up call does not go out: its kept place is free again. */
+   public synchronized void returnReservedCall() {
+      if (reservedCalls > 0) {
+         reservedCalls--;
+      }
    }
 
    private void countCall(long serverTick) {
@@ -533,6 +658,7 @@ public final class AutonomyPulse {
       if (kind == TurnKind.AUTONOMY) {
          if (inFlight) {
             inFlight = false;
+            reservedCalls = 0;
             run.fromMessage = true;
             reportsWereRead();
          }
@@ -592,6 +718,7 @@ public final class AutonomyPulse {
       boolean wasOpen = open == run;
       remove(run, AutonomyRun.Stage.ENDED);
       record(run, CommandNote.Result.REFUSED, reason);
+      failedStepOfTheStoppingRequest(run);
       if (wasOpen || run.fromMessage) {
          startedNothing(run);
       }
@@ -612,6 +739,7 @@ public final class AutonomyPulse {
       boolean limit = run.limitHit && note.result() == CommandNote.Result.FAILED;
       record(run, limit
             ? new CommandNote(note.command(), note.requester(), note.ranTicks(), note.result(), LIMIT_REASON) : note);
+      if (note.result() == CommandNote.Result.FAILED && !run.jobSeen) failedStepOfTheStoppingRequest(run);
       if (!wasOpen) {
          return;
       }

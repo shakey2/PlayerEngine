@@ -255,7 +255,44 @@ public final class RagPromptBuilder {
 
     public static RenderedPrompt renderAutonomyCommands(ToolMetadataRegistry registry, List<RetrievalHit> hits,
             CommandExecutor executor, Set<String> hiddenIds) {
-        return render(registry, hits, executor, new LinkedHashSet<>(AUTONOMY_DETAILED_IDS), null,
+        return renderAutonomyCommands(registry, hits, executor, hiddenIds, List.of());
+    }
+
+    /**
+     * Call 2 of her own decision (owner decision 2026-12-24, round 5): only detailedIds (the commands for her want) in
+     * full, each with its follow-up partner; every other allowed command by name.
+     */
+    public static RenderedPrompt renderWantCommands(ToolMetadataRegistry registry, CommandExecutor executor,
+            Set<String> hiddenIds, List<String> detailedIds) {
+        LinkedHashSet<String> ids = new LinkedHashSet<>();
+        for (String id : detailedIds == null ? List.<String>of() : detailedIds) {
+            if (id == null || id.isBlank()) continue;
+            ids.add(id);
+            String partner = FOLLOW_UP_COMPANION_IDS.get(id);
+            if (partner != null) ids.add(partner);
+        }
+        return render(registry, List.of(), executor, ids, null, Guidance.NONE,
+                hiddenIds == null ? Set.of() : hiddenIds, true);
+    }
+
+    /**
+     * As above; firstIds (a command decision's ranked commands for the companion's aim, owner decision 2026-12-24,
+     * round 5) are detailed first, each with its follow-up partner, so the space limit never drops them for the
+     * always-detailed eight.
+     */
+    public static RenderedPrompt renderAutonomyCommands(ToolMetadataRegistry registry, List<RetrievalHit> hits,
+            CommandExecutor executor, Set<String> hiddenIds, List<String> firstIds) {
+        LinkedHashSet<String> ids = new LinkedHashSet<>();
+        if (firstIds != null) {
+            for (String id : firstIds) {
+                if (id == null || id.isBlank()) continue;
+                ids.add(id);
+                String partner = FOLLOW_UP_COMPANION_IDS.get(id);
+                if (partner != null) ids.add(partner);
+            }
+        }
+        ids.addAll(AUTONOMY_DETAILED_IDS);
+        return render(registry, hits, executor, ids, null,
                 Guidance.NONE, hiddenIds == null ? Set.of() : hiddenIds, true);
     }
 
