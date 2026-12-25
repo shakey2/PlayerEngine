@@ -67,6 +67,7 @@ public final class AgenticRunRegistry {
         private String smeltProgress = "";
         private String smithProgress = "";
         private String mineProgress = "";
+        private volatile boolean failureToldToPlayer;
         private String farmProgress = "";
         private String storageTargetSummary = "";
         // Set true once the run reaches a terminal outcome (see terminal(...)). The post-terminal
@@ -315,6 +316,15 @@ public final class AgenticRunRegistry {
          */
         public boolean isTerminal() {
             return terminal;
+        }
+
+        /** The step that failed has told the player why, in its own words; nobody adds a general line. */
+        public void setFailureToldToPlayer() {
+            this.failureToldToPlayer = true;
+        }
+
+        public boolean isFailureToldToPlayer() {
+            return failureToldToPlayer;
         }
 
         public AgenticRunSnapshot toSnapshot() {

@@ -557,6 +557,7 @@ public final class AgenticDegradationSummary {
             return mined > 0
                     ? "mine partial: mined " + mined + " " + what
                             + " then exhausted range — no more within reach, relocate to mine more"
+                            + MineSkipReport.nextNote(progress)
                     : "mine partial: no more " + what + " within reach — relocate to mine more";
         }
         if (r.contains("timeout")) {

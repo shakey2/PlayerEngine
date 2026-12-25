@@ -86,7 +86,8 @@ public final class PilotRecoveryStepContracts {
         canonical.put("path_material_policy", new TypedValue.TokenValue("soft_support_v1"));
         canonical.put("path_material_mutation_limit",
                 new TypedValue.CountValue(MineBlockRecoveryAdapter.MAX_PATH_MATERIAL_MUTATIONS));
-        copyDecimal(args, canonical, "radius", "radius", "32.0");
+        copyDecimal(args, canonical, "radius", "radius",
+                Double.toString(com.player2.playerengine.tasks.agentic.MineBlockParams.DEFAULT_RADIUS));
         copyDecimal(args, canonical, "timeoutseconds", "timeout_seconds", "120.0");
         return draft(context, canonical, List.of(), List.of(output), List.of(),
                 ReplayClass.RECEIPT_GUARDED, List.of());

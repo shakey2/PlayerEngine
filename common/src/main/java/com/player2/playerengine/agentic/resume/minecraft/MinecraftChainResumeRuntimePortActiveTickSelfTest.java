@@ -24,6 +24,68 @@ public final class MinecraftChainResumeRuntimePortActiveTickSelfTest {
 
     public static void runAll() {
         gestureOverlayDoesNotSpendOrJournalTheSuspendedRoot();
+        cancelledStepsAreNoFailures();
+        replacedStepKeepsItsOwnEnd();
+    }
+
+    /** Another job came between the step's own end and the chain's next tick, and the step's callback was lost. */
+    private static void replacedStepKeepsItsOwnEnd() {
+        ChainResumeRuntimePort.PreparedTask prepared = prepared(UUID.randomUUID());
+        FakeTask next = new FakeTask("goto");
+        EndedMine mine = new EndedMine();
+        require(MinecraftChainResumeRuntimePort.unreapedEnd(prepared, mine, next).isEmpty(),
+                "a step that still runs was ended");
+        mine.ended = true;
+        require(MinecraftChainResumeRuntimePort.unreapedEnd(prepared, mine, mine).isEmpty(),
+                "the chain still has the step and reports it itself");
+        for (Task current : new Task[]{next, null}) {
+            DurableStepOutcome outcome = MinecraftChainResumeRuntimePort.unreapedEnd(prepared, mine, current).orElseThrow();
+            require(outcome.state() == StepState.FAILED && outcome.controlledReason().equals("mine_no_route.5")
+                            && outcome.operationId().equals(prepared.operationId())
+                            && outcome.attemptId().equals(prepared.attemptId()) && !outcome.cancelled(),
+                    "the step's own reason was lost: " + outcome);
+        }
+    }
+
+    private static final class EndedMine extends Task implements com.player2.playerengine.tasks.base.TrackedTaskOutcomeProvider {
+        private boolean ended;
+
+        @Override public boolean stopped() { return ended; }
+        @Override public boolean isTerminal() { return ended; }
+        @Override public boolean isSuccessful() { return false; }
+        @Override public String controlledReason() { return "mine_no_route.5"; }
+        @Override protected void onStart() {}
+        @Override protected Task onTick() { return null; }
+        @Override protected void onStop(Task interruptTask) {}
+        @Override protected boolean isEqual(Task other) { return other == this; }
+        @Override protected String toDebugString() { return "mine"; }
+    }
+
+    private static ChainResumeRuntimePort.PreparedTask prepared(UUID attemptId) {
+        RecoveryCheckpoint checkpoint = new RecoveryCheckpoint(
+                UUID.randomUUID(), 0, "schematic_build",
+                RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS, attemptId,
+                1_900_000_000_000L, 400L, "playerengine:test_checkpoint", 1,
+                Map.of(), List.of());
+        return new ChainResumeRuntimePort.PreparedTask(
+                UUID.randomUUID(), UUID.randomUUID(), "schematic_build", attemptId,
+                UUID.randomUUID(), ChainResumeRuntimePort.TaskKind.ORIGINAL, checkpoint);
+    }
+
+    private static void cancelledStepsAreNoFailures() {
+        UUID operationId = UUID.randomUUID();
+        DurableStepOutcome cancelled = new DurableStepOutcome(
+                operationId, "step", UUID.randomUUID(), StepState.FAILED, "cancelled");
+        DurableStepOutcome failed = new DurableStepOutcome(
+                operationId, "step", UUID.randomUUID(), StepState.FAILED, "mine_no_route.5");
+        require(MinecraftChainResumeRuntimePort.cancelsOperation(cancelled)
+                        && MinecraftChainResumeRuntimePort.unsuccessfulEnd(cancelled)
+                        == ChainResumeRuntimePort.TickStatus.TERMINAL_CANCELLED,
+                "a cancelled step ended the ticket as failed");
+        require(!MinecraftChainResumeRuntimePort.cancelsOperation(failed)
+                        && MinecraftChainResumeRuntimePort.unsuccessfulEnd(failed)
+                        == ChainResumeRuntimePort.TickStatus.TERMINAL_FAILED,
+                "a failed step ended the ticket as cancelled");
     }
 
     /** Composes production task projection, authority fence, and terminal mapping for coordinator tests. */
@@ -86,15 +148,7 @@ public final class MinecraftChainResumeRuntimePortActiveTickSelfTest {
     }
 
     private static void gestureOverlayDoesNotSpendOrJournalTheSuspendedRoot() {
-        UUID attemptId = UUID.randomUUID();
-        RecoveryCheckpoint checkpoint = new RecoveryCheckpoint(
-                UUID.randomUUID(), 0, "schematic_build",
-                RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS, attemptId,
-                1_900_000_000_000L, 400L, "playerengine:test_checkpoint", 1,
-                Map.of(), List.of());
-        ChainResumeRuntimePort.PreparedTask prepared = new ChainResumeRuntimePort.PreparedTask(
-                UUID.randomUUID(), UUID.randomUUID(), "schematic_build", attemptId,
-                UUID.randomUUID(), ChainResumeRuntimePort.TaskKind.ORIGINAL, checkpoint);
+        ChainResumeRuntimePort.PreparedTask prepared = prepared(UUID.randomUUID());
         FakeTask durableRoot = new FakeTask("durable_root");
         FakeTask gesture = new FakeTask("gesture_overlay");
 

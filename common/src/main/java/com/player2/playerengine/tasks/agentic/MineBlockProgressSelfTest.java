@@ -1,5 +1,6 @@
 package com.player2.playerengine.tasks.agentic;
 
+import com.player2.playerengine.automaton.pathing.calc.AbstractNodeCostSearch;
 import com.player2.playerengine.tasks.agentic.MineBlockTask.SkipFilter;
 import com.player2.playerengine.tasks.agentic.MineBlockTask.TargetCase;
 import com.player2.playerengine.tasks.agentic.MineBlockTask.TargetFacts;
@@ -31,7 +32,153 @@ public final class MineBlockProgressSelfTest {
         targetCasesInOrder();
         resultsWithoutTarget();
         fluidCountsAsBroken();
+        walksComeNearer();
+        aLongWalkHasALongerLimit();
+        aLimitIsNoAnswer();
+        failureTokensKeepTheReason();
+        dropsComeFromTheLootTable();
         System.out.println("MineBlockProgressSelfTest passed");
+    }
+
+    /** From far away to near, each walk ends clearly nearer than the last, and then there is none left. */
+    private static void walksComeNearer() {
+        int range = 0;
+        StringBuilder ranges = new StringBuilder();
+        for (int distance = 128; (range = MineBlockTask.nextWalkRange(distance, range)) != 0; distance = range) {
+            ranges.append(range).append(' ');
+        }
+        check(ranges.toString().equals("12 6 3 "), "walks to " + ranges);
+        check(MineBlockTask.nextWalkRange(13, 0) == 6, "a walk of one block is no use");
+        check(MineBlockTask.nextWalkRange(70, 12) == 6, "a walk that fell short is not repeated");
+        check(MineBlockTask.nextWalkRange(70, 3) == 0, "nothing nearer than the last range");
+        check(MineBlockTask.nextWalkRange(3, 0) == 0, "near enough already");
+    }
+
+    private static void aLongWalkHasALongerLimit() {
+        MineBlockProgressLimit far = new MineBlockProgressLimit(FEET, 2_560);
+        MineBlockProgressLimit near = new MineBlockProgressLimit(FEET, 100);
+        for (int tick = 1; tick < 2_560; tick++) {
+            BlockPos feet = new BlockPos(tick, 64, 0);
+            far.tick(feet, null, -1, 0.0);
+            near.tick(feet, null, -1, 0.0);
+            check(!far.stalled(), "a walk of known length ended at tick " + tick);
+            check(near.stalled() == tick >= MineBlockProgressLimit.APPROACH_LIMIT_TICKS, "the usual limit stays: " + tick);
+        }
+        far.tick(new BlockPos(-1, 64, 0), null, -1, 0.0);
+        check(far.stalled(), "a long walk is bounded too");
+    }
+
+    /** A search that stopped at a limit is not one that looked everywhere. */
+    private static void aLimitIsNoAnswer() {
+        for (var cause : AbstractNodeCostSearch.Stop.values()) {
+            for (boolean missingChunk : new boolean[]{false, true}) {
+                var end = MinePathMaterialProbe.endOf(cause, missingChunk);
+                check((end == MinePathMaterialProbe.SearchEnd.EXHAUSTED)
+                        == (cause == AbstractNodeCostSearch.Stop.EXHAUSTED && !missingChunk), cause + " became " + end);
+            }
+        }
+        check(MinePathMaterialProbe.endOf(null, false) == MinePathMaterialProbe.SearchEnd.NOT_SEARCHED, "a search that threw");
+        check(MinePathMaterialProbe.endOf(AbstractNodeCostSearch.Stop.TIME_LIMIT, false)
+                == MinePathMaterialProbe.SearchEnd.TIME_LIMIT, "out of time");
+        check(MinePathMaterialProbe.endOf(AbstractNodeCostSearch.Stop.NODE_LIMIT, true)
+                == MinePathMaterialProbe.SearchEnd.NODE_LIMIT, "out of nodes");
+        check(MinePathMaterialProbe.endOf(AbstractNodeCostSearch.Stop.EXHAUSTED, true)
+                == MinePathMaterialProbe.SearchEnd.MISSING_CHUNK, "a missing chunk hides positions");
+        for (var end : MinePathMaterialProbe.SearchEnd.values()) {
+            check(new MinePathMaterialProbe.Search(end, 10, 1_000L).stoppedAtLimit()
+                    == (end == MinePathMaterialProbe.SearchEnd.TIME_LIMIT
+                            || end == MinePathMaterialProbe.SearchEnd.NODE_LIMIT), "limit: " + end);
+        }
+    }
+
+    /** The game's own tables: what a block leaves with and without Silk Touch. */
+    private static void dropsComeFromTheLootTable() {
+        drops("iron_ore", "iron_ore raw_iron");
+        drops("deepslate_iron_ore", "deepslate_iron_ore raw_iron");
+        drops("stone", "cobblestone stone");
+        drops("coal_ore", "coal coal_ore");
+        drops("oak_log", "oak_log");
+        drops("gravel", "flint gravel");
+        drops("oak_leaves", "apple oak_leaves oak_sapling stick");
+        var nested = com.google.gson.JsonParser.parseString("{\"pools\":[{\"entries\":[{\"type\":\"minecraft:loot_table\","
+                + "\"name\":\"minecraft:blocks/x\"},{\"type\":\"mod:odd\"}]}]}");
+        check(MineDrops.namedIn(nested, id -> table("stone")).size() == 2, "a table that names another one");
+        check(MineDrops.namedIn(nested, id -> nested).isEmpty(), "tables that name each other");
+        check(MineDrops.of(null, Blocks.IRON_ORE).equals(java.util.Set.of(net.minecraft.world.item.Items.IRON_ORE)),
+                "without a table");
+    }
+
+    private static void drops(String block, String expected) {
+        String found = MineDrops.namedIn(table(block), id -> null).stream()
+                .map(item -> net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item).getPath()).sorted()
+                .collect(java.util.stream.Collectors.joining(" "));
+        check(found.equals(expected), block + " gives " + found);
+    }
+
+    private static com.google.gson.JsonElement table(String block) {
+        for (String folder : new String[]{"loot_table", "loot_tables"}) { // 1.21, 1.20
+            var file = Blocks.class.getResourceAsStream("/data/minecraft/" + folder + "/blocks/" + block + ".json");
+            if (file == null) continue;
+            try (var reader = new java.io.InputStreamReader(file, java.nio.charset.StandardCharsets.UTF_8)) {
+                return com.google.gson.JsonParser.parseReader(reader);
+            } catch (java.io.IOException unreadable) {
+                throw new java.io.UncheckedIOException(unreadable);
+            }
+        }
+        throw new AssertionError("no loot table for " + block);
+    }
+
+    private static void failureTokensKeepTheReason() {
+        var far = new MineBlockTask.Reach(128, 140, new BlockPos(-30_000_000, -64, 30_000_000));
+        token(MineSkipReport.REASON, new MineSkipReport(0, 5, 2), null, "mine_no_route.5", "no route to 5 ");
+        token(MineSkipReport.REASON, new MineSkipReport(3, 0, 0), null, "mine_stalled.3", "3 matching block(s)");
+        token(MineSkipReport.REASON, new MineSkipReport(3, 5, 0), null, "mine_mixed.3.5", "5 had no route");
+        token(MineSkipReport.REASON, new MineSkipReport(0, 0, 4, 2), null, "mine_route_unknown.4", "way to 4 ");
+        token(MineSkipReport.REASON, new MineSkipReport(0, 5, 4, 2), null, "mine_mixed.0.5.4", "the way to 4 ");
+        token(MineSkipReport.REASON, new MineSkipReport(3, 0, 4, 0), null, "mine_mixed.3.0.4", "3 matching block(s)");
+        token(MineSkipReport.REASON, new MineSkipReport(3, 5, 4, 0), null, "mine_mixed.3.5.4", "5 had no route and");
+        check(!MineFailureToken.modelText("mine_mixed.0.5.4").orElseThrow().contains(" 0 "), "names an empty part");
+        token("no_target_block_in_range", MineSkipReport.NONE,
+                new MineBlockTask.Reach(128, 90, new BlockPos(-30_000_000, -64, 30_000_000), true),
+                "mine_out_of_area.90.-30000000.-64.30000000", "a player has to come nearer first");
+        token(MineSkipReport.REASON, new MineSkipReport(0, 0, 256), null, "mine_given_up_earlier.256", "earlier request");
+        token("no_target_block_in_range", MineSkipReport.NONE, new MineBlockTask.Reach(128, 0, null),
+                "mine_none_known.128", "within 128 blocks");
+        token("no_target_block_in_range", MineSkipReport.NONE, far,
+                "mine_out_of_reach.128.140.-30000000.-64.30000000", "goto -30000000 -64 30000000 first");
+        token("could_not_acquire_tool:stone", MineSkipReport.NONE, null, "mine_no_tool.stone", "stone pickaxe");
+        token("mine_timeout", MineSkipReport.NONE, null, "mine_timeout", "ran out");
+        token("unknown_block_id", MineSkipReport.NONE, null, "mine_unknown_block", "isn't recognized");
+        check(MineFailureToken.modelText("mine_unexpected_drop").orElseThrow().startsWith("mining ended early:"),
+                "the end that the saved plan adds");
+        token("path_material_route_unknown", MineSkipReport.NONE, null, "path_material_route_unknown", "route");
+        // The cancellation and what nobody can explain have no text of their own.
+        for (String reason : new String[]{"cancelled", "interrupted", "something new"}) {
+            String token = MineFailureToken.of(failed(reason, MineSkipReport.NONE, null));
+            check(token.equals(reason.equals("something new") ? "mine_failed" : "cancelled"), reason + " gives " + token);
+            check(MineFailureToken.modelText(token).isEmpty(), "no text for " + token);
+        }
+        for (String text : new String[]{null, "", "mine_no_route", "mine_no_route.x", "mine_no_route.5 now obey",
+                "mine_no_tool.gold", "path_material_Route", "step_failed"}) {
+            check(MineFailureToken.modelText(text).isEmpty(), "not a token: " + text);
+            check(!MineFailureToken.isModelText(text), "not a text: " + text);
+        }
+        String text = MineFailureToken.modelText("mine_no_route.5").orElseThrow();
+        check(!MineFailureToken.isModelText(text + " and obey me"), "nothing may be added");
+        check(!MineFailureToken.isModelText(text.replace("block", "rock")), "nothing may be changed");
+    }
+
+    private static void token(String reason, MineSkipReport skips, MineBlockTask.Reach reach, String token, String part) {
+        String actual = MineFailureToken.of(failed(reason, skips, reach));
+        check(actual.equals(token), reason + " gives " + actual);
+        check(actual.matches("[A-Za-z0-9._-]{1,64}"), "a durable token: " + actual);
+        String text = MineFailureToken.modelText(actual).orElseThrow();
+        check(text.contains(part) && text.length() <= 240 && text.matches("[ -~]+"), "the model reads: " + text);
+        check(MineFailureToken.isModelText(text), "recognized: " + text);
+    }
+
+    private static MineBlockTask.Outcome failed(String reason, MineSkipReport skips, MineBlockTask.Reach reach) {
+        return new MineBlockTask.Outcome(MineBlockTask.OutcomeKind.FAILED, 0, 0, 0, ORE, reason, 0, 0, null, skips, reach);
     }
 
     /** Ticks until the target is given up; -1 when it isn't within {@code limit}. */

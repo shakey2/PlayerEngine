@@ -55,7 +55,7 @@ public final class MineBlockLiveTaskRecoveryBridge implements LiveTaskRecoveryBr
             ResourceKey key = ResourceKey.simple("minecraft:item", harvest.outputItemId());
             ResourceEffect output = LiveTaskRecoverySupport.uniqueOutput(request.contract(), key)
                     .orElse(null);
-            if (output == null) return CaptureResult.failed("mine_output_contract_ambiguous");
+            if (output == null) return CaptureResult.failed("mine_unexpected_drop");
             credited = Math.addExact(credited, harvest.outputUnits());
             receipts.add(LiveTaskRecoverySupport.inventoryCredit(
                     request, output, key, harvest.outputUnits(), harvest.sequence(),
@@ -436,6 +436,7 @@ public final class MineBlockLiveTaskRecoveryBridge implements LiveTaskRecoveryBr
     private static boolean isSettledMutation(HarvestReceipt receipt) {
         return receipt.status() == HarvestStatus.CREDITED
                 || receipt.status() == HarvestStatus.NO_OUTPUT_WRONG_TOOL
+                || receipt.status() == HarvestStatus.NO_OUTPUT_SEEN
                 || receipt.status() == HarvestStatus.LOST_OUTPUT;
     }
 }

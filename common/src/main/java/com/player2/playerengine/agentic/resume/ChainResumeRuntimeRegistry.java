@@ -97,6 +97,7 @@ public final class ChainResumeRuntimeRegistry {
         private ChainResumeRuntimePort.ReactionHandle reaction;
         private ActiveTickJournal pendingActiveTickJournal;
         private TerminalSettlement pendingTerminalSettlement;
+        private int missedTerminalCaptures;
 
         public Entry(UUID operationId, UUID executionId, OperationMutationGate gate) {
             this.operationId = Objects.requireNonNull(operationId, "operationId");
@@ -221,6 +222,23 @@ public final class ChainResumeRuntimeRegistry {
             }
             pendingTerminalSettlement = new TerminalSettlement(expected.target(), expected.reasonToken(),
                     expected.completedEpochMs(), captured, false);
+            return pendingTerminalSettlement;
+        }
+
+        synchronized int countMissedTerminalCapture() {
+            return ++missedTerminalCaptures;
+        }
+
+        /** Ends the operation without the evidence of its last step. A success that can't be shown ends as a failure. */
+        synchronized TerminalSettlement endWithoutTerminalBoundary(TerminalSettlement expected, String unprovenReason) {
+            if (pendingTerminalSettlement != expected || expected.boundaryJournaled()
+                    || expected.tick() == null || expected.tick().boundary() != null) {
+                throw new IllegalStateException("terminal boundary is not missing");
+            }
+            boolean unproven = expected.target() == ChainTicketState.SUCCEEDED;
+            pendingTerminalSettlement = new TerminalSettlement(
+                    unproven ? ChainTicketState.FAILED : expected.target(),
+                    unproven ? unprovenReason : expected.reasonToken(), expected.completedEpochMs(), null, true);
             return pendingTerminalSettlement;
         }
 

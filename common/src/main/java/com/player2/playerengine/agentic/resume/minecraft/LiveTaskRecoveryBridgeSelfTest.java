@@ -85,6 +85,7 @@ public final class LiveTaskRecoveryBridgeSelfTest {
         mineMaximumCheckpointFitsFieldBudget();
         gatherMidStepCaptureReconstructReconcile();
         mineMidStepCaptureReconstructReconcile();
+        mineEvidenceAgainstItsContract();
         mineProgressLimitSurvivesSuspension();
         mineBreakThatFillsWithWaterIsSettled();
         farmMidStepCaptureReconstructReconcile();
@@ -875,6 +876,56 @@ public final class LiveTaskRecoveryBridgeSelfTest {
                 "a reconstructed mine must start with a fresh limit, no skips and its own request id");
     }
 
+    /** Every drop on the contract's list is credited, a break without a drop is settled, anything else ends the capture. */
+    @SuppressWarnings("unchecked")
+    private static void mineEvidenceAgainstItsContract() throws Exception {
+        StepRecoveryContract contract = outputContract("mine_iron", AgenticSchemas.STEP_MINE_BLOCK,
+                new ResourceSelector.Finite(List.of(ResourceKey.simple("minecraft:item", "minecraft:raw_iron"),
+                        ResourceKey.simple("minecraft:item", "minecraft:iron_ore"))));
+        for (String odd : new String[]{null, "minecraft:cobblestone"}) {
+            MineBlockTask task = new MineBlockTask(
+                    new MineBlockParams("minecraft:iron_ore", 4, 32.0, 120.0, 8, 6), null, null);
+            var receipts = (List<MineBlockRecoveryAdapter.HarvestReceipt>) field(task, "harvestReceipts");
+            receipts.add(harvest(0, MineBlockRecoveryAdapter.HarvestStatus.CREDITED, "minecraft:raw_iron", 1L));
+            receipts.add(harvest(1, MineBlockRecoveryAdapter.HarvestStatus.CREDITED, "minecraft:iron_ore", 1L));
+            receipts.add(harvest(2, MineBlockRecoveryAdapter.HarvestStatus.NO_OUTPUT_SEEN, null, 0L));
+            if (odd != null) receipts.add(harvest(3, MineBlockRecoveryAdapter.HarvestStatus.CREDITED, odd, 1L));
+            require(task.prepareForTransientResume(TaskSuspensionCause.HIGHER_PRIORITY_CHAIN), "mine did not prepare");
+            task.afterChildrenStopped();
+            LiveTaskRecoveryBridge.CaptureResult captured =
+                    new MineBlockLiveTaskRecoveryBridge().capture(task, request(contract));
+            if (odd != null) {
+                require(!captured.succeeded() && "mine_unexpected_drop".equals(captured.reasonToken()),
+                        "a drop outside the contract gave " + captured);
+                continue;
+            }
+            require(captured.succeeded() && captured.receipts().size() == 2
+                            && LiveTaskRecoverySupport.count(captured.checkpoint().state(), "credited_units") == 2L
+                            && LiveTaskRecoverySupport.count(captured.checkpoint().state(), "mutated_blocks") == 3L,
+                    "raw iron, Silk Touch and a break without a drop gave " + captured);
+        }
+        MineBlockTask cancelled = new MineBlockTask(
+                new MineBlockParams("minecraft:iron_ore", 4, 32.0, 120.0, 8, 6), null, null);
+        ((List<MineBlockRecoveryAdapter.HarvestReceipt>) field(cancelled, "harvestReceipts"))
+                .add(harvest(0, MineBlockRecoveryAdapter.HarvestStatus.CREDITED, "minecraft:raw_iron", 1L));
+        cancelled.controller = allocateWithoutConstructor(MineController.class);
+        cancelled.onTransientResumeAbandoned();
+        var kept = new MineBlockLiveTaskRecoveryBridge().capture(cancelled, request(contract));
+        require(kept.succeeded() && kept.receipts().size() == 1 && !cancelled.isSuccessful(),
+                "a cancel after one pickup gave " + kept);
+        try {
+            harvest(0, MineBlockRecoveryAdapter.HarvestStatus.NO_OUTPUT_SEEN, "minecraft:raw_iron", 1L);
+            throw new AssertionError("a drop that nobody saw got a credit");
+        } catch (IllegalArgumentException expected) { }
+    }
+
+    private static MineBlockRecoveryAdapter.HarvestReceipt harvest(
+            int sequence, MineBlockRecoveryAdapter.HarvestStatus status, String item, long units) {
+        return new MineBlockRecoveryAdapter.HarvestReceipt(sequence,
+                new TypedValue.CoordinateValue("minecraft:overworld", sequence, 20, 5),
+                "minecraft:iron_ore", status, item, units);
+    }
+
     /** Suspended in the tick where the block broke and water flowed in: broken, not a changed block. */
     @SuppressWarnings("unchecked")
     private static void mineBreakThatFillsWithWaterIsSettled() throws Exception {
@@ -1365,10 +1416,15 @@ public final class LiveTaskRecoveryBridgeSelfTest {
 
     private static StepRecoveryContract outputContract(
             String stepId, String kind, ResourceKey outputKey) {
+        return outputContract(stepId, kind, new ResourceSelector.Exact(outputKey));
+    }
+
+    private static StepRecoveryContract outputContract(
+            String stepId, String kind, ResourceSelector outputs) {
         ResourceEffect output = new ResourceEffect(
                 RecoveryIds.semanticId("playerengine:selftest_effect", stepId),
                 RecoveryIds.semanticId("playerengine:selftest_batch", stepId),
-                new ResourceSelector.Exact(outputKey),
+                outputs,
                 new YieldContract.BoundedLiveTarget(
                         16L, 3, 16, new YieldContract.MinProgressPolicy(1L, 2)),
                 16L, "playerengine:selftest_output_verifier");

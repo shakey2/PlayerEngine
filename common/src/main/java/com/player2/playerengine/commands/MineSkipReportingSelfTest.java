@@ -5,6 +5,7 @@ import com.player2.playerengine.agentic.AgenticRunRegistry.AgenticRunState;
 import com.player2.playerengine.agentic.AgenticRunRegistry.DegradationLevel;
 import com.player2.playerengine.tasks.agentic.MineBlockTask.Outcome;
 import com.player2.playerengine.tasks.agentic.MineBlockTask.OutcomeKind;
+import com.player2.playerengine.tasks.agentic.MineBlockTask.Reach;
 import com.player2.playerengine.tasks.agentic.MineSkipReport;
 import com.player2.playerengine.tasks.agentic.MineSkipReport.Kind;
 import com.player2.playerengine.tasks.agentic.MineTargetSkipList;
@@ -27,6 +28,7 @@ public final class MineSkipReportingSelfTest {
         net.minecraft.server.Bootstrap.bootStrap();
         withoutSkipsNothingChanges();
         skipLines();
+        reachTexts();
         skippedResultTexts();
         textLimits();
         skipNoteOnEveryOtherResult();
@@ -129,37 +131,37 @@ public final class MineSkipReportingSelfTest {
         same(OutcomeKind.FAILED, 0, 0, 0, "unknown_block_id", 0, 0, null,
                 "unknown_block_id mined=0 noDrops=0 lostDrops=0 block=minecraft:dirt pathAcquired=0 pathExcavated=0",
                 "",
-                "message.playerengine.mine.failed[dirt, that block name isn't recognized]",
+                "message.playerengine.mine.failed[dirt, message.playerengine.mine.reason.unknown_block]",
                 "could not mine minecraft:dirt: that block name isn't recognized");
         same(OutcomeKind.FAILED, 0, 0, 0, "no_target_block_in_range", 0, 0, null,
                 "no_target_block_in_range mined=0 noDrops=0 lostDrops=0 block=minecraft:dirt pathAcquired=0 pathExcavated=0",
                 "",
-                "message.playerengine.mine.failed[dirt, no matching block within range]",
+                "message.playerengine.mine.failed[dirt, message.playerengine.mine.reason.none_in_range]",
                 "could not mine minecraft:dirt: no matching block within range");
         same(OutcomeKind.FAILED, 0, 0, 0, "mine_timeout", 0, 0, null,
                 "mine_timeout mined=0 noDrops=0 lostDrops=0 block=minecraft:dirt pathAcquired=0 pathExcavated=0",
                 "",
-                "message.playerengine.mine.failed[dirt, timed out]",
+                "message.playerengine.mine.failed[dirt, message.playerengine.mine.reason.timeout]",
                 "could not mine minecraft:dirt: timed out");
         same(OutcomeKind.FAILED, 0, 0, 0, "could_not_acquire_tool:stone", 0, 0, null,
                 "could_not_acquire_tool:stone mined=0 noDrops=0 lostDrops=0 block=minecraft:dirt pathAcquired=0 pathExcavated=0",
                 "",
-                "message.playerengine.mine.failed[dirt, couldn't get a stone pickaxe]",
+                "message.playerengine.mine.failed[dirt, message.playerengine.mine.reason.no_stone_pickaxe]",
                 "could not mine minecraft:dirt: couldn't get a stone pickaxe");
         same(OutcomeKind.FAILED, 0, 0, 0, "cancelled", 0, 0, null,
                 "cancelled mined=0 noDrops=0 lostDrops=0 block=minecraft:dirt pathAcquired=0 pathExcavated=0",
                 "",
-                "message.playerengine.mine.failed[dirt, cancelled]",
+                "message.playerengine.mine.failed[dirt, message.playerengine.mine.reason.cancelled]",
                 "could not mine minecraft:dirt: cancelled");
         same(OutcomeKind.FAILED, 1, 0, 0, "interrupted", 0, 0, null,
                 "interrupted pathAcquired=0 pathExcavated=0",
                 "",
-                "message.playerengine.mine.failed[dirt, interrupted]",
+                "message.playerengine.mine.failed[dirt, message.playerengine.mine.reason.cancelled]",
                 "could not mine minecraft:dirt: interrupted");
         same(OutcomeKind.FAILED, 1, 0, 0, "interrupted", 5, 6, null,
                 "interrupted pathAcquired=5 pathExcavated=6",
                 "incidentally excavated 6 extra path-material blocks and collected 5 support blocks; these do not count as requested mined blocks",
-                "message.playerengine.mine.failed[dirt, interrupted]",
+                "message.playerengine.mine.failed[dirt, message.playerengine.mine.reason.cancelled]",
                 "could not mine minecraft:dirt: interrupted; incidentally excavated 6 extra path-material blocks and collected 5 usable support blocks (excluded from the requested count)");
         check(MineSkipReport.NONE.progressFields().isEmpty() && MineSkipReport.NONE.skipNote() == null
                 && MineSkipReport.NONE.kind() == null, "nothing skipped, nothing said");
@@ -201,6 +203,40 @@ public final class MineSkipReportingSelfTest {
                 "message.playerengine.mine.skipped_block.stalled[Dirt, -12, 63, 7]");
         equal(show(MineSkipReport.skipLine(Kind.NO_ROUTE, Component.literal("Dirt"), pos)),
                 "message.playerengine.mine.skipped_block.no_route[Dirt, -12, 63, 7]");
+        // One block of a group reads as before; more of them are one line with their number.
+        equal(show(MineSkipReport.skipLine(Kind.NO_ROUTE, Component.literal("Dirt"), pos, 1)),
+                "message.playerengine.mine.skipped_block.no_route[Dirt, -12, 63, 7]");
+        equal(show(MineSkipReport.skipLine(Kind.NO_ROUTE, Component.literal("Dirt"), pos, 5)),
+                "message.playerengine.mine.skipped_group.no_route[5, Dirt, -12, 63, 7]");
+        equal(show(MineSkipReport.skipLine(Kind.STALLED, Component.literal("Dirt"), pos, 5)),
+                "message.playerengine.mine.skipped_group.stalled[5, Dirt, -12, 63, 7]");
+    }
+
+    /** Nothing in reach: both hear whether one is known farther away, and where. */
+    private static void reachTexts() {
+        Reach far = new Reach(128, 140, new BlockPos(-16, 61, 162));
+        Reach none = new Reach(128, 0, null);
+        String at = "the nearest known one is 140 blocks away at -16 61 162";
+        reach(OutcomeKind.FAILED, 0, far, "message.playerengine.mine.failed_too_far[dirt, 140, -16, 61, 162]",
+                "could not mine minecraft:dirt: no matching block within range; " + at
+                        + ", beyond the 128-block reach of one job; goto -16 61 162 first, then mine");
+        reach(OutcomeKind.FAILED, 0, none, "message.playerengine.mine.failed_none_known[dirt, 128]",
+                "could not mine minecraft:dirt: no matching block within range; none known within 128 blocks of the start");
+        AgenticRunState state = run(outcome(OutcomeKind.PARTIAL_RANGE_EXHAUSTED, 2, 0, 0, "no_more_blocks_in_range",
+                MineSkipReport.NONE));
+        String before = AgenticDegradationSummary.forModel(state);
+        state.setMineProgress(state.getMineProgress() + " nextKnown=140@-16/61/162");
+        equal(MineSkipReport.nextNote(state.getMineProgress()), "; " + at);
+        equal(AgenticDegradationSummary.forModel(state), before + "; " + at);
+        equal(MineSkipReport.nextNote("mined=2"), "");
+        equal(MineSkipReport.nextNote(null), "");
+    }
+
+    private static void reach(OutcomeKind kind, int mined, Reach reach, String player, String model) {
+        Outcome outcome = new Outcome(kind, mined, 0, 0, BLOCK, "no_target_block_in_range", 0, 0, null,
+                MineSkipReport.NONE, reach);
+        equal(show(MineCommand.playerLine(outcome, COUNT)), player);
+        equal(MineCommand.modelText(outcome, COUNT), model);
     }
 
     private static void skippedResultTexts() {
@@ -219,6 +255,17 @@ public final class MineSkipReportingSelfTest {
                 "mine partial: mined 3 minecraft:dirt; 2 more made no progress when broken, 1 had no route",
                 "failed_blocks_skipped.mixed[dirt, 2, 1]",
                 "mine failed: 2 minecraft:dirt block(s) made no progress when broken, 1 had no route", more, end);
+        MineSkipReport unknown = new MineSkipReport(0, 0, 2, 0);
+        both(unknown, 3, "message.playerengine.mine.partial_blocks_skipped.unknown[3, dirt, 2]",
+                "mine partial: mined 3 minecraft:dirt; couldn't work out a way to 2 more in range in time" + end);
+        both(unknown, 0, "message.playerengine.mine.failed_blocks_skipped.unknown[dirt, 2]",
+                "mine failed: couldn't work out a way to 2 minecraft:dirt block(s) in range in time" + end);
+        // Beside another reason the unknown ones are never counted as blocks without a route.
+        both(new MineSkipReport(0, 1, 2, 4), 0, "message.playerengine.mine.failed_blocks_skipped.no_route[dirt, 1]"
+                        + "+message.playerengine.mine.skipped_unknown_suffix[2]"
+                        + "+message.playerengine.mine.skipped_earlier_suffix[4]",
+                "mine failed: no route to 1 minecraft:dirt block(s) in range; the way to 2 more is unknown" + more
+                        + "; skipped about 5 min");
         MineSkipReport earlier = new MineSkipReport(0, 0, 4);
         both(earlier, 3, "message.playerengine.mine.partial_blocks_skipped.earlier[3, dirt, 4]",
                 "mine partial: mined 3 minecraft:dirt; 4 more in range were given up on by an earlier request"
@@ -267,20 +314,22 @@ public final class MineSkipReportingSelfTest {
         String longest = "x".repeat(100);
         for (int stalled : new int[]{0, most}) {
             for (int noRoute : new int[]{0, most}) {
-                for (int earlier : new int[]{0, most}) {
-                    MineSkipReport skips = new MineSkipReport(stalled, noRoute, earlier);
+                for (int rest = 0; rest < 4; rest++) {
+                    int unknown = rest / 2 * most;
+                    MineSkipReport skips = new MineSkipReport(stalled, noRoute, unknown, rest % 2 * most);
                     for (int mined : new int[]{0, 256}) {
                         checkModelText(skips.modelNote(mined, longest), skips);
                         check(!skips.modelNote(mined, longest).contains("x".repeat(65)), "the block id is cut to 64");
                     }
                     if (skips.skipNote() != null) {
                         checkModelText(skips.skipNote(), skips);
-                        check(skips.skipNote().length() <= 113, "skip note of " + skips.skipNote().length());
+                        check(skips.skipNote().length() <= (unknown == 0 ? 113 : 152), "skip note of " + skips.skipNote().length());
                     }
                 }
             }
         }
         check(new MineSkipReport(most, most, most).modelNote(256, longest).length() == 234, "the longest text");
+        check(new MineSkipReport(most, most, most, most).modelNote(256, longest).length() == 238, "the longest with all four");
         check(!new MineSkipReport(1, 0, 0).modelNote(0, "a=b").contains("="), "a block id can't add a field");
     }
 
@@ -302,6 +351,8 @@ public final class MineSkipReportingSelfTest {
         equal(new MineSkipReport(2, 0, 9).skipNote(),
                 "skipped 2 block(s) whose breaking made no progress, for about 5 min of game time");
         equal(new MineSkipReport(0, 1, 9).skipNote(), "skipped 1 block(s) with no route, for about 5 min of game time");
+        equal(new MineSkipReport(0, 0, 1, 9).skipNote(),
+                "skipped 1 block(s) with an unknown route, for about 5 min of game time");
         check(new MineSkipReport(0, 0, 9).skipNote() == null, "this request skipped nothing");
         for (Outcome outcome : List.of(
                 outcome(OutcomeKind.CLEAN_SUCCESS, 3, 0, 0, null, skips),
@@ -335,7 +386,8 @@ public final class MineSkipReportingSelfTest {
 
     private static void progressFieldsRoundTrip() {
         for (MineSkipReport skips : List.of(MineSkipReport.NONE, new MineSkipReport(1, 0, 0),
-                new MineSkipReport(0, 2, 0), new MineSkipReport(0, 0, 3), new MineSkipReport(1, 20, 256))) {
+                new MineSkipReport(0, 2, 0), new MineSkipReport(0, 0, 3), new MineSkipReport(1, 20, 256),
+                new MineSkipReport(0, 0, 7, 0), new MineSkipReport(1, 20, 7, 256))) {
             equal(MineSkipReport.fromProgress(skips.progressFields()), skips);
             equal(MineSkipReport.fromProgress(run(outcome(OutcomeKind.CLEAN_SUCCESS, 3, 0, 0, null, skips))
                     .getMineProgress()), skips);
@@ -345,7 +397,7 @@ public final class MineSkipReportingSelfTest {
                 new MineSkipReport(256, 0, 0));
         equal(MineSkipReport.fromProgress(null), MineSkipReport.NONE);
         // The tokens AgenticDegradationSummary looks for anywhere in a progress string.
-        String fields = new MineSkipReport(1, 1, 1).progressFields();
+        String fields = new MineSkipReport(1, 1, 1, 1).progressFields();
         for (String token : List.of("block=", "deposited=", "gathered=", "item=", "lostDrops=", "mined=", "noDrops=",
                 "pathAcquired=", "pathExcavated=", "pathFailure=", "smelted=", "upgraded=")) {
             check(!fields.contains(token), "a skip field contains " + token);

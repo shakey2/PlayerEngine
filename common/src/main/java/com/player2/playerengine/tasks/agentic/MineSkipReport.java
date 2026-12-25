@@ -1,5 +1,7 @@
 package com.player2.playerengine.tasks.agentic;
 
+import java.util.ArrayList;
+import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -10,11 +12,12 @@ import net.minecraft.network.chat.MutableComponent;
  * {@link MineTargetSkipList#MAX_ENTRIES}, so both paths print the same numbers.
  *
  * @param stalled entries this request added for a stalled break
- * @param noRoute entries this request added for a failed route
+ * @param noRoute entries this request added because there is no route
+ * @param unknown entries this request added because it couldn't find out whether there is one: a limit, a missing chunk
  * @param earlier blocks in range that the last selection left out because another request had given up on them
  */
-public record MineSkipReport(int stalled, int noRoute, int earlier) {
-    public static final MineSkipReport NONE = new MineSkipReport(0, 0, 0);
+public record MineSkipReport(int stalled, int noRoute, int unknown, int earlier) {
+    public static final MineSkipReport NONE = new MineSkipReport(0, 0, 0, 0);
     /** The result token of a run that ends because the blocks left in range are skipped. */
     public static final String REASON = "mine_blocks_skipped";
     /** Used without numbers when all counts are 0, which the end rules don't allow. */
@@ -24,13 +27,16 @@ public record MineSkipReport(int stalled, int noRoute, int earlier) {
     private static final int MAX_BLOCK_CHARS = 64;
     private static final String STALLED_FIELD = " skipStalled=";
     private static final String NO_ROUTE_FIELD = " skipNoRoute=";
+    private static final String UNKNOWN_FIELD = " skipUnknown=";
     private static final String EARLIER_FIELD = " skipEarlier=";
+    private static final String NEXT_FIELD = " nextKnown=";
     private static final String KEY = "message.playerengine.mine.";
 
     /** Why blocks were skipped. */
     public enum Kind {
         STALLED("stalled"),
         NO_ROUTE("no_route"),
+        UNKNOWN("unknown"),
         MIXED("mixed"),
         EARLIER("earlier");
 
@@ -44,25 +50,52 @@ public record MineSkipReport(int stalled, int noRoute, int earlier) {
     public MineSkipReport {
         stalled = clamp(stalled);
         noRoute = clamp(noRoute);
+        unknown = clamp(unknown);
         earlier = clamp(earlier);
+    }
+
+    public MineSkipReport(int stalled, int noRoute, int earlier) {
+        this(stalled, noRoute, 0, earlier);
     }
 
     private static int clamp(int count) {
         return Math.max(0, Math.min(MineTargetSkipList.MAX_ENTRIES, count));
     }
 
-    /** The cause the final text names, or null when nothing was skipped. */
+    /** The cause the final text names, or null when nothing was skipped. An unknown route beside it gets its own words. */
     public Kind kind() {
         if (stalled > 0) return noRoute > 0 ? Kind.MIXED : Kind.STALLED;
         if (noRoute > 0) return Kind.NO_ROUTE;
+        if (unknown > 0) return Kind.UNKNOWN;
         return earlier > 0 ? Kind.EARLIER : null;
+    }
+
+    /** Blocks with an unknown route that {@link #kind} doesn't name. */
+    int unknownBeside() {
+        return kind() == Kind.UNKNOWN ? 0 : unknown;
     }
 
     // --------------------------------------------------------------------------- progress string
 
     /** The counts above 0, each with a leading space; empty without skips. */
     public String progressFields() {
-        return field(STALLED_FIELD, stalled) + field(NO_ROUTE_FIELD, noRoute) + field(EARLIER_FIELD, earlier);
+        return field(STALLED_FIELD, stalled) + field(NO_ROUTE_FIELD, noRoute) + field(UNKNOWN_FIELD, unknown)
+                + field(EARLIER_FIELD, earlier);
+    }
+
+    /** Where to go on once nothing is left within the radius: distance and position without a space. */
+    static String nextField(MineBlockTask.Reach reach) {
+        return NEXT_FIELD + reach.distance() + "@" + reach.farther().getX() + "/" + reach.farther().getY() + "/"
+                + reach.farther().getZ();
+    }
+
+    /** The model's words for {@link #nextField}, with a leading separator; empty without one. */
+    public static String nextNote(String progress) {
+        int at = progress == null ? -1 : progress.lastIndexOf(NEXT_FIELD);
+        if (at < 0) return "";
+        String[] parts = progress.substring(at + NEXT_FIELD.length()).split(" ", 2)[0].split("@", 2);
+        return parts.length < 2 ? "" : "; the nearest known one is " + parts[0] + " blocks away at "
+                + parts[1].replace('/', ' ');
     }
 
     private static String field(String name, int count) {
@@ -72,7 +105,7 @@ public record MineSkipReport(int stalled, int noRoute, int earlier) {
     public static MineSkipReport fromProgress(String progress) {
         if (progress == null || progress.isEmpty()) return NONE;
         return new MineSkipReport(read(progress, STALLED_FIELD), read(progress, NO_ROUTE_FIELD),
-                read(progress, EARLIER_FIELD));
+                read(progress, UNKNOWN_FIELD), read(progress, EARLIER_FIELD));
     }
 
     private static int read(String progress, String name) {
@@ -124,6 +157,9 @@ public record MineSkipReport(int stalled, int noRoute, int earlier) {
             case NO_ROUTE -> mined > 0
                     ? some + "; no route to " + noRoute + " more in range"
                     : "mine failed: no route to " + noRoute + blocks + " in range";
+            case UNKNOWN -> mined > 0
+                    ? some + "; couldn't work out a way to " + unknown + " more in range in time"
+                    : "mine failed: couldn't work out a way to " + unknown + blocks + " in range in time";
             case MIXED -> (mined > 0
                     ? some + "; " + stalled + " more"
                     : "mine failed: " + stalled + blocks)
@@ -133,17 +169,20 @@ public record MineSkipReport(int stalled, int noRoute, int earlier) {
                     : "mine failed: " + earlier + blocks + " in range were given up on by an earlier request";
         };
         if (kind == Kind.EARLIER) return text + "; skipped up to 5 min, try another block or place";
-        return text + (earlier > 0 ? "; " + earlier + " more skipped by an earlier request" : "")
-                + "; skipped about 5 min, try another block or place";
+        String more = earlier > 0 ? "; " + earlier + " more skipped by an earlier request" : "";
+        // Without the advice, so that all four counts stay within one line of the prompt.
+        if (unknownBeside() > 0) return text + "; the way to " + unknown + " more is unknown" + more + "; skipped about 5 min";
+        return text + more + "; skipped about 5 min, try another block or place";
     }
 
     /** What this request skipped, for every result other than {@link #REASON}; null when it skipped nothing. */
     public String skipNote() {
-        if (stalled == 0 && noRoute == 0) return null;
-        String stalledPart = stalled > 0 ? stalled + " block(s) whose breaking made no progress" : "";
-        String routePart = noRoute > 0 ? noRoute + " block(s) with no route" : "";
-        return "skipped " + stalledPart + (stalled > 0 && noRoute > 0 ? " and " : "") + routePart
-                + ", for about 5 min of game time";
+        if (stalled == 0 && noRoute == 0 && unknown == 0) return null;
+        List<String> parts = new ArrayList<>();
+        if (stalled > 0) parts.add(stalled + " block(s) whose breaking made no progress");
+        if (noRoute > 0) parts.add(noRoute + " block(s) with no route");
+        if (unknown > 0) parts.add(unknown + " block(s) with an unknown route");
+        return "skipped " + String.join(" and ", parts) + ", for about 5 min of game time";
     }
 
     private static String modelBlock(String block) {
@@ -166,6 +205,7 @@ public record MineSkipReport(int stalled, int noRoute, int earlier) {
         int count = switch (kind) {
             case STALLED, MIXED -> stalled;
             case NO_ROUTE -> noRoute;
+            case UNKNOWN -> unknown;
             case EARLIER -> earlier;
         };
         MutableComponent line;
@@ -176,18 +216,35 @@ public record MineSkipReport(int stalled, int noRoute, int earlier) {
             line = mined > 0 ? Component.translatable(key, mined, name, count)
                     : Component.translatable(key, name, count);
         }
+        if (unknownBeside() > 0) {
+            line.append(Component.translatable("message.playerengine.mine.skipped_unknown_suffix", unknown));
+        }
         if (kind != Kind.EARLIER && earlier > 0) {
             line.append(Component.translatable("message.playerengine.mine.skipped_earlier_suffix", earlier));
         }
         return line;
     }
 
-    /** The player's line for one skipped block. {@code cause} is {@code STALLED} or {@code NO_ROUTE}. */
+    private static boolean isOneCause(Kind cause) {
+        return cause == Kind.STALLED || cause == Kind.NO_ROUTE || cause == Kind.UNKNOWN;
+    }
+
+    /** The player's line for one skipped block. {@code cause} is {@code STALLED}, {@code NO_ROUTE} or {@code UNKNOWN}. */
     public static Component skipLine(Kind cause, Component block, BlockPos pos) {
-        if (cause != Kind.STALLED && cause != Kind.NO_ROUTE) {
+        if (!isOneCause(cause)) {
             throw new IllegalArgumentException("one skipped block has one cause");
         }
         return Component.translatable(KEY + "skipped_block." + cause.key, block, pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    /** The player's line for blocks that touch each other and were given up together; {@code pos} is one of them. */
+    public static Component skipLine(Kind cause, Component block, BlockPos pos, int count) {
+        if (count == 1) return skipLine(cause, block, pos);
+        if (!isOneCause(cause) || count < 1) {
+            throw new IllegalArgumentException("skipped blocks have one cause");
+        }
+        return Component.translatable(KEY + "skipped_group." + cause.key, clamp(count), block,
+                pos.getX(), pos.getY(), pos.getZ());
     }
 
     /** Strips the namespace and replaces underscores with spaces for a human-readable block name. */

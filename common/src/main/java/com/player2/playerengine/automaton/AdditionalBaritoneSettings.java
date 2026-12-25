@@ -49,7 +49,24 @@ public class AdditionalBaritoneSettings {
 
    public boolean permitsBreakInput(BlockPos hit) {
       Predicate<BlockPos> gate = navigationBreakGate;
-      return gate == null || gate.test(hit);
+      Predicate<BlockPos> guard = breakGuard;
+      return (gate == null || gate.test(hit)) && (guard == null || guard.test(hit));
+   }
+
+   // One task's limit on the blocks its body may hit. Unlike walk-only it leaves the paths alone.
+   private Object breakGuardOwner;
+   private volatile Predicate<BlockPos> breakGuard;
+
+   public synchronized void setBreakGuard(Object owner, Predicate<BlockPos> permitted) {
+      if (breakGuardOwner != null && breakGuardOwner != owner) throw new IllegalStateException("break guard already owned");
+      breakGuardOwner = java.util.Objects.requireNonNull(owner);
+      breakGuard = java.util.Objects.requireNonNull(permitted);
+   }
+
+   public synchronized void clearBreakGuard(Object owner) {
+      if (breakGuardOwner != owner) return;
+      breakGuardOwner = null;
+      breakGuard = null;
    }
 
    private final Object breakMutex = new Object();

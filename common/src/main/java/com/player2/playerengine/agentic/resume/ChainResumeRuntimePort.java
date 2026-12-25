@@ -42,11 +42,24 @@ public interface ChainResumeRuntimePort {
 
     PortResult quiesce(PreparedTask task);
 
+    /**
+     * Stops the step's body while {@code closed} holds, without taking its path or its dig away: the same step goes on
+     * when the save is acknowledged.
+     */
+    default PortResult hold(PreparedTask task, java.util.function.BooleanSupplier closed) {
+        return quiesce(task);
+    }
+
     TickResult tick(PreparedTask task);
 
     /** Retries only terminal checkpoint evidence; never ticks or reinstalls physical work. */
     default TickResult retryTerminalBoundary(PreparedTask task, TickResult pending) {
         return pending;
+    }
+
+    /** Why the ended step's evidence can never be saved, however often it is captured; null while that isn't known. */
+    default String unfitTerminalEvidence(PreparedTask task) {
+        return null;
     }
 
     HandoffCapture captureHandoff(ChainTicket ticket, PreparedTask task, String causeToken);

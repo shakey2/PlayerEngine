@@ -1,8 +1,13 @@
 package com.player2.playerengine.executor;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.agentic.AgenticSchemas;
 import com.player2.playerengine.agentic.resume.minecraft.SchematicBuildKeyedStepExecutor;
 import com.player2.playerengine.autonomy.AutonomyRun;
+import com.player2.playerengine.chains.UserTaskChain;
+import com.player2.playerengine.tasks.agentic.DepositItemsTask;
+import com.player2.playerengine.tasks.agentic.GatherLooseItemsTask;
+import com.player2.playerengine.tasks.agentic.ResolveStorageChestTask;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TrackedTaskOutcomeProvider;
 import com.player2.playerengine.util.Debug;
@@ -100,6 +105,9 @@ public class TaskStepExecutorAdapter implements IStepExecutorAdapter {
         if (activeExecution != null && activeExecution.getState() == StepState.RUNNING
                 && mod.getUserTaskChain().isActive()) {
             this.pendingFinishReason = reason.name();
+            if (reason.name().startsWith("CANCELLED_")) {
+                activeExecution.cancelling();
+            }
         }
     }
 
@@ -178,6 +186,7 @@ public class TaskStepExecutorAdapter implements IStepExecutorAdapter {
                 );
                 activeExecution.transitionTo(StepState.FAILED,
                         StopReason.CANCELLED_SUPERSEDED.name() + ":superseded_by_step=" + stepId);
+                activeExecution.cancelling();
             }
             this.lastCompletedExecution = activeExecution;
             supersededCompletion = completionTracker.capture(activeExecution);
@@ -219,6 +228,9 @@ public class TaskStepExecutorAdapter implements IStepExecutorAdapter {
                 // The chain refused the task because a stop came first; that is a cancel and no unexpected stop.
                 pending = StopReason.CANCELLED_OPERATOR.name();
             }
+            if (pending == null) {
+                pending = cancelledByChain(task, mod.getUserTaskChain().currentCompletionContext());
+            }
             if (pending != null) {
                 exec.transitionTo(StepState.FAILED, pending);
             } else {
@@ -245,11 +257,11 @@ public class TaskStepExecutorAdapter implements IStepExecutorAdapter {
                     String msg = "[PlayerEngine] Step '" + exec.getStepKind()
                             + "' stopped unexpectedly \u2014 " + lastEntry;
                     mod.log(msg);
-                    Player owner = mod.getOwner();
-                    if (owner instanceof ServerPlayer sp) {
+                    // The log has the details. The player gets a line only when nobody else gives a reason.
+                    if (!exec.isDurableKeyed() && !tellsPlayerItself(task, exec.getStepKind())
+                            && mod.getOwner() instanceof ServerPlayer sp) {
                         sp.sendSystemMessage(
-                                Component.translatable("message.playerengine.executor.step_stopped_unexpectedly",
-                                        exec.getStepKind(), lastEntry)
+                                Component.translatable("message.playerengine.executor.stopped_without_reason")
                                         .withStyle(ChatFormatting.RED));
                     }
                 }
@@ -314,6 +326,7 @@ public class TaskStepExecutorAdapter implements IStepExecutorAdapter {
         }
         String detail = (reason == null || reason.isBlank()) ? "" : ":" + reason;
         pendingFinishReason = StopReason.CANCELLED_OPERATOR.name() + detail;
+        activeExecution.cancelling();
         // userTaskChain.cancel() calls onTaskFinish() synchronously, which fires
         // the wrapped onFinish callback above, which transitions RUNNING -> FAILED
         // and invokes onComplete.
@@ -445,6 +458,24 @@ public class TaskStepExecutorAdapter implements IStepExecutorAdapter {
         return Optional.ofNullable(lastCompletedExecution);
     }
 
+    /**
+     * These tasks, the {@code get} command, and the smelting and smithing steps have told the player themselves when they
+     * end without success.
+     */
+    public static boolean tellsPlayerItself(Task task, String stepKind) {
+        return task instanceof GatherLooseItemsTask || task instanceof DepositItemsTask
+                || task instanceof ResolveStorageChestTask || "get_items".equals(stepKind)
+                || AgenticSchemas.STEP_SMELT_ITEMS.equals(stepKind) || AgenticSchemas.STEP_SMITH_ITEMS.equals(stepKind);
+    }
+
+    /** The reason of the stop or the replacement that ended an unfinished task; null when the task ended by itself. */
+    static String cancelledByChain(Task task, UserTaskChain.CompletionContext context) {
+        if (context == null || context.cancellationReason() == null) {
+            return null;
+        }
+        return mapTerminalOutcome(task).state() == StepState.SUCCEEDED ? null : context.cancellationReason().name();
+    }
+
     /** Package-visible pure terminal mapper exercised by {@link TaskStepExecutorAdapterSelfTest}. */
     static TerminalDecision mapTerminalOutcome(Task task) {
         if (task instanceof TrackedTaskOutcomeProvider outcome) {
@@ -472,6 +503,16 @@ public class TaskStepExecutorAdapter implements IStepExecutorAdapter {
         }
         return task != null && task.isFinished()
                 ? Optional.of(mapTerminalOutcome(task)) : Optional.empty();
+    }
+
+    /** How a saved step ended by itself, when its callback got lost. Empty while it hasn't. */
+    public static Optional<DurableStepOutcome> unreapedOutcome(Task task, UUID operationId, String stepId, UUID attemptId) {
+        return terminalDecisionBeforeReplacement(task).map(decision -> {
+            StepExecution ended = new StepExecution(stepId, "unreaped", operationId, attemptId);
+            ended.transitionTo(StepState.RUNNING, "unreaped");
+            ended.transitionTo(decision.state(), decision.detail());
+            return DurableStepOutcome.from(ended);
+        });
     }
 
     private static String boundedReason(String reason) {

@@ -277,7 +277,7 @@ public final class MinePathMaterialSelfTest {
         var proof = inventory.watchInsertion(owner, drop, () -> accessibleDirt(inventory));
         inventory.insertStack(drop); // Pickup occurs after the pending tick, just before excursion expiry.
         var expired = new MinePathMaterialTask(null, new BlockPos(8, 68, 8), BlockPos.ZERO,
-                16, 61_000L, 512, java.util.Set.of(), state, null);
+                16, 61_000L, 512, java.util.Set.of(), state, null, () -> true);
         expired.completeFailure("path_material_timeout", true, proof, accessibleDirt(inventory));
         require(expired.isFinished() && "path_material_timeout".equals(expired.failure())
                         && expired.acquired() == 1 && expired.excavated() == 1
@@ -288,7 +288,7 @@ public final class MinePathMaterialSelfTest {
                 "terminal receipt cannot credit twice or replace the original timeout during cleanup");
 
         var unproved = new MinePathMaterialTask(null, new BlockPos(8, 68, 8), BlockPos.ZERO,
-                16, 61_000L, 512, java.util.Set.of(), state, null);
+                16, 61_000L, 512, java.util.Set.of(), state, null, () -> true);
         unproved.completeFailure("path_material_timeout", true, null, 1);
         require(unproved.acquired() == 0 && unproved.excavated() == 1
                         && unproved.checkpoint().pending().broken()

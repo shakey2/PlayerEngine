@@ -27,12 +27,19 @@ final class MineBlockProgressLimit {
 
     private final Set<Long> visitedFeet = new HashSet<>();
     private final Map<Long, Integer> bestStages = new HashMap<>();
+    private final int approachLimitTicks;
     private int idleTicks;
     private int ticksSinceStage;
     /** Largest time to the next new stage, with its margin, seen since the last progress; 0 while nothing breaks. */
     private double neededTicks;
 
     MineBlockProgressLimit(BlockPos feet) {
+        this(feet, APPROACH_LIMIT_TICKS);
+    }
+
+    /** @param approachLimitTicks for a walk whose length is known: how long it may go on without breaking anything */
+    MineBlockProgressLimit(BlockPos feet, int approachLimitTicks) {
+        this.approachLimitTicks = Math.max(APPROACH_LIMIT_TICKS, approachLimitTicks);
         visitedFeet.add(feet.asLong());
     }
 
@@ -74,7 +81,7 @@ final class MineBlockProgressLimit {
     }
 
     boolean stalled() {
-        return idleTicks >= allowance() || ticksSinceStage >= Math.max(APPROACH_LIMIT_TICKS, allowance());
+        return idleTicks >= allowance() || ticksSinceStage >= Math.max(approachLimitTicks, allowance());
     }
 
     /** The weaker test at the mine's own deadline: without the floor. */

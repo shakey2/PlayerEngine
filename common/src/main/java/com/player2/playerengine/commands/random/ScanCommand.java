@@ -6,6 +6,7 @@ import com.player2.playerengine.commands.base.Arg;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
 import com.player2.playerengine.commands.base.CommandException;
+import com.player2.playerengine.tasks.agentic.MineBlockParams;
 import com.player2.playerengine.util.helpers.FuzzySearchHelper;
 import java.util.List;
 import java.util.Optional;
@@ -53,7 +54,11 @@ public class ScanCommand extends Command {
          String msg;
          if (p.isPresent()) {
             BlockPos pos = p.get();
-            msg = "Closest " + blockStr + ": (" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + ")";
+            long distance = Math.round(Math.sqrt(pos.distSqr(mod.getPlayer().blockPosition())));
+            msg = "Closest " + blockStr + ": (" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "), "
+                  + distance + " blocks away"
+                  + (distance > MineBlockParams.DEFAULT_RADIUS ? "; mine reaches " + (int) MineBlockParams.DEFAULT_RADIUS
+                        + " blocks, so goto it first" : "");
          } else {
             msg = "No blocks of type " + blockStr + " found nearby.";
          }

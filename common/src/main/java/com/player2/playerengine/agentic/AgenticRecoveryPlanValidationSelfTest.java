@@ -21,6 +21,11 @@ public final class AgenticRecoveryPlanValidationSelfTest {
         require(AgenticPlanValidator.validateSequence(List.of(mine, mine, smelt)) == null,
                 "repeated material step kinds rejected despite distinct durable IDs");
 
+        AgenticPlan mining = new AgenticPlan(AgenticSchemas.PLAN_SCHEMA_VERSION, "mine", List.of(mine), null);
+        AgenticPlan smelting = new AgenticPlan(AgenticSchemas.PLAN_SCHEMA_VERSION, "mine and smelt", List.of(mine, smelt), null);
+        require(AgenticPlanExecutor.canBeSaved(mining) && !AgenticPlanExecutor.canBeSaved(smelting),
+                "a plan with a smelting step must run unsaved until its end can be recorded");
+
         PlayerEngineSettings settings = new PlayerEngineSettings();
         automaticSourceConsumerBoundary(settings);
         AgenticPlan duplicate = new AgenticPlan(

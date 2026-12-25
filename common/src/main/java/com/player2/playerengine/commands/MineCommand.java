@@ -12,6 +12,7 @@ import com.player2.playerengine.tasks.agentic.MineBlockParams;
 import com.player2.playerengine.tasks.agentic.MineBlockTask;
 import com.player2.playerengine.tasks.agentic.MineBlockTask.Outcome;
 import com.player2.playerengine.tasks.agentic.MineBlockTask.OutcomeKind;
+import com.player2.playerengine.tasks.agentic.MineResultText;
 import com.player2.playerengine.tasks.agentic.MineSkipReport;
 
 /**
@@ -26,7 +27,7 @@ import com.player2.playerengine.tasks.agentic.MineSkipReport;
  * collects the drops; it NEVER auto-stores the result.
  *
  * <p><b>Dual-audience reporting (DESIGN.md §3).</b> Every terminal outcome reaches BOTH the player
- * (a concise chat line via {@code reportAgenticProgress(msg, true)}) AND the model (via
+ * (one chat line, sent by the task itself; {@link MineResultText}) AND the model (via
  * {@code finishWithInfo}/{@code finishWithNote}/{@code finishWithError}). On every terminal path the
  * player line fires FIRST, then the model-facing finish (canonical order). The single
  * {@link Outcome} the task records is the shared source for both surfaces. Failure/degradation
@@ -81,9 +82,9 @@ public class MineCommand extends Command {
         String block = blockId.trim();
         int count = Math.max(1, Math.min(256, requested));
 
-        // radius 32, timeout 120s, tool-acquire container budget 8, climb budget 6 — mirrors the
+        // timeout 120s, tool-acquire container budget 8, climb budget 6 — mirrors the
         // agentic mine_block defaults; numeric fields are clamped inside MineBlockParams' contract.
-        MineBlockParams params = new MineBlockParams(block, count, 32.0, 120.0, 8, 6);
+        MineBlockParams params = new MineBlockParams(block, count, MineBlockParams.DEFAULT_RADIUS, 120.0, 8, 6);
         final MineBlockTask task = new MineBlockTask(params, null, null);
         mod.runUserTaskTracked(
                 "mine:" + block + "x" + count,
@@ -95,7 +96,7 @@ public class MineCommand extends Command {
 
     /**
      * Tracked-step completion gate: maps the task's single {@link Outcome} to the dual-audience
-     * report. The player line fires FIRST (milestone, bypasses the throttle), then the model-facing
+     * report. The task has already told the player; this is the model-facing
      * finish: clean success -> {@code finishWithInfo}; partial (no-drops / timeout / skipped) ->
      * {@code finishWithNote}; hard failure -> {@code finishWithError} with a humanized reason.
      */
@@ -107,8 +108,6 @@ public class MineCommand extends Command {
             this.finish();
             return;
         }
-        Component playerLine = playerLine(o, count);
-        mod.reportAgenticProgress(playerLine, true);
         String modelText = modelText(o, count);
         switch (o.kind()) {
             case CLEAN_SUCCESS -> this.finishWithInfo(modelText);
@@ -137,44 +136,25 @@ public class MineCommand extends Command {
                     + "retrying can continue)";
             case PARTIAL_RANGE_EXHAUSTED -> "partial: mined " + o.mined() + " "
                     + o.blockId() + "; no more " + o.blockId() + " within range "
-                    + "(relocate to mine more)";
+                    + "(relocate to mine more)" + reachNote(o);
             case PARTIAL_DROPS_LOST -> "partial: mined " + o.mined() + " " + o.blockId() + "; "
                     + o.lostDrops() + " drop(s) fell into water/void and could not be collected";
             case PARTIAL_PATH_MATERIAL -> "partial: mined " + o.mined() + " " + o.blockId()
                     + "; " + MineBlockTask.pathFailureForModel(o.reasonToken());
             case PARTIAL_BLOCKS_SKIPPED, FAILED -> "could not mine " + o.blockId() + ": "
-                    + readable(o.reasonToken());
+                    + readable(o.reasonToken()) + reachNote(o);
         };
         String skipNote = o.skips().skipNote();
         return result + materialNote + (skipNote == null ? "" : "; " + skipNote);
     }
 
+    private static String reachNote(Outcome o) {
+        return o.reach() == null ? "" : "; " + MineResultText.reachNote(o.reach());
+    }
+
     /** Concise, human-readable player chat line for each terminal outcome. */
     static Component playerLine(Outcome o, int count) {
-        if (MineSkipReport.REASON.equals(o.reasonToken())) {
-            return o.skips().playerLine(o.mined(), o.blockId());
-        }
-        Component block = MineSkipReport.blockName(o.blockId());
-        return switch (o.kind()) {
-            case CLEAN_SUCCESS -> Component.translatable(
-                    "message.playerengine.mine.success", o.mined(), block);
-            case PARTIAL_NO_DROPS -> Component.translatable(
-                    "message.playerengine.mine.partial_no_drops", o.mined(), block, o.noDrops());
-            case PARTIAL_TIMEOUT -> Component.translatable(
-                    "message.playerengine.mine.partial_timeout", o.mined(), count, block);
-            case PARTIAL_RANGE_EXHAUSTED -> Component.translatable(
-                    "message.playerengine.mine.partial_range_exhausted", o.mined(), block);
-            case PARTIAL_DROPS_LOST -> Component.translatable(
-                    "message.playerengine.mine.partial_drops_lost", o.mined(), block, o.lostDrops());
-            case PARTIAL_PATH_MATERIAL -> Component.translatable(
-                    "message.playerengine.mine.partial_path_material", o.mined(), block,
-                    MineBlockTask.pathFailureForPlayer(o.reasonToken()));
-            case PARTIAL_BLOCKS_SKIPPED -> o.skips().playerLine(o.mined(), o.blockId());
-            case FAILED -> Component.translatable(
-                    "message.playerengine.mine.failed", block,
-                    o.reasonToken() != null && o.reasonToken().startsWith("path_material_")
-                            ? MineBlockTask.pathFailureForPlayer(o.reasonToken()) : readable(o.reasonToken()));
-        };
+        return MineResultText.playerLine(o, count);
     }
 
     /**

@@ -25,4 +25,11 @@ public record MineBlockParams(
         double timeoutSeconds,
         int toolAcquireMaxContainers,
         int toolAcquireClimbBudget
-) {}
+) {
+    /**
+     * How far one mine goes for a block that {@code scan} knows, when nobody says otherwise; also the most the step
+     * factory allows. A companion walks this in about half a minute and it stays near the player. Owner decision
+     * 2026-12-24 (round 5): 32 was less than {@code scan} reports.
+     */
+    public static final double DEFAULT_RADIUS = 128.0;
+}

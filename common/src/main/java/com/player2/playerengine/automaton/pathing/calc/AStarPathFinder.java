@@ -80,15 +80,18 @@ public final class AStarPathFinder extends AbstractNodeCostSearch {
       int pathingMaxChunkBorderFetch = settings.pathingMaxChunkBorderFetch.get();
       double minimumImprovement = settings.minimumImprovementRepropagation.get() ? 0.01 : 0.0;
       Moves[] allMoves = Moves.values();
+      Stop limit = null;
 
       while (!openSet.isEmpty() && numEmptyChunk < pathingMaxChunkBorderFetch && !this.cancelRequested) {
          if (boundedProbe && (numNodes >= this.calcContext.searchNodeLimit
                || System.nanoTime() - probeStarted >= this.calcContext.searchTimeLimitMillis * 1_000_000L)) {
+            limit = numNodes >= this.calcContext.searchNodeLimit ? Stop.NODE_LIMIT : Stop.TIME_LIMIT;
             break;
          }
          if ((numNodes & timeCheckInterval - 1) == 0) {
             long now = System.currentTimeMillis();
             if (now - failureTimeoutTime >= 0L || !failing && now - primaryTimeoutTime >= 0L) {
+               limit = Stop.TIME_LIMIT;
                break;
             }
          }
@@ -104,6 +107,8 @@ public final class AStarPathFinder extends AbstractNodeCostSearch {
          this.mostRecentConsidered = currentNode;
          numNodes++;
          if (this.goal.isInGoal(currentNode.x, currentNode.y, currentNode.z)) {
+            this.nodesConsidered = numNodes;
+            this.stop = Stop.GOAL;
             this.calcContext.baritone.logDebug("Took " + (System.currentTimeMillis() - startTime) + "ms, " + numMovementsConsidered + " movements considered");
             return Optional.of(new Path(this.startNode, currentNode, numNodes, this.goal, this.calcContext));
          }
@@ -180,9 +185,12 @@ public final class AStarPathFinder extends AbstractNodeCostSearch {
          }
       }
 
+      this.nodesConsidered = numNodes;
       if (this.cancelRequested) {
+         this.stop = Stop.CANCELLED;
          return Optional.empty();
       } else {
+         this.stop = limit != null ? limit : openSet.isEmpty() ? Stop.EXHAUSTED : Stop.CHUNK_BORDER;
          PlayerEngine.LOGGER.debug(numMovementsConsidered + " movements considered");
          PlayerEngine.LOGGER.debug("Open set size: " + openSet.size());
          PlayerEngine.LOGGER.debug("PathNode map size: " + this.mapSize());
