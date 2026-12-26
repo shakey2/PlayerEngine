@@ -7,6 +7,7 @@ import com.player2.playerengine.player2api.manager.ConversationManager;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
@@ -17,6 +18,7 @@ public final class AiChatPermissionSelfTest {
     private static final long NOW = 1_000_000L;
     private static final UUID ANN = UUID.randomUUID();
     private static final UUID BEN = UUID.randomUUID();
+    private static final Set<UUID> NEAR = Set.of(UUID.randomUUID());
     private static int cases;
 
     public static void main(String[] args) throws Exception {
@@ -24,6 +26,8 @@ public final class AiChatPermissionSelfTest {
         net.minecraft.server.Bootstrap.bootStrap();
         try {
             asksOnceAndHoldsTheMessage();
+            stopEndsAWaitingOrder();
+            ordinaryWordsAreNoNames();
             nearbyChatNeedsItsOwnYes();
             offIsSilentButReminds();
             answersSurviveARestartAndBadFilesAskAgain();
@@ -37,50 +41,67 @@ public final class AiChatPermissionSelfTest {
     private static void asksOnceAndHoldsTheMessage() throws Exception {
         AiChatPermission store = new AiChatPermission(file());
         Event.UserMessage first = said(ANN, "Ada, hello");
-        Admission asked = store.admit(first, false, true, NOW);
+        Admission asked = store.admit(first, NEAR, false, true, NOW);
         check(!asked.deliver() && has(asked.notice(), "ask_named") && has(asked.notice(), "button_allow")
                 && has(asked.notice(), "button_off") && !has(asked.notice(), "button_all"), "a first message is held and asked about");
         Event.UserMessage second = said(ANN, "Ada, are you there?");
-        check(store.admit(second, false, true, NOW + 1_000).notice() == null, "no second question right away");
-        check(store.admit(second, false, true, NOW + 40_000).notice() != null, "asked again later while unanswered");
-        check(!store.admit(said(BEN, "Ada, hi"), false, true, NOW).deliver(), "every player is asked for themself");
-        check(store.choose(ANN, Choice.NAMED, false, NOW + 41_000).held() == second, "the last waiting message goes on after a yes");
-        check(store.admit(first, false, true, NOW + 42_000).deliver(), "later messages pass");
-        check(!store.admit(said(BEN, "Ada, hi"), false, true, NOW + 42_000).deliver(), "Ann's yes doesn't count for Ben");
+        check(store.admit(second, NEAR, false, true, NOW + 1_000).notice() == null, "no second question right away");
+        check(store.admit(second, NEAR, false, true, NOW + 40_000).notice() != null, "asked again later while unanswered");
+        check(!store.admit(said(BEN, "Ada, hi"), NEAR, false, true, NOW).deliver(), "every player is asked for themself");
+        check(store.choose(ANN, Choice.NAMED, false, NOW + 41_000).held()
+                .equals(new AiChatPermission.Held(second, NEAR, NOW + 40_000)), "the last waiting message goes on after a yes");
+        check(store.admit(first, NEAR, false, true, NOW + 42_000).deliver(), "later messages pass");
+        check(!store.admit(said(BEN, "Ada, hi"), NEAR, false, true, NOW + 42_000).deliver(), "Ann's yes doesn't count for Ben");
         check(store.choose(BEN, Choice.NAMED, false, NOW + 42_000 + AiChatPermission.HOLD_MS + 1).held() == null,
                 "an old waiting message is not sent any more");
-        check(!store.admit(new Event.UserMessage("Ada, hi", "Ann"), false, true, NOW).deliver(), "no known player, no delivery");
+        check(!store.admit(new Event.UserMessage("Ada, hi", "Ann"), NEAR, false, true, NOW).deliver(), "no known player, no delivery");
+    }
+
+    private static void stopEndsAWaitingOrder() throws Exception {
+        AiChatPermission store = new AiChatPermission(file());
+        store.admit(said(ANN, "Ada, dig here"), NEAR, false, true, NOW);
+        store.forgetHeld(ANN);
+        check(store.choose(ANN, Choice.NAMED, false, NOW).held() == null, "an order from before a stop is not sent after it");
+        check(has(AiChatPermission.status(null, false), "ask_named") && !has(AiChatPermission.status(Choice.OFF, false), "ask_named"),
+                "someone who hasn't answered sees the whole question in the command too");
+    }
+
+    private static void ordinaryWordsAreNoNames() {
+        check(!CallByNameMentionRouter.callsLoosely("will you trade", "willow"), "an ordinary word is not the start of her name");
+        check(CallByNameMentionRouter.callsLoosely("Will, come here", "willow"), "a short form set apart by a comma calls her");
+        check(CallByNameMentionRouter.callsLoosely("Elli come here", "ellie"), "one misheard letter still calls her");
+        check(CallByNameMentionRouter.callsLoosely("E L L I E come here", "ellie"), "a spelled name still calls her");
     }
 
     private static void nearbyChatNeedsItsOwnYes() throws Exception {
         AiChatPermission store = new AiChatPermission(file());
-        Admission asked = store.admit(said(ANN, "nice weather"), true, false, NOW);
+        Admission asked = store.admit(said(ANN, "nice weather"), NEAR, true, false, NOW);
         check(!asked.deliver() && has(asked.notice(), "ask_nearby") && has(asked.notice(), "button_all")
                 && has(asked.notice(), "button_named"), "nearby chat has its own question");
-        check(store.admit(said(ANN, "still nice"), true, false, NOW + 90_000).notice() == null, "ordinary chat asks once");
+        check(store.admit(said(ANN, "still nice"), NEAR, true, false, NOW + 90_000).notice() == null, "ordinary chat asks once");
         store.choose(ANN, Choice.NAMED, false, NOW);
         store = new AiChatPermission(file());
         store.choose(ANN, Choice.NAMED, false, NOW);
-        Admission widened = store.admit(said(ANN, "nice weather"), true, false, NOW);
+        Admission widened = store.admit(said(ANN, "nice weather"), NEAR, true, false, NOW);
         check(!widened.deliver() && has(widened.notice(), "ask_nearby"), "a yes for named messages doesn't cover all chat");
-        Admission named = store.admit(said(ANN, "Ada, hi"), true, true, NOW);
+        Admission named = store.admit(said(ANN, "Ada, hi"), NEAR, true, true, NOW);
         check(named.deliver() && named.namedOnly(), "named messages still pass, to the named companion only");
         store.choose(ANN, Choice.NAMED, true, NOW);
-        Admission quiet = store.admit(said(ANN, "nice weather"), true, false, NOW + 1);
+        Admission quiet = store.admit(said(ANN, "nice weather"), NEAR, true, false, NOW + 1);
         check(!quiet.deliver() && quiet.notice() == null, "someone who chose names only is left alone");
         store.choose(ANN, Choice.ALL, true, NOW);
-        Admission all = store.admit(said(ANN, "nice weather"), true, false, NOW);
+        Admission all = store.admit(said(ANN, "nice weather"), NEAR, true, false, NOW);
         check(all.deliver() && !all.namedOnly(), "everything passes after 'Allow everything'");
     }
 
     private static void offIsSilentButReminds() throws Exception {
         AiChatPermission store = new AiChatPermission(file());
-        store.admit(said(ANN, "Ada, hello"), false, true, NOW);
+        store.admit(said(ANN, "Ada, hello"), NEAR, false, true, NOW);
         check(store.choose(ANN, Choice.OFF, false, NOW).held() == null, "a no drops the waiting message");
-        Admission reminded = store.admit(said(ANN, "Ada, hello"), false, true, NOW);
+        Admission reminded = store.admit(said(ANN, "Ada, hello"), NEAR, false, true, NOW);
         check(!reminded.deliver() && has(reminded.notice(), "off_reminder"), "naming a companion gets a reminder");
-        check(store.admit(said(ANN, "Ada, hello"), false, true, NOW + 1_000).notice() == null, "but not every time");
-        check(store.admit(said(ANN, "hello all"), true, false, NOW + 900_000).notice() == null, "ordinary chat gets none");
+        check(store.admit(said(ANN, "Ada, hello"), NEAR, false, true, NOW + 1_000).notice() == null, "but not every time");
+        check(store.admit(said(ANN, "hello all"), NEAR, true, false, NOW + 900_000).notice() == null, "ordinary chat gets none");
     }
 
     private static void answersSurviveARestartAndBadFilesAskAgain() throws Exception {
@@ -94,6 +115,13 @@ public final class AiChatPermissionSelfTest {
         AiChatPermission broken = new AiChatPermission(file);
         check(broken.choice(ANN) == null && Files.exists(file.resolveSibling(AiChatPermission.FILE_NAME + ".unreadable")),
                 "an unreadable file means nobody said yes, and is kept");
+        Path stale = file();
+        AiChatPermission before = new AiChatPermission(stale);
+        before.choose(ANN, Choice.ALL, true, NOW);
+        Files.delete(stale);
+        Files.createDirectory(stale); // the next save fails
+        check(!before.choose(ANN, Choice.OFF, true, NOW).saved() && new AiChatPermission(stale).choice(ANN) == null,
+                "after a failed save an older yes doesn't come back");
         Path blocked = file().resolve("under-a-file.json");
         Files.writeString(blocked.getParent(), "x");
         AiChatPermission unsaved = new AiChatPermission(blocked);
@@ -123,7 +151,10 @@ public final class AiChatPermissionSelfTest {
                 check(!f.controller.getAIPersistantData().copyForAutonomy(new com.google.gson.JsonObject()).getListJSON()
                         .toString().contains("SECRET_ONE"), "nothing is in her history before the answer");
                 check(f.owner.lines.stream().anyMatch(line -> has(line, "ask_named")), "the player sees the question");
-                ConversationManager.onUserChatMessage(store.choose(f.owner.id, Choice.NAMED, false, System.currentTimeMillis()).held());
+                AiChatPermission.Held held = store.choose(f.owner.id, Choice.NAMED, false, System.currentTimeMillis()).held();
+                ConversationManager.deliverHeld(new AiChatPermission.Held(held.message(), NEAR, held.atMs()));
+                check(queued(f).isEmpty(), "a companion the held message wasn't meant for doesn't get it");
+                ConversationManager.deliverHeld(held);
                 check(queued(f).size() == 1 && queued(f).get(0).message().contains("SECRET_ONE"), "the held message is delivered after a yes");
                 f.conversation.dropQueuedMessagesFrom(UUID.randomUUID());
                 check(queued(f).size() == 1, "another player's no leaves it alone");
