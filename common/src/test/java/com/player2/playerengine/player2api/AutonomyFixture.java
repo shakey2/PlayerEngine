@@ -595,6 +595,7 @@ final class AutonomyFixture implements AutoCloseable {
         @Override public boolean isDedicatedServer() { return false; }
         @Override public net.minecraft.core.RegistryAccess.Frozen registryAccess() { return REGISTRIES; }
         @Override public net.minecraft.world.item.crafting.RecipeManager getRecipeManager() { return recipes == null ? NO_RECIPES : recipes; }
+        @Override public net.minecraft.server.packs.resources.ResourceManager getResourceManager() { return null; }
         @Override protected boolean initServer() { throw new AssertionError("No live server"); }
         @Override public int getOperatorUserPermissionLevel() { return 4; }
         @Override public int getFunctionCompilationLevel() { return 2; }

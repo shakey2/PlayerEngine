@@ -10,6 +10,10 @@ public final class MineResultText {
     /** For the model. Sending the companion there would leave it standing at the edge. */
     static final String STILL_NOTE = "too far from every player for me to move there; a player has to come nearer first";
 
+    /** For the model. */
+    public static final String INVENTORY_FULL_NOTE = "the inventory is full of things that must not be thrown away, so the"
+            + " last drop still lies there; make room before mining more";
+
     private MineResultText() {}
 
     /** @param count the number of blocks asked for, or 0 when nobody named one: then no line may say "of 16" */
@@ -28,6 +32,8 @@ public final class MineResultText {
                     KEY + "partial_drops_lost", o.mined(), block, o.lostDrops());
             case PARTIAL_PATH_MATERIAL -> Component.translatable(KEY + "partial_path_material", o.mined(), block,
                     MineBlockTask.pathFailureForPlayer(o.reasonToken()));
+            case PARTIAL_INVENTORY_FULL -> Component.translatable(KEY + "partial_path_material", o.mined(), block,
+                    Component.translatable(KEY + "reason.inventory_full"));
             case PARTIAL_BLOCKS_SKIPPED -> o.skips().playerLine(o.mined(), o.blockId());
             case FAILED -> failedLine(o, block);
         };

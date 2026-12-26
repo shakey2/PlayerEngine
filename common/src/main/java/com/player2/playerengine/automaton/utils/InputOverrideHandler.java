@@ -24,6 +24,8 @@ import com.player2.playerengine.automaton.api.utils.input.Input;
 import com.player2.playerengine.automaton.behavior.Behavior;
 import java.util.EnumSet;
 import java.util.Set;
+import java.util.function.Predicate;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.LivingEntity;
 
 public final class InputOverrideHandler extends Behavior implements IInputOverrideHandler {
@@ -31,6 +33,8 @@ public final class InputOverrideHandler extends Behavior implements IInputOverri
    private final BlockBreakHelper blockBreakHelper;
    private final BlockPlaceHelper blockPlaceHelper;
    private boolean needsUpdate;
+   /** Set only while the left click comes from {@link #clickOnTheWay}. */
+   private Predicate<BlockPos> ordered;
    // Exhaustion hook: track previous jump state for edge-triggered exhaustion
    private boolean wasJumping = false;
 
@@ -45,8 +49,19 @@ public final class InputOverrideHandler extends Behavior implements IInputOverri
       return input != null && this.inputForceStateMap.contains(input);
    }
 
+   /**
+    * A left click of a path or of a companion that is stuck. It breaks nothing that somebody made.
+    *
+    * @param ordered the blocks she was told to break, whoever made them
+    */
+   public final synchronized void clickOnTheWay(Predicate<BlockPos> ordered) {
+      this.setInputForceState(Input.CLICK_LEFT, true);
+      this.ordered = ordered;
+   }
+
    @Override
    public final synchronized void setInputForceState(Input input, boolean forced) {
+      if (input == Input.CLICK_LEFT) this.ordered = null;
       if (forced) {
          this.inputForceStateMap.add(input);
       } else {
@@ -63,6 +78,7 @@ public final class InputOverrideHandler extends Behavior implements IInputOverri
       }
 
       this.inputForceStateMap.clear();
+      this.ordered = null;
       this.needsUpdate = true;
    }
 
@@ -128,7 +144,7 @@ public final class InputOverrideHandler extends Behavior implements IInputOverri
          }
          this.wasJumping = jumpNow;
 
-         this.blockBreakHelper.tick(this.isInputForcedDown(Input.CLICK_LEFT));
+         this.blockBreakHelper.tick(this.isInputForcedDown(Input.CLICK_LEFT), this.ordered);
          // Recheck at execution, including forced clicks from old paths or stuck recovery.
          this.blockPlaceHelper.tick(this.isInputForcedDown(Input.CLICK_RIGHT)
                && !this.baritone.getExtraBaritoneSettings().walkOnly());

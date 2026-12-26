@@ -405,7 +405,7 @@ public final class MinePathMaterialTask extends Task {
                 || state.hasBlockEntity() || !state.getFluidState().isEmpty()
                 || !MinePathMaterialProbe.eligible(controller, expectedSourceItem(state.getBlock()).getDefaultInstance())) return false;
         CalculationContext context = new CalculationContext(controller.getBaritone());
-        if (context.isProtected(pos.getX(), pos.getY(), pos.getZ())) return false;
+        if (context.mustStay(pos)) return false;
         var neighbors = new java.util.ArrayList<net.minecraft.world.level.block.state.BlockState>(6);
         for (var direction : net.minecraft.core.Direction.values()) {
             BlockPos neighbor = pos.relative(direction);

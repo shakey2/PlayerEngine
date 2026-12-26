@@ -158,7 +158,8 @@ public class MovementPillar extends Movement {
          double placeCost = 0.0;
          if (!climbable && !swimmable) {
             placeCost = context.costOfPlacingAt(x, y, z, fromState);
-            if (placeCost >= 1000000.0) {
+            // She would break a carpet or a torch first to place something there.
+            if (placeCost >= 1000000.0 || !fromState.canBeReplaced() && context.isMade(x, y, z, fromState)) {
                return;
             }
 

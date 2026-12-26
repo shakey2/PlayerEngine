@@ -34,7 +34,6 @@ import com.player2.playerengine.automaton.api.utils.BlockOptionalMetaLookup;
 import com.player2.playerengine.automaton.api.utils.BlockUtils;
 import com.player2.playerengine.automaton.api.utils.Rotation;
 import com.player2.playerengine.automaton.api.utils.RotationUtils;
-import com.player2.playerengine.automaton.api.utils.input.Input;
 import com.player2.playerengine.automaton.cache.CachedChunk;
 import com.player2.playerengine.automaton.cache.WorldScanner;
 import com.player2.playerengine.automaton.pathing.movement.CalculationContext;
@@ -162,7 +161,7 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
          Optional<BlockPos> shaft = curr.stream()
             .filter(pos -> pos.getX() == this.ctx.feetPos().getX() && pos.getZ() == this.ctx.feetPos().getZ())
             .filter(pos -> pos.getY() >= this.ctx.feetPos().getY())
-            .filter(pos -> !(BlockStateInterface.get(this.ctx, pos).getBlock() instanceof AirBlock))
+            .filter(pos -> this.filter.has(BlockStateInterface.get(this.ctx, pos)))
             .min(Comparator.comparingDouble(this.ctx.feetPos()::distSqr));
          this.baritone.getInputOverrideHandler().clearAllKeys();
          if (shaft.isPresent() && this.ctx.entity().onGround()) {
@@ -174,7 +173,7 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
                   this.baritone.getLookBehavior().updateTarget(rot.get(), true);
                   MovementHelper.switchToBestToolFor(this.ctx, this.ctx.world().getBlockState(pos));
                   if (this.ctx.isLookingAt(pos) || this.ctx.entityRotations().isReallyCloseTo(rot.get())) {
-                     this.baritone.getInputOverrideHandler().setInputForceState(Input.CLICK_LEFT, true);
+                     this.baritone.getInputOverrideHandler().clickOnTheWay(pos::equals);
                   }
 
                   return new PathingCommand(null, PathingCommandType.REQUEST_PAUSE);
@@ -458,7 +457,7 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
    }
 
    public static boolean plausibleToBreak(CalculationContext ctx, BlockPos pos) {
-      return MovementHelper.getMiningDurationTicks(ctx, pos.getX(), pos.getY(), pos.getZ(), ctx.bsi.get0(pos), true) >= 1000000.0
+      return MovementHelper.getMiningDurationTicks(ctx, pos.getX(), pos.getY(), pos.getZ(), ctx.bsi.get0(pos), true, true) >= 1000000.0
          ? false
          : ctx.bsi.get0(pos.above()).getBlock() != Blocks.BEDROCK || ctx.bsi.get0(pos.below()).getBlock() != Blocks.BEDROCK;
    }
@@ -546,6 +545,11 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
       @Override
       public boolean isProtected(int x, int y, int z) {
          return this.exemptTargets.contains(BlockPos.asLong(x, y, z)) ? false : super.isProtected(x, y, z);
+      }
+
+      @Override
+      public boolean isOrdered(int x, int y, int z, BlockState state) {
+         return this.exemptTargets.contains(BlockPos.asLong(x, y, z));
       }
    }
 }

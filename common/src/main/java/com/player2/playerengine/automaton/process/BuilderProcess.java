@@ -851,6 +851,11 @@ public final class BuilderProcess extends BaritoneProcessHelper implements IBuil
       }
 
       @Override
+      public boolean isOrdered(int x, int y, int z, BlockState state) {
+         return this.getSchematic(x, y, z, state) != null;
+      }
+
+      @Override
       public double costOfPlacingAt(int x, int y, int z, BlockState current) {
          if (com.player2.playerengine.automaton.behavior.InventoryBehavior
                .placementBlockedByPolicy(this.scopedThrowaway, this.hasThrowaway)) {

@@ -1,11 +1,16 @@
 package com.player2.playerengine.tasks.agentic;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.agentic.AgenticExecutionContext;
 import com.player2.playerengine.agentic.AgenticRunRegistry.AgenticRunState;
+import com.player2.playerengine.agentic.AgenticStepSpec;
+import com.player2.playerengine.agentic.resume.MineBlockRecoveryAdapter;
+import com.player2.playerengine.agentic.steps.MineBlockStepFactory;
 import com.player2.playerengine.automaton.api.IBaritone;
 import com.player2.playerengine.automaton.api.pathing.calc.IPath;
 import com.player2.playerengine.automaton.utils.accessor.ServerChunkManagerAccessor;
 import com.player2.playerengine.commands.BlockScanner;
+import com.player2.playerengine.commands.BlockScannerWindowSelfTest;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TaskChain;
 import com.player2.playerengine.tasks.base.TaskRunner;
@@ -14,10 +19,12 @@ import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -75,6 +82,15 @@ public final class MineBlockTaskStallSelfTest {
       nothingMovesThere();
       missingChunk();
       changedTarget();
+      othersTakeAnotherVein();
+      aSharedVeinNeverTheSameBlock();
+      theNearerOneTakesOver();
+      aClaimEnds();
+      nobodyWaitsForAGivenUpBlock();
+      aBuildReservesTheBlock();
+      stepLinesAreKeys();
+      aNumberWithAPoint();
+      BlockScannerWindowSelfTest.run(); // What the mine knows. No task of its own runs it.
       System.out.println("MineBlockTaskStallSelfTest passed");
    }
 
@@ -499,6 +515,161 @@ public final class MineBlockTaskStallSelfTest {
       check(game.controller.skips.size() == 0, "a changed block is no reason to skip it");
    }
 
+   /** Two veins: the second companion goes to the farther one, although the nearer one still has blocks. */
+   private static void othersTakeAnotherVein() throws Exception {
+      BlockPos[] veins = {A, A.above(), new BlockPos(9, 1, 5), new BlockPos(9, 2, 5)};
+      Site first = new Site(veins);
+      Site second = new Site(first);
+      Run one = first.mine();
+      one.tickUntil(() -> first.live.target != null, 20);
+      Run two = second.mine();
+      two.tickUntil(() -> second.live.target != null, 20);
+      check(first.live.target.getX() == 5 && second.live.target.getX() == 9,
+            "one at " + first.live.target + ", two at " + second.live.target);
+   }
+
+   /** Only one vein: she helps, but at another block. With one block left she waits, and then says what is true. */
+   private static void aSharedVeinNeverTheSameBlock() throws Exception {
+      Site first = new Site(A, A.above());
+      Site second = new Site(first);
+      Run one = first.mine();
+      one.tickUntil(() -> first.live.target != null, 20);
+      Run two = second.mine();
+      two.tickUntil(() -> second.live.target != null, 20);
+      check(!first.live.target.equals(second.live.target), "both dig " + first.live.target);
+
+      Site third = new Site(first);
+      third.controller.mob.feet = A.below();
+      Run waiting = third.mine();
+      for (int i = 0; i < 300; i++) {
+         one.tick(1);
+         two.tick(1);
+         waiting.tick(1);
+      }
+      check(third.live.targets.isEmpty() && !waiting.task.stopped() && third.controller.lines.isEmpty(),
+            "didn't wait: " + third.live.targets + third.controller.lines);
+      BlockPos left = second.live.target;
+      two.task.stop();
+      waiting.tickUntil(() -> third.live.target != null, MineBlockTask.SHARED_WAIT_TICKS + 5);
+      check(third.live.target.equals(left), "took " + third.live.target);
+   }
+
+   /** The last block, and its companion is still on the way: one who stands beside it doesn't wait in the tunnel. */
+   private static void theNearerOneTakesOver() throws Exception {
+      Site far = new Site(A);
+      far.controller.mob.feet = new BlockPos(13, 1, 5);
+      far.live.onTheWay = true;
+      Run one = far.mine();
+      one.tickUntil(() -> A.equals(far.live.target), 20);
+
+      Site beside = new Site(far);
+      beside.controller.mob.feet = new BlockPos(13, 1, 5);
+      Run two = beside.mine();
+      two.tick(40);
+      check(beside.live.targets.isEmpty(), "took a block over without being nearer");
+      beside.controller.mob.feet = FEET;
+      two.tickUntil(() -> A.equals(beside.live.target), MineBlockTask.SHARED_WAIT_TICKS + 5);
+      one.tick(1);
+      check(!far.live.childRunning, "two companions go on to the same block");
+      for (int i = 0; i < 100; i++) {
+         one.tick(1);
+         two.tick(1);
+      }
+      check(far.live.targets.size() == 1 && beside.live.targets.size() == 1 && !one.task.stopped() && far.controller.lines.isEmpty(),
+            "the farther one didn't wait: " + far.live.targets + beside.live.targets + far.controller.lines);
+   }
+
+   /** With the job, with a pause, and by itself when nobody keeps it up: a death or an unloaded companion. */
+   private static void aClaimEnds() throws Exception {
+      for (String end : List.of("stop", "pause", "pause on the way to material", "gone")) {
+         boolean pause = end.startsWith("pause");
+         Site first = new Site(A);
+         Site second = new Site(first);
+         Run one = first.mine();
+         one.tickUntil(() -> A.equals(first.live.target), 20);
+         Run two = second.mine();
+         two.tick(40);
+         check(second.live.targets.isEmpty() && !two.task.stopped(), end + ": took a block that another one digs");
+         if (end.equals("stop")) one.task.stop();
+         if (end.endsWith("material")) {
+            one.set("materialCheckpoint", new MineBlockRecoveryAdapter.MaterialAcquisition(8, 8, 3, 3, 3, 1L, false, null));
+         }
+         if (pause) one.task.interrupt(null);
+         if (end.equals("gone")) first.world.time += MineVeinClaims.KEPT_TICKS;
+         two.tickUntil(() -> A.equals(second.live.target), MineBlockTask.SHARED_WAIT_TICKS + 5);
+         if (pause) {
+            one.task.reset();
+            one.tick(40);
+            check(first.live.targets.size() == 1 && !one.task.stopped(), "back from the pause she dug the other's block");
+            two.task.stop();
+            one.tickUntil(() -> first.live.targets.size() == 2, MineBlockTask.SHARED_WAIT_TICKS + 5);
+            one.task.stop();
+            int brought = end.endsWith("material") ? 3 : 0;
+            check(one.progress().contains("pathAcquired=" + brought + " pathExcavated=" + brought), one.progress());
+         }
+      }
+   }
+
+   /** Two single blocks, and each companion gives her own one up: then each may have the other's. */
+   private static void nobodyWaitsForAGivenUpBlock() throws Exception {
+      Site first = new Site(A, B);
+      Site second = new Site(first);
+      Run one = first.mine();
+      one.tickUntil(() -> A.equals(first.live.target), 20);
+      Run two = second.mine();
+      two.tickUntil(() -> B.equals(second.live.target), 20);
+      for (int i = 0; i < 2 * MineBlockProgressLimit.STALL_FLOOR_TICKS + 3 * MineBlockTask.SHARED_WAIT_TICKS; i++) {
+         one.tick(1);
+         two.tick(1);
+      }
+      check(first.live.targets.equals(List.of(A, B)) && second.live.targets.equals(List.of(B, A)),
+            "they wait for each other: " + first.live.targets + second.live.targets);
+
+      // Without a target nothing is kept up.
+      MineVeinClaims.of(first.world).claim(first.controller.mob.id, A, Set.of(A), 0.0, first.world.time);
+      one.set("activePos", null);
+      one.set("sharedWaitTicks", 1_000);
+      first.world.time += MineVeinClaims.KEPT_TICKS - 1;
+      one.tick(1);
+      first.world.time++;
+      check(!MineVeinClaims.of(first.world).isTargetOfAnother(second.controller.mob.id, A, first.world.time), "a claim without a target");
+      one.task.stop();
+      two.task.stop();
+   }
+
+   private static void aBuildReservesTheBlock() throws Exception {
+      Site game = new Site(A, B);
+      Run run = game.mine();
+      run.tickUntil(() -> A.equals(game.live.target), 20);
+      game.live.reserved.add(A);
+      run.tick(1);
+      check(!game.live.childRunning, "she went on digging a block that a build had reserved");
+      run.tickUntil(() -> B.equals(game.live.target), 10);
+      check(game.controller.skips.size() == 0, "a reserved block is no reason to skip it");
+   }
+
+   private static void stepLinesAreKeys() throws Exception {
+      Site game = new Site(A);
+      Run run = game.mine();
+      run.tickUntil(() -> A.equals(game.live.target), 20);
+      check(game.controller.steps.equals(List.of("message.playerengine.mine.step.start[block.minecraft.dirt]",
+            "message.playerengine.mine.step.breaking[block.minecraft.dirt]")), "steps " + game.controller.steps);
+   }
+
+   /** Some models write 4.0 for 4 blocks. */
+   private static void aNumberWithAPoint() throws Exception {
+      Field params = MineBlockTask.class.getDeclaredField("params");
+      params.setAccessible(true);
+      Map<String, Integer> asked = Map.of("4", 4, "4.0", 4, " 7.00 ", 7, "900.0", 256, "4.5", 16, "many", 16);
+      for (Map.Entry<String, Integer> number : asked.entrySet()) {
+         var step = new AgenticStepSpec("s1", "mine_block", Map.of("blockId", "minecraft:dirt", "maxBlocks", number.getKey()), "");
+         var context = new AgenticExecutionContext(stub(Controller.class), new AgenticRunState("run", "goal", "test"));
+         MineBlockParams made = (MineBlockParams)params.get(new MineBlockStepFactory().createTask(step, context).orElseThrow());
+         check(made.maxBlocks() == number.getValue() && made.countNamed() == (number.getValue() != 16),
+               "\"" + number.getKey() + "\" became " + made);
+      }
+   }
+
    private static void check(boolean ok, String message) {
       if (!ok) throw new AssertionError(message);
    }
@@ -522,11 +693,21 @@ public final class MineBlockTaskStallSelfTest {
    /** One world with dirt at the given places, one controller, and the fake game calls. */
    private static final class Site {
       final Controller controller = stub(Controller.class);
-      final World world = stub(World.class);
+      final World world;
       final Live live = new Live(this);
 
+      /** Another companion in the same world. */
+      Site(Site other) throws Exception {
+         this(other.world, new BlockPos[0]);
+      }
+
       Site(BlockPos... dirt) throws Exception {
-         world.states = new HashMap<>();
+         this(stub(World.class), dirt);
+      }
+
+      private Site(World world, BlockPos... dirt) throws Exception {
+         this.world = world;
+         if (world.states == null) world.states = new HashMap<>();
          for (BlockPos pos : dirt) world.states.put(pos, Blocks.DIRT.defaultBlockState());
          world.time = 1_000L;
          world.chunks = stub(Chunks.class);
@@ -537,7 +718,9 @@ public final class MineBlockTaskStallSelfTest {
          controller.mob = stub(Mob.class);
          controller.mob.world = world;
          controller.mob.feet = FEET;
+         controller.mob.id = UUID.randomUUID();
          controller.lines = new ArrayList<>();
+         controller.steps = new ArrayList<>();
          controller.skips = new MineTargetSkipList();
          controller.scanner = stub(Scanner.class);
          controller.scanner.world = world;
@@ -631,11 +814,14 @@ public final class MineBlockTaskStallSelfTest {
       final List<BlockPos> checks = new ArrayList<>();
       final List<BlockPos> checkedTargets = new ArrayList<>();
       final List<Integer> walks = new ArrayList<>();
+      final Set<BlockPos> reserved = new HashSet<>();
       boolean walkBlocked;
       boolean walkEndless;
       boolean childRunning;
       boolean checkFree = true;
       boolean paused;
+      /** The block isn't being hit yet. */
+      boolean onTheWay;
       int supports;
       MinePathMaterialProbe.Stock stock = new MinePathMaterialProbe.Stock(64, null);
       Predicate<BlockPos> workable = pos -> true;
@@ -646,7 +832,8 @@ public final class MineBlockTaskStallSelfTest {
          this.game = game;
       }
 
-      @Override public boolean canBreak(BlockPos pos) { return true; }
+      @Override public boolean canBreak(BlockPos pos) { return !reserved(pos); }
+      @Override public boolean reserved(BlockPos pos) { return reserved.contains(pos); }
       @Override public void installScopes(Object owner, Predicate<ItemStack> throwaway, Predicate<IPath> admission,
             Predicate<BlockPos> breakable) {}
       @Override public void clearScopes(Object owner) {}
@@ -668,6 +855,8 @@ public final class MineBlockTaskStallSelfTest {
 
       @Override public boolean claimCheck() { return checkFree; }
 
+      @Override public boolean roomFor(ItemStack drop) { return true; }
+
       @Override public Predicate<BlockPos> workable() { return workable; }
 
       @Override public MineApproachTask newApproachChild(BlockPos to, int range) {
@@ -688,7 +877,7 @@ public final class MineBlockTaskStallSelfTest {
       }
 
       @Override public BreakSight breakSight() {
-         return target == null ? BreakSight.nothing(paused) : new BreakSight(paused, target, 0, 10.0);
+         return target == null || onTheWay ? BreakSight.nothing(paused) : new BreakSight(paused, target, 0, 10.0);
       }
    }
 
@@ -741,6 +930,8 @@ public final class MineBlockTaskStallSelfTest {
       Scanner scanner;
       MineTargetSkipList skips;
       List<String> lines;
+      /** What she is doing right now. */
+      List<String> steps;
       private Controller() { super(null, null, null); }
       @Override public Mob getPlayer() { return mob; }
       @Override public ServerLevel getWorld() { return mob.world; }
@@ -749,7 +940,9 @@ public final class MineBlockTaskStallSelfTest {
       @Override public MineTargetSkipList getMineTargetSkipList() { return skips; }
       @Override public void log(String message) {}
       @Override public void reportAgenticProgress(String message, boolean milestone) {}
-      @Override public void reportAgenticProgress(Component message, boolean milestone) { lines.add(show(message)); }
+      @Override public void reportAgenticProgress(Component message, boolean milestone) {
+         (show(message).startsWith("message.playerengine.mine.step.") ? steps : lines).add(show(message));
+      }
    }
 
    /** Returns the nearest known block that passes the task's own predicate. */
@@ -768,8 +961,10 @@ public final class MineBlockTaskStallSelfTest {
    private static final class Mob extends Zombie {
       World world;
       BlockPos feet;
+      UUID id;
       private Mob() { super(null); }
       @Override public ServerLevel level() { return world; }
+      @Override public UUID getUUID() { return id; }
       @Override public Vec3 position() { return Vec3.atBottomCenterOf(feet); }
       @Override public BlockPos blockPosition() { return feet; }
    }

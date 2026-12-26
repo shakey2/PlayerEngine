@@ -4,10 +4,12 @@ import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.agentic.MaterialReservationService;
 import com.player2.playerengine.automaton.Baritone;
 import com.player2.playerengine.automaton.api.entity.IInteractionManagerProvider;
+import com.player2.playerengine.automaton.api.entity.LivingEntityInventory;
 import com.player2.playerengine.automaton.api.entity.LivingEntityInteractionManager;
 import com.player2.playerengine.automaton.api.pathing.calc.IPath;
 import com.player2.playerengine.chunkloading.CompanionChunkHolds;
 import com.player2.playerengine.tasks.construction.DestroyBlockTask;
+import com.player2.playerengine.util.helpers.StorageHelper;
 import com.player2.playerengine.util.helpers.WorldHelper;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
@@ -38,6 +40,9 @@ interface MineLiveAccess {
 
     boolean canBreak(BlockPos pos);
 
+    /** A build in progress has reserved the block, perhaps only after it was chosen. */
+    boolean reserved(BlockPos pos);
+
     /** @param breakable asked for the block in front of the pickaxe on every tick of a dig */
     void installScopes(Object owner, Predicate<ItemStack> throwaway, Predicate<IPath> admission,
             Predicate<BlockPos> breakable);
@@ -66,6 +71,9 @@ interface MineLiveAccess {
 
     BreakSight breakSight();
 
+    /** She can pick some of it up, or throw something else away for it. */
+    boolean roomFor(ItemStack drop);
+
     /** The one production implementation. The task gets its controller after construction, so it is read live. */
     final class Game implements MineLiveAccess {
         /** Server thread only. */
@@ -82,6 +90,11 @@ interface MineLiveAccess {
         @Override
         public boolean canBreak(BlockPos pos) {
             return WorldHelper.canBreak(controller.get(), pos);
+        }
+
+        @Override
+        public boolean reserved(BlockPos pos) {
+            return WorldHelper.isHardLeased(controller.get(), pos);
         }
 
         @Override
@@ -168,6 +181,15 @@ interface MineLiveAccess {
             double delta = manager.calcBlockBreakingDelta(
                     MinePathMaterialProbe.liveState(mod, pos), mod.getPlayer(), mod.getWorld(), pos);
             return new BreakSight(paused, pos, manager.getBlockBreakingProgress(), delta > 0.0 ? 0.1 / delta : 0.0);
+        }
+
+        @Override
+        public boolean roomFor(ItemStack drop) {
+            PlayerEngineController mod = controller.get();
+            LivingEntityInventory inventory = mod.getInventory();
+            if (inventory.getOccupiedSlotWithRoomForStack(drop) >= 0 || inventory.getEmptySlot() >= 0) return true;
+            return StorageHelper.getGarbageSlot(mod).map(StorageHelper::getItemStackInSlot)
+                    .filter(junk -> !junk.is(drop.getItem())).isPresent();
         }
     }
 }

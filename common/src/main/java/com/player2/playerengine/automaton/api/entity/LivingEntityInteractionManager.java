@@ -36,6 +36,8 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket.Action;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
@@ -60,6 +62,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ClipContext.Fluid;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.BucketPickup;
+import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.GameMasterBlock;
 import net.minecraft.world.level.block.LiquidBlockContainer;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -606,8 +609,13 @@ public class LivingEntityInteractionManager {
          // useWithoutItem fallback and doors would still never open on NeoForge. By isolating it, a
          // useItemOn NPE leaves itemResult at its PASS_TO_DEFAULT default and we still attempt the
          // door toggle. (On Fabric/vanilla useItemOn returns PASS_TO_DEFAULT cleanly with a null player.)
-         // FenceGateBlock.useWithoutItem derefs the null player and is harmlessly swallowed by its own
-         // catch -- same as the pre-fix behavior, no regression.
+         // FenceGateBlock.useWithoutItem reads the player's direction before it opens: with the null player it only
+         // ever closed. So a gate is turned here.
+         if (!bl2 && blockState.getBlock() instanceof FenceGateBlock) {
+            setGateOpen(world, player, blockPos, blockState, !blockState.getValue(FenceGateBlock.OPEN));
+            CompanionBlockObservationBridge.markDirty(player, blockPos);
+            return InteractionResult.SUCCESS;
+         }
          if (!bl2) {
             ItemInteractionResult itemResult = ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
             try {
@@ -685,6 +693,18 @@ public class LivingEntityInteractionManager {
             return InteractionResult.PASS;
          }
       }
+   }
+
+   /** As the block does it for a player: an opened gate swings away from whoever opens it. */
+   public static void setGateOpen(Level world, LivingEntity by, BlockPos pos, BlockState gate, boolean open) {
+      BlockState turned = gate.setValue(FenceGateBlock.OPEN, open);
+      if (open && gate.getValue(FenceGateBlock.FACING) == by.getDirection().getOpposite()) {
+         turned = turned.setValue(FenceGateBlock.FACING, by.getDirection());
+      }
+      world.setBlock(pos, turned, 10);
+      world.playSound(null, pos, open ? SoundEvents.FENCE_GATE_OPEN : SoundEvents.FENCE_GATE_CLOSE, SoundSource.BLOCKS,
+            1.0F, world.getRandom().nextFloat() * 0.1F + 0.9F);
+      world.gameEvent(by, open ? GameEvent.BLOCK_OPEN : GameEvent.BLOCK_CLOSE, pos);
    }
 
    public void setWorld(ServerLevel world) {

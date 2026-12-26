@@ -47,6 +47,11 @@ public class GetToXZTask extends CustomBaritoneGoalTask {
    }
 
    @Override
+   protected String orderedPlace() {
+      return this.x + ", " + this.z;
+   }
+
+   @Override
    protected String toDebugString() {
       return "Getting to (" + this.x + "," + this.z + ")" + (this.dimension != null ? " in dimension " + this.dimension : "");
    }

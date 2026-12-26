@@ -14,6 +14,7 @@ import com.player2.playerengine.automaton.pathing.movement.Movement;
 import com.player2.playerengine.automaton.process.BuilderProcess;
 import com.player2.playerengine.automaton.utils.pathing.Favoring;
 import com.player2.playerengine.automaton.utils.BlockStateInterface;
+import com.player2.playerengine.structureprotection.MadeBlocks;
 import com.player2.playerengine.util.helpers.ChunkReadiness;
 import net.minecraft.world.level.Level;
 import java.util.Collections;
@@ -261,6 +262,10 @@ public final class MinePathMaterialProbe {
             return pos.equals(target) || !isProtected(x, y, z) ? 1.0 : 1000000.0;
         }
 
+        @Override public boolean isOrdered(int x, int y, int z, BlockState state) {
+            return target.equals(new BlockPos(x, y, z));
+        }
+
         @Override public double costOfPlacingAt(int x, int y, int z, BlockState current) {
             BlockPos pos = new BlockPos(x, y, z);
             if (!hasThrowaway || !placing || forbidden.contains(pos)) return 1000000.0;
@@ -288,7 +293,7 @@ public final class MinePathMaterialProbe {
                     || placed.stream().anyMatch(pos -> !loaded(context.world, pos))) {
                 return unknown("path_material_chunk_unavailable", path.getSrc(), target, generation);
             }
-            if (removed.stream().anyMatch(pos -> !target.equals(pos) && context.isProtected(pos.getX(), pos.getY(), pos.getZ()))
+            if (removed.stream().anyMatch(pos -> !target.equals(pos) && context.mustStay(pos))
                     || placed.stream().anyMatch(pos -> !target.equals(pos)
                             && context.isProtected(pos.getX(), pos.getY(), pos.getZ()))) {
                 return unknown(ROUTE_PROTECTED, path.getSrc(), target, generation);
@@ -354,7 +359,8 @@ public final class MinePathMaterialProbe {
 
     public static boolean eligible(PlayerEngineController controller, ItemStack stack) {
         if (stack.isEmpty() || !(stack.getItem() instanceof BlockItem item)
-                || !controller.getBaritoneSettings().acceptableThrowawayItems.get().contains(item)) return false;
+                || !controller.getBaritoneSettings().acceptableThrowawayItems.get().contains(item)
+                || MadeBlocks.isMadeItem(controller.getBaritoneSettings(), controller.getWorld(), stack)) return false;
         BlockState state = item.getBlock().defaultBlockState();
         return !(item.getBlock() instanceof FallingBlock) && !state.hasBlockEntity()
                 && state.getFluidState().isEmpty()

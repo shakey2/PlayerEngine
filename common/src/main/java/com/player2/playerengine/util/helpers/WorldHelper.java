@@ -253,7 +253,7 @@ public interface WorldHelper {
       return !controller.getExtraBaritoneSettings().shouldAvoidPlacingAt(pos) && canReach(controller, pos);
    }
 
-   private static boolean isHardLeased(PlayerEngineController controller, BlockPos pos) {
+   static boolean isHardLeased(PlayerEngineController controller, BlockPos pos) {
       PlayerPlacedBlockStore store = PlayerPlacedBlockStore.get();
       return store == null || controller == null || controller.getWorld() == null
             || store.isHardProtected(controller.getWorld().dimension().location().toString(), pos);

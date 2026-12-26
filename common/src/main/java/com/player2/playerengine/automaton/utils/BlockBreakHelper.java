@@ -20,7 +20,9 @@ package com.player2.playerengine.automaton.utils;
 import com.player2.playerengine.automaton.AdditionalBaritoneSettings;
 import com.player2.playerengine.automaton.api.entity.LivingEntityHungerManager;
 import com.player2.playerengine.automaton.api.utils.IEntityContext;
+import com.player2.playerengine.structureprotection.MadeBlocks;
 import java.util.Objects;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.phys.BlockHitResult;
@@ -50,12 +52,16 @@ public final class BlockBreakHelper {
       }
    }
 
-   public void tick(boolean isLeftClick) {
+   /** @param ordered on the way, the blocks she was told to break; null when a job itself aims at the block */
+   void tick(boolean isLeftClick, @Nullable Predicate<BlockPos> ordered) {
       HitResult trace = this.ctx.objectMouseOver();
       boolean isBlockTrace = trace != null && trace.getType() == Type.BLOCK;
       if (isLeftClick && isBlockTrace) {
          BlockPos pos = ((BlockHitResult)trace).getBlockPos();
-         if (!this.settings.permitsBreakInput(pos)) {
+         // Somebody closed her in: then she may break out rather than suffocate.
+         boolean stays = ordered != null && !ordered.test(pos) && !this.ctx.entity().isInWall()
+               && MadeBlocks.stays(this.ctx.baritone().settings(), this.ctx.world(), pos);
+         if (stays || !this.settings.permitsBreakInput(pos)) {
             this.stopBreakingBlock();
             return;
          }

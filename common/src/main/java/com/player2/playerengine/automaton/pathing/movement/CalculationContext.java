@@ -27,8 +27,11 @@ import com.player2.playerengine.automaton.cache.WorldData;
 import com.player2.playerengine.automaton.utils.BlockStateInterface;
 import com.player2.playerengine.automaton.utils.ToolSet;
 import com.player2.playerengine.automaton.utils.accessor.ILivingEntityAccessor;
+import com.player2.playerengine.structureprotection.MadeBlocks;
 import com.player2.playerengine.structureprotection.PlayerPlacedBlockStore;
 import com.player2.playerengine.util.EnchantmentUtils;
+import it.unimi.dsi.fastutil.HashCommon;
+import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.BlockPos.MutableBlockPos;
 import net.minecraft.core.component.DataComponents;
@@ -92,6 +95,11 @@ public class CalculationContext {
    private final MutableBlockPos blockPos;
    /** Dimension id ({@code minecraft:overworld}) of this context's world; resolved once (per-path constant). */
    private final String protectionDimId;
+   private final Set<Block> madeBlocks;
+   /** Below every world, so that an empty entry stands for no cell of a world. */
+   private static final long NO_CELL = BlockPos.asLong(0, -2048, 0);
+   /** One entry for each cell, so a second thread that reads along sees it whole or not at all. Null: no search runs. */
+   private volatile long[] carryNothing;
    public final int breathTime;
    public final int startingBreathTime;
    public final boolean allowSwimming;
@@ -119,6 +127,7 @@ public class CalculationContext {
       this.player = entity instanceof IInventoryProvider ? (IInventoryProvider)entity : null;
       this.world = baritone.getEntityContext().world();
       this.protectionDimId = this.world.dimension().location().toString();
+      this.madeBlocks = baritone.settings().respectStructuresEnabled.get() ? MadeBlocks.of(this.world) : Set.of();
       this.worldData = (WorldData)baritone.getWorldProvider().getCurrentWorld();
       this.bsi = new BlockStateInterface(this.world);
       this.toolSet = this.player == null ? null : new ToolSet(entity);
@@ -272,6 +281,47 @@ public class CalculationContext {
       return this.baritone.settings().respectStructuresEnabled.get()
             && store.protectionLevel(this.protectionDimId, this.blockPos)
                   == PlayerPlacedBlockStore.ProtectionLevel.SOFT;
+   }
+
+   /** What she was told to break, or a place that her build decides about. */
+   public boolean isOrdered(int x, int y, int z, BlockState state) {
+      return false;
+   }
+
+   /** Somebody made this block, and she wasn't told to break it. Unlike a protected one it is no last resort either. */
+   public final boolean isMade(int x, int y, int z, BlockState state) {
+      return this.madeBlocks.contains(state.getBlock()) && !this.isOrdered(x, y, z, state);
+   }
+
+   /** Made by somebody, or something that somebody made would fall off without it. */
+   public final boolean isMadeOrCarries(int x, int y, int z, BlockState state) {
+      if (this.madeBlocks.isEmpty()) return false;
+      return (this.madeBlocks.contains(state.getBlock()) || this.carriesMade(x, y, z)) && !this.isOrdered(x, y, z, state);
+   }
+
+   private boolean carriesMade(int x, int y, int z) {
+      long[] known = this.carryNothing;
+      long cell = BlockPos.asLong(x, y, z) ^ NO_CELL;
+      int slot = known == null ? 0 : (int)HashCommon.mix(cell) & known.length - 1;
+      if (known != null && known[slot] == cell) return false;
+      boolean carries = MadeBlocks.carries(this.madeBlocks, this.bsi.access, this.world, x, y, z);
+      if (known != null && !carries) known[slot] = cell;
+      return carries;
+   }
+
+   /** From here to {@link #searchEnds} cells that carry nothing are remembered: a search asks for most cells many times. */
+   public final void searchStarts() {
+      if (!this.madeBlocks.isEmpty()) this.carryNothing = new long[1 << 15];
+   }
+
+   public final void searchEnds() {
+      this.carryNothing = null;
+   }
+
+   /** For work that breaks neither what is protected nor what somebody made. */
+   public final boolean mustStay(BlockPos pos) {
+      return this.isProtected(pos.getX(), pos.getY(), pos.getZ())
+            || this.isMadeOrCarries(pos.getX(), pos.getY(), pos.getZ(), this.bsi.get0(pos));
    }
 
    public double oxygenCost(double baseCost, BlockState headState) {

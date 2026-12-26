@@ -6,6 +6,7 @@ import com.player2.playerengine.agentic.AgenticStepSpec;
 import com.player2.playerengine.tasks.agentic.MineBlockParams;
 import com.player2.playerengine.tasks.agentic.MineBlockTask;
 import com.player2.playerengine.tasks.base.Task;
+import java.math.BigDecimal;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -75,8 +76,9 @@ public final class MineBlockStepFactory implements AgenticStepFactory {
             return def;
         }
         try {
-            return Math.max(min, Math.min(max, Integer.parseInt(raw.trim())));
-        } catch (NumberFormatException e) {
+            // Some models write "4.0" for 4.
+            return Math.max(min, Math.min(max, new BigDecimal(raw.trim()).intValueExact()));
+        } catch (NumberFormatException | ArithmeticException e) {
             return def;
         }
     }

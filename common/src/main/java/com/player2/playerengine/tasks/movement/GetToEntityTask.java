@@ -6,17 +6,25 @@ import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.util.baritone.GoalFollowEntity;
 import com.player2.playerengine.util.helpers.WorldHelper;
 import com.player2.playerengine.util.progresscheck.MovementProgressChecker;
+import com.player2.playerengine.automaton.api.pathing.goals.Goal;
 import com.player2.playerengine.automaton.api.utils.input.Input;
+import com.player2.playerengine.automaton.behavior.PathingBehavior;
+import com.player2.playerengine.automaton.pathing.path.PathExecutor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.FlowerBlock;
+import net.minecraft.world.phys.Vec3;
 
 public class GetToEntityTask extends Task implements ITaskRequiresGrounded {
+   private static final int TICKS_WITHOUT_GAIN = 60 * 20;
+   private static final double WATCHED_WITHIN = 32.0;
+   private static final double WATCHED_AREA = 16.0;
    private final MovementProgressChecker stuckCheck = new MovementProgressChecker();
    private final MovementProgressChecker progress = new MovementProgressChecker();
    private final TimeoutWanderTask wanderTask = new TimeoutWanderTask(5.0F);
@@ -39,6 +47,11 @@ public class GetToEntityTask extends Task implements ITaskRequiresGrounded {
       Blocks.SWEET_BERRY_BUSH
    };
    private Task unstuckTask = null;
+   private boolean shimmied = false;
+   private Vec3 watchedFrom = null;
+   private Vec3 lastPlace = null;
+   private double nearest;
+   private int ticksWithoutGain;
 
    public GetToEntityTask(Entity entity, double closeEnoughDistance) {
       this.entity = entity;
@@ -108,7 +121,7 @@ public class GetToEntityTask extends Task implements ITaskRequiresGrounded {
    }
 
    private Task getFenceUnstuckTask() {
-      return new SafeRandomShimmyTask();
+      return SafeRandomShimmyTask.brief();
    }
 
    @Override
@@ -143,6 +156,22 @@ public class GetToEntityTask extends Task implements ITaskRequiresGrounded {
          mod.getInputControls().release(Input.MOVE_FORWARD);
       }
 
+      this.watchTheWayTo(mod);
+      if (mod.getPlayer().closerThan(this.entity, this.closeEnoughDistance)) {
+         // She is there. A door or a fence beside her holds nobody up.
+         this.unstuckTask = null;
+         this.progress.reset();
+         this.stuckCheck.reset();
+      }
+
+      if (SafeRandomShimmyTask.isOver(this.unstuckTask)) {
+         // It didn't help. The task gets its turn again, and after that whatever it does when it finds no way.
+         this.unstuckTask = null;
+         this.shimmied = true;
+         this.progress.reset();
+         this.stuckCheck.reset();
+      }
+
       if (this.unstuckTask != null && this.unstuckTask.isActive() && !this.unstuckTask.isFinished() && this.stuckInBlock(mod) != null) {
          this.setDebugState("Getting unstuck from block.");
          this.stuckCheck.reset();
@@ -151,7 +180,8 @@ public class GetToEntityTask extends Task implements ITaskRequiresGrounded {
          return this.unstuckTask;
       } else {
          if (!this.progress.check(mod) || !this.stuckCheck.check(mod)) {
-            BlockPos blockStuck = this.stuckInBlock(mod);
+            BlockPos blockStuck = this.shimmied ? null : this.stuckInBlock(mod);
+            this.shimmied = false;
             if (blockStuck != null) {
                this.unstuckTask = this.getFenceUnstuckTask();
                return this.unstuckTask;
@@ -169,11 +199,11 @@ public class GetToEntityTask extends Task implements ITaskRequiresGrounded {
                mod.getBaritone().getCustomGoalProcess().setGoalAndPath(new GoalFollowEntity(this.entity, this.closeEnoughDistance));
             }
 
-            if (mod.getPlayer().closerThan(this.entity, this.closeEnoughDistance)) {
-               this.progress.reset();
-            }
-
             if (!this.progress.check(mod)) {
+               // Not when the player is only out of reach for now, in the air or on a tower.
+               if (this.entity instanceof Player player && ((PathingBehavior)mod.getBaritone().getPathingBehavior()).isShutIn()) {
+                  NoRouteNotice.tell(mod, player.getScoreboardName());
+               }
                return this.wanderTask;
             } else {
                this.setDebugState("Going to entity");
@@ -181,6 +211,35 @@ public class GetToEntityTask extends Task implements ITaskRequiresGrounded {
             }
          }
       }
+   }
+
+   /**
+    * A minute near a player and no nearer to them: she says so. A part of a way always leads somewhere, so the search alone
+    * doesn't tell. Not while the player flies or goes on somewhere else.
+    */
+   private void watchTheWayTo(PlayerEngineController mod) {
+      if (!(this.entity instanceof Player player)) return;
+      double away = mod.getPlayer().distanceTo(player);
+      Vec3 at = player.position();
+      if (this.watchedFrom == null || away <= this.closeEnoughDistance || away > WATCHED_WITHIN || player.getAbilities().flying
+            || !at.closerThan(this.watchedFrom, WATCHED_AREA) || away <= this.nearest - 1.0 || this.walksAllTheWay(mod)) {
+         this.watchedFrom = at;
+         this.nearest = away;
+         this.ticksWithoutGain = 0;
+      } else if (++this.ticksWithoutGain >= TICKS_WITHOUT_GAIN) {
+         this.ticksWithoutGain = 0;
+         NoRouteNotice.tell(mod, player.getScoreboardName());
+      }
+   }
+
+   /** She moves on a path that ends where she wants to be. */
+   private boolean walksAllTheWay(PlayerEngineController mod) {
+      PathExecutor path = ((PathingBehavior)mod.getBaritone().getPathingBehavior()).getCurrent();
+      Goal goal = mod.getBaritone().getPathingBehavior().getGoal();
+      Vec3 before = this.lastPlace;
+      this.lastPlace = mod.getPlayer().position();
+      return path != null && goal instanceof GoalFollowEntity && before != null && before.distanceToSqr(this.lastPlace) > 1.0E-3
+            && goal.isInGoal(path.getPath().getDest());
    }
 
    @Override

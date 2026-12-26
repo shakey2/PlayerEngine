@@ -94,6 +94,11 @@ public final class MineSkipReportingSelfTest {
                 "mine partial: mined 4 minecraft:dirt but 1 drop(s) were unreachable (fell into water/void) \u2014 the ore WAS broken but those items could not be collected",
                 "message.playerengine.mine.partial_drops_lost[4, block.minecraft.dirt, 1]",
                 "partial: mined 4 minecraft:dirt; 1 drop(s) fell into water/void and could not be collected");
+        same(OutcomeKind.PARTIAL_INVENTORY_FULL, 4, 0, 0, "mine_inventory_full", 0, 0, null,
+                "mined=4 noDrops=0 lostDrops=0 block=minecraft:dirt pathAcquired=0 pathExcavated=0",
+                "mine partial: mined 4 minecraft:dirt; the inventory is full of things that must not be thrown away, so the last drop still lies there; make room before mining more",
+                "message.playerengine.mine.partial_path_material[4, block.minecraft.dirt, message.playerengine.mine.reason.inventory_full]",
+                "partial: mined 4 minecraft:dirt; the inventory is full of things that must not be thrown away, so the last drop still lies there; make room before mining more");
         same(OutcomeKind.PARTIAL_PATH_MATERIAL, 1, 0, 0, "path_material_route_unknown", 0, 0, "path_material_route_unknown",
                 "mined=1 noDrops=0 lostDrops=0 block=minecraft:dirt pathAcquired=0 pathExcavated=0 pathFailure=path_material_route_unknown",
                 "mine partial: no complete countable route to the selected mining block; support resupply incomplete: no complete countable route to the selected mining block",
@@ -382,6 +387,7 @@ public final class MineSkipReportingSelfTest {
                 outcome(OutcomeKind.PARTIAL_PATH_MATERIAL, 3, 0, 0, "path_material_route_unknown", skips),
                 outcome(OutcomeKind.PARTIAL_NO_DROPS, 3, 2, 0, "incorrect_tool_no_drops", skips),
                 outcome(OutcomeKind.PARTIAL_DROPS_LOST, 3, 0, 1, "drops_unreachable", skips),
+                outcome(OutcomeKind.PARTIAL_INVENTORY_FULL, 3, 0, 0, "mine_inventory_full", skips),
                 outcome(OutcomeKind.FAILED, 0, 0, 0, "mine_timeout", skips),
                 outcome(OutcomeKind.FAILED, 0, 0, 0, "no_target_block_in_range", skips),
                 outcome(OutcomeKind.FAILED, 0, 0, 0, "path_material_route_unknown", skips),
