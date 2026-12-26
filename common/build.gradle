@@ -761,20 +761,6 @@ tasks.named('check') {
     dependsOn autonomyPulseSelfTest
 }
 
-def aiChatPermissionSelfTest = tasks.register('aiChatPermissionSelfTest', JavaExec) {
-    group = 'verification'
-    description = 'Checks that nothing a player says reaches a companion before that player allowed it.'
-    dependsOn tasks.named('testClasses')
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass.set('com.player2.playerengine.player2api.AiChatPermissionSelfTest')
-    systemProperty 'playerengine.selftest.offline', 'true'
-    enableAssertions = true
-}
-
-tasks.named('check') {
-    dependsOn aiChatPermissionSelfTest
-}
-
 def autonomyConversationSelfTest = tasks.register('autonomyConversationSelfTest', JavaExec) {
     group = 'verification'
     description = 'Checks autonomous conversation history, command exposure, request attribution and existing conversation contracts.'

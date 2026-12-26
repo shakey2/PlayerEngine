@@ -7,7 +7,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Collection;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -19,7 +18,6 @@ import java.util.Collections;
 import java.util.stream.Collectors;
 
 import com.player2.playerengine.player2api.AgentSideEffects;
-import com.player2.playerengine.player2api.AiChatPermission;
 import com.player2.playerengine.player2api.Character;
 import com.player2.playerengine.player2api.Event;
 import com.player2.playerengine.player2api.LLMCompleter;
@@ -49,7 +47,6 @@ import com.player2.playerengine.gate.CompanionWorkGate;
 
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.TickTask;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -203,19 +200,9 @@ public class ConversationManager {
         boolean isNearby(AgentConversationData data, String userName);
 
         MinecraftServer serverOf(List<AgentConversationData> nearby);
-
-        /** Each player's own yes or no to AI chat; null only in self-tests that don't check it. */
-        default AiChatPermission aiChatPermission() {
-            return null;
-        }
     }
 
     private static final ChatRoutingRules LIVE_CHAT_ROUTING = new ChatRoutingRules() {
-        @Override
-        public AiChatPermission aiChatPermission() {
-            return AiChatPermission.live();
-        }
-
         @Override
         public boolean isNearby(AgentConversationData data, String userName) {
             return isCloseToPlayer(data, userName);
@@ -254,21 +241,12 @@ public class ConversationManager {
 
     // register when a user sends a chat message
     public static void onUserChatMessage(UserMessage msg) {
-        routeUserChat(msg, null);
-    }
-
-    /** A message that waited for the player's yes: only the companions it was meant for may still get it. */
-    public static void deliverHeld(AiChatPermission.Held held) {
-        routeUserChat(held.message(), held.audience());
-    }
-
-    private static void routeUserChat(UserMessage msg, Set<UUID> audience) {
         LOGGER.info("User message event={}", msg);
         // Work gate (staging-only feature): while a reservation is held, admission runs on the server thread before ordinary
         // stop handling, recipient fan-out, history and memory. Captured, busy and refused input stops here.
         // Off-thread input hops to the server thread only when it may concern a reservation; unrelated input keeps
         // its original path and order.
-        if (CompanionWorkGate.redispatchOnServerThread(msg, () -> routeUserChat(msg, audience))) {
+        if (CompanionWorkGate.redispatchOnServerThread(msg, () -> onUserChatMessage(msg))) {
             return;
         }
         UUID captureStrippedBody = null;
@@ -279,19 +257,14 @@ public class ConversationManager {
             }
             captureStrippedBody = admission.strippedBody();
         }
-        ChatRoutingRules routing = chatRoutingRules;
-        AiChatPermission permission = routing.aiChatPermission();
         if (handleAuthenticatedOwnerStop(msg)) {
-            if (permission != null) {
-                permission.forgetHeld(msg.authenticatedUserUuid());
-            }
             return;
         }
         final UUID strippedBody = captureStrippedBody;
+        ChatRoutingRules routing = chatRoutingRules;
         boolean callByName = Player2ServerConfigHolder.get().isCallByNameChat();
         List<AgentConversationData> nearby = filterQueueData(d -> (strippedBody == null
-                || !strippedBody.equals(d.getUUID())) && (audience == null || audience.contains(d.getUUID()))
-                && routing.isNearby(d, msg.userName()))
+                || !strippedBody.equals(d.getUUID())) && routing.isNearby(d, msg.userName()))
                 .collect(Collectors.toList());
         if (nearby.isEmpty()) {
             logMessageNotDelivered(msg, callByName, "no_nearby_companion", nearby, null);
@@ -300,12 +273,12 @@ public class ConversationManager {
         // Work gate (staging-only feature) (off-to-arm race): a reservation taken while this off-thread input was being routed sends
         // it through server-thread capture admission instead of ordinary fan-out; nothing was delivered yet. So does a
         // reserved recipient that the live range rule routed but the last published snapshot missed (R2).
-        if (CompanionWorkGate.redispatchOnServerThread(msg, nearby, () -> routeUserChat(msg, audience))) {
+        if (CompanionWorkGate.redispatchOnServerThread(msg, nearby, () -> onUserChatMessage(msg))) {
             return;
         }
         MinecraftServer server = routing.serverOf(nearby);
         if (!callByName) {
-            List<AgentConversationData> recipients = new ArrayList<>();
+            int queued = 0;
             for (AgentConversationData data : nearby) {
                 if (server != null && BotBlacklistPolicy.isBlocked(server, msg.userName(), data)) {
                     logMessageBlocked(msg, data.getName(), "bot_blacklist");
@@ -315,29 +288,11 @@ public class ConversationManager {
                     logMessageBlocked(msg, data.getName(), "user_blacklist");
                     continue;
                 }
-                recipients.add(data);
+                data.onEvent(msg);
+                queued++;
             }
-            if (recipients.isEmpty()) {
+            if (queued == 0) {
                 logMessageNotDelivered(msg, false, "all_nearby_blocked", nearby, null);
-                return;
-            }
-            UserMessage heard = msg;
-            if (permission != null) {
-                CallByNameMentionRouter.ResolvedTargets named = CallByNameMentionRouter.resolveTargets(msg,
-                        msg.userName(), recipients);
-                boolean isNamed = !named.targets().isEmpty() && named.cleanedMessage() != null;
-                AiChatPermission.Admission admission = permission.admit(msg, idsOf(recipients), true, isNamed,
-                        System.currentTimeMillis());
-                if (!admitted(admission, msg, server)) {
-                    return;
-                }
-                if (admission.namedOnly()) {
-                    recipients = List.copyOf(named.targets());
-                    heard = named.cleanedMessage();
-                }
-            }
-            for (AgentConversationData data : recipients) {
-                data.onEvent(heard);
             }
             return;
         }
@@ -353,7 +308,7 @@ public class ConversationManager {
             return;
         }
         HashSet<UUID> userBlacklistNotifiedOwners = new HashSet<>();
-        List<AgentConversationData> recipients = new ArrayList<>();
+        int queued = 0;
         for (AgentConversationData data : resolved.targets()) {
             if (server != null && BotBlacklistPolicy.isBlocked(server, msg.userName(), data)) {
                 logMessageBlocked(msg, data.getName(), "bot_blacklist");
@@ -364,57 +319,11 @@ public class ConversationManager {
                 logMessageBlocked(msg, data.getName(), "user_blacklist");
                 continue;
             }
-            recipients.add(data);
-        }
-        if (recipients.isEmpty()) {
-            logMessageNotDelivered(msg, true, "call_by_name_all_targets_blocked", nearby, resolved);
-            return;
-        }
-        if (permission != null
-                && !admitted(permission.admit(msg, idsOf(recipients), false, true, System.currentTimeMillis()), msg, server)) {
-            return;
-        }
-        for (AgentConversationData data : recipients) {
             data.onEvent(resolved.cleanedMessage());
+            queued++;
         }
-    }
-
-    private static Set<UUID> idsOf(List<AgentConversationData> companions) {
-        return companions.stream().map(AgentConversationData::getUUID).collect(Collectors.toSet());
-    }
-
-    private static boolean admitted(AiChatPermission.Admission admission, UserMessage msg, MinecraftServer server) {
-        if (admission.notice() != null && server != null) {
-            // One task later, so it stands below the chat line it is about.
-            server.tell(new TickTask(server.getTickCount(),
-                    () -> notifyAuthenticatedOwner(msg.authenticatedUserUuid(), server, admission.notice())));
-        }
-        if (!admission.deliver()) {
-            LOGGER.info("Chat: message not delivered to companion (reason=ai_chat_permission, user={}, asked={})",
-                    msg.userName(), admission.notice() != null);
-        }
-        return admission.deliver();
-    }
-
-    /** Server thread. Tells the player what their AI chat answer is, with buttons to change it. */
-    public static void showAiChatChoice(ServerPlayer player) {
-        AgentSideEffects.broadcastChatToPlayer(player.getServer(), AiChatPermission.status(
-                AiChatPermission.live().choice(player.getUUID()), !Player2ServerConfigHolder.get().isCallByNameChat()), player);
-    }
-
-    /** Server thread. The player's own answer; the message that waited for it goes on when it was a yes. */
-    public static void chooseAiChat(ServerPlayer player, AiChatPermission.Choice choice) {
-        AiChatPermission.Chosen chosen = AiChatPermission.live().choose(player.getUUID(), choice,
-                !Player2ServerConfigHolder.get().isCallByNameChat(), System.currentTimeMillis());
-        if (choice == AiChatPermission.Choice.OFF) {
-            queueData.values().forEach(data -> data.dropQueuedMessagesFrom(player.getUUID()));
-        }
-        AgentSideEffects.broadcastChatToPlayer(player.getServer(), AiChatPermission.confirmation(choice), player);
-        if (!chosen.saved()) {
-            AgentSideEffects.broadcastChatToPlayer(player.getServer(), AiChatPermission.notSaved(), player);
-        }
-        if (chosen.held() != null) {
-            deliverHeld(chosen.held());
+        if (queued == 0) {
+            logMessageNotDelivered(msg, true, "call_by_name_all_targets_blocked", nearby, resolved);
         }
     }
 

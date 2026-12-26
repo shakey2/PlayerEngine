@@ -1026,12 +1026,6 @@ public class AgentConversationData {
                 || peer.autonomyHop() < 0);
     }
 
-    /** Drops what this player said and no turn has taken yet: they turned AI chat off. */
-    public void dropQueuedMessagesFrom(UUID player) {
-        eventQueue.removeIf(event -> event instanceof Event.UserMessage said
-                && player.equals(said.authenticatedUserUuid()));
-    }
-
     private void deferQueuedAutonomousPeers(AutonomyPulse pulse) {
         if (pulse == null) return;
         eventQueue.removeIf(event -> {
