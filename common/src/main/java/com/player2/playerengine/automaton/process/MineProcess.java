@@ -412,7 +412,7 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
       // S3: exempt the candidate set being filtered NOW (not the stale knownOreLocations) so a freshly-scanned
       // player-placed mine target is not pruned by plausibleToBreak before it is ever accepted.
       if (ctx instanceof MineCalculationContext mctx) {
-         mctx.exempt(locs2);
+         mctx.exempt(locs2, filter);
       }
       dropped.removeIf(drop -> {
          for (BlockPos pos : locs2) {
@@ -531,12 +531,14 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
       // Packed BlockPos longs (BlockPos.asLong) — allocation-free membership test on the pathfinder hot path,
       // matching the base isProtected read. Populated on the prune thread before delivery, read-only thereafter.
       private final LongOpenHashSet exemptTargets = new LongOpenHashSet();
+      private BlockOptionalMetaLookup wanted;
 
       MineCalculationContext(Baritone baritone, boolean forUseOnAnotherThread) {
          super(baritone, forUseOnAnotherThread);
       }
 
-      void exempt(Collection<BlockPos> targets) {
+      void exempt(Collection<BlockPos> targets, BlockOptionalMetaLookup filter) {
+         this.wanted = filter;
          for (BlockPos pos : targets) {
             this.exemptTargets.add(pos.asLong());
          }
@@ -549,7 +551,8 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
 
       @Override
       public boolean isOrdered(int x, int y, int z, BlockState state) {
-         return this.exemptTargets.contains(BlockPos.asLong(x, y, z));
+         // The places are also those of dropped items and of ore that is gone: something else may stand there.
+         return this.exemptTargets.contains(BlockPos.asLong(x, y, z)) && this.wanted.has(state);
       }
    }
 }

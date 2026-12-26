@@ -12,6 +12,7 @@ import com.player2.playerengine.automaton.api.entity.IInventoryProvider;
 import com.player2.playerengine.automaton.api.entity.LivingEntityInventory;
 import com.player2.playerengine.automaton.utils.ToolSet;
 import com.player2.playerengine.multiversion.equip.EquipVer;
+import com.player2.playerengine.structureprotection.MadeBlocks;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -186,7 +187,8 @@ public class StorageHelper {
       return controller.getItemStorage()
          .getItemCount(
             Arrays.stream(controller.getModSettings().getThrowawayItems(controller, true))
-               .filter(item -> item instanceof BlockItem && !item.equals(Items.GRAVEL) && !item.equals(Items.SAND))
+               .filter(item -> item instanceof BlockItem && !item.equals(Items.GRAVEL) && !item.equals(Items.SAND)
+                  && !MadeBlocks.isMadeItem(controller.getBaritoneSettings(), controller.getWorld(), item.getDefaultInstance()))
                .toArray(Item[]::new)
          );
    }

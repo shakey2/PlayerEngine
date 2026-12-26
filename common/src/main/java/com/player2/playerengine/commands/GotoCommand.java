@@ -34,6 +34,14 @@ public class GotoCommand extends Command {
    @Override
    protected void call(PlayerEngineController mod, ArgParser parser) throws CommandException {
       GotoTarget target = parser.get(GotoTarget.class);
-      mod.runUserTask(getMovementTaskFor(target), () -> this.finish());
+      Task task = getMovementTaskFor(target);
+      // Round 6 (joint review): a walk she chose herself that found no way ends with one result the model reads.
+      mod.runUserTask(task, () -> {
+         if (task instanceof com.player2.playerengine.tasks.movement.CustomBaritoneGoalTask walk && walk.gaveUp()) {
+            this.finishWithError(com.player2.playerengine.tasks.movement.CustomBaritoneGoalTask.NO_WAY_MODEL_ERROR);
+         } else {
+            this.finish();
+         }
+      });
    }
 }

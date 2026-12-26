@@ -96,7 +96,15 @@ public class KillAura {
     * the same shield against the closest target as {@link #tickEnd}, and a fireball batted back, which is no mob.
     */
    public void tickEndWithoutStrikes(PlayerEngineController mod) {
-      Optional<Entity> closest = this.closestInReach(mod);
+      this.tickEndWithoutStrikes(mod, true);
+   }
+
+   /**
+    * mayShield false (round 6, joint review): she is on her way (a job, following, a retreat), so the shield, which pauses
+    * her path, stays down; one held before is let go properly (inputs and the interaction pause).
+    */
+   public void tickEndWithoutStrikes(PlayerEngineController mod, boolean mayShield) {
+      Optional<Entity> closest = mayShield ? this.closestInReach(mod) : Optional.empty();
       if (closest.isPresent()) {
          this.shieldAgainst(mod, closest.get());
       } else {

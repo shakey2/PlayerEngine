@@ -29,6 +29,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
@@ -172,10 +173,8 @@ public final class OpenedDoorTracker {
 
    private static boolean entityStandingIn(ServerLevel level, BlockPos pos) {
       AABB box = new AABB(pos).expandTowards(0.0, 1.0, 0.0); // both halves of a door
-      for (Entity e : level.getEntities((Entity) null, box, e -> e.isAlive() && !e.isSpectator())) {
-         return true;
-      }
-      return false;
+      // A dropped item or an arrow in the doorway doesn't hold it open.
+      return !level.getEntities((Entity) null, box, e -> e instanceof LivingEntity && e.isAlive() && !e.isSpectator()).isEmpty();
    }
 
    private static final class TrackedDoor {

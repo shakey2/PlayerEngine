@@ -152,6 +152,22 @@ public class MobDefenseChain extends SingleTaskChain {
       return angryHostileClose && health <= FLEE_HEALTH_WITHOUT_STRIKES;
    }
 
+   /**
+    * Round 6 (joint review): while she may not strike, the shield stays down whenever she is on her way: a job (not a
+    * gesture alone), following her owner, or a path; with attacks on it is not asked.
+    */
+   public static boolean standsWithNowhereToGo(PlayerEngineController mod) {
+      return (mod.getUserTaskChain() == null || !mod.getUserTaskChain().hasActiveJob())
+            && (mod.getDefaultStateChain() == null || !mod.getDefaultStateChain().followsOwnerIntent())
+            && !mod.getBaritone().getPathingBehavior().isPathing();
+   }
+
+   /** Round 6 (joint review): she shields while off only standing with nowhere to go and not getting away. */
+   public static boolean shieldsWhileOff(PlayerEngineController mod, float health, boolean angryHostileClose,
+         boolean retreating) {
+      return !retreating && !getsAwayWithoutStrikes(health, angryHostileClose) && standsWithNowhereToGo(mod);
+   }
+
    /** More danger than she can deal with: she runs, whether she may strike or not (round 6, A1 review: also while off). */
    static boolean outmatched(int canDealWith, int dangerousness, boolean needsChangeOnAttack) {
       return canDealWith < dangerousness && !needsChangeOnAttack;
@@ -346,8 +362,11 @@ public class MobDefenseChain extends SingleTaskChain {
                   && !mod.getMLGBucketChain().isFalling(mod)
                   && mod.getMLGBucketChain().doneMLG()
                   && !mod.getMLGBucketChain().isChorusFruiting()) {
-                  // Round 6 (A1 review): while she may not strike, the force field only shields and bats back a fireball.
-                  this.doForceField(mod, strikesAllowed(mod));
+                  // Round 6 (A1 review): while she may not strike, the force field only shields and bats back a fireball;
+                  // (joint review) and it shields only while she has nowhere to go, so it never holds up her way.
+                  boolean retreating = this.runAwayTask != null && !this.runAwayTask.isFinished();
+                  this.doForceField(mod, strikesAllowed(mod), shieldsWhileOff(mod, mod.getPlayer().getHealth(),
+                        this.angryHostileWithin(mod, SAFE_KEEP_DISTANCE), retreating));
                   if (mod.getPlayer().getHealth() <= 10.0F && !hasShield(mod)) {
                      if (StorageHelper.getNumberOfThrowawayBlocks(mod) > 0
                         && !mod.getFoodChain().needsToEat()
@@ -550,8 +569,11 @@ public class MobDefenseChain extends SingleTaskChain {
       }
    }
 
-   /** strikes false (round 6, A1 review): the same targets, but only the shield and a fireball, no strike on a mob. */
-   private void doForceField(PlayerEngineController mod, boolean strikes) {
+   /**
+    * strikes false (round 6, A1 review): the same targets, but only the shield and a fireball, no strike on a mob;
+    * mayShield (joint review) applies only then.
+    */
+   private void doForceField(PlayerEngineController mod, boolean strikes, boolean mayShield) {
       this.killAura.tickStart();
       List<Entity> entities = mod.getEntityTracker().getCloseEntities();
 
@@ -583,7 +605,7 @@ public class MobDefenseChain extends SingleTaskChain {
       if (strikes) {
          this.killAura.tickEnd(mod);
       } else {
-         this.killAura.tickEndWithoutStrikes(mod);
+         this.killAura.tickEndWithoutStrikes(mod, mayShield);
       }
    }
 

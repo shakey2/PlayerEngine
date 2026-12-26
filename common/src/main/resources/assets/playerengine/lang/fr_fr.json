@@ -303,7 +303,7 @@
   "message.playerengine.mine.failed_blocks_skipped.earlier": "Impossible de miner ce type de bloc (%1$s) : j'ai abandonné ce qui est dans le rayon de recherche (%2$s) lors d'une demande précédente et je l'ignore encore, pendant 5 minutes au maximum.",
   "message.playerengine.mine.skipped_unknown_suffix": " Autres blocs pour lesquels je n'ai pas trouvé de chemin à temps : %s.",
   "message.playerengine.mine.skipped_earlier_suffix": " Autres blocs encore ignorés depuis une demande précédente : %s.",
-  "message.playerengine.path.no_route": "Je n'ai encore trouvé aucun chemin vers %1$s. Je ne casse pas ce que quelqu'un a construit : il faudra peut-être m'ouvrir un passage.",
+  "message.playerengine.path.no_route": "Je n'ai encore trouvé aucun chemin vers %1$s. Je ne casse pas ce que quelqu'un a construit : il faudra peut-être m'ouvrir un passage. Je ne peux pas passer par les trappes.",
   "message.playerengine.mine.path_material_pause": "Blocs d'appui encore nécessaires pour ce chemin : %1$s (%2$s à poser, plus dix en réserve). Je vais ramasser des blocs faciles à casser et sans danger, puis revenir à ce bloc.",
   "message.playerengine.mine.path_material_resume": "Blocs d'appui ramassés pour le chemin : %s. Je reprends le minage du même bloc.",
   "message.playerengine.mine.path_material_effects": "Blocs creusés en plus pour le chemin : %1$s. Blocs d'appui ramassés : %2$s. Ils ne comptent pas dans la quantité demandée.",
