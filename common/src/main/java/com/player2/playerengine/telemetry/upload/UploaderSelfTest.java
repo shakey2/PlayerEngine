@@ -216,9 +216,15 @@ public final class UploaderSelfTest {
             require(e.valid() && e.testMarker() && e.resolve("/v1/bundle").equals(URI.create("https://tel.example.workers.dev/v1/bundle")),
                     "file address used");
             TelemetryEndpointResolver.Endpoint over = TelemetryEndpointResolver.resolve(dir, production);
-            require(over.valid() && over.testMarker()
-                            && over.resolve("/v1/bundle").equals(URI.create("https://tel.example.workers.dev/v1/bundle")),
-                    "the game-folder file overrides the built-in address and its marker");
+            require(over.valid() && !over.testMarker()
+                            && over.resolve("/v1/bundle").equals(URI.create("https://built-in-production.example.workers.dev/v1/bundle")),
+                    "a public release ignores the game-folder file");
+            TelemetryEndpointResolver.Endpoint broken = TelemetryEndpointResolver.parse("not json".getBytes(StandardCharsets.UTF_8));
+            require(TelemetryEndpointResolver.resolve(dir, broken).state() == TelemetryEndpointResolver.State.INVALID,
+                    "an unreadable built-in address turns sending off instead of falling back to the file");
+            TelemetryEndpointResolver.Endpoint tester = TelemetryEndpointResolver.resolve(dir, staging);
+            require(tester.valid() && tester.resolve("/v1/bundle").equals(URI.create("https://tel.example.workers.dev/v1/bundle")),
+                    "a test build uses the game-folder file");
             com.player2.playerengine.telemetry.TelemetryCoreSelfTestSupport.write(dir.resolve("telemetry_receiver.json"),
                     "{\"receiver_url\":\"https://tel.example.workers.dev\"}");
             require(!TelemetryEndpointResolver.resolve(dir, staging).testMarker(),

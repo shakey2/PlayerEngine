@@ -16,10 +16,10 @@ import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
- * The one place the receiver address comes from (plan section 16.1): {@code <gameDir>/playerengine/telemetry_receiver.json}
- * ({@code {"receiver_url": "...", "test_marker": true}}), read at client start, else the jar's built-in address
- * {@link #BUILT_IN_RESOURCE} (same format). There is no system property, config key or command for it, so a server
- * can never redirect players' uploads.
+ * The one place the receiver address comes from (plan section 16.1): the jar's built-in address
+ * {@link #BUILT_IN_RESOURCE} ({@code {"receiver_url": "...", "test_marker": true}}). A public release always uses it:
+ * no file, server, system property, config key or command can send players' data anywhere else. Only a jar without a
+ * built-in address, or one marked as test, reads {@code <gameDir>/playerengine/telemetry_receiver.json} (same format).
  *
  * <p>No address is ever written in source. Only {@code script-tools/build-staging.ps1} (staging receiver, marked as
  * test) and {@code script-tools/build-production.ps1} (production receiver) put the built-in file into the loader jars,
@@ -56,8 +56,8 @@ public final class TelemetryEndpointResolver {
     }
 
     /**
-     * Reads {@code <playerengineRoot>/telemetry_receiver.json}; a missing file falls back to the jar's built-in address
-     * ({@link #builtIn()}). A file that is present always wins, even when it is invalid.
+     * The jar's built-in address ({@link #builtIn()}). In a development or test build only, a present
+     * {@code <playerengineRoot>/telemetry_receiver.json} wins over it, even when that file is invalid.
      */
     public static Endpoint resolve(Path playerengineRoot) {
         return resolve(playerengineRoot, builtIn());
@@ -65,6 +65,9 @@ public final class TelemetryEndpointResolver {
 
     /** {@link #resolve(Path)} with the built-in address given, so self-tests can check the rules without a release jar. */
     public static Endpoint resolve(Path playerengineRoot, Endpoint builtIn) {
+        if (builtIn.state() != State.NONE && !builtIn.testMarker()) {
+            return builtIn;
+        }
         Path file = playerengineRoot.resolve(FILE_NAME);
         if (!Files.exists(file)) {
             return builtIn;
