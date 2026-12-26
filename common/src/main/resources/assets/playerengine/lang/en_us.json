@@ -1047,20 +1047,5 @@
   "message.playerengine.autonomy.order_hero": "%s guards this place. It acts on its own again after another job, or when you tell it to carry on.",
   "message.playerengine.autonomy.order_follow_owner": "%s follows you. It acts on its own again after another job, or when you tell it to carry on.",
   "message.playerengine.autonomy.order_waiting": "%s finishes its current job first and then does what you said.",
-  "message.playerengine.autonomy.order_not_saved": "%s does what you said, but this couldn't be saved. It is forgotten when you leave or the server stops.",
-  "message.playerengine.ai_chat.title": "Send what you say to the companions' AI?",
-  "message.playerengine.ai_chat.ask_named": "Companions are AI characters. When you say a companion's name, your message, your player name and what's around the companion are sent to Player2, so the AI can answer you.",
-  "message.playerengine.ai_chat.ask_nearby": "Companions are AI characters, and here they listen to all chat near them. Everything you type or say within %s blocks of a companion is sent to Player2, with your player name and what's around the companion, so the AI can answer you.",
-  "message.playerengine.ai_chat.remembers": "The companion remembers it for later conversations. You can change your answer any time: %s",
-  "message.playerengine.ai_chat.button_allow": "Allow",
-  "message.playerengine.ai_chat.button_all": "Allow everything",
-  "message.playerengine.ai_chat.button_named": "Only when I say a name",
-  "message.playerengine.ai_chat.button_off": "Don't send",
-  "message.playerengine.ai_chat.state_unset": "You haven't answered yet, so nothing you type or say goes to a companion's AI.",
-  "message.playerengine.ai_chat.state_named": "AI chat is on: messages in which you say a companion's name go to the AI.",
-  "message.playerengine.ai_chat.state_all": "AI chat is on: everything companions hear from you goes to the AI.",
-  "message.playerengine.ai_chat.state_off": "AI chat is off: nothing you type or say goes to a companion's AI. What companions already heard from you stays in their memory and can still be sent to the AI.",
-  "message.playerengine.ai_chat.change": "Change it any time: %s",
-  "message.playerengine.ai_chat.off_reminder": "The companion can't hear you, because your AI chat is off. Change it: %s",
-  "message.playerengine.ai_chat.not_saved": "Your answer couldn't be saved. You'll be asked again after a restart."
+  "message.playerengine.autonomy.order_not_saved": "%s does what you said, but this couldn't be saved. It is forgotten when you leave or the server stops."
 }

@@ -208,8 +208,7 @@ public final class CallByNameMentionRouter {
     private record FuzzyAddressMatch(AgentConversationData target, String canonicalKey, int prefixLen) {
     }
 
-    /** @param alone nothing else stands before the first punctuation mark: "Alex, come", not "will you trade" */
-    private record LeadingAddress(String text, int prefixLen, boolean alone) {
+    private record LeadingAddress(String text, int prefixLen) {
     }
 
     private static Optional<FuzzyAddressMatch> resolveUniqueFuzzyLeadingAddress(String raw,
@@ -221,7 +220,7 @@ public final class CallByNameMentionRouter {
         Map<UUID, FuzzyAddressMatch> matchesByBot = new HashMap<>();
         for (Map.Entry<String, List<AgentConversationData>> entry : byBotKey.entrySet()) {
             String key = entry.getKey();
-            if (!looksLikeLeadingSttAddress(leading.get(), key)) {
+            if (!looksLikeLeadingSttAddress(leading.get().text(), key)) {
                 continue;
             }
             for (AgentConversationData data : entry.getValue()) {
@@ -276,7 +275,7 @@ public final class CallByNameMentionRouter {
             return Optional.empty();
         }
         if (compactAlnum(parts[0]).length() != 1) {
-            return Optional.of(new LeadingAddress(parts[0], prefixLen, parts.length == 1));
+            return Optional.of(new LeadingAddress(parts[0], prefixLen));
         }
         StringBuilder spelled = new StringBuilder();
         int count = 0;
@@ -303,7 +302,7 @@ public final class CallByNameMentionRouter {
             }
         }
         int consumedPrefixLen = punct >= 0 ? prefixLen : leadingOffset + spelledPrefixLen;
-        return count >= 4 ? Optional.of(new LeadingAddress(spelled.toString(), consumedPrefixLen, false)) : Optional.empty();
+        return count >= 4 ? Optional.of(new LeadingAddress(spelled.toString(), consumedPrefixLen)) : Optional.empty();
     }
 
     private static int firstTokenLength(String text) {
@@ -325,25 +324,19 @@ public final class CallByNameMentionRouter {
         return best;
     }
 
-    /** Whether the start of a message calls this companion, although her exact name is not in it. */
-    static boolean callsLoosely(String raw, String botKey) {
-        return leadingAddress(raw).filter(leading -> looksLikeLeadingSttAddress(leading, botKey)).isPresent();
-    }
-
-    private static boolean looksLikeLeadingSttAddress(LeadingAddress leading, String botKey) {
-        String spoken = compactAlnum(leading.text());
+    private static boolean looksLikeLeadingSttAddress(String leading, String botKey) {
+        String spoken = compactAlnum(leading);
         String target = compactAlnum(botKey);
         if (spoken.length() < 4 || target.length() < 4) {
             return false;
         }
-        // An ordinary word can be the start of a name ("will you trade" near Willow): then nobody was called.
-        if (target.startsWith(spoken) && (leading.alone() || target.length() - spoken.length() <= 1)) {
+        if (spoken.equals(target) || target.startsWith(spoken)) {
             return true;
         }
         if (spoken.length() >= 5 && target.endsWith(spoken) && target.length() - spoken.length() == 1) {
             return true;
         }
-        return isSpelledLetterRun(leading.text()) && isSubsequence(spoken, target);
+        return isSpelledLetterRun(leading) && isSubsequence(spoken, target);
     }
 
     private static boolean isSpelledLetterRun(String text) {
