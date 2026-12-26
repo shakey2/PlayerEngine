@@ -1017,7 +1017,7 @@ public class AgentConversationData {
         if (pulse == null) return;
         eventQueue.removeIf(event -> {
             if (event instanceof Event.CharacterMessage peer && peer.autonomyHop() >= 0) {
-                pulse.heard(peer.sendingCharacterData().getName(), peer.message());
+                pulse.heard(peer.speaker(), peer.message());
                 return true;
             }
             return false;
@@ -1132,7 +1132,7 @@ public class AgentConversationData {
         AutonomyPulse pulse = autonomyPulse();
         periodicAutonomy = peer == null;
         if (peer != null && (!pulse.armed() || !pulse.tryCountCall(autonomyTick))) {
-            pulse.heard(peer.sendingCharacterData().getName(), peer.message());
+            pulse.heard(peer.speaker(), peer.message());
             return;
         }
         long ticket = conversationTurnGate.issueTicket();
@@ -1144,7 +1144,7 @@ public class AgentConversationData {
             resetB5TurnState();
             autonomyMessage = peer == null ? pulse.begin(autonomyTick)
                     : new AutonomyMessage(null, null, null, 0, null, pulse.log().lines(autonomyTick), List.of(),
-                            List.of(AutonomyPulse.boundedHeardLine(peer.sendingCharacterData().getName(), peer.message())));
+                            List.of(AutonomyPulse.boundedHeardLine(peer.speaker(), peer.message())));
             autonomyLookups = 0;
             autonomyLookupIds = List.of();
             autonomyBilling = null;
@@ -1228,7 +1228,7 @@ public class AgentConversationData {
             pendingValidCommandsBlock = pendingFullCommandCatalog == null ? rendered.block() : pendingFullCommandCatalog.block();
         }
         JsonObject envelope = new JsonObject();
-        envelope.addProperty("userMessage", autonomyMessage.userMessage(getCharacter().name()));
+        envelope.addProperty("userMessage", autonomyMessage.userMessage(Prompts.nameForPrompt(getCharacter())));
         // A turn started because another companion named this one (no requester, not periodic) is spoken to: it keeps
         // the ordinary system prompt and may answer (fix round 1). Periodic free-time turns are unchanged.
         boolean spokenTo = activeTurnOrigin.requester() == null && !periodicAutonomy;
@@ -4920,7 +4920,7 @@ public class AgentConversationData {
         if (pulse == null) return;
         if (!named || msg.autonomyHop() >= 2 || !pulse.armed() || !CompanionWorkGate.allowsOrdinaryWork(this)
                 || eventQueue.stream().anyMatch(event -> !(event instanceof Event.CharacterMessage peer) || peer.autonomyHop() < 0)) {
-            pulse.heard(msg.sendingCharacterData().getName(), msg.message());
+            pulse.heard(msg.speaker(), msg.message());
         } else addEventToQueue(msg);
     }
 

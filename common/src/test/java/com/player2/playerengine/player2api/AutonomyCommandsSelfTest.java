@@ -54,6 +54,14 @@ public final class AutonomyCommandsSelfTest {
         run(failures, "2c player-only", AutonomyCommandsSelfTest::ownStateCommandsAreRefused);
         run(failures, "13 own follow", AutonomyCommandsSelfTest::ownFollowOfTheOwnerIsAJob);
         run(failures, "13 peer follow", AutonomyCommandsSelfTest::followAfterAPeersLineIsAJobToo);
+        run(failures, "r7 follow a companion", AutonomyCommandsSelfTest::sheFollowsACompanion);
+        run(failures, "r7 same names", AutonomyCommandsSelfTest::sameNamesAreToldApart);
+        run(failures, "r7 follow each other", AutonomyCommandsSelfTest::twoCompanionsDoNotFollowEachOther);
+        run(failures, "r7 leader gone", AutonomyCommandsSelfTest::theFollowEndsWithItsLeader);
+        run(failures, "r7 owner elsewhere", AutonomyCommandsSelfTest::anOwnerElsewhereIsNotFollowed);
+        run(failures, "r7 who is near", AutonomyCommandsSelfTest::whoIsNearIsToldPastArmsLength);
+        run(failures, "r7 answers to a companion", AutonomyCommandsSelfTest::anAnswerToACompanionIsNoOrder);
+        run(failures, "r7 companions give no orders", AutonomyCommandsSelfTest::aCompanionGivesNoOrders);
         run(failures, "13 requested follow", AutonomyCommandsSelfTest::requestedStateCommandsAreOrders);
         run(failures, "13 follow off", AutonomyCommandsSelfTest::followWithAutonomyOffIsSaved);
         run(failures, "refused lines", AutonomyCommandsSelfTest::refusedLinesNeverRun);
@@ -239,6 +247,198 @@ public final class AutonomyCommandsSelfTest {
                 .fromMod(f.controller).toString().replace("\n", " ")).getAsJsonObject();
         require(status.get("autonomy").getAsString().equals("on"), "13: agentStatus says " + status.get("autonomy"));
         require(keys(f).stream().noneMatch(key -> key.contains(".order_")), "13: no order line");
+    }
+
+    /** A companion that does nothing by itself; what it is called and whose it is are free. */
+    private static AutonomyFixture.Peer companion(AutonomyFixture f, String name, boolean anotherOwner) throws Exception {
+        var peer = f.addPeer(name, anotherOwner);
+        AutonomyService.setOwn(f.server, peer.owner().id, peer.controller().getCompanionCharacterId().value(), false);
+        return peer;
+    }
+
+    private static java.util.UUID bodyOf(AutonomyFixture.Peer peer) {
+        return peer.controller().getEntity().getUUID();
+    }
+
+    private static String idOf(AutonomyFixture.Peer peer) {
+        return "npc:" + bodyOf(peer).toString().substring(0, 8);
+    }
+
+    private static void follows(AutonomyFixture f, String line, java.util.UUID companion) throws Exception {
+        turn(f, true, command(line));
+        require(f.controller.getUserTaskChain().getCurrentTask() instanceof FollowPlayerTask follow && !follow.stopped()
+                && java.util.Objects.equals(follow.followedCompanion(), companion), "r7: " + line + " follows the right one: "
+                + f.controller.getUserTaskChain().getCurrentTask() + " " + log(f));
+        f.controller.getUserTaskChain().cancel(f.controller);
+        f.ticks(1);
+    }
+
+    private static void refusedFollow(AutonomyFixture f, String line, String... said) throws Exception {
+        turn(f, true, command(line));
+        require(!f.controller.getUserTaskChain().hasActiveForegroundTask(), "r7: " + line + " starts nothing");
+        String told = String.join("\n", log(f));
+        for (String text : said) require(told.contains(text), "r7: " + line + " says \"" + text + "\": " + told);
+    }
+
+    /** Playtest 6 (owner, 2026-12-25): "follow Ellie" looked for a player, so Kale stood there and said he was coming. */
+    private static void sheFollowsACompanion() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            var bea = companion(f, "Bea", false);
+            meet(f);
+            follows(f, "follow " + idOf(bea), bodyOf(bea));
+            follows(f, "follow " + idOf(bea).toUpperCase(java.util.Locale.ROOT), bodyOf(bea));
+            follows(f, "follow Bea", bodyOf(bea));
+            refusedFollow(f, "follow Ellie", "nobody called \"Ellie\" is here", "Owner (player)", "Bea (companion " + idOf(bea) + ")");
+            refusedFollow(f, "follow npc:00000000", "nobody called \"npc:00000000\" is here");
+            refusedFollow(f, "follow Ada", "nobody called \"Ada\" is here");
+        }
+    }
+
+    private static void sameNamesAreToldApart() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            var first = companion(f, "Bea", false);
+            var second = companion(f, "Bea", true);
+            var namesake = companion(f, "OtherOwner", false);
+            meet(f);
+            refusedFollow(f, "follow Bea", "more than one companion is called \"Bea\"", idOf(first), idOf(second));
+            follows(f, "follow " + idOf(first), bodyOf(first));
+            follows(f, "follow " + idOf(second), bodyOf(second));
+            follows(f, "follow OtherOwner", null); // the player who has this name
+            follows(f, "follow " + idOf(namesake), bodyOf(namesake));
+        }
+    }
+
+    private static void twoCompanionsDoNotFollowEachOther() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            var bea = companion(f, "Bea", false);
+            var cleo = companion(f, "Cleo", false);
+            meet(f);
+            bea.controller().runUserTask(new FollowPlayerTask(bodyOf(cleo), "Cleo"));
+            follows(f, "follow Bea", bodyOf(bea));
+            cleo.controller().runUserTask(new FollowPlayerTask(f.body.id, "Ada"));
+            refusedFollow(f, "follow Bea", "already follows you");
+            refusedFollow(f, "follow Cleo", "already follows you");
+            // A player's word counts, whoever follows whom.
+            say(f, "follow Cleo", command("follow Cleo"));
+            require(f.controller.getUserTaskChain().getCurrentTask() instanceof FollowPlayerTask follow
+                    && bodyOf(cleo).equals(follow.followedCompanion()), "r7: a player's order to follow her follower");
+        }
+    }
+
+    private static void theFollowEndsWithItsLeader() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            var bea = companion(f, "Bea", false);
+            meet(f);
+            turn(f, true, command("follow Bea"));
+            f.ticks(5);
+            require(f.controller.getUserTaskChain().hasActiveForegroundTask(), "r7: still following");
+            ((AutonomyFixture.Body) bea.controller().getEntity()).alive = false;
+            f.ticks(5);
+            require(!f.controller.getUserTaskChain().hasActiveForegroundTask(), "r7: the leader died, the follow ends");
+            require(log(f).get(0).contains("the followed companion is not here any more"), "r7: she is told why " + log(f));
+            require(count(f, "message.playerengine.executor.stopped_without_reason") == 0
+                    && count(f, "message.playerengine.follow.target_lost") == 0, "r7: no line about a player " + keys(f));
+        }
+    }
+
+    /** The same standing still, when she wants to be with an owner whom she has never seen in this dimension. */
+    private static void anOwnerElsewhereIsNotFollowed() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.world.elsewhere = f.owner;
+            var bea = companion(f, "Bea", false);
+            meet(f);
+            // The tracker saw the owner when the fixture was built; here she comes to a dimension where they never were.
+            set(f.controller.getEntityTracker(), "playerLastCoordinates", new java.util.HashMap<String, net.minecraft.world.phys.Vec3>());
+            for (String line : List.of("follow", "follow Owner")) {
+                refusedFollow(f, line, "you have not seen Owner around here", "Bea (companion " + idOf(bea) + ")");
+            }
+            follows(f, "follow " + idOf(bea), bodyOf(bea));
+        }
+    }
+
+    /** Astra, round 7 review: the lists ended at 4 blocks, so she never read the id of a companion a few steps away. */
+    private static void whoIsNearIsToldPastArmsLength() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            var bea = companion(f, "Bea", false);
+            var twin = companion(f, "Ada", false);
+            set(bea.controller().getEntity(), "position", new net.minecraft.world.phys.Vec3(10, 64, 0));
+            set(twin.controller().getEntity(), "position", new net.minecraft.world.phys.Vec3(40, 64, 0));
+            set(f.owner, "position", new net.minecraft.world.phys.Vec3(0, 64, 20));
+            String companions = com.player2.playerengine.player2api.status.StatusUtils.getNearbyNPCs(f.controller);
+            String players = com.player2.playerengine.player2api.status.StatusUtils.getNearbyPlayers(f.controller);
+            require(companions.contains("Bea (companion " + idOf(bea) + ") at ") && !companions.contains(idOf(twin))
+                    && !companions.contains(f.body.id.toString().substring(0, 8)), "r7: companions within 32 blocks: " + companions);
+            require(players.contains("player Owner at ") && !players.contains("Bea"), "r7: players within 64 blocks: " + players);
+            set(twin.controller().getEntity(), "position", new net.minecraft.world.phys.Vec3(0, 64, 5));
+            companions = com.player2.playerengine.player2api.status.StatusUtils.getNearbyNPCs(f.controller);
+            require(companions.contains("Ada (companion " + idOf(twin) + ") at "), "r7: one with her own name: " + companions);
+        }
+    }
+
+    /** Astra, round 7 review: a companion's line in a player's conversation; two could follow each other for good. */
+    private static void anAnswerToACompanionIsNoOrder() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            var bea = companion(f, "Bea", false);
+            meet(f);
+            companionSays(f, bea, "Ada, come with me!", command("follow " + idOf(bea)));
+            require(f.controller.getUserTaskChain().getCurrentTask() instanceof FollowPlayerTask follow
+                    && bodyOf(bea).equals(follow.followedCompanion()), "r7: she goes with Bea " + log(f));
+            for (int i = 0; i < 2_600 && f.controller.getUserTaskChain().hasActiveForegroundTask(); i++) f.ticks(1);
+            require(!f.controller.getUserTaskChain().hasActiveForegroundTask(), "r7: nobody asked, so it ends after 2 minutes");
+        }
+        try (var f = new AutonomyFixture()) {
+            var bea = companion(f, "Bea", false);
+            meet(f);
+            bea.controller().runUserTask(new FollowPlayerTask(f.body.id, "Ada"));
+            companionSays(f, bea, "Ada, I'm right behind you.", command("follow " + idOf(bea)));
+            require(!f.controller.getUserTaskChain().hasActiveForegroundTask()
+                    && String.join("\n", log(f)).contains("already follows you"), "r7: no circle after a companion's line " + log(f));
+        }
+    }
+
+    /** Astra, second round 7 review: "stay close to him" from a companion became an order, as if a player had said it. */
+    private static void aCompanionGivesNoOrders() throws Exception {
+        for (String line : List.of("follow", "follow Owner")) {
+            try (var f = new AutonomyFixture()) {
+                var bea = companion(f, "Bea", false);
+                meet(f);
+                byte[] saved = behavior(f);
+                companionSays(f, bea, "Ada, stay close to your friend.", command(line));
+                requireOwnFollow(f, saved);
+            }
+        }
+        try (var f = new AutonomyFixture()) {
+            var bea = companion(f, "Bea", false);
+            meet(f);
+            byte[] saved = behavior(f);
+            companionSays(f, bea, "Ada, guard this place.", command("hero"));
+            require(java.util.Arrays.equals(saved, behavior(f)) && log(f).get(0).startsWith("hero REFUSED"),
+                    "r7: a companion can't make her guard " + log(f));
+        }
+        // A player who then wants the same gets it for good, not for the rest of the two minutes.
+        try (var f = new AutonomyFixture()) {
+            var bea = companion(f, "Bea", false);
+            meet(f);
+            companionSays(f, bea, "Ada, come with me!", command("follow " + idOf(bea)));
+            f.ticks(1_000);
+            say(f, "yes, follow Bea", command("follow " + idOf(bea)));
+            f.ticks(2_600);
+            require(f.controller.getUserTaskChain().getCurrentTask() instanceof FollowPlayerTask follow && !follow.stopped(),
+                    "r7: a player's word holds " + log(f));
+        }
+    }
+
+    /** A line from a companion's conversation with a player: no hop of its own free time. */
+    private static void companionSays(AutonomyFixture f, AutonomyFixture.Peer peer, String text, String reply) throws Exception {
+        f.transport.script(reply, false);
+        int before = f.transport.chatRequests();
+        com.player2.playerengine.player2api.manager.ConversationManager.onAICharacterMessage(
+                new Event.CharacterMessage(text, null, peer.conversation(), "Owner"), bodyOf(peer));
+        f.conversation.clearTtsCooldown();
+        for (int i = 0; i < 200 && f.transport.chatRequests() == before; i++) f.ticks(1);
+        await(() -> f.transport.chatRequests() > before, "r7: the companion's line is answered");
+        f.settle();
+        f.ticks(1);
     }
 
     private static void followAfterAPeersLineIsAJobToo() throws Exception {

@@ -3,21 +3,21 @@ package com.player2.playerengine.tasks.movement;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.tasks.base.Task;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.vehicle.Boat;
 
 public class EnterBoatWithOwnerTask extends Task {
-   private final Player owner;
+   private final LivingEntity owner;
    private final double followDistance;
    private final double mountDistance;
 
-   public EnterBoatWithOwnerTask(Player owner, double followDistance, double mountDistance) {
+   public EnterBoatWithOwnerTask(LivingEntity owner, double followDistance, double mountDistance) {
       this.owner = owner;
       this.followDistance = followDistance;
       this.mountDistance = mountDistance;
    }
 
-   public EnterBoatWithOwnerTask(Player owner, double followDistance) {
+   public EnterBoatWithOwnerTask(LivingEntity owner, double followDistance) {
       this(owner, followDistance, 1.8);
    }
 

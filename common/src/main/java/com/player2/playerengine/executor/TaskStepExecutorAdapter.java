@@ -11,6 +11,7 @@ import com.player2.playerengine.tasks.agentic.ResolveStorageChestTask;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TrackedTaskOutcomeProvider;
 import com.player2.playerengine.util.Debug;
+import com.player2.playerengine.tasks.movement.FollowPlayerTask;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -248,8 +249,10 @@ public class TaskStepExecutorAdapter implements IStepExecutorAdapter {
                 if (lastEntry.contains(StopReason.FOLLOWED_TARGET_GONE.name())) {
                     // Expected, graceful termination of a follow: the followed player died/left.
                     // Never leak the raw state-machine string to the player \u2014 send a concise human line.
+                    // Not when she followed a companion (round 7): the line speaks of a player; the model is told.
                     Player owner = mod.getOwner();
-                    if (owner instanceof ServerPlayer sp) {
+                    if (owner instanceof ServerPlayer sp && !(task instanceof FollowPlayerTask follow
+                            && follow.followedCompanion() != null)) {
                         sp.sendSystemMessage(Component.translatable(
                                 "message.playerengine.follow.target_lost"));
                     }

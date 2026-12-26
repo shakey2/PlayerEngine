@@ -40,7 +40,7 @@ public record AutonomyMessage(UUID requester, String requesterName, String payer
    static final String SPOKEN_TO_TEXT = FREE_TIME_TEXT
          .replace("Nobody is waiting for an answer, and earlier player messages", "Earlier player messages")
          .replace("\nDecide separately whether to speak. Usually leave \"message\" empty, even when acting.",
-               "\nSomeone near you spoke to you; see heardNearby. Answer them in \"message\" if you want to; "
+               "\nAnother companion near you spoke to you; see heardNearby. Answer them in \"message\" if you want to; "
                      + "otherwise leave it empty.");
 
    /**
@@ -140,7 +140,10 @@ public record AutonomyMessage(UUID requester, String requesterName, String payer
       return "This is your free time. Nobody is waiting for an answer.\nWhat you want to do now: " + want
             + "\nTake one achievable step toward it with one command. The commands that fit it best are described in "
             + "full in `validCommands`. If none of them can do it, leave \"command\" empty.\nDecide separately "
-            + "whether to speak. Usually leave \"message\" empty, even when acting.";
+            + "whether to speak. Usually leave \"message\" empty, even when acting. "
+            // Round 7: beside her wish; as a rule in the system prompt she still told of valleys she never saw.
+            + "You have found and seen only what this input shows. If what you want to say needs more than that, "
+            + "say that you do not know yet, or go and look first.";
    }
 
    /**

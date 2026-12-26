@@ -9,15 +9,15 @@ import com.player2.playerengine.player2api.manager.ConversationManager;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.crafting.CraftMacroResourceTask;
 import com.player2.playerengine.tasks.crafting.DescribesProgress;
+import com.player2.playerengine.util.helpers.CompanionIds;
 import com.player2.playerengine.util.helpers.ItemHelper;
 import java.util.Optional;
-import com.player2.playerengine.automaton.api.entity.IAutomatone;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.Map.Entry;
 import net.minecraft.core.BlockPos;
@@ -81,6 +81,16 @@ public class StatusUtils {
 
    public static String getDimensionString(PlayerEngineController mod) {
       return mod.getWorld().dimension().location().toString().replace("minecraft:", "");
+   }
+
+   /** The biome she stands in (round 7): from block counts alone she made up what the land around her is. */
+   public static String getBiomeString(PlayerEngineController mod) {
+      BlockPos pos = mod.getPlayer().blockPosition();
+      if (!com.player2.playerengine.util.helpers.ChunkReadiness.isReady(mod.getWorld(), pos)) {
+         return "unknown";
+      }
+      return mod.getWorld().getBiome(pos).unwrapKey()
+            .map(key -> key.location().toString().replace("minecraft:", "")).orElse("unknown");
    }
 
    public static String getWeatherString(PlayerEngineController mod) {
@@ -228,17 +238,20 @@ public class StatusUtils {
       return status.toString();
    }
 
-   public static String getNearbyPlayers(PlayerEngineController mod) {
-      List<String> descriptions = new ArrayList<>();
+   /** Of each kind, the nearest ones: on a full server the list must not push out the rest of the turn. */
+   private static final int MAX_NEARBY = 10;
 
-      for (Entity entity : mod.getEntityTracker().getCloseEntities()) {
-         if (entity instanceof Player player
-               && entity.distanceTo(mod.getPlayer()) < ConversationManager.messagePassingMaxDistance) {
-            String username = player.getName().getString();
-            String position = entity.position().align(EnumSet.allOf(Axis.class)).toString();
-            descriptions.add(username + " at " + position);
-         }
-      }
+   private static String blockCorner(Entity entity) {
+      return entity.position().align(EnumSet.allOf(Axis.class)).toString();
+   }
+
+   public static String getNearbyPlayers(PlayerEngineController mod) {
+      // Round 7: not the tracker's close entities, which end at arm's length (4 blocks).
+      List<String> descriptions = mod.getWorld().players().stream()
+            .filter(player -> player.isAlive() && !player.isSpectator()
+                  && player.distanceTo(mod.getPlayer()) < ConversationManager.messagePassingMaxDistance)
+            .sorted(Comparator.comparingDouble(player -> player.distanceToSqr(mod.getPlayer()))).limit(MAX_NEARBY)
+            .map(player -> "player " + player.getName().getString() + " at " + blockCorner(player)).toList();
 
       return descriptions.isEmpty()
             ? String.format("no nearby users within %.2f", ConversationManager.messagePassingMaxDistance)
@@ -246,17 +259,10 @@ public class StatusUtils {
    }
 
    public static String getNearbyNPCs(PlayerEngineController mod) {
-      List<String> descriptions = new ArrayList<>();
-
-      for (Entity entity : mod.getEntityTracker().getCloseEntities()) {
-         if (entity instanceof IAutomatone && entity.distanceTo(mod.getPlayer()) < 32.0F) {
-            String username = entity.getDisplayName().getString();
-            if (!Objects.equals(username, mod.getPlayer().getDisplayName().getString())) {
-               String position = entity.position().align(EnumSet.allOf(Axis.class)).toString();
-               descriptions.add(username + " at " + position);
-            }
-         }
-      }
+      // Round 7: by body, not by name (another companion with her name was left out), and the ones "follow" finds.
+      List<String> descriptions = CompanionIds.others(mod).stream()
+            .filter(other -> other.getEntity().distanceTo(mod.getPlayer()) < 32.0F).limit(MAX_NEARBY)
+            .map(other -> CompanionIds.label(other) + " at " + blockCorner(other.getEntity())).toList();
 
       return descriptions.isEmpty()
             ? String.format("no nearby npcs within %d", 32)

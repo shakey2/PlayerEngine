@@ -7,6 +7,7 @@ public class WorldStatus extends ObjectStatus {
       return (WorldStatus)new WorldStatus()
          .add("weather", StatusUtils.getWeatherString(mod))
          .add("dimension", StatusUtils.getDimensionString(mod))
+         .add("biome", StatusUtils.getBiomeString(mod))
          .add("spawn position", StatusUtils.getSpawnPosString(mod))
          .add("nearby blocks", StatusUtils.getNearbyBlocksString(mod))
          .add("nearby hostiles", StatusUtils.getNearbyHostileMobs(mod))

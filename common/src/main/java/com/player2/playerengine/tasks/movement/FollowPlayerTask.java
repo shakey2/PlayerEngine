@@ -7,13 +7,16 @@ import com.player2.playerengine.executor.TaskStepExecutorAdapter;
 import com.player2.playerengine.player2api.AiConversationFeedback;
 import com.player2.playerengine.tasks.base.SurvivalInterruptTask;
 import com.player2.playerengine.tasks.base.Task;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.vehicle.Boat;
 import net.minecraft.world.phys.Vec3;
@@ -31,6 +34,8 @@ public class FollowPlayerTask extends Task {
    private static final long MIN_REPORT_INTERVAL_MS = 1500L;
 
    private final String playerName;
+   /** The body of the companion she follows (round 7), or null: she follows the player with {@link #playerName}. */
+   private final UUID companion;
    private final double followDistance;
    private final FollowTargetBehavior followBehavior;
    /**
@@ -50,7 +55,17 @@ public class FollowPlayerTask extends Task {
    private String lastDegradationKey = null;
 
    public FollowPlayerTask(String playerName, double followDistance) {
+      this(playerName, null, followDistance);
+   }
+
+   /** Follows one companion by its body, whatever other companions or players are called. */
+   public FollowPlayerTask(UUID companion, String label) {
+      this(label, companion, 2.0);
+   }
+
+   private FollowPlayerTask(String playerName, UUID companion, double followDistance) {
       this.playerName = playerName;
+      this.companion = companion;
       this.followDistance = followDistance;
       this.followBehavior = new FollowTargetBehavior(followDistance,
             (playerKey, modelMessage) -> this.reportDegradation(
@@ -61,6 +76,11 @@ public class FollowPlayerTask extends Task {
       this(playerName, 2.0);
    }
 
+   /** The body of the companion she follows, or null for a player. */
+   public UUID followedCompanion() {
+      return this.companion;
+   }
+
    @Override
    protected void onStart() {
    }
@@ -68,6 +88,14 @@ public class FollowPlayerTask extends Task {
    @Override
    protected Task onTick() {
       PlayerEngineController mod = this.controller;
+      if (this.companion != null) {
+         if (mod.getWorld().getEntity(this.companion) instanceof LivingEntity leader && leader.isAlive()) {
+            return this.followBehavior.tick(mod, leader);
+         }
+         this.targetGone = true;
+         this.stop();
+         return null;
+      }
       Optional<Vec3> lastPos = mod.getEntityTracker().getPlayerMostRecentPosition(this.playerName);
       if (lastPos.isEmpty()) {
          this.setDebugState("No player found/detected. Doing nothing until player loads into render distance.");
@@ -269,11 +297,12 @@ public class FollowPlayerTask extends Task {
    protected boolean isEqual(Task other) {
       return !(other instanceof FollowPlayerTask task)
          ? false
-         : task.playerName.equals(this.playerName) && Math.abs(this.followDistance - task.followDistance) < 0.1;
+         : task.playerName.equals(this.playerName) && Objects.equals(task.companion, this.companion)
+            && Math.abs(this.followDistance - task.followDistance) < 0.1;
    }
 
    @Override
    protected String toDebugString() {
-      return "Going to player " + this.playerName;
+      return (this.companion == null ? "Going to player " : "Following ") + this.playerName;
    }
 }

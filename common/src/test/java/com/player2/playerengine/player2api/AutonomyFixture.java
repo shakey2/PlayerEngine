@@ -503,6 +503,10 @@ final class AutonomyFixture implements AutoCloseable {
             return border;
         }
         @Override public net.minecraft.server.level.ServerChunkCache getChunkSource() { return chunks; }
+        /** Round 7: the biome in worldStatus. There is no biome source here. */
+        @Override public net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> getBiome(BlockPos pos) {
+            return net.minecraft.core.Holder.direct(null);
+        }
         @Override public boolean isRaining() { return false; }
         @Override public boolean isThundering() { return false; }
         @Override public BlockPos getSharedSpawnPos() { return new BlockPos(0, 64, 0); }
@@ -526,9 +530,12 @@ final class AutonomyFixture implements AutoCloseable {
         @Override public long getGameTime() { return server.ticks; }
         @Override public long getDayTime() { return 1000; }
         @Override public List<ServerPlayer> players() { return server.people.getPlayers(); }
+        /** Round 7: a player who is online but not in this dimension, as the entity tracker sees it. */
+        Entity elsewhere;
         @Override public Iterable<Entity> getAllEntities() {
             List<Entity> all = new ArrayList<>(server.people.getPlayers());
             if (drops != null) all.addAll(drops);
+            all.remove(elsewhere);
             return all;
         }
         @Override public Entity getEntity(UUID id) {

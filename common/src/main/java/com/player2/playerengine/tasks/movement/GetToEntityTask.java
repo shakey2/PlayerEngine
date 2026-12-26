@@ -4,8 +4,10 @@ import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.tasks.base.ITaskRequiresGrounded;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.util.baritone.GoalFollowEntity;
+import com.player2.playerengine.util.helpers.CompanionIds;
 import com.player2.playerengine.util.helpers.WorldHelper;
 import com.player2.playerengine.util.progresscheck.MovementProgressChecker;
+import com.player2.playerengine.automaton.api.entity.IAutomatone;
 import com.player2.playerengine.automaton.api.pathing.goals.Goal;
 import com.player2.playerengine.automaton.api.utils.input.Input;
 import com.player2.playerengine.automaton.behavior.PathingBehavior;
@@ -201,8 +203,8 @@ public class GetToEntityTask extends Task implements ITaskRequiresGrounded {
 
             if (!this.progress.check(mod)) {
                // Not when the player is only out of reach for now, in the air or on a tower.
-               if (this.entity instanceof Player player && ((PathingBehavior)mod.getBaritone().getPathingBehavior()).isShutIn()) {
-                  NoRouteNotice.tell(mod, player.getScoreboardName());
+               if (this.toSomebody() && ((PathingBehavior)mod.getBaritone().getPathingBehavior()).isShutIn()) {
+                  this.saysNoWay(mod);
                }
                return this.wanderTask;
             } else {
@@ -213,22 +215,36 @@ public class GetToEntityTask extends Task implements ITaskRequiresGrounded {
       }
    }
 
+   /** A player or a companion (round 7), not an animal or a thing. */
+   private boolean toSomebody() {
+      return this.entity instanceof Player || this.entity instanceof IAutomatone;
+   }
+
+   private void saysNoWay(PlayerEngineController mod) {
+      if (this.entity instanceof Player player) {
+         NoRouteNotice.tell(mod, player.getScoreboardName());
+      } else {
+         String name = this.entity.getDisplayName().getString();
+         NoRouteNotice.tell(mod, name, CompanionIds.label(name, this.entity.getUUID()));
+      }
+   }
+
    /**
     * A minute near a player and no nearer to them: she says so. A part of a way always leads somewhere, so the search alone
     * doesn't tell. Not while the player flies or goes on somewhere else.
     */
    private void watchTheWayTo(PlayerEngineController mod) {
-      if (!(this.entity instanceof Player player)) return;
-      double away = mod.getPlayer().distanceTo(player);
-      Vec3 at = player.position();
-      if (this.watchedFrom == null || away <= this.closeEnoughDistance || away > WATCHED_WITHIN || player.getAbilities().flying
+      if (!this.toSomebody()) return;
+      double away = mod.getPlayer().distanceTo(this.entity);
+      Vec3 at = this.entity.position();
+      if (this.watchedFrom == null || away <= this.closeEnoughDistance || away > WATCHED_WITHIN || this.entity instanceof Player player && player.getAbilities().flying
             || !at.closerThan(this.watchedFrom, WATCHED_AREA) || away <= this.nearest - 1.0 || this.walksAllTheWay(mod)) {
          this.watchedFrom = at;
          this.nearest = away;
          this.ticksWithoutGain = 0;
       } else if (++this.ticksWithoutGain >= TICKS_WITHOUT_GAIN) {
          this.ticksWithoutGain = 0;
-         NoRouteNotice.tell(mod, player.getScoreboardName());
+         this.saysNoWay(mod);
       }
    }
 
