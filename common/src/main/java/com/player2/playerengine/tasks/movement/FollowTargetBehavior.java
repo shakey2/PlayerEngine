@@ -7,7 +7,7 @@ import java.util.Objects;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.vehicle.Boat;
 
 /** Callback-neutral live-target follow core shared by foreground and default-state wrappers. */
@@ -33,7 +33,7 @@ public final class FollowTargetBehavior {
         this.degradationSink = degradationSink == null ? (key, message) -> { } : degradationSink;
     }
 
-    public Task tick(PlayerEngineController controller, Player targetPlayer) {
+    public Task tick(PlayerEngineController controller, LivingEntity targetPlayer) {
         Objects.requireNonNull(controller, "controller");
         Objects.requireNonNull(targetPlayer, "targetPlayer");
         FollowMode mode = controller.getFollowMode();

@@ -158,8 +158,14 @@ public sealed interface Event // tagged union basically of the below events
             this(message, command, sendingCharacterData, null);
         }
 
+        /** The speaker for the model, marked as a companion and with its id: a player can have the same name. */
+        public String speaker() {
+            return com.player2.playerengine.util.helpers.CompanionIds.label(sendingCharacterData.getName(),
+                    sendingCharacterData.getUUID());
+        }
+
         public String getConversationHistoryString() {
-            return String.format("Other AI Message: [%s]: %s", sendingCharacterData.getName(), message);
+            return String.format("Other AI Message: [%s]: %s", speaker(), message);
         }
 
         public String toString() {

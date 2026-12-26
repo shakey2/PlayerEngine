@@ -108,6 +108,14 @@ public final class AutonomyRun {
       return kind == AutonomyPulse.TurnKind.AUTONOMY && requester == null;
    }
 
+   /**
+    * No player is behind it: her own choice, or her answer to another companion in a player's conversation (round 7).
+    * NONE, without autonomous mode, says nothing about that.
+    */
+   public boolean nobodyAsked() {
+      return pulse != null && requester == null;
+   }
+
    /** 0: nobody asked. */
    public long request() {
       return request;

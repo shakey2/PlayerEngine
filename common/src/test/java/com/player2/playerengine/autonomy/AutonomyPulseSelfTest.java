@@ -1343,7 +1343,7 @@ public final class AutonomyPulseSelfTest {
       equal("This is your free time. Nobody is waiting for an answer.\nWhat you want to do now: smelt my raw iron\n"
             + "Take one achievable step toward it with one command. The commands that fit it best are described in full "
             + "in `validCommands`. If none of them can do it, leave \"command\" empty.\nDecide separately whether to "
-            + "speak. Usually leave \"message\" empty, even when acting.", AutonomyMessage.stepText("smelt my raw iron"),
+            + "speak. Usually leave \"message\" empty, even when acting. You have found and seen only what this input shows. If what you want to say needs more than that, say that you do not know yet, or go and look first.", AutonomyMessage.stepText("smelt my raw iron"),
             "the step text");
       AutonomyMessage step = new AutonomyMessage(PLAYER, "Bob", "Bob", 3, null, List.of(), List.of(), List.of());
       equal("""
@@ -1360,7 +1360,7 @@ public final class AutonomyPulseSelfTest {
             First check whether you are already content. Things nearby are not things you need just because they are there; do not invent chores, shortages or reasons to stockpile.
             If nothing interests or worries you right now, reply {"reason":"settled","command":"","message":""}.
             Otherwise choose one concrete outcome you care about and take one achievable step toward it with one command. Keep at an unfinished aim while it still matters, stop when you have enough, and do not repeat a failed attempt unless something changed.
-            Someone near you spoke to you; see heardNearby. Answer them in "message" if you want to; otherwise leave it empty.
+            Another companion near you spoke to you; see heardNearby. Answer them in "message" if you want to; otherwise leave it empty.
             To see how a command works, put what you want to do in the field "lookup" and leave "command" empty.
             Lookups left: 2.""", AutonomyMessage.EMPTY.autonomyText(2, true), "spoken to");
       equal(own, AutonomyMessage.EMPTY.autonomyText(2, false), "a periodic turn is unchanged");

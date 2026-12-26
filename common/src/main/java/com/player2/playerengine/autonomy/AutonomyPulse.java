@@ -811,7 +811,9 @@ public final class AutonomyPulse {
    }
 
    private static boolean ownEndless(AutonomyRun run) {
-      return run.ownChoice() && run.stage == AutonomyRun.Stage.STARTED && AutonomyCommands.endless(run.commandLine());
+      // Round 7: a follow that another companion's words led to ends too; two of them could follow each other for good.
+      return run.stage == AutonomyRun.Stage.STARTED && AutonomyCommands.endless(run.commandLine()) && (run.ownChoice()
+            || run.nobodyAsked() && "follow".equals(AutonomyCommands.firstEndless(run.commandLine())));
    }
 
    /** A follow it chose itself ends sooner than its other endless jobs; the first endless command keeps a line going. */

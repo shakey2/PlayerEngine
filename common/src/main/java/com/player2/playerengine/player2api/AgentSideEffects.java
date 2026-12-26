@@ -140,8 +140,11 @@ public class AgentSideEffects {
                 broadcastChatToAllPlayers(server, Component.translatable("message.playerengine.agent.invalid_gesture",
                         sendingCharacterData.getName(), String.join("', '", invalidMarkers)));
             }
-            ConversationManager.onAICharacterMessage(characterMessage,
-                    characterMessage.sendingCharacterData().getUUID());
+            // Round 7: a gesture without words says nothing to the others; before, it cost each of them a paid turn.
+            if (hasText) {
+                ConversationManager.onAICharacterMessage(characterMessage,
+                        characterMessage.sendingCharacterData().getUUID());
+            }
         }
 
         // command part:
@@ -241,7 +244,8 @@ public class AgentSideEffects {
         String commandWithPrefix = cmdExecutor.isClientCommand(dispatchCommand) ? dispatchCommand
                 : (cmdExecutor.getCommandPrefix() + dispatchCommand);
         tagTelemetryCommand(commandWithPrefix, cmdExecutor, terminal);
-        if (run.ownChoice() && containsPlayerOnlyCommand(commandWithPrefix, cmdExecutor.getCommandPrefix())) {
+        // Round 7: nor after a line of another companion; its words are no player's order.
+        if (run.nobodyAsked() && mod.isAutonomyOn() && containsPlayerOnlyCommand(commandWithPrefix, cmdExecutor.getCommandPrefix())) {
             onServerThread(mod, run, () -> {
                 refuse(run, pulse, PLAYER_ONLY_MODEL_ERROR);
                 onStop.accept(new CommandExecutionStopReason.Error(
@@ -380,7 +384,7 @@ public class AgentSideEffects {
                 // chose itself; a line without a player requester, such as an ordinary peer reply, still is (playtest
                 // 3, fixes D and E).
                 ModelCommandReceiptLedger.Claim claim = modelConversationData.getModelCommandReceiptLedger()
-                        .tryClaim(modelCommandKey, run.ownChoice(),
+                        .tryClaim(modelCommandKey, run.nobodyAsked(),
                                 commandRequester != null && !commandRequester.isBlank(), activeWorkBeforeDispatch,
                                 mod.getUserTaskChain().hasActiveForegroundTask());
                 if (claim == null) {

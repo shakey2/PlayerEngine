@@ -25,12 +25,17 @@ final class NoRouteNotice {
 
    /** @param place coordinates or a player's name, the same in every language */
    static void tell(PlayerEngineController mod, String place) {
+      tell(mod, place, place);
+   }
+
+   /** @param marked the place for the model; a companion's with its id, because a player can have the same name (round 7) */
+   static void tell(PlayerEngineController mod, String place, String marked) {
       long now = System.currentTimeMillis();
       Told last = LAST.get(mod);
-      if (last != null && last.covers(place, now)) return;
-      LAST.put(mod, new Told(place, now));
+      if (last != null && last.covers(marked, now)) return;
+      LAST.put(mod, new Told(marked, now));
       mod.reportAgenticProgress(Component.translatable("message.playerengine.path.no_route", place), true);
-      AiConversationFeedback.deferInfo(mod, "No route to " + place
+      AiConversationFeedback.deferInfo(mod, "No route to " + marked
             + " so far. I don't break what somebody built, so something may have to be opened for me. I can't get through trapdoors. I keep trying.");
    }
 }
