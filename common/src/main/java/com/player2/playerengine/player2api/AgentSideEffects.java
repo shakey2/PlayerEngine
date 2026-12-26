@@ -244,8 +244,10 @@ public class AgentSideEffects {
         String commandWithPrefix = cmdExecutor.isClientCommand(dispatchCommand) ? dispatchCommand
                 : (cmdExecutor.getCommandPrefix() + dispatchCommand);
         tagTelemetryCommand(commandWithPrefix, cmdExecutor, terminal);
-        // Round 7: nor after a line of another companion; its words are no player's order.
-        if (run.nobodyAsked() && mod.isAutonomyOn() && containsPlayerOnlyCommand(commandWithPrefix, cmdExecutor.getCommandPrefix())) {
+        // Round 7: another companion's words set no lasting state either. A stop stays allowed when nobody asked (round 5).
+        if (run.ownChoice() && containsPlayerOnlyCommand(commandWithPrefix, cmdExecutor.getCommandPrefix())
+                || run.nobodyAsked() && mod.isAutonomyOn()
+                && setsLastingState(commandWithPrefix, cmdExecutor.getCommandPrefix())) {
             onServerThread(mod, run, () -> {
                 refuse(run, pulse, PLAYER_ONLY_MODEL_ERROR);
                 onStop.accept(new CommandExecutionStopReason.Error(
@@ -659,6 +661,12 @@ public class AgentSideEffects {
 
     static boolean containsPlayerOnlyCommand(String commandWithPrefix, String commandPrefix) {
         return commandIds(commandWithPrefix, commandPrefix).stream().anyMatch(AutonomyCommands.PLAYER_ONLY::contains);
+    }
+
+    /** {@code follow} is not among them: without a player it is one job of her own, see FollowCommand. */
+    static boolean setsLastingState(String commandWithPrefix, String commandPrefix) {
+        return commandIds(commandWithPrefix, commandPrefix).stream()
+                .anyMatch(id -> "set_default_state".equals(id) || "hero".equals(id) || "set_attack_hostiles".equals(id));
     }
 
     static boolean isStandaloneStateCommandId(String commandId) {

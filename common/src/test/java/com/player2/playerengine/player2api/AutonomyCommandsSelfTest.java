@@ -407,13 +407,72 @@ public final class AutonomyCommandsSelfTest {
                 requireOwnFollow(f, saved);
             }
         }
+        for (String line : List.of("hero", "set_default_state guard", "set_attack_hostiles ON")) {
+            try (var f = new AutonomyFixture()) {
+                var bea = companion(f, "Bea", false);
+                meet(f);
+                byte[] saved = behavior(f);
+                companionSays(f, bea, "Ada, guard this place.", command(line));
+                require(java.util.Arrays.equals(saved, behavior(f)) && order(f) == null
+                        && log(f).get(0).startsWith(line + " REFUSED"), "r7: a companion can't make her guard " + log(f));
+            }
+        }
+        // Astra, third round 7 review: a follow nobody asked for is a job, so it would take the place of a player's.
+        for (boolean typed : new boolean[]{false, true}) {
+            for (String line : List.of("follow", "follow Owner", "follow Bea")) {
+                try (var f = new AutonomyFixture()) {
+                    var bea = companion(f, "Bea", false);
+                    meet(f);
+                    if (typed) f.controller.getCommandExecutor().executeWithPrefix("goto 500 64 500");
+                    else say(f, "go to 500 64 500", command("goto 500 64 500"));
+                    var job = f.controller.getUserTaskChain().getCurrentTask();
+                    require(job != null && !(job instanceof FollowPlayerTask), "r7: she walks for a player " + log(f));
+                    companionSays(f, bea, "Ada, stay close to us!", command(line));
+                    require(f.controller.getUserTaskChain().getCurrentTask() == job && !job.stopped()
+                                    && String.join("\n", log(f)).contains("still counts"),
+                            "r7: " + line + " doesn't end a player's job, typed " + typed + " " + log(f));
+                }
+            }
+        }
+        // Opus, third round 7 review: nor may it end a player's order, after another companion's line or a revival.
+        for (String line : List.of("follow", "follow Owner", "follow Bea")) {
+            for (boolean revived : new boolean[]{false, true}) {
+                try (var f = new AutonomyFixture()) {
+                    var bea = companion(f, "Bea", false);
+                    meet(f);
+                    say(f, "follow me", command("follow"));
+                    require(order(f) == CompanionDefaultState.FOLLOW_OWNER, "r7: the player's order " + log(f));
+                    // The turn that reports the order back is still the player's request; it has to be over.
+                    int told = f.chats().size();
+                    f.transport.script(AutonomyFixture.EMPTY, false);
+                    f.conversation.clearTtsCooldown();
+                    for (int i = 0; i < 200 && f.chats().size() == told; i++) f.ticks(1);
+                    require(f.chats().size() == told + 1, "r7: the order is reported back");
+                    f.settle();
+                    if (revived) {
+                        int before = f.chats().size();
+                        f.transport.script(command(line), false);
+                        f.conversation.clearTtsCooldown();
+                        com.player2.playerengine.player2api.manager.ConversationManager.sendDeathRevival(f.controller, f.character, "a fall");
+                        f.ticks(1);
+                        await(() -> f.chats().size() > before, "r7: the turn after the revival");
+                        f.settle();
+                    } else companionSays(f, bea, "Ada, come with us!", command(line));
+                    require(String.join("\n", log(f)).contains("still counts"), "r7: refused, revived " + revived + " " + log(f));
+                    f.ticks(2_600);
+                    require(order(f) == CompanionDefaultState.FOLLOW_OWNER && f.pulse().hold() == AutonomyHold.ORDER
+                            && !f.controller.getUserTaskChain().hasActiveJob(),
+                            "r7: " + line + " keeps the order, revived " + revived + " " + log(f));
+                }
+            }
+        }
+        // Her own job may give way.
         try (var f = new AutonomyFixture()) {
             var bea = companion(f, "Bea", false);
             meet(f);
-            byte[] saved = behavior(f);
-            companionSays(f, bea, "Ada, guard this place.", command("hero"));
-            require(java.util.Arrays.equals(saved, behavior(f)) && log(f).get(0).startsWith("hero REFUSED"),
-                    "r7: a companion can't make her guard " + log(f));
+            companionSays(f, bea, "Ada, have a look over there.", command("goto 500 64 500"));
+            companionSays(f, bea, "Ada, come with me!", command("follow Bea"));
+            require(f.controller.getUserTaskChain().getCurrentTask() instanceof FollowPlayerTask, "r7: her own job gives way " + log(f));
         }
         // A player who then wants the same gets it for good, not for the rest of the two minutes.
         try (var f = new AutonomyFixture()) {

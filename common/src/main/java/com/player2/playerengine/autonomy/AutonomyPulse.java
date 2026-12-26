@@ -347,6 +347,19 @@ public final class AutonomyPulse {
       }
    }
 
+   /**
+    * Round 7: what goes on beside run is a player's: an order, a spoken job (its run has a requester) or a typed one (a
+    * job in the chain that is no run's). A new job would end each of them, see {@link #jobInstalled}.
+    */
+   synchronized boolean playersWorkGoesOn(AutonomyRun run, boolean jobInChain) {
+      if (orderHold) {
+         return true;
+      }
+      // Beside a typed job run is the open one itself, and the job is not its own.
+      return open != null && open != run && open.stage == AutonomyRun.Stage.STARTED ? open.requester() != null
+            : jobInChain && !run.jobSeen;
+   }
+
    /** A job the companion chose itself (no requester) that has begun. */
    private static boolean ownJob(AutonomyRun run) {
       return run.ownChoice() && run.stage == AutonomyRun.Stage.STARTED;
