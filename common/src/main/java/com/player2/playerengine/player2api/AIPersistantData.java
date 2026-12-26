@@ -282,6 +282,11 @@ public class AIPersistantData {
                 && info.message().endsWith(GREETING_GESTURE_SUFFIX);
     }
 
+    /** No conversation of this world was loaded: she meets her owner for the first time. */
+    public boolean firstMeeting() {
+        return !conversationHistory.isLoadedFromFile();
+    }
+
     public Event getGreetingEvent() {
         String suffix = GREETING_GESTURE_SUFFIX;
         if (conversationHistory.isLoadedFromFile()) {

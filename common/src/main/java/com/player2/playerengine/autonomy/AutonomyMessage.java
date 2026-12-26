@@ -130,9 +130,27 @@ public record AutonomyMessage(UUID requester, String requesterName, String payer
       return question;
    }
 
+   private static final String WANT_OPENING = WANT_TEXT.substring(0, WANT_TEXT.indexOf("First check"));
+   private static final String MAY_SETTLE =
+         WANT_TEXT.substring(WANT_TEXT.indexOf("First check"), WANT_TEXT.indexOf("You could go somewhere"));
+   private static final String FIRST_CHOICE = """
+         You have only just arrived here and have done nothing yet, so this time do choose something; "settled" is no answer now.
+         Things nearby are not things you need just because they are there; do not invent chores, shortages or reasons to stockpile.
+         Say the one thing you want to do first, concretely. \
+         """;
+
+   /**
+    * As {@link #wantText(int, boolean)}. first: her first decision after a spawn (round 8, owner request 2026-12-26); the
+    * player waits to see her act, so being content is not offered this once.
+    */
+   public static String wantText(int freeMainSlots, boolean attackHostiles, boolean first) {
+      String question = wantText(freeMainSlots, attackHostiles);
+      return first ? question.replace(MAY_SETTLE, FIRST_CHOICE) : question;
+   }
+
    /** Whether an envelope's autonomy text is call 1's question, in any of its forms (round 6). */
    public static boolean isWantQuestion(String text) {
-      return text != null && (text.startsWith(WANT_TEXT) || text.startsWith(WANT_TEXT_WITHOUT_FIGHT));
+      return text != null && text.startsWith(WANT_OPENING);
    }
 
    /** Call 2 of her own decision (round 5): one step toward her want, with the commands that fit it detailed. */
@@ -144,6 +162,31 @@ public record AutonomyMessage(UUID requester, String requesterName, String payer
             // Round 7: beside her wish; as a rule in the system prompt she still told of valleys she never saw.
             + "You have found and seen only what this input shows. If what you want to say needs more than that, "
             + "say that you do not know yet, or go and look first.";
+   }
+
+   private static final String MAY_SPEAK =
+         "Decide separately whether to speak. Usually leave \"message\" empty, even when acting. ";
+   private static final int MAX_GREETING_CHARS = 200;
+
+   /** Call 2 of her first decision after a spawn (round 8): hello is {@link #helloText}. */
+   public static String stepText(String want, String hello) {
+      return stepText(want).replace(MAY_SPEAK, hello + " ");
+   }
+
+   /**
+    * The hello of her first decision (round 8, owner request 2026-12-26). greeting: the profile's own greeting, shown at
+    * a first meeting; Player2 fills an empty one with "placeholder".
+    */
+   public static String helloText(String ownerName, boolean firstMeeting, String greeting) {
+      if (!firstMeeting) {
+         return "You are back with " + ownerName + ", whom you know already, and have not spoken yet. This time do speak: "
+               + "in \"message\", say a short hello to " + ownerName + " in your own words, then what you are off to do.";
+      }
+      String usual = greeting == null ? "" : ActionLog.cut(ActionLog.oneLine(greeting), MAX_GREETING_CHARS);
+      return "You have just met " + ownerName + " and have not spoken yet. This time do speak: in \"message\", say a short "
+            + "hello to " + ownerName + " in your own words, then what you are off to do."
+            + (usual.isBlank() || usual.equalsIgnoreCase("placeholder") ? ""
+                  : " For the tone only, not to repeat: you usually greet with \"" + usual.replace("\"", "'") + "\".");
    }
 
    /**

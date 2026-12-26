@@ -150,8 +150,8 @@ public final class JoulesCache {
 
             JoulesSnapshot snap = new JoulesSnapshot(joulesRaw, patronTier, userId);
             CACHE.put(billingKey, snap);
-            LOGGER.debug("JoulesCache: refreshed billingKey={} joules={} patronTier={}",
-                    billingKey, snap.joulesDisplay(), patronTier);
+            // Without the balance and the tier: a log can go out with usage data, which promises to leave them out.
+            LOGGER.debug("JoulesCache: refreshed billingKey={}", billingKey);
             return snap;
         } catch (Exception e) {
             LOGGER.warn("JoulesCache: failed to refresh for billingKey={}: {}", billingKey, e.getMessage());

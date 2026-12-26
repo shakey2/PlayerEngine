@@ -156,6 +156,19 @@ public class AgentConversationData {
     /** spawnGreeting was queued at the end of the hold and may still wait behind a busy billing bucket. */
     private boolean releasedSpawnGreeting;
     /**
+     * Round 8 (owner request 2026-12-26): while she may act on her own, her first free-time decision says the hello and
+     * starts something at once; the hello turns before it took over a minute. The greeting is kept back for that
+     * decision. helloTried: that decision began, a player spoke first, or it did not begin in time; the greeting then
+     * gets its own turn as before, unless the decision said the hello. helloTurnGreeting: the greeting the free-time
+     * turn under way carries. helloWaitSince: the tick the wait for that decision began, -1 for none.
+     */
+    private boolean helloTried;
+    private Event helloTurnGreeting;
+    private long helloWaitSince = -1L;
+    static final int MAX_HELLO_WAIT_TICKS = 600;
+    /** So long a new body looks around before its first decision; after the setup guide that time is over. */
+    static final int NEW_BODY_TICKS = 40;
+    /**
      * The turn that began while a greeting reply was owed: only its reply becomes the forced greeting gesture. If it
      * ends without a usable reply, the greeting is not owed any more (fix round 2).
      */
@@ -1027,11 +1040,12 @@ public class AgentConversationData {
     /** Server thread. Conversation is always acquired before any pulse method. Also runs while off. */
     public synchronized void tickAutonomy(long serverTick) {
         autonomyTick = serverTick;
-        // Before ConversationManager.process takes this tick's turns; also with autonomy off.
-        gateSpawnGreeting();
         if (ownerSeenDistance >= 0 && !ownerInThisDimension()) ownerSeenDistance = -1; // a gap is not movement
         var pulse = autonomyPulse();
-        if (pulse == null) return;
+        if (pulse == null) {
+            gateSpawnGreeting();
+            return;
+        }
         if (spawnedBeforeBinding) {
             pulse.enter(AutonomyPulse.Entry.SPAWNED);
             spawnedBeforeBinding = false;
@@ -1065,6 +1079,9 @@ public class AgentConversationData {
                 && mod.getTaskRunner().getCurrentTaskChain() == mod.getDefaultStateChain()
                 && mod.getDefaultStateChain().isActive();
         pulse.tick(serverTick, on, external, quiet, idle);
+        // Before ConversationManager.process takes this tick's turns; also with autonomy off. After the pulse's tick,
+        // which knows whether she may act on her own now (round 8).
+        gateSpawnGreeting();
         if (!on || external != AutonomyHold.NONE || pulse.stopHeld()) deferQueuedAutonomousPeers(pulse);
         if (autonomyMessage != null && !on && isProcessing) invalidateProcessingTurn(false, false);
         AutonomyRun cancel = pulse.takeJobToCancel();
@@ -1151,6 +1168,8 @@ public class AgentConversationData {
             // Her own periodic decision asks first what she wants, with no commands (round 5).
             autonomyPhase = peer == null && autonomyMessage.requester() == null ? AutonomyPhase.WANT : AutonomyPhase.SINGLE;
             autonomyWant = null;
+            helloTurnGreeting = autonomyPhase == AutonomyPhase.WANT && helloWaitsForFreeTime() ? heldSpawnGreeting : null;
+            if (helloTurnGreeting != null) helloTried = true;
             autonomySetupStarts = AutonomyService.setupStarts(mod.getPlayer().getServer(), mod.getCompanionOwnerUuid());
             autonomyMemory = Optional.empty();
             outgoingAutonomyHop = peer == null ? 0 : peer.autonomyHop() + 1;
@@ -1235,8 +1254,9 @@ public class AgentConversationData {
         envelope.addProperty("autonomy", switch (autonomyPhase) {
             // Round 6: one sentence more when her bag is full or nearly full.
             case WANT -> AutonomyMessage.wantText(com.player2.playerengine.player2api.status.StatusUtils.getFreeMainSlots(mod),
-                    mod.isAttackHostilesOn());
-            case STEP -> AutonomyMessage.stepText(autonomyWant);
+                    mod.isAttackHostilesOn(), helloTurnGreeting != null);
+            case STEP -> helloTurnGreeting == null ? AutonomyMessage.stepText(autonomyWant)
+                    : AutonomyMessage.stepText(autonomyWant, helloText());
             case SINGLE -> autonomyMessage.autonomyText(lookupAvailable
                     ? AutonomyPulse.MAX_LOOKUPS - autonomyLookups : AutonomyMessage.NO_LOOKUP, spokenTo);
         });
@@ -1836,6 +1856,11 @@ public class AgentConversationData {
                 if (!spoken.isBlank()) {
                     lastAutonomyLine = spoken;
                     responseHistoryData().addAutonomyReply(spoken);
+                    if (helloTurnGreeting != null && helloTurnGreeting == heldSpawnGreeting) {
+                        // The hello is said (round 8).
+                        heldSpawnGreeting = null;
+                        spawnGreeting = null;
+                    }
                 }
                 if (!spoken.isBlank() || (command != null && !command.isBlank()) || !pendingSegmentActions.isEmpty()) {
                     emitted = new Event.CharacterMessage(spoken, command, this,
@@ -4876,6 +4901,7 @@ public class AgentConversationData {
                 pulse.playerSpoke();
             }
             lastPlayerText = event.message();
+            helloTried = true; // the player's turn goes first, then the greeting's own (round 8)
             Event.UserMessage playerMessage = (Event.UserMessage) event;
             if (playerMessage.authenticatedUserUuid() != null) {
                 requesterIds.put(playerMessage.userName(), playerMessage.authenticatedUserUuid());
@@ -4911,6 +4937,11 @@ public class AgentConversationData {
         if (lifecycleClosed || relocationFenced || !CompanionWorkGate.allowsOrdinaryWork(this)) {
             return;
         }
+        if (helloWaitsForFreeTime()) {
+            // The same for a line from another companion's ordinary turn, for example its hello (round 8).
+            autonomyPulse().heard(msg.speaker(), msg.message());
+            return;
+        }
         deferQueuedAutonomousPeers(autonomyPulse());
         eventQueue.add(msg);
     }
@@ -4918,7 +4949,9 @@ public class AgentConversationData {
     public synchronized void hearAutonomousPeer(Event.CharacterMessage msg, boolean named) {
         var pulse = autonomyPulse();
         if (pulse == null) return;
-        if (!named || msg.autonomyHop() >= 2 || !pulse.armed() || !CompanionWorkGate.allowsOrdinaryWork(this)
+        // Before her own hello it is only heard: her first decision sees it and starts something as well (round 8).
+        if (!named || msg.autonomyHop() >= 2 || !pulse.armed() || helloWaitsForFreeTime()
+                || !CompanionWorkGate.allowsOrdinaryWork(this)
                 || eventQueue.stream().anyMatch(event -> !(event instanceof Event.CharacterMessage peer) || peer.autonomyHop() < 0)) {
             pulse.heard(msg.speaker(), msg.message());
         } else addEventToQueue(msg);
@@ -4961,6 +4994,8 @@ public class AgentConversationData {
         spawnGreeting = greeting;
         heldSpawnGreeting = null;
         releasedSpawnGreeting = false;
+        helloTried = false;
+        helloWaitSince = -1L;
         if (spawnGreetingHeld()) holdSpawnGreeting(greeting);
         else addEventToQueue(greeting);
     }
@@ -4973,7 +5008,31 @@ public class AgentConversationData {
         LivingEntity body = mod.getPlayer();
         UUID owner = mod.getCompanionOwnerUuid();
         if (owner == null && mod.getOwner() != null) owner = mod.getOwner().getUUID();
-        return body != null && AutonomyService.setupHeld(body.getServer(), owner);
+        if (body != null && AutonomyService.setupHeld(body.getServer(), owner)) {
+            // Whatever happened during the guide: her first decision after it may say the hello (round 8).
+            helloTried = false;
+            helloWaitSince = -1L;
+            return true;
+        }
+        return mayGreetInFreeTime();
+    }
+
+    /** Her first free-time decision can still say the hello: she may act on her own and has no job (round 8). */
+    private boolean mayGreetInFreeTime() {
+        if (helloTried) return false;
+        var pulse = autonomyPulse();
+        return pulse != null && pulse.armed() && pulse.openRun() == AutonomyRun.NONE;
+    }
+
+    /** The greeting is kept back for her first free-time decision, which has not begun yet (round 8). */
+    private boolean helloWaitsForFreeTime() {
+        return heldSpawnGreeting != null && mayGreetInFreeTime();
+    }
+
+    /** What the step of her first decision says instead of "usually do not speak" (round 8). */
+    private String helloText() {
+        return AutonomyMessage.helloText(mod.getStableOwnerName().orElse("your owner"),
+                mod.getAIPersistantData().firstMeeting(), getCharacter() == null ? null : getCharacter().greetingInfo());
     }
 
     private void holdSpawnGreeting(Event greeting) {
@@ -4987,10 +5046,12 @@ public class AgentConversationData {
      * Server thread, each tick before turns are taken: a hold that began after the greeting was queued keeps it back
      * as long as no turn took it, and the end of the hold queues it once. It is queued only into an empty queue, so
      * it never shares a turn with waiting player work (fix round 1), and only while the work gate (staging capture)
-     * would accept the append; otherwise it keeps waiting (fix round 2).
+     * would accept the append; otherwise it keeps waiting (fix round 2). While she may act on her own it waits for her
+     * first free-time decision instead, which then comes at once (round 8).
      */
     private void gateSpawnGreeting() {
         if (spawnGreeting == null) return;
+        if (!helloTried && helloWaitSince >= 0 && autonomyTick - helloWaitSince >= MAX_HELLO_WAIT_TICKS) helloTried = true;
         if (heldSpawnGreeting == null) {
             if (!eventQueue.contains(spawnGreeting)) spawnGreeting = null; // taken by a turn, or cleared
             else if (spawnGreetingHeld()) {
@@ -5004,6 +5065,10 @@ public class AgentConversationData {
             releasedSpawnGreeting = true;
             isGreetingResponse = heldGreetingResponse;
             addEventToQueue(greeting);
+        }
+        if (helloWaitsForFreeTime()) {
+            if (helloWaitSince < 0) helloWaitSince = autonomyTick;
+            if (mod.getPlayer().tickCount >= NEW_BODY_TICKS) autonomyPulse().skipWait();
         }
     }
 
