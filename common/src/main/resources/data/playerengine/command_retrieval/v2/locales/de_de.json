@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "de_de",
-  "resourceVersion": "2.5.0",
+  "resourceVersion": "2.6.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -1053,8 +1053,8 @@
     },
     {
       "commandId": "follow",
-      "sourceIntentRevision": 2,
-      "canonicalContractHash": "02a500837ac280ab0a844e425e34de547c997e7899a4bb601971a03d76314818",
+      "sourceIntentRevision": 3,
+      "canonicalContractHash": "0ce842f17f2ab931ae1caf8f6b9c1764de6759c79994f665315fd86e851043e9",
       "aliases": [
         {
           "text": "folge mir",
@@ -1075,7 +1075,7 @@
       ],
       "glosses": [
         {
-          "text": "dem Besitzer zwischen Aufträgen folgen oder einem genannten Spieler für einen Einzelauftrag folgen",
+          "text": "dem Besitzer zwischen Aufträgen folgen oder als Einzelauftrag einem genannten Spieler oder einem anderen Begleiter folgen",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -1088,7 +1088,7 @@
           "slotId": "username",
           "terms": [
             {
-              "text": "Name des Spielers, dem gefolgt werden soll",
+              "text": "Name des Spielers oder Begleiters, dem gefolgt werden soll, oder ID des Begleiters",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD",
@@ -1098,12 +1098,12 @@
           ]
         }
       ],
-      "reviewVersion": 3,
+      "reviewVersion": 4,
       "provenance": {
-        "authoringId": "de_de/autonomy-20261223-follow-author-r5.json",
-        "fluentReviewId": "de_de/autonomy-20261223-follow-fluent-review.json",
-        "blindBacktranslationId": "de_de/autonomy-20261223-opaque-blind-backtranslation.json",
-        "adjudicationId": "de_de/autonomy-20261223-follow-adjudication.json"
+        "authoringId": "de_de/release-20261226-follow-author.json",
+        "fluentReviewId": "de_de/release-20261226-follow-fluent-review.json",
+        "blindBacktranslationId": "de_de/release-20261226-opaque-blind-backtranslation.json",
+        "adjudicationId": "de_de/release-20261226-follow-adjudication.json"
       }
     },
     {
@@ -1488,8 +1488,8 @@
     },
     {
       "commandId": "hero",
-      "sourceIntentRevision": 2,
-      "canonicalContractHash": "e0c76c613f7ee3bce2a272302bcda83d54d3d8032dbd3caa7367c6e392e74fac",
+      "sourceIntentRevision": 3,
+      "canonicalContractHash": "2475307e9b83fb42c6a5b945f8c9669871f0caa363679cc8494336ecc3c35995",
       "aliases": [
         {
           "text": "bewache diese Gegend als Held",
@@ -1519,12 +1519,12 @@
         }
       ],
       "slots": [],
-      "reviewVersion": 3,
+      "reviewVersion": 4,
       "provenance": {
-        "authoringId": "de_de/autonomy-20261223-hero-author-r5.json",
-        "fluentReviewId": "de_de/autonomy-20261223-hero-fluent-review.json",
-        "blindBacktranslationId": "de_de/autonomy-20261223-opaque-blind-backtranslation.json",
-        "adjudicationId": "de_de/autonomy-20261223-hero-adjudication.json"
+        "authoringId": "de_de/release-20261226-hero-author.json",
+        "fluentReviewId": "de_de/release-20261226-hero-fluent-review.json",
+        "blindBacktranslationId": "de_de/release-20261226-opaque-blind-backtranslation.json",
+        "adjudicationId": "de_de/release-20261226-hero-adjudication.json"
       }
     },
     {
@@ -2562,8 +2562,8 @@
     },
     {
       "commandId": "set_attack_hostiles",
-      "sourceIntentRevision": 2,
-      "canonicalContractHash": "b65570c431d43f6c18703e486820534cecf9c4f5a2d599fee10f925aa3ca1401",
+      "sourceIntentRevision": 3,
+      "canonicalContractHash": "8db82dae09abfcbcc56ae9d2b045caf0c58a89a87ac30e5998e70fecb32ab4b7",
       "aliases": [
         {
           "text": "erlaube den automatischen Angriff auf feindliche Kreaturen",
@@ -2584,7 +2584,7 @@
       ],
       "glosses": [
         {
-          "text": "automatischer Angriff auf feindliche Kreaturen; Abschalten trennt auch die Gesprächsbrücke und hält den Planer an",
+          "text": "den automatischen Angriff des Begleiters auf feindliche Kreaturen ein- oder ausschalten",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD",
@@ -2607,18 +2607,18 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "de_de/autonomy-20261223-set_attack_hostiles-author-r5.json",
-        "fluentReviewId": "de_de/autonomy-20261223-set_attack_hostiles-fluent-review.json",
-        "blindBacktranslationId": "de_de/autonomy-20261223-opaque-blind-backtranslation.json",
-        "adjudicationId": "de_de/autonomy-20261223-set_attack_hostiles-adjudication.json"
+        "authoringId": "de_de/release-20261226-set_attack_hostiles-author.json",
+        "fluentReviewId": "de_de/release-20261226-set_attack_hostiles-fluent-review.json",
+        "blindBacktranslationId": "de_de/release-20261226-opaque-blind-backtranslation.json",
+        "adjudicationId": "de_de/release-20261226-set_attack_hostiles-adjudication.json"
       }
     },
     {
       "commandId": "set_default_state",
-      "sourceIntentRevision": 2,
-      "canonicalContractHash": "9590b47f09550e1e637ddc1c36e8e31e0b143136bf2c72d78ac6a4f439787e09",
+      "sourceIntentRevision": 3,
+      "canonicalContractHash": "5fcf31f585978869ac9411472729da60e2c9bda8cadf2b43a318bdc02c97f430",
       "aliases": [
         {
           "text": "setze den Standardzustand",
@@ -2662,12 +2662,12 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "de_de/autonomy-20261223-set_default_state-author-r5.json",
-        "fluentReviewId": "de_de/autonomy-20261223-set_default_state-fluent-review.json",
-        "blindBacktranslationId": "de_de/autonomy-20261223-opaque-blind-backtranslation.json",
-        "adjudicationId": "de_de/autonomy-20261223-set_default_state-adjudication.json"
+        "authoringId": "de_de/release-20261226-set_default_state-author.json",
+        "fluentReviewId": "de_de/release-20261226-set_default_state-fluent-review.json",
+        "blindBacktranslationId": "de_de/release-20261226-opaque-blind-backtranslation.json",
+        "adjudicationId": "de_de/release-20261226-set_default_state-adjudication.json"
       }
     },
     {

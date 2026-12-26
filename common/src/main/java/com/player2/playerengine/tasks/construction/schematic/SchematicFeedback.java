@@ -178,7 +178,7 @@ public final class SchematicFeedback {
                             "command.playerengine.build.completed",
                             name,
                             formatPosition(outcome.origin()),
-                            outcome.rotationToken().toLowerCase(Locale.ROOT));
+                            facing(outcome.rotationToken()));
         } else if (outcome.status() == SchematicBuildOutcome.Status.RESOURCE_DEFICIT) {
             result = Component.translatable("command.playerengine.build.materials_unavailable", name);
         } else if (outcome.status() == SchematicBuildOutcome.Status.CANCELLED) {
@@ -307,6 +307,16 @@ public final class SchematicFeedback {
                 : Completion.INFO;
     }
 
+    /** The compass word of a finished build, in the player's language. */
+    private static Component facing(String rotationToken) {
+        String token = rotationToken.toLowerCase(Locale.ROOT);
+        return switch (token) {
+            case "north", "east", "south", "west" ->
+                    Component.translatable("command.playerengine.build.facing." + token);
+            default -> Component.literal(token);
+        };
+    }
+
     /** Renders a restart-safe player terminal message solely from the durable typed envelope. */
     public static Component terminalPlayer(SchematicBuildTruth truth) {
         if (truth == null) return Component.translatable("message.playerengine.recovery.terminal_failure");
@@ -319,7 +329,7 @@ public final class SchematicFeedback {
                 result = truthPromotionPending(truth)
                         ? Component.translatable("command.playerengine.build.promotion_pending", name)
                         : Component.translatable("command.playerengine.build.completed", name, position,
-                        truth.rotationToken().toLowerCase(Locale.ROOT));
+                        facing(truth.rotationToken()));
             } else if (truth.status() == SchematicBuildTruth.Status.RESOURCE_DEFICIT) {
                 result = Component.translatable("command.playerengine.build.materials_unavailable", name);
             } else if (truth.status() == SchematicBuildTruth.Status.CANCELLED) {

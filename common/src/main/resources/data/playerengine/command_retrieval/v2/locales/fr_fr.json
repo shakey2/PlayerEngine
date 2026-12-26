@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "locale": "fr_fr",
-  "resourceVersion": "2.5.0",
+  "resourceVersion": "2.6.0",
   "commands": [
     {
       "commandId": "agentic",
@@ -974,8 +974,8 @@
     },
     {
       "commandId": "follow",
-      "sourceIntentRevision": 2,
-      "canonicalContractHash": "02a500837ac280ab0a844e425e34de547c997e7899a4bb601971a03d76314818",
+      "sourceIntentRevision": 3,
+      "canonicalContractHash": "0ce842f17f2ab931ae1caf8f6b9c1764de6759c79994f665315fd86e851043e9",
       "aliases": [
         {
           "text": "suis-moi",
@@ -994,7 +994,7 @@
       ],
       "glosses": [
         {
-          "text": "suivre le propriétaire entre deux tâches, ou suivre un autre joueur nommé le temps d’une tâche",
+          "text": "suivre le propriétaire entre deux tâches, ou suivre un autre joueur ou compagnon nommé le temps d’une tâche",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
@@ -1006,7 +1006,7 @@
           "slotId": "username",
           "terms": [
             {
-              "text": "nom du joueur à suivre",
+              "text": "nom du joueur ou du compagnon à suivre, ou identifiant de ce compagnon",
               "matchForms": [
                 "PRIMARY",
                 "LATIN_DIACRITIC_FOLD"
@@ -1015,12 +1015,12 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "fr_fr/autonomy-20261223-follow-author-r4.json",
-        "fluentReviewId": "fr_fr/autonomy-20261223-follow-fluent-review.json",
-        "blindBacktranslationId": "fr_fr/autonomy-20261223-opaque-blind-backtranslation.json",
-        "adjudicationId": "fr_fr/autonomy-20261223-follow-adjudication.json"
+        "authoringId": "fr_fr/release-20261226-follow-author.json",
+        "fluentReviewId": "fr_fr/release-20261226-follow-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/release-20261226-opaque-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/release-20261226-follow-adjudication.json"
       }
     },
     {
@@ -1382,18 +1382,18 @@
     },
     {
       "commandId": "hero",
-      "sourceIntentRevision": 2,
-      "canonicalContractHash": "e0c76c613f7ee3bce2a272302bcda83d54d3d8032dbd3caa7367c6e392e74fac",
+      "sourceIntentRevision": 3,
+      "canonicalContractHash": "2475307e9b83fb42c6a5b945f8c9669871f0caa363679cc8494336ecc3c35995",
       "aliases": [
         {
-          "text": "garde cette zone en héros",
+          "text": "garde cette zone en mode héros",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
           ]
         },
         {
-          "text": "monte la garde dans cette zone en héros",
+          "text": "monte la garde dans cette zone en mode héros",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
@@ -1410,12 +1410,12 @@
         }
       ],
       "slots": [],
-      "reviewVersion": 3,
+      "reviewVersion": 4,
       "provenance": {
-        "authoringId": "fr_fr/autonomy-20261223-hero-author-r4.json",
-        "fluentReviewId": "fr_fr/autonomy-20261223-hero-fluent-review.json",
-        "blindBacktranslationId": "fr_fr/autonomy-20261223-opaque-blind-backtranslation.json",
-        "adjudicationId": "fr_fr/autonomy-20261223-hero-adjudication.json"
+        "authoringId": "fr_fr/release-20261226-hero-author.json",
+        "fluentReviewId": "fr_fr/release-20261226-hero-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/release-20261226-opaque-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/release-20261226-hero-adjudication.json"
       }
     },
     {
@@ -2343,8 +2343,8 @@
     },
     {
       "commandId": "set_attack_hostiles",
-      "sourceIntentRevision": 2,
-      "canonicalContractHash": "b65570c431d43f6c18703e486820534cecf9c4f5a2d599fee10f925aa3ca1401",
+      "sourceIntentRevision": 3,
+      "canonicalContractHash": "8db82dae09abfcbcc56ae9d2b045caf0c58a89a87ac30e5998e70fecb32ab4b7",
       "aliases": [
         {
           "text": "autorise l'attaque automatique face aux créatures hostiles",
@@ -2363,7 +2363,7 @@
       ],
       "glosses": [
         {
-          "text": "attaque automatique à vue ; son arrêt met aussi le pont et le planificateur hors service ; sa reprise relance le planificateur si possible",
+          "text": "activer ou désactiver l'attaque automatique du compagnon contre les créatures hostiles",
           "matchForms": [
             "PRIMARY",
             "LATIN_DIACRITIC_FOLD"
@@ -2384,18 +2384,18 @@
           ]
         }
       ],
-      "reviewVersion": 3,
+      "reviewVersion": 4,
       "provenance": {
-        "authoringId": "fr_fr/autonomy-20261223-set_attack_hostiles-author-r4.json",
-        "fluentReviewId": "fr_fr/autonomy-20261223-set_attack_hostiles-fluent-review.json",
-        "blindBacktranslationId": "fr_fr/autonomy-20261223-opaque-blind-backtranslation.json",
-        "adjudicationId": "fr_fr/autonomy-20261223-set_attack_hostiles-adjudication.json"
+        "authoringId": "fr_fr/release-20261226-set_attack_hostiles-author.json",
+        "fluentReviewId": "fr_fr/release-20261226-set_attack_hostiles-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/release-20261226-opaque-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/release-20261226-set_attack_hostiles-adjudication.json"
       }
     },
     {
       "commandId": "set_default_state",
-      "sourceIntentRevision": 2,
-      "canonicalContractHash": "9590b47f09550e1e637ddc1c36e8e31e0b143136bf2c72d78ac6a4f439787e09",
+      "sourceIntentRevision": 3,
+      "canonicalContractHash": "5fcf31f585978869ac9411472729da60e2c9bda8cadf2b43a318bdc02c97f430",
       "aliases": [
         {
           "text": "définis l'état par défaut",
@@ -2435,12 +2435,12 @@
           ]
         }
       ],
-      "reviewVersion": 2,
+      "reviewVersion": 3,
       "provenance": {
-        "authoringId": "fr_fr/autonomy-20261223-set_default_state-author-r4.json",
-        "fluentReviewId": "fr_fr/autonomy-20261223-set_default_state-fluent-review.json",
-        "blindBacktranslationId": "fr_fr/autonomy-20261223-opaque-blind-backtranslation.json",
-        "adjudicationId": "fr_fr/autonomy-20261223-set_default_state-adjudication.json"
+        "authoringId": "fr_fr/release-20261226-set_default_state-author.json",
+        "fluentReviewId": "fr_fr/release-20261226-set_default_state-fluent-review.json",
+        "blindBacktranslationId": "fr_fr/release-20261226-opaque-blind-backtranslation.json",
+        "adjudicationId": "fr_fr/release-20261226-set_default_state-adjudication.json"
       }
     },
     {
