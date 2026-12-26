@@ -1205,6 +1205,13 @@
             "PRIMARY",
             "ARABIC_ORNAMENTAL_FOLD"
           ]
+        },
+        {
+          "text": "دافع عن هذا الموقع حين لا تكون لديك مهمة",
+          "matchForms": [
+            "PRIMARY",
+            "ARABIC_ORNAMENTAL_FOLD"
+          ]
         }
       ],
       "glosses": [
@@ -2090,6 +2097,13 @@
         },
         {
           "text": "لا تهاجم الوحوش من تلقاء نفسك",
+          "matchForms": [
+            "PRIMARY",
+            "ARABIC_ORNAMENTAL_FOLD"
+          ]
+        },
+        {
+          "text": "شغّل مهاجمة الوحوش تلقائيًا",
           "matchForms": [
             "PRIMARY",
             "ARABIC_ORNAMENTAL_FOLD"

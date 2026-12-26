@@ -569,7 +569,25 @@
     },
     {
       "locale": "ar_sa",
+      "query": "احرس هذا المكان عندما تنهي عملك",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "دافع عن هذا الموقع إلى أن أعطيك مهمة جديدة",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
       "query": "لا تبدأ قتال الوحوش إلا إذا طلبت منك ذلك",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "فعّل مهاجمة الوحوش كلما اقتربت منك",
       "expectedCommandId": "set_attack_hostiles",
       "minimumEvidence": "CURATED_ALIAS"
     }
