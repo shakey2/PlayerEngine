@@ -1,12 +1,9 @@
 package com.player2.playerengine.tasks.resources;
 
-import com.player2.playerengine.structureprotection.MadeBlocks;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.util.ItemTarget;
 import com.player2.playerengine.util.MiningRequirement;
 import com.player2.playerengine.util.helpers.StorageHelper;
-import java.util.Arrays;
-import net.minecraft.world.item.Item;
 
 public class GetBuildingMaterialsTask extends Task {
    private final int count;
@@ -21,11 +18,8 @@ public class GetBuildingMaterialsTask extends Task {
 
    @Override
    protected Task onTick() {
-      // Not bricks: paths don't place them, and those that stand around belong to somebody.
-      Item[] throwaways = Arrays.stream(this.controller.getModSettings().getThrowawayItems(this.controller, true))
-         .filter(item -> !MadeBlocks.isMadeItem(this.controller.getBaritoneSettings(), this.controller.getWorld(), item.getDefaultInstance()))
-         .toArray(Item[]::new);
-      return new MineAndCollectTask(new ItemTarget[]{new ItemTarget(throwaways, this.count)}, MiningRequirement.WOOD);
+      return new MineAndCollectTask(
+         new ItemTarget[]{new ItemTarget(StorageHelper.getBuildingMaterials(this.controller), this.count)}, MiningRequirement.WOOD);
    }
 
    @Override

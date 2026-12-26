@@ -11,6 +11,8 @@ import com.player2.playerengine.tasks.movement.GetToBlockTask;
 import com.player2.playerengine.tasks.movement.GetToXZTask;
 import com.player2.playerengine.tasks.movement.GetToYTask;
 import com.player2.playerengine.tasks.base.Task;
+import com.player2.playerengine.util.Dimension;
+import com.player2.playerengine.util.helpers.WorldHelper;
 import net.minecraft.core.BlockPos;
 
 public class GotoCommand extends Command {
@@ -34,6 +36,12 @@ public class GotoCommand extends Command {
    @Override
    protected void call(PlayerEngineController mod, ArgParser parser) throws CommandException {
       GotoTarget target = parser.get(GotoTarget.class);
+      Dimension here = WorldHelper.getCurrentDimension(mod), there = target.getDimension();
+      if (there != null && there != here && (there == Dimension.END || here == Dimension.END)) {
+         // DefaultGoToDimensionTask has no way for this trip and would stand there for good.
+         this.finishWithError("can't travel to or from the End alone; a player has to take her along");
+         return;
+      }
       Task task = getMovementTaskFor(target);
       // Round 6 (joint review): a walk she chose herself that found no way ends with one result the model reads.
       mod.runUserTask(task, () -> {

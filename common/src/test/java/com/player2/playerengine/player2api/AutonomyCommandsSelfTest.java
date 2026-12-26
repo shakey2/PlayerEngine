@@ -96,6 +96,7 @@ public final class AutonomyCommandsSelfTest {
         run(failures, "r6a1 portals follow", AutonomyCommandsSelfTest::aPortalFollowsTheIntent);
         run(failures, "r6j shield on her way", AutonomyCommandsSelfTest::theShieldNeverHoldsUpHerWay);
         run(failures, "r6j own walk without a way", AutonomyCommandsSelfTest::herOwnWalkWithoutAWayEnds);
+        run(failures, "r6j no trip to the End", AutonomyCommandsSelfTest::noTripToTheEnd);
         run(failures, "r6j own walk with progress", AutonomyCommandsSelfTest::herOwnLongWalkGoesOn);
         run(failures, "r6j player's walk", AutonomyCommandsSelfTest::aPlayersWalkGoesOnTrying);
         if (failures.getSuppressed().length != 0) throw failures;
@@ -1212,9 +1213,30 @@ public final class AutonomyCommandsSelfTest {
      * model reads, and her next own decision comes as after any other ended job.
      */
     private static void herOwnWalkWithoutAWayEnds() throws Exception {
+        herOwnWalkWithoutAWayEnds("goto 500 64 500");
+        herOwnWalkWithoutAWayEnds("goto 500 500"); // a task with an end of its own
+    }
+
+    /** The End is a trip that no task can make; it would stand there for good, also for a player. */
+    private static void noTripToTheEnd() throws Exception {
+        for (boolean own : new boolean[]{true, false}) {
+            for (String line : new String[]{"goto END", "goto 0 64 0 END"}) {
+                try (var f = new AutonomyFixture()) {
+                    meet(f);
+                    turn(f, own, command(line));
+                    f.settle();
+                    require(f.controller.getUserTaskChain().getCurrentTask() == null
+                            && actionLines(f).stream().anyMatch(said -> said.contains("can't travel to or from the End")),
+                            "rj: " + line + (own ? ", her own" : ", a player's") + ": " + actionLines(f));
+                }
+            }
+        }
+    }
+
+    private static void herOwnWalkWithoutAWayEnds(String walk) throws Exception {
         try (var f = new AutonomyFixture()) {
             meet(f);
-            turn(f, true, command("goto 500 64 500"));
+            turn(f, true, command(walk));
             require(f.controller.getUserTaskChain().getCurrentTask() != null, "rj: her own walk runs");
             int ticks = ticksUntil(f, 3_000, () -> f.controller.getUserTaskChain().getCurrentTask() == null);
             require(f.controller.getUserTaskChain().getCurrentTask() == null
@@ -1222,7 +1244,7 @@ public final class AutonomyCommandsSelfTest {
                     "rj: her own walk without a way ends after 2 minutes, here after " + ticks + " ticks");
             f.settle();
             List<String> lines = actionLines(f);
-            require(lines.get(0).startsWith("goto 500 64 500: failed: no way found to that place")
+            require(lines.get(0).startsWith(walk + ": failed: no way found to that place")
                     && lines.stream().filter(line -> line.contains("no way found")).count() == 1,
                     "rj: one result she reads: " + lines);
             int before = f.chats().size();
