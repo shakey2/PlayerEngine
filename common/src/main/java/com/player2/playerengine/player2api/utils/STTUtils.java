@@ -49,11 +49,12 @@ public class STTUtils {
     public static volatile boolean isListening = false;
     private static volatile boolean pushToTalkActive = false;
     private static volatile boolean sessionStarted = false;
-    private static volatile boolean stopPendingAfterStart = false;
     /** Who the running session was started for: it must be stoppable after leaving the world too. STT thread only. */
     private static Player sessionPlayer;
-    /** The server the player was on when they spoke: their words never go to another one. STT thread only. */
-    private static ClientPacketListener sessionConnection;
+    /** The key press the open session belongs to. STT thread only. */
+    private static Press sessionPress;
+    /** The last key press. */
+    private static volatile Press lastPress;
     /** A key press whose turn comes later than this after the release is dropped: nobody expects a recording any more. */
     private static final long MAX_AFTER_RELEASE_MS = 1_000L;
     /** When the app was asked to record (nanoTime), 0 once it confirmed the stop. */
@@ -134,7 +135,6 @@ public class STTUtils {
             }
             pushToTalkActive = true;
             isListening = true;
-            stopPendingAfterStart = false;
             currentCycleId = cycleCounter.incrementAndGet();
             pressNanos = System.nanoTime();
             startRequestNanos = 0L;
@@ -143,7 +143,9 @@ public class STTUtils {
             ttsActiveAtPress = AudioUtils.isPlaybackActive();
             LOGGER.info("STT: push-to-talk pressed (cycle={}, clientId={}, ttsActiveAtPress={})",
                     currentCycleId, clientId, ttsActiveAtPress);
-            sttThread.execute(STTUtils::startSession);
+            Press press = new Press();
+            lastPress = press;
+            sttThread.execute(() -> startSession(press));
         } else {
             if (!pushToTalkActive) {
                 LOGGER.debug("STT: push-to-talk release ignored (no active session)");
@@ -153,7 +155,9 @@ public class STTUtils {
             isListening = false;
             releaseNanos = System.nanoTime();
             LOGGER.info("STT: push-to-talk released (cycle={}, heldMs={})", currentCycleId, msSince(pressNanos));
-            sttThread.execute(STTUtils::stopSession);
+            Press press = lastPress;
+            press.releasedNanos = releaseNanos;
+            sttThread.execute(() -> stopSession(press));
         }
     }
 
@@ -162,7 +166,9 @@ public class STTUtils {
         LOGGER.info("STT: abortSession requested");
         pushToTalkActive = false;
         isListening = false;
-        stopPendingAfterStart = false;
+        if (lastPress != null) {
+            lastPress.cancelled = true;
+        }
         // Clear the aborted cycle's diagnostic timing so a late stop log (or a new cycle's first
         // log before setIsListening overwrites them) does not print stale press/release/TTS values.
         // Diagnostic-only fields; no operational effect.
@@ -192,13 +198,13 @@ public class STTUtils {
         LOGGER.info("STTUtils shutdown complete.");
     }
 
-    private static void startSession() {
+    private static void startSession(Press press) {
         if (!ChatclefConfigPersistantState.canUseStt()) {
             LOGGER.warn("STT: cannot start session (consent revoked or STT disabled before start completed)");
             resetPushToTalkState();
             return;
         }
-        if (releasedTooLongAgo()) {
+        if (press.remainingMs() <= 0L) {
             LOGGER.info("STT: start skipped, the key was released long before (cycle={})", currentCycleId);
             return;
         }
@@ -214,7 +220,7 @@ public class STTUtils {
             requestBody.addProperty("timeout", STT_TIMEOUT_SECONDS);
             startRequestNanos = System.nanoTime();
             sessionPlayer = mc.player;
-            sessionConnection = mc.getConnection();
+            sessionPress = press;
             microphoneSinceNanos = startRequestNanos;
             Map<String, JsonElement> startResponse =
                     Player2HTTPUtils.sendRequest(mc.player, clientId, "/v1/stt/start", true, requestBody);
@@ -223,38 +229,16 @@ public class STTUtils {
             sessionStarted = true;
             LOGGER.info("STT: session started via /v1/stt/start (cycle={}, startLatencyMs={}, startBodyEmpty={}, clientId={})",
                     currentCycleId, msSince(startRequestNanos), startResponse == null || startResponse.isEmpty(), clientId);
-            if (stopPendingAfterStart) {
-                // Quick-tap path: the user already released before /v1/stt/start returned, so the app's
-                // recording window only just opened. Guarantee a minimum capture window before stopping
-                // so an instant tap does not yield an empty transcript (the regression's core mechanism).
-                stopPendingAfterStart = false;
-                if (releasedTooLongAgo()) {
-                    LOGGER.warn("STT: the app started late, long after the key was released; stopping without a transcript (cycle={})",
-                            currentCycleId);
-                    stopSessionInternal(false);
-                    return;
-                }
-                long windowSoFarMs = msSince(startCompleteNanos);
-                long remainingMs = MIN_CAPTURE_WINDOW_MS - Math.max(0L, windowSoFarMs);
-                LOGGER.info("STT: stop was queued while start was in flight (cycle={}); enforcing min capture window (remainingMs={})",
-                        currentCycleId, Math.max(0L, remainingMs));
-                if (remainingMs > 0L) {
-                    try {
-                        Thread.sleep(remainingMs);
-                    } catch (InterruptedException ie) {
-                        // Interrupted only on shutdownNow(); abortSession() has already queued the
-                        // session stop, so do NOT fire a second /v1/stt/stop on this interrupted,
-                        // shutting-down thread. Re-set the flag and bail.
-                        Thread.currentThread().interrupt();
-                        LOGGER.info("STT: min-capture-window sleep interrupted (cycle={}); skipping stop (shutdown)", currentCycleId);
-                        return;
-                    }
-                }
-                stopSessionInternal(true);
+            if (press.remainingMs() <= 0L) {
+                LOGGER.warn("STT: the app started late, long after the key was released; stopping without a transcript (cycle={})",
+                        currentCycleId);
+                stopSessionInternal(false);
             }
         } catch (Exception e) {
             LOGGER.error("STT: failed to start session via /v1/stt/start", e);
-            resetPushToTalkState();
+            if (lastPress == press) {
+                resetPushToTalkState();
+            }
             if (e instanceof IOException && !(e instanceof ConnectException)) {
                 // No clear answer: the app may be recording all the same.
                 stopSessionInternal(false);
@@ -265,22 +249,36 @@ public class STTUtils {
         }
     }
 
-    private static boolean releasedTooLongAgo() {
-        return !pushToTalkActive && releaseNanos != 0L && msSince(releaseNanos) > MAX_AFTER_RELEASE_MS;
+    /**
+     * One press of the key. Start and stop wait in line behind slow requests, so each of them carries its own press:
+     * a later press must not revive an older one.
+     */
+    private static final class Press {
+        /** The server the player spoke on: their words never go to another one. */
+        final ClientPacketListener connection = Minecraft.getInstance().getConnection();
+        volatile long releasedNanos;
+        volatile boolean cancelled;
+
+        /** How long this press may still be recorded: without end while the key is held, up to a second after that. */
+        long remainingMs() {
+            if (cancelled) {
+                return 0L;
+            }
+            long released = releasedNanos;
+            return released == 0L ? Long.MAX_VALUE : MAX_AFTER_RELEASE_MS - msSince(released);
+        }
     }
 
-    private static void stopSession() {
-        if (!sessionStarted) {
-            stopPendingAfterStart = true;
-            LOGGER.info("STT: stop requested before session started (cycle={}); will stop after /v1/stt/start completes",
-                    currentCycleId);
+    private static void stopSession(Press press) {
+        if (!sessionStarted || sessionPress != press) {
+            LOGGER.info("STT: nothing to stop for this key press (its start was skipped, failed or already ended)");
             return;
         }
         // Session opened before release. If the recording window since /v1/stt/start completed is still
         // shorter than the floor (short hold), pad it so the app captures a usable clip rather than a
         // sliver of audio that decodes to an empty transcript.
         long windowSoFarMs = msSince(startCompleteNanos);
-        long remainingMs = MIN_CAPTURE_WINDOW_MS - Math.max(0L, windowSoFarMs);
+        long remainingMs = Math.min(MIN_CAPTURE_WINDOW_MS - Math.max(0L, windowSoFarMs), press.remainingMs());
         LOGGER.info("STT: stop after started (cycle={}, windowSinceStartMs={}, padMs={})",
                 currentCycleId, windowSoFarMs, Math.max(0L, remainingMs));
         if (remainingMs > 0L) {
@@ -300,7 +298,8 @@ public class STTUtils {
 
     private static void stopSessionInternal(boolean deliverTranscript) {
         sessionStarted = false;
-        stopPendingAfterStart = false;
+        Press press = sessionPress;
+        sessionPress = null;
 
         // Always tell the app to stop, also after consent was revoked or the player left the world: a session that
         // was started must never keep recording. Only the transcript depends on the consent.
@@ -314,18 +313,18 @@ public class STTUtils {
         try {
             Map<String, JsonElement> responseMap = Player2HTTPUtils.sendRequest(player, clientId, "/v1/stt/stop", true, null);
             microphoneSinceNanos = 0L;
-            if (!deliverTranscript || !ChatclefConfigPersistantState.canUseStt()) {
+            if (!deliverTranscript || press == null || press.cancelled || !ChatclefConfigPersistantState.canUseStt()) {
                 LOGGER.info("STT: /v1/stt/stop completed (transcript not delivered, keys={})",
                         SttLogging.jsonResponseKeys(responseMap));
                 return;
             }
-            deliverTranscriptFromStopResponse(responseMap);
+            deliverTranscriptFromStopResponse(responseMap, press);
         } catch (Exception e) {
             LOGGER.error("STT: failed to stop session via /v1/stt/stop", e);
         }
     }
 
-    private static void deliverTranscriptFromStopResponse(Map<String, JsonElement> responseMap) {
+    private static void deliverTranscriptFromStopResponse(Map<String, JsonElement> responseMap, Press press) {
         String text = extractTranscriptText(responseMap);
         if (text == null) {
             LOGGER.warn("STT: /v1/stt/stop response has no usable transcript (cycle={}, keys={}); timeline {}",
@@ -339,7 +338,7 @@ public class STTUtils {
         }
         LOGGER.info("STT: transcript received (cycle={}, len={}, preview=\"{}\"); timeline {}",
                 currentCycleId, text.length(), SttLogging.messagePreview(text), cycleTimingSummary());
-        onSTTMessageGenerated(text);
+        onSTTMessageGenerated(text, press);
     }
 
     /**
@@ -372,14 +371,14 @@ public class STTUtils {
         isListening = false;
     }
 
-    private static void onSTTMessageGenerated(String message) {
+    private static void onSTTMessageGenerated(String message, Press press) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) {
             LOGGER.error("STT: cannot send user_message packet (local player is null); transcript lost: \"{}\"",
                     SttLogging.messagePreview(message));
             return;
         }
-        if (mc.getConnection() != sessionConnection) {
+        if (mc.getConnection() != press.connection) {
             LOGGER.warn("STT: transcript dropped, the player left the server they spoke on (len={})", message.length());
             return;
         }
