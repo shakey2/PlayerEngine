@@ -105,7 +105,7 @@ final class AutonomyFixture implements AutoCloseable {
         server.people.online.add(owner);
         people.add(owner);
         com.player2.playerengine.player2api.network.TtsClientPreferenceStore.setTtsEnabled(owner.id, false);
-        installBody(bindImmediately);
+        installBody(bindImmediately, UUID.randomUUID());
         AutonomyService.setOwn(server, owner.id, character.id(), true);
     }
 
@@ -116,6 +116,19 @@ final class AutonomyFixture implements AutoCloseable {
     }
 
     void replaceBody(ResourceKey<Level> dimension, boolean bindImmediately) throws Exception {
+        removeBody();
+        world.key = dimension;
+        installBody(bindImmediately, UUID.randomUUID());
+    }
+
+    /** She is unloaded and loaded again: the same companion with a new controller. */
+    void reloadBody() throws Exception {
+        UUID same = body.id;
+        removeBody();
+        installBody(true, same);
+    }
+
+    private void removeBody() throws Exception {
         var previous = pulse();
         controller.stop(com.player2.playerengine.executor.StopReason.CANCELLED_DISCONNECT);
         requireAttachedTo(previous, null);
@@ -124,8 +137,6 @@ final class AutonomyFixture implements AutoCloseable {
         PlayerEngineController.staticControllers.remove(body.id);
         PlayerEngineController.staticAPIServices.remove(body.id);
         controllers.remove(controller);
-        world.key = dimension;
-        installBody(bindImmediately);
     }
 
     private static void requireAttachedTo(AutonomyPulse pulse, Object expected) {
@@ -138,10 +149,10 @@ final class AutonomyFixture implements AutoCloseable {
         }
     }
 
-    private void installBody(boolean bindImmediately) throws Exception {
+    private void installBody(boolean bindImmediately, UUID id) throws Exception {
         body = allocate(Body.class);
         body.world = world;
-        body.id = UUID.randomUUID();
+        body.id = id;
         body.alive = true;
         body.inventory = new LivingEntityInventory(body);
         body.hunger = new LivingEntityHungerManager();
@@ -230,6 +241,16 @@ final class AutonomyFixture implements AutoCloseable {
                 new com.player2.playerengine.agentic.elliegps.EllieGPSMigrationService().prepare(root).createRuntime());
         com.player2.playerengine.structureprotection.PlayerPlacedBlockStore.loadForServer(server);
         controller.getBlockScanner().addBlock(Blocks.CHEST, pos);
+    }
+
+    /** The one recipe of this server. */
+    void teachSmelting(net.minecraft.world.item.Item raw, net.minecraft.world.item.Item cooked) {
+        server.recipes = new net.minecraft.world.item.crafting.RecipeManager(REGISTRIES);
+        server.recipes.replaceRecipes(List.of(new net.minecraft.world.item.crafting.RecipeHolder<>(
+                net.minecraft.resources.ResourceLocation.withDefaultNamespace("fixture"),
+                new net.minecraft.world.item.crafting.SmeltingRecipe("",
+                        net.minecraft.world.item.crafting.CookingBookCategory.MISC,
+                        net.minecraft.world.item.crafting.Ingredient.of(raw), new ItemStack(cooked), 0.1F, 200))));
     }
 
     AutonomyPulse pulse() { return conversation.autonomyPulse(); }
@@ -470,6 +491,7 @@ final class AutonomyFixture implements AutoCloseable {
     static final class World extends ServerLevel {
         Server server; ResourceKey<Level> key; EmptyChunks chunks; BlockPos fireCell; BlockPos solidCell;
         net.minecraft.world.level.block.entity.ChestBlockEntity chest;
+        net.minecraft.world.level.block.entity.BlockEntity furnace;
         List<Entity> drops; // null: nothing lies on the ground
         net.minecraft.world.level.dimension.DimensionType type;
         net.minecraft.world.level.border.WorldBorder border;
@@ -494,8 +516,11 @@ final class AutonomyFixture implements AutoCloseable {
         }
         @Override public net.minecraft.world.level.material.FluidState getFluidState(BlockPos pos) { return net.minecraft.world.level.material.Fluids.EMPTY.defaultFluidState(); }
         @Override public net.minecraft.world.level.block.entity.BlockEntity getBlockEntity(BlockPos pos) {
+            if (furnace != null && pos.equals(furnace.getBlockPos())) return furnace;
             return chest != null && pos.equals(chest.getBlockPos()) ? chest : null;
         }
+        @Override public net.minecraft.world.item.crafting.RecipeManager getRecipeManager() { return server.getRecipeManager(); }
+        @Override public boolean addFreshEntity(Entity entity) { return drops != null && drops.add(entity); }
         @Override public boolean isOutsideBuildHeight(int y) { return y < -64 || y >= 320; }
         @Override public Difficulty getDifficulty() { return Difficulty.PEACEFUL; }
         @Override public long getGameTime() { return server.ticks; }
@@ -547,6 +572,7 @@ final class AutonomyFixture implements AutoCloseable {
             new net.minecraft.world.item.crafting.RecipeManager(REGISTRIES);
     static final class Server extends MinecraftServer {
         int ticks; Path root; People people; Queue<Runnable> queue; Thread thread;
+        net.minecraft.world.item.crafting.RecipeManager recipes;
         boolean pauseDrain;
         boolean stopped;
         private Server() { super(null, null, null, null, null, null, null, null); }
@@ -568,7 +594,7 @@ final class AutonomyFixture implements AutoCloseable {
         @Override public int getTickCount() { return ticks; }
         @Override public boolean isDedicatedServer() { return false; }
         @Override public net.minecraft.core.RegistryAccess.Frozen registryAccess() { return REGISTRIES; }
-        @Override public net.minecraft.world.item.crafting.RecipeManager getRecipeManager() { return NO_RECIPES; }
+        @Override public net.minecraft.world.item.crafting.RecipeManager getRecipeManager() { return recipes == null ? NO_RECIPES : recipes; }
         @Override protected boolean initServer() { throw new AssertionError("No live server"); }
         @Override public int getOperatorUserPermissionLevel() { return 4; }
         @Override public int getFunctionCompilationLevel() { return 2; }

@@ -423,6 +423,7 @@ public class ConversationManager {
             data.stopAutonomyByOwner();
             requestStillDraining |= data.cancelPendingModelActionsForOperatorStop();
             data.getMod().isStopping = true;
+            com.player2.playerengine.agentic.resume.minecraft.TaskChainRecoveryRuntimeManager.stopWaitingBuilds(data.getMod());
             data.getMod().stop();
             if (server == null && data.getMod().getPlayer() != null) {
                 server = data.getMod().getPlayer().getServer();

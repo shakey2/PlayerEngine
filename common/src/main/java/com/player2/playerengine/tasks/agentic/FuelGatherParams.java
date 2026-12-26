@@ -23,8 +23,8 @@ import net.minecraft.world.item.Item;
  * @param targetFuelItem the single fuel item to gather (bound by {@code FuelPlanner.deficitFor}; the
  *                       gather never cycles items mid-attempt — it acquires exactly the item the later
  *                       {@code FuelPlanner.plan} re-run will select).
- * @param neededCount    the deficit in ITEM units ({@code DeficitCandidate.deficit}, i.e.
- *                       {@code needed - held}) — how many MORE units to acquire into inventory.
+ * @param neededCount    how many units she must hold in the end ({@code DeficitCandidate.needed}), those she
+ *                       holds already included. NOT the deficit: {@link FuelGatherTask} compares it with all she holds.
  * @param radius         search radius in blocks for marked/unmarked chests and world acquisition.
  * @param timeoutSeconds RESERVED — NOT enforced in v1 (see class note); kept for spec parity.
  * @param maxContainers  max chest-withdraw attempts per stage (marked / unmarked) before falling through.

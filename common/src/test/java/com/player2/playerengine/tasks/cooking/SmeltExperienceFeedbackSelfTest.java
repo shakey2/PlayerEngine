@@ -16,12 +16,28 @@ public final class SmeltExperienceFeedbackSelfTest {
     private SmeltExperienceFeedbackSelfTest() {}
 
     public static void runAll() {
+        aFurnaceThatSomebodyEmptied();
         constructorDefaultsAndRoutes();
         settlementReceiptCategories();
         deliveryModesUseProductionRoute();
         immutableOrderedOutcomeSnapshot();
         earlyReturnPreservesCategories();
         summaryCoexistsInDeclarationOrderWithoutDuplicates();
+    }
+
+    /** Four were in it. What a player took out of it never comes, so she doesn't wait for it. */
+    private static void aFurnaceThatSomebodyEmptied() {
+        DeferredCookProcess four = new DeferredCookProcess("minecraft:overworld", net.minecraft.core.BlockPos.ZERO,
+                com.player2.playerengine.tasks.cooking.resolver.CookingRecipeAccess.CookKind.SMELTING, Items.RAW_IRON, 4, Items.IRON_INGOT, 4, 200, Items.COAL, 1, 0L, 100, 600, null);
+        require(four.nothingLeftToCook(furnace(true, 0, 0)), "all of it was taken");
+        require(four.nothingLeftToCook(furnace(true, 3, 0)), "one ingot was taken");
+        require(!four.nothingLeftToCook(furnace(true, 1, 3)), "it still cooks");
+        require(!four.nothingLeftToCook(furnace(true, 4, 0)), "all of it is done");
+        require(!four.nothingLeftToCook(furnace(false, 0, 0)), "nobody can see it now");
+    }
+
+    private static com.player2.playerengine.tasks.deferred.DeferredProgress furnace(boolean seen, int done, int left) {
+        return new com.player2.playerengine.tasks.deferred.DeferredProgress(true, seen, done, left, 0, 0, 200, 100, 20L);
     }
 
     private static void constructorDefaultsAndRoutes() {

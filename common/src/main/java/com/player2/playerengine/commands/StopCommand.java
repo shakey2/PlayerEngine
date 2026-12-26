@@ -1,6 +1,7 @@
 package com.player2.playerengine.commands;
 
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.agentic.resume.minecraft.TaskChainRecoveryRuntimeManager;
 import com.player2.playerengine.commands.base.ArgParser;
 import com.player2.playerengine.commands.base.Command;
 
@@ -11,6 +12,7 @@ public class StopCommand extends Command {
 
    @Override
    protected void call(PlayerEngineController mod, ArgParser parser) {
+      TaskChainRecoveryRuntimeManager.stopWaitingBuilds(mod);
       mod.stop();
       this.finish();
    }

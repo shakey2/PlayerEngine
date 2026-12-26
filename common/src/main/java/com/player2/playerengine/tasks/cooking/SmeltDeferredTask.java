@@ -1433,8 +1433,9 @@ public final class SmeltDeferredTask extends Task
             return null;
         }
 
-        if (process.isComplete(progress)) {
-            phase = Phase.COLLECT;
+        boolean saved = ledger != null && ledger.mode() == MaterialReservationService.Mode.DURABLE_CLAIMS;
+        if (process.isComplete(progress) || !saved && process.nothingLeftToCook(progress)) {
+            phase = Phase.COLLECT; // which takes what is there and says so
             return tickCollect();
         }
 
@@ -1512,6 +1513,10 @@ public final class SmeltDeferredTask extends Task
             return tickDurableCollect(furnace);
         }
 
+        if (cooksAgain(furnace)) {
+            phase = Phase.WAIT_FOR_COOK;
+            return null;
+        }
         collectFromOutputSlot(furnace);
 
         int expected = process.expectedOutputCount();
@@ -2452,10 +2457,21 @@ public final class SmeltDeferredTask extends Task
     // Helpers
     // -------------------------------------------------------------------------
 
-    /** Pulls the output slot into the bot's inventory and accumulates {@link #collectedCount}. */
+    /** Somebody put more of the same in while she was on her way, so what is missing can still come. */
+    private boolean cooksAgain(AbstractFurnaceBlockEntity furnace) {
+        ItemStack output = furnace.getItem(FurnaceStateReader.SLOT_RESULT);
+        return furnace.getItem(FurnaceStateReader.SLOT_INPUT).is(process.inputItem())
+                && (output.isEmpty() || output.is(process.outputItem())
+                        && output.getCount() < process.expectedOutputCount());
+    }
+
+    /**
+     * Pulls the output slot into the bot's inventory and accumulates {@link #collectedCount}. Another product is
+     * somebody else's: it stays there, and so does its experience.
+     */
     private void collectFromOutputSlot(AbstractFurnaceBlockEntity furnace) {
         ItemStack output = furnace.getItem(FurnaceStateReader.SLOT_RESULT);
-        if (output.isEmpty()) {
+        if (output.isEmpty() || !output.is(process.outputItem())) {
             return;
         }
         int before = output.getCount();

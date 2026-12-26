@@ -107,6 +107,8 @@ import org.jetbrains.annotations.Nullable;
 public class AgentConversationData {
 
     private com.player2.playerengine.autonomy.AutonomyRun acceptedAutonomyRun = com.player2.playerengine.autonomy.AutonomyRun.NONE;
+    /** The cancellation mark of the moment this turn's command line was accepted; -1: none was. */
+    private long acceptedCommandWatermark = -1L;
     private com.player2.playerengine.autonomy.AutonomyRun pendingFinishRun = com.player2.playerengine.autonomy.AutonomyRun.NONE;
     private DispatchOrigin pendingFinishOrigin;
     private CommandExecutionStopReason pendingFinishReason;
@@ -477,13 +479,12 @@ public class AgentConversationData {
         }
     }
 
-    /** One model command line's frozen terminal callback and the requester give/get read while it runs (M1). */
+    /**
+     * One model command line's frozen terminal callback and the requester give/get read while it runs (M1).
+     * {@code stopped}: the player has stopped her since the line was accepted, so it must not start any more.
+     */
     record ModelCommandDispatch(Consumer<CommandExecutionStopReason> callback, @Nullable String requester,
-            com.player2.playerengine.autonomy.AutonomyRun run) {
-        ModelCommandDispatch(Consumer<CommandExecutionStopReason> callback, @Nullable String requester) {
-            this(callback, requester, com.player2.playerengine.autonomy.AutonomyRun.NONE);
-        }
-    }
+            com.player2.playerengine.autonomy.AutonomyRun run, java.util.function.BooleanSupplier stopped) {}
 
     private static Player2Feature featureForCommandFeedback(boolean commandFeedback) {
         return commandFeedback ? Player2Feature.DOING_TASKS : Player2Feature.CHAT_AND_PERSONALITY;
@@ -703,7 +704,9 @@ public class AgentConversationData {
         DispatchOrigin frozen = activeTurnOrigin;
         var run = acceptedAutonomyRun;
         var capturedPulse = run == AutonomyRun.NONE ? null : autonomyPulse();
-        long cancellationWatermark = conversationTurnGate.captureCancellationWatermark();
+        // A stop that came after the reply was accepted counts, too.
+        long cancellationWatermark = acceptedCommandWatermark >= 0L
+                ? acceptedCommandWatermark : conversationTurnGate.captureCancellationWatermark();
         // Decision provenance is frozen here too: the finished action is recorded under the dispatching turn's scope
         // only (null when that turn had none), never under whoever spoke last.
         DecisionFactsCollector.Scope dispatchScope = turnDecisionScope;
@@ -730,7 +733,7 @@ public class AgentConversationData {
         });
         // the dispatch (AgentSideEffects) recognises the command by its callback and runs it in its scope
         return new ModelCommandDispatch(command == null ? callback : TaskOutcomeTelemetry.owned(command, callback),
-                frozen.requester(), run);
+                frozen.requester(), run, () -> !conversationTurnGate.acceptsCancellationWatermark(cancellationWatermark));
     }
 
     /** Drops a delayed completion captured before cancellation before it can mutate or wake this conversation. */
@@ -1850,6 +1853,7 @@ public class AgentConversationData {
     }
 
     private AutonomyRun acceptAutonomyCommand(String command, DispatchOrigin origin, AutonomyPulse.TurnKind kind) {
+        acceptedCommandWatermark = conversationTurnGate.captureCancellationWatermark();
         var pulse = autonomyPulse();
         if (pulse == null) return AutonomyRun.NONE;
         UUID requesterId = requesterIds.get(origin.requester());
@@ -2242,6 +2246,7 @@ public class AgentConversationData {
         autonomyMessage = null;
         outgoingAutonomyHop = -1;
         acceptedAutonomyRun = com.player2.playerengine.autonomy.AutonomyRun.NONE;
+        acceptedCommandWatermark = -1L;
         var pulse = autonomyPulse();
         activeTurnAutonomyRevision = pulse == null ? 0 : pulse.authorityRevision();
         if (pulse != null && selection.slice().lastUserUsername() != null) {

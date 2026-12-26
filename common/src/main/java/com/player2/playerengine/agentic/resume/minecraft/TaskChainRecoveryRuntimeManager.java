@@ -48,6 +48,7 @@ import com.player2.playerengine.agentic.resume.StepRecoveryContract;
 import com.player2.playerengine.agentic.resume.TicketMutationResult;
 import com.player2.playerengine.agentic.resume.TicketOutboxDispatcher;
 import com.player2.playerengine.agentic.resume.TypedValue;
+import com.player2.playerengine.autonomy.AutonomyRun;
 import com.player2.playerengine.commands.ChainTicketCommandService;
 import com.player2.playerengine.commands.ChainTicketCommandService.*;
 import com.player2.playerengine.commands.ChainTicketCommands;
@@ -137,6 +138,8 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
     private final SchematicBuildLiveTaskRecoveryBridge schematicCompatibilityBridge =
             SchematicBuildLiveTaskRecoveryBridge.unbound();
     private final RecoveryManagerStartup startup;
+    /** Builds from before a restart that wait to go on, but the player has stopped her. */
+    private final Set<UUID> stoppedWaitingBuilds = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private volatile boolean closed;
 
     private TaskChainRecoveryRuntimeManager(MinecraftServer server) {
@@ -257,6 +260,26 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
         MinecraftServer server = controller.getWorld().getServer();
         TaskChainRecoveryRuntimeManager manager = SERVER_RUNTIMES.get(server);
         return manager != null && manager.cancelForController(controller, reasonToken);
+    }
+
+    /**
+     * The player stopped her. A build from before a restart that still waits for its materials has nothing running that
+     * a stop could reach, so it is marked here. Not for an unload, a death or a dismissal: after those it may go on.
+     * And not for a command that the AI gives on its own, without a player who asked.
+     */
+    public static void stopWaitingBuilds(PlayerEngineController controller) {
+        if (controller == null || controller.getWorld() == null) return;
+        AutonomyRun command = AutonomyRun.current(); // NONE: a player's own command or words
+        if (command != AutonomyRun.NONE && command.requesterName() == null) return;
+        TaskChainRecoveryRuntimeManager manager = SERVER_RUNTIMES.get(controller.getWorld().getServer());
+        if (manager == null) return;
+        UUID botId = controller.getEntity().getUUID();
+        for (ChainTicket ticket : manager.store.snapshot()) {
+            if (botId.equals(ticket.identity().botUuid())
+                    && SchematicBuildRecoveryContract.isRestartReattachEligible(ticket)) {
+                manager.stoppedWaitingBuilds.add(ticket.operationId());
+            }
+        }
     }
 
     public static void unregisterExisting(PlayerEngineController controller, String reasonToken) {
@@ -516,18 +539,22 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
         UUID operationId = port.operationForBot(controller.getEntity().getUUID());
         if (operationId == null) return false;
         Session session = sessions.get(operationId);
+        // She was loaded again while her old plan is still being closed. That plan ends too, but it can't stop this body.
+        boolean loadedAgain = session != null && session.controller != controller;
         if (session != null) {
             // The plan is over and only its result is under way: this stop is for what came after it.
             if (session.durableStopCompleted.get()) return false;
-            session.jobsAtStop = controller.getUserTaskChain().jobsAskedFor();
-            session.statesAtStop = controller.defaultStatesAskedFor();
-            session.stopReasonToken = bounded(reasonToken);
+            if (!loadedAgain) {
+                session.jobsAtStop = controller.getUserTaskChain().jobsAskedFor();
+                session.statesAtStop = controller.defaultStatesAskedFor();
+                session.stopReasonToken = bounded(reasonToken);
+            }
             port.refuseNextStep(operationId);
         }
         runtime.runtimes().get(operationId).ifPresent(entry -> entry.gate().close());
         submitTerminal(operationId, () -> runtime.cancelAsync(
                 operationId, bounded(reasonToken), System.currentTimeMillis()));
-        return true;
+        return !loadedAgain;
     }
 
     /**
@@ -669,7 +696,9 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
                     // exact owner/controller/dimension session to the coordinator: that would
                     // turn a temporarily unavailable context into a terminal failure.
                     && sessions.containsKey(operationId)) {
-                action = () -> runtime.reattachOriginalAsync(
+                action = stoppedWaitingBuilds.contains(operationId)
+                        ? () -> runtime.cancelRetainedAsync(ticket, now)
+                        : () -> runtime.reattachOriginalAsync(
                         ticket, outcome -> terminalCommitted(operationId, outcome), now);
             } else if (ticket.state().isMutating()) {
                 action = () -> runtime.tickAsync(operationId, now);
@@ -740,6 +769,12 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
                 // The coordinator performs the terminal CAS using the retained operation and
                 // completion identities; no owner/session is needed to record deadline expiry.
                 submit(ticket.operationId(), () -> runtime.expireRetainedAsync(ticket, nowEpochMs));
+                continue;
+            }
+            if (stoppedWaitingBuilds.contains(ticket.operationId())) {
+                if (!lifecycle.isActive(ticket.operationId())) {
+                    submit(ticket.operationId(), () -> runtime.cancelRetainedAsync(ticket, nowEpochMs));
+                }
                 continue;
             }
             SchematicBuildRecoveryContract.FrozenSpec frozen;
@@ -867,8 +902,17 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
         port.unregisterSchematicBridge(operationId);
         claimAuthorities.release(session.authorityLease);
         session.destination.abandonRecoveryFeedbackReceipt(session.completionReceiptId);
-        AgenticRunRegistry.clear(session.controller.getEntity().getUUID());
+        clearRun(session);
+        finishStop(session);
         session.terminalLifecycle.complete(null);
+    }
+
+    /** A plan that came after this one has registered its own run already, and that one stays. */
+    private static void clearRun(Session session) {
+        UUID botUuid = session.controller.getEntity().getUUID();
+        if (AgenticRunRegistry.get(botUuid).orElse(null) == session.context.runState()) {
+            AgenticRunRegistry.clear(botUuid);
+        }
     }
 
     /**
@@ -1674,21 +1718,9 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
                 case CANCELLED -> "cancelled";
                 default -> "failed";
             }, outcome.reasonToken());
-            UUID botUuid = session.controller.getEntity().getUUID();
-            // A plan that replaced this one has registered its own run already.
-            if (AgenticRunRegistry.get(botUuid).orElse(null) == session.context.runState()) {
-                AgenticRunRegistry.clear(botUuid);
-            }
+            clearRun(session);
+            finishStop(session);
             String stopReason = session.stopReasonToken;
-            if (terminalStopMayRun(session.durableStopCompleted, stopReason)
-                    // "stop; goto ...": the stop is for the work that was there, not for what she was told after it.
-                    && session.jobsAtStop == session.controller.getUserTaskChain().jobsAskedFor()) {
-                session.controller.completeDurableStop(stopReason);
-                // "stop", then "follow me": the state isn't part of the old work either.
-                if (session.statesAtStop != session.controller.defaultStatesAskedFor()) {
-                    session.controller.getTaskRunner().enable();
-                }
-            }
             if (session.callbackDelivered.compareAndSet(false, true) && session.onTerminal != null) {
                 Runnable report = () -> session.onTerminal.accept(outcome.terminalState() == ChainTicketState.SUCCEEDED,
                         terminalCallbackReason(outcome));
@@ -1807,6 +1839,19 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
         return delivery.nextEligibleEpochMs() - nowEpochMs;
     }
 
+    /** Stops the body, once, when the plan that took over a stop is over, or was never saved. */
+    private static void finishStop(Session session) {
+        if (terminalStopMayRun(session.durableStopCompleted, session.stopReasonToken)
+                // "stop; goto ...": the stop is for the work that was there, not for what she was told after it.
+                && session.jobsAtStop == session.controller.getUserTaskChain().jobsAskedFor()) {
+            session.controller.completeDurableStop(session.stopReasonToken);
+            // "stop", then "follow me": the state isn't part of the old work either.
+            if (session.statesAtStop != session.controller.defaultStatesAskedFor()) {
+                session.controller.getTaskRunner().enable();
+            }
+        }
+    }
+
     static boolean terminalStopMayRun(AtomicBoolean completed, String stopReasonToken) {
         // Also marked without a stop: the plan's work is over, and a stop that comes later is for what she does then.
         return completed.compareAndSet(false, true) && stopReasonToken != null;
@@ -1883,9 +1928,10 @@ public final class TaskChainRecoveryRuntimeManager implements AutoCloseable {
         port.unregisterSchematicBridge(operationId);
         claimAuthorities.release(session.authorityLease);
         session.destination.abandonRecoveryFeedbackReceipt(session.completionReceiptId);
-        AgenticRunRegistry.clear(session.controller.getEntity().getUUID());
+        clearRun(session);
         session.context.runState().terminal("failed", bounded(reason));
         try {
+            finishStop(session);
             rejectBeforeAccept(session.controller, "terminal_failure");
             if (session.callbackDelivered.compareAndSet(false, true) && session.onTerminal != null) {
                 try {

@@ -26,6 +26,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -317,13 +318,7 @@ public final class AgenticToolContextBuilder {
     }
 
     private static int countFreeInventorySlots(PlayerEngineController mod) {
-        int free = 0;
-        var inv = mod.getBaritone().getEntityContext().inventory();
-        for (int i = 0; i < inv.getContainerSize(); i++) {
-            if (inv.getItem(i).isEmpty()) {
-                free++;
-            }
-        }
-        return free;
+        // Without the armour and off-hand slots: nothing she picks up goes into an empty one of those.
+        return (int) mod.getBaritone().getEntityContext().inventory().main.stream().filter(ItemStack::isEmpty).count();
     }
 }

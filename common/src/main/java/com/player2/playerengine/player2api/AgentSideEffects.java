@@ -194,7 +194,7 @@ public class AgentSideEffects {
 
     public static void onCommandListGenerated(PlayerEngineController mod, String command,
                                                Consumer<CommandExecutionStopReason> onStop) {
-        onCommandListGeneratedInternal(mod, command, onStop, null, null, AutonomyRun.NONE);
+        onCommandListGeneratedInternal(mod, command, onStop, null, null, AutonomyRun.NONE, () -> false);
     }
 
     /**
@@ -220,7 +220,7 @@ public class AgentSideEffects {
         // M1: the requester comes from the same frozen origin as the callback, never from the relay initiator.
         AgentConversationData.ModelCommandDispatch dispatch = conversationData.captureModelCommandDispatch();
         onCommandListGeneratedInternal(mod, command, dispatch.callback(), conversationData, dispatch.requester(),
-                dispatch.run());
+                dispatch.run(), dispatch.stopped());
     }
 
     private static void onCommandListGeneratedInternal(
@@ -229,7 +229,8 @@ public class AgentSideEffects {
             Consumer<CommandExecutionStopReason> terminal,
             AgentConversationData modelConversationData,
             String commandRequester,
-            AutonomyRun run) {
+            AutonomyRun run,
+            java.util.function.BooleanSupplier stopped) {
         // A stop dropped the run: however its command ends, that is one cancel and nothing else.
         Consumer<CommandExecutionStopReason> onStop = run == AutonomyRun.NONE ? terminal
                 : reason -> terminal.accept(run.dropped() && !(reason instanceof CommandExecutionStopReason.Cancelled)
@@ -360,7 +361,7 @@ public class AgentSideEffects {
 
         Runnable runExecute = () -> {
             // First of all: between the accepted reply and now a stop, a switch-off or an order may have come.
-            if (run.dropped() || pulse != null && !pulse.start(run)) {
+            if (run.dropped() || stopped.getAsBoolean() || pulse != null && !pulse.start(run)) {
                 LOGGER.info("Command cancelled before it started: {}", feedbackLabel);
                 onStop.accept(new CommandExecutionStopReason.Cancelled(feedbackLabel));
                 return;

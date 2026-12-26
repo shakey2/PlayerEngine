@@ -2002,6 +2002,7 @@ public class PlayerEngineController {
 
       if (!enabled) {
          // A saved plan that waits for the end of a fight has no task here to cancel, and would come back.
+         com.player2.playerengine.agentic.resume.minecraft.TaskChainRecoveryRuntimeManager.stopWaitingBuilds(this);
          requestDurableStop(StopReason.CANCELLED_OPERATOR.name().toLowerCase(java.util.Locale.ROOT));
          this.getUserTaskChain().cancel(this);
          this.getTaskRunner().disable();

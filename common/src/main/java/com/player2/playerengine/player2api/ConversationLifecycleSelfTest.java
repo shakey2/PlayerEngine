@@ -58,6 +58,7 @@ public final class ConversationLifecycleSelfTest {
             nonPersistingCloseBlocksTerminalWrites();
             relocationFenceAdmitsAgainWithFreshTicket();
             relocationFencesCommandCallbacks();
+            stopAfterTheReplyWasAccepted();
             relocationRetirementKeepsCallbacksInert();
             rebindSaveIsCheckedAndKeepsHistoryOpen();
             rebindSerializedWithAdmission();
@@ -550,6 +551,29 @@ public final class ConversationLifecycleSelfTest {
             fresh.accept(new AgentSideEffects.CommandExecutionStopReason.Error("mine_fresh", "new"));
             require(conversation.queuedEventCountForSelfTest() == 1,
                     "a callback captured after release must work (its failure feedback is queued)");
+        } finally {
+            ConversationHistoryRetentionSelfTest.deleteTree(dir);
+        }
+    }
+
+    /** The player's stop comes when the reply is accepted, but its command is not on its way yet. */
+    private static void stopAfterTheReplyWasAccepted() throws Exception {
+        Path dir = Files.createTempDirectory("playerengine-lifecycle-stop-accepted-");
+        try {
+            for (boolean stop : new boolean[]{true, false}) {
+                Fixture fixture = new Fixture(dir.resolve(stop + ".jsonl"));
+                FixtureConversation conversation = fixture.conversation;
+                JsonObject response = new JsonObject();
+                response.addProperty("message", "");
+                response.addProperty("command", "mine stone");
+                List<Boolean> stopped = new ArrayList<>();
+                AgentConversationData.TurnStart turn = fixture.beginUserTurn("mine some stone");
+                conversation.handleLlmResponse(response, fixture.lastUser, "owner", accepted -> {
+                    if (stop) conversation.cancelPendingModelActionsForOperatorStop();
+                    stopped.add(conversation.captureModelCommandDispatch().stopped().getAsBoolean());
+                }, fixture.playerErrors::add, null, null, fixture.lastUser, true, false, turn.ticket(), null);
+                require(stopped.equals(List.of(stop)), "stopped: " + stop + ", but the command thinks " + stopped);
+            }
         } finally {
             ConversationHistoryRetentionSelfTest.deleteTree(dir);
         }
