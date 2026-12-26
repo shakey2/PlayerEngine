@@ -177,8 +177,9 @@ public class AgentSideEffects {
 
     /** Reports a cosmetic gesture skipped to preserve an authoritative active task. */
     public static void reportActiveTaskGestureSuppressedOnce(PlayerEngineController mod) {
-        reportGestureSuppressedOnce(mod,
-                "message.playerengine.bodylang.skipped_active_task", ACTIVE_TASK_GESTURE_MODEL_NOTE);
+        // Round 8: on her own she waves and starts a job in one reply; nobody asked for the wave, so no line in chat.
+        reportGestureSuppressedOnce(mod, mod != null && mod.isAutonomyOn() ? null
+                : "message.playerengine.bodylang.skipped_active_task", ACTIVE_TASK_GESTURE_MODEL_NOTE);
     }
 
     private static void reportGestureSuppressedOnce(
@@ -189,7 +190,7 @@ public class AgentSideEffects {
             return;
         }
         MinecraftServer server = mod.getWorld() == null ? null : mod.getWorld().getServer();
-        if (server != null && mod.getOwner() instanceof ServerPlayer owner) {
+        if (playerKey != null && server != null && mod.getOwner() instanceof ServerPlayer owner) {
             broadcastChatToPlayer(server, Component.translatable(playerKey), owner);
         }
         AiConversationFeedback.deferInfo(mod, modelNote);

@@ -259,6 +259,8 @@ final class AutonomyFixture implements AutoCloseable {
     }
 
     AutonomyPulse pulse() { return conversation.autonomyPulse(); }
+    /** Round 8: her first free-time decision does not carry the hello (any more); the greeting gets its own turn. */
+    void helloInItsOwnTurn() throws Exception { set(conversation, "helloTried", true); }
     /** Arrive at n=3 and a 2,400-tick wait by three real empty replies, never by enter(). */
     void backedOff() throws Exception {
         for (int wait : new int[]{40, 600, 1200}) {
@@ -269,10 +271,12 @@ final class AutonomyFixture implements AutoCloseable {
             settle();
         }
     }
-    void expectEntry(String id, int expectedN) throws Exception {
+    void expectEntry(String id, int expectedN) throws Exception { expectEntry(id, expectedN, 0); }
+    /** quietBefore: quiet ticks of this wait that have passed already. */
+    void expectEntry(String id, int expectedN, int quietBefore) throws Exception {
         int before = chats().size();
         var reply = hold();
-        int quiet = 0;
+        int quiet = quietBefore;
         for (int elapsed = 0; quiet < 40 && elapsed < 10_000; elapsed++) {
             boolean wasProcessing = conversation.isProcessingForSelfTest();
             ticks(1);

@@ -579,6 +579,13 @@ public final class AutonomyPulse {
       }
    }
 
+   /** Her first decision after a spawn or the setup guide comes at once (round 8): players wait to see her act. */
+   public synchronized void skipWait() {
+      if (armed() && open == null && !inFlight) {
+         waitLeft = 0;
+      }
+   }
+
    // ---- Calls ----
 
    /** A lookup, or a turn caused by another companion. At the limit it says no and counts nothing. */

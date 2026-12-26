@@ -30,6 +30,12 @@ public final class AutonomyWaysInSelfTest {
         run(failures, "hb greeting held", AutonomyWaysInSelfTest::greetingWaitsForTheSetupGuide);
         run(failures, "hb greeting queued", AutonomyWaysInSelfTest::queuedGreetingWaitsWhenTheGuideOpens);
         run(failures, "hb greeting gone", AutonomyWaysInSelfTest::heldGreetingOfARemovedBodyIsDropped);
+        run(failures, "r8 hello with the first job", AutonomyWaysInSelfTest::firstDecisionSaysTheHello);
+        run(failures, "r8 world join", AutonomyWaysInSelfTest::aWorldJoinSaysTheHelloWithTheFirstJob);
+        run(failures, "r8 hello not said", AutonomyWaysInSelfTest::anUnsaidHelloGetsItsOwnTurn);
+        run(failures, "r8 player first", AutonomyWaysInSelfTest::aPlayerWhoSpeaksFirstIsAnsweredFirst);
+        run(failures, "r8 other companion", AutonomyWaysInSelfTest::anotherCompanionBeforeTheHelloIsOnlyHeard);
+        run(failures, "r8 hello waits no longer", AutonomyWaysInSelfTest::theHelloDoesNotWaitForGood);
         run(failures, "hb revival", AutonomyWaysInSelfTest::revivalIsNotHeld);
         run(failures, "fix1 greeting after player work", AutonomyWaysInSelfTest::greetingWaitsForQueuedPlayerWork);
         run(failures, "fix1 greeting before binding", AutonomyWaysInSelfTest::greetingQueuedBeforeTheOwnerIsBound);
@@ -326,11 +332,13 @@ public final class AutonomyWaysInSelfTest {
                 int before = f.chats().size();
                 if (revival) com.player2.playerengine.player2api.manager.ConversationManager.sendDeathRevival(f.controller, f.character, "a fall");
                 else com.player2.playerengine.player2api.manager.ConversationManager.sendReturnMessage(f.controller, f.character, "Owner");
+                f.helloInItsOwnTurn();
                 if (beforeBinding) f.bind();
                 f.ticks(1);
                 f.settle();
                 require(f.chats().size() == before + 1 && !f.isAutonomy(before), "1d/1f: greeting first");
-                f.expectEntry(revival ? "1f revival" : "1d return", 3);
+                // Round 8: a bound body's greeting was kept back, so it is queued at the end of that one tick.
+                f.expectEntry(revival ? "1f revival" : "1d return", 3, revival || beforeBinding ? 0 : 1);
             }
         }
     }
@@ -359,6 +367,7 @@ public final class AutonomyWaysInSelfTest {
             }
             for (int i = 0; i < 6; i++) f.transport.script(AutonomyFixture.EMPTY, false);
             AutonomyService.setSetupHold(f.server, f.owner.id, false);
+            f.helloInItsOwnTurn();
             f.ticks(1);
             f.settle();
             require(f.chats().size() == before + 2 && greeting(f.tail(before + 1)), "hb: the greeting goes out when the hold ends");
@@ -369,18 +378,158 @@ public final class AutonomyWaysInSelfTest {
         }
     }
 
+    /** A new body whose greeting waits behind the setup guide; then the guide ends. It has looked around long enough. */
+    private static int guideEnds(AutonomyFixture f, boolean firstMeeting) throws Exception {
+        f.backedOff();
+        AutonomyService.setSetupHold(f.server, f.owner.id, true);
+        f.replaceBody(net.minecraft.world.level.Level.OVERWORLD, true);
+        f.body.tickCount = AgentConversationData.NEW_BODY_TICKS;
+        f.transport.autoWant = false;
+        AutonomyCommandsSelfTest.Probe.register(f);
+        AutonomyCommandsSelfTest.Probe.calls = 0;
+        if (firstMeeting) com.player2.playerengine.player2api.manager.ConversationManager.sendGreeting(f.controller, f.character);
+        else com.player2.playerengine.player2api.manager.ConversationManager.sendReturnMessage(f.controller, f.character, "Owner");
+        f.ticks(200);
+        AutonomyService.setSetupHold(f.server, f.owner.id, false);
+        return f.chats().size();
+    }
+
+    private static final String WANT = "{\"want\":\"see the lake\"}";
+    private static final String HELLO_AND_JOB = "{\"command\":\"probe clean\",\"message\":\"Hello Owner, off to the lake\"}";
+
+    /** Round 8 (owner request 2026-12-26): right after the guide one decision says the hello and starts something. */
+    private static void firstDecisionSaysTheHello() throws Exception {
+        for (boolean firstMeeting : new boolean[]{true, false}) {
+            try (var f = new AutonomyFixture()) {
+                int before = guideEnds(f, firstMeeting);
+                f.transport.script(WANT, false);
+                f.transport.script(HELLO_AND_JOB, false);
+                f.ticks(1);
+                AutonomyFixture.await(() -> f.chats().size() == before + 2, "r8: want and step at once, without a wait");
+                f.settle();
+                String want = f.envelope(before).get("autonomy").getAsString();
+                String step = f.envelope(before + 1).get("autonomy").getAsString();
+                require(want.contains("only just arrived") && !want.contains("already content")
+                        && com.player2.playerengine.autonomy.AutonomyMessage.isWantQuestion(want), "r8: the first want " + want);
+                require(step.contains("This time do speak") && !step.contains("Usually leave"), "r8: the step says hello " + step);
+                require(AutonomyCommandsSelfTest.Probe.calls == 1, "r8: and starts something");
+                for (int i = 0; i < 8; i++) f.transport.script("{\"want\":\"settled\"}", false);
+                f.conversation.clearTtsCooldown();
+                f.ticks(2_000);
+                f.settle();
+                require(greetings(f, before) == 0, "r8: no greeting turn after it");
+                require(f.chats().size() > before + 2 && f.envelope(before + 2).get("autonomy").getAsString().contains("already content"),
+                        "r8: her next decision is an ordinary one");
+            }
+        }
+    }
+
+    /** A world join or a summon, no guide: the greeting comes before the binding, in the same tick as in the real spawn. */
+    private static void aWorldJoinSaysTheHelloWithTheFirstJob() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            f.backedOff();
+            f.replaceBody(net.minecraft.world.level.Level.OVERWORLD, false);
+            f.transport.autoWant = false;
+            AutonomyCommandsSelfTest.Probe.register(f);
+            AutonomyCommandsSelfTest.Probe.calls = 0;
+            int before = f.chats().size();
+            com.player2.playerengine.player2api.manager.ConversationManager.sendReturnMessage(f.controller, f.character, "Owner");
+            f.bind();
+            f.transport.script(WANT, false);
+            f.transport.script(HELLO_AND_JOB, false);
+            f.ticks(AgentConversationData.NEW_BODY_TICKS); // the first of them takes the greeting back out of the queue
+            require(f.chats().size() == before && f.conversation.queuedEventCountForSelfTest() == 0,
+                    "r8 join: she looks around first, no greeting turn");
+            f.ticks(1);
+            AutonomyFixture.await(() -> f.chats().size() == before + 2, "r8 join: her first decision");
+            f.settle();
+            require(f.envelope(before + 1).get("autonomy").getAsString().contains("This time do speak")
+                    && AutonomyCommandsSelfTest.Probe.calls == 1 && greetings(f, before) == 0, "r8 join: hello and a job in one");
+        }
+    }
+
+    /** Settled, or a step without a line: the greeting gets its own turn as before, once. */
+    private static void anUnsaidHelloGetsItsOwnTurn() throws Exception {
+        for (boolean settled : new boolean[]{true, false}) {
+            try (var f = new AutonomyFixture()) {
+                int before = guideEnds(f, false);
+                f.transport.script(settled ? "{\"want\":\"settled\"}" : WANT, false);
+                if (!settled) f.transport.script(AutonomyCommandsSelfTest.command("probe clean"), false);
+                for (int i = 0; i < 8; i++) f.transport.script(AutonomyFixture.EMPTY, false);
+                f.ticks(1);
+                f.settle();
+                f.ticks(3);
+                f.settle();
+                int greeting = before + (settled ? 1 : 2);
+                require(f.chats().size() > greeting && greeting(f.tail(greeting)), "r8: the greeting follows at once " + settled);
+                f.conversation.clearTtsCooldown();
+                f.ticks(2_000);
+                f.settle();
+                require(greetings(f, before) == 1, "r8: exactly one greeting " + settled);
+            }
+        }
+    }
+
+    /** The player's turn comes first, then the greeting's own; her free time does not say hello after that. */
+    private static void aPlayerWhoSpeaksFirstIsAnsweredFirst() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            int before = guideEnds(f, false);
+            for (int i = 0; i < 10; i++) f.transport.script(AutonomyFixture.EMPTY, false);
+            f.conversation.onEvent(new Event.UserMessage("Ada, hi there", "Owner", false, f.owner.id));
+            f.ticks(1);
+            f.settle();
+            require(f.tail(before).contains("Ada, hi there") && !greeting(f.tail(before)), "r8: the player first");
+            f.conversation.clearTtsCooldown();
+            f.ticks(2_000);
+            f.settle();
+            require(greetings(f, before) == 1 && greeting(f.tail(before + 1)), "r8: then the greeting, once");
+            for (int i = before; i < f.chats().size(); i++) require(!f.tail(i).contains("only just arrived"), "r8: no second hello");
+        }
+    }
+
+    /** What another companion says to her before her hello starts no turn of its own; her first decision sees it. */
+    private static void anotherCompanionBeforeTheHelloIsOnlyHeard() throws Exception {
+        for (boolean ordinary : new boolean[]{false, true}) try (var f = new AutonomyFixture()) {
+            var peer = f.addPeer("Bea", false);
+            AutonomyService.setOwn(f.server, f.owner.id, peer.conversation().getMod().getCompanionCharacterId().value(), false);
+            int before = guideEnds(f, false);
+            f.conversation.tickAutonomy(f.server.ticks);
+            var line = new Event.CharacterMessage("Ada, keep up!", null, peer.conversation(), "Owner", ordinary ? -1 : 0);
+            if (ordinary) f.conversation.onAICharacterMessage(line);
+            else f.conversation.hearAutonomousPeer(line, true);
+            require(f.conversation.queuedEventCountForSelfTest() == 0, "r8: only heard");
+            f.transport.script(WANT, false);
+            f.transport.script(HELLO_AND_JOB, false);
+            f.ticks(1);
+            AutonomyFixture.await(() -> f.chats().size() == before + 2, "r8: her own decision");
+            f.settle();
+            require(f.envelope(before).get("heardNearby").getAsString().contains("keep up!")
+                    && AutonomyCommandsSelfTest.Probe.calls == 1, "r8: she heard it and starts something");
+        }
+    }
+
+    /** Her first decision cannot begin (here: still speaking): after 30 seconds the greeting is queued as before. */
+    private static void theHelloDoesNotWaitForGood() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            int before = guideEnds(f, false);
+            f.conversation.markSpeakingFor("word ".repeat(2_000));
+            f.ticks(AgentConversationData.MAX_HELLO_WAIT_TICKS);
+            require(f.conversation.queuedEventCountForSelfTest() == 0, "r8: it waits for her free time");
+            f.ticks(1);
+            require(f.conversation.queuedEventCountForSelfTest() == 1 && f.chats().size() == before, "r8: not for good");
+        }
+    }
+
     /** The hold begins after the greeting was queued, before a turn took it: it waits too, and goes out once. */
     private static void queuedGreetingWaitsWhenTheGuideOpens() throws Exception {
         try (var f = new AutonomyFixture()) {
-            var inFlight = f.hold();
-            f.ticks(40);
-            inFlight.awaitCaptured();
+            // Autonomy off: her free time cannot say the hello, so the greeting is queued at once (round 8).
+            AutonomyService.setOwn(f.server, f.owner.id, f.character.id(), false);
+            f.ticks(1);
             int before = f.chats().size();
             com.player2.playerengine.player2api.manager.ConversationManager.sendReturnMessage(f.controller, f.character, "Owner");
-            require(f.conversation.queuedEventCountForSelfTest() == 1, "hb: the greeting is queued behind the call in flight");
+            require(f.conversation.queuedEventCountForSelfTest() == 1, "hb: the greeting is queued");
             AutonomyService.setSetupHold(f.server, f.owner.id, true);
-            inFlight.close();
-            f.settle();
             f.ticks(200);
             require(f.chats().size() == before, "hb: a queued greeting waits once the hold begins");
             for (int i = 0; i < 6; i++) f.transport.script(AutonomyFixture.EMPTY, false);
@@ -446,6 +595,7 @@ public final class AutonomyWaysInSelfTest {
                 f.transport.script(AutonomyCommandsSelfTest.command("probe clean"), false);
                 if (afterRelease) {
                     AutonomyService.setSetupHold(f.server, f.owner.id, false);
+                    f.helloInItsOwnTurn();
                     // The gate queues the greeting; no turn is taken before the player's message arrives.
                     f.conversation.tickAutonomy(f.server.ticks);
                     require(f.conversation.queuedEventCountForSelfTest() == 1, "fix1: the released greeting waits for its turn");
@@ -488,6 +638,7 @@ public final class AutonomyWaysInSelfTest {
             require(f.chats().size() == before, "fix1: nor after it while held");
             for (int i = 0; i < 6; i++) f.transport.script(AutonomyFixture.EMPTY, false);
             AutonomyService.setSetupHold(f.server, f.owner.id, false);
+            f.helloInItsOwnTurn();
             f.ticks(1);
             f.settle();
             require(f.chats().size() == before + 1 && greeting(f.tail(before)), "fix1: sent when the hold ends");
@@ -516,6 +667,7 @@ public final class AutonomyWaysInSelfTest {
                 f.held.add(greetingCall);
                 int before = f.chats().size();
                 com.player2.playerengine.player2api.manager.ConversationManager.sendReturnMessage(f.controller, f.character, "Owner");
+                f.helloInItsOwnTurn();
                 f.ticks(1);
                 greetingCall.awaitCaptured();
                 require(greeting(f.tail(before)), "fix2: the greeting call is in flight " + malformed);
@@ -562,6 +714,7 @@ public final class AutonomyWaysInSelfTest {
                 @Override public boolean allowsInFlightWork(com.player2.playerengine.PlayerEngineController ignored) { return false; }
             });
             AutonomyService.setSetupHold(f.server, f.owner.id, false);
+            f.helloInItsOwnTurn();
             f.ticks(100);
             require(f.chats().size() == before, "fix2: nothing while the gate is closed");
             com.player2.playerengine.gate.CompanionWorkGate.install(null);
@@ -610,6 +763,7 @@ public final class AutonomyWaysInSelfTest {
                     default -> com.player2.playerengine.player2api.manager.ConversationManager
                             .sendGreeting(f.controller, f.character);
                 }
+                f.helloInItsOwnTurn();
                 int gestures = 0;
                 boolean inGesture = false;
                 for (int i = 0; i < 400; i++) {
@@ -656,6 +810,7 @@ public final class AutonomyWaysInSelfTest {
                     default -> f.conversation.onEvent(
                             new Event.UserMessage("Ada, mine some iron ore for me", "Owner", false, f.owner.id));
                 }
+                f.helloInItsOwnTurn();
                 for (int i = 0; i < 100 && f.chats().size() == before; i++) f.ticks(1);
                 AutonomyFixture.await(() -> f.chats().size() == before + 1, "fixD: the first turn " + kind);
                 String mode = f.conversation.ragPromptModeForSelfTest();
@@ -695,6 +850,7 @@ public final class AutonomyWaysInSelfTest {
             int before = f.chats().size();
             com.player2.playerengine.player2api.manager.ConversationManager.sendReturnMessage(f.controller, f.character, "Owner");
             f.bind();
+            f.helloInItsOwnTurn();
             require(f.pulse() != prior, "1e: owner departure removed the pulse");
             f.ticks(1);
             f.settle();

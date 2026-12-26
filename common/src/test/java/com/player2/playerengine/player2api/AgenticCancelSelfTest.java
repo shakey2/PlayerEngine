@@ -223,7 +223,10 @@ public final class AgenticCancelSelfTest {
                                 body -> ConversationManager.sendDeathRevival(body.controller, body.character, "a fall")), false));
                 run(failures, "nobody asked for stop after a return, autonomy " + on + ", a build waits",
                         () -> aStopWhileABuildWaits(f -> aCommandNobodyAskedFor(f, on, "stop",
-                                body -> ConversationManager.sendReturnMessage(body.controller, body.character, "Owner")), false));
+                                body -> {
+                                    ConversationManager.sendReturnMessage(body.controller, body.character, "Owner");
+                                    body.helloInItsOwnTurn();
+                                }), false));
                 run(failures, "stop by a player, autonomy " + on + ", a build waits",
                         () -> aStopWhileABuildWaits(f -> {
                             switchTo(f, on);
@@ -1339,6 +1342,7 @@ public final class AgenticCancelSelfTest {
         int before = f.chats().size();
         f.transport.script(command("stop"), false);
         ConversationManager.sendGreeting(f.controller, f.character);
+        f.helloInItsOwnTurn();
         f.ticks(1);
         AutonomyFixture.await(() -> f.chats().size() > before, "the greeting");
         f.settle();
