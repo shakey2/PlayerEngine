@@ -46,6 +46,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import java.util.Collection;
+import java.util.Set;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.stream.Collectors;
@@ -251,12 +252,21 @@ public class ConversationManager {
 
     // register when a user sends a chat message
     public static void onUserChatMessage(UserMessage msg) {
+        routeUserChat(msg, null);
+    }
+
+    /** A message that waited for the player's yes: only the companions it was meant for may still get it. */
+    public static void deliverHeld(AiChatPermission.Held held) {
+        routeUserChat(held.message(), held.audience());
+    }
+
+    private static void routeUserChat(UserMessage msg, Set<UUID> audience) {
         LOGGER.info("User message event={}", msg);
         // Work gate (staging-only feature): while a reservation is held, admission runs on the server thread before ordinary
         // stop handling, recipient fan-out, history and memory. Captured, busy and refused input stops here.
         // Off-thread input hops to the server thread only when it may concern a reservation; unrelated input keeps
         // its original path and order.
-        if (CompanionWorkGate.redispatchOnServerThread(msg, () -> onUserChatMessage(msg))) {
+        if (CompanionWorkGate.redispatchOnServerThread(msg, () -> routeUserChat(msg, audience))) {
             return;
         }
         UUID captureStrippedBody = null;
@@ -267,14 +277,19 @@ public class ConversationManager {
             }
             captureStrippedBody = admission.strippedBody();
         }
+        ChatRoutingRules routing = chatRoutingRules;
+        AiChatPermission permission = routing.aiChatPermission();
         if (handleAuthenticatedOwnerStop(msg)) {
+            if (permission != null) {
+                permission.forgetHeld(msg.authenticatedUserUuid());
+            }
             return;
         }
         final UUID strippedBody = captureStrippedBody;
-        ChatRoutingRules routing = chatRoutingRules;
         boolean callByName = Player2ServerConfigHolder.get().isCallByNameChat();
         List<AgentConversationData> nearby = filterQueueData(d -> (strippedBody == null
-                || !strippedBody.equals(d.getUUID())) && routing.isNearby(d, msg.userName()))
+                || !strippedBody.equals(d.getUUID())) && (audience == null || audience.contains(d.getUUID()))
+                && routing.isNearby(d, msg.userName()))
                 .collect(Collectors.toList());
         if (nearby.isEmpty()) {
             logMessageNotDelivered(msg, callByName, "no_nearby_companion", nearby, null);
@@ -283,11 +298,10 @@ public class ConversationManager {
         // Work gate (staging-only feature) (off-to-arm race): a reservation taken while this off-thread input was being routed sends
         // it through server-thread capture admission instead of ordinary fan-out; nothing was delivered yet. So does a
         // reserved recipient that the live range rule routed but the last published snapshot missed (R2).
-        if (CompanionWorkGate.redispatchOnServerThread(msg, nearby, () -> onUserChatMessage(msg))) {
+        if (CompanionWorkGate.redispatchOnServerThread(msg, nearby, () -> routeUserChat(msg, audience))) {
             return;
         }
         MinecraftServer server = routing.serverOf(nearby);
-        AiChatPermission permission = routing.aiChatPermission();
         if (!callByName) {
             List<AgentConversationData> recipients = new ArrayList<>();
             for (AgentConversationData data : nearby) {
@@ -310,7 +324,8 @@ public class ConversationManager {
                 CallByNameMentionRouter.ResolvedTargets named = CallByNameMentionRouter.resolveTargets(msg,
                         msg.userName(), recipients);
                 boolean isNamed = !named.targets().isEmpty() && named.cleanedMessage() != null;
-                AiChatPermission.Admission admission = permission.admit(msg, true, isNamed, System.currentTimeMillis());
+                AiChatPermission.Admission admission = permission.admit(msg, idsOf(recipients), true, isNamed,
+                        System.currentTimeMillis());
                 if (!admitted(admission, msg, server)) {
                     return;
                 }
@@ -354,12 +369,16 @@ public class ConversationManager {
             return;
         }
         if (permission != null
-                && !admitted(permission.admit(msg, false, true, System.currentTimeMillis()), msg, server)) {
+                && !admitted(permission.admit(msg, idsOf(recipients), false, true, System.currentTimeMillis()), msg, server)) {
             return;
         }
         for (AgentConversationData data : recipients) {
             data.onEvent(resolved.cleanedMessage());
         }
+    }
+
+    private static Set<UUID> idsOf(List<AgentConversationData> companions) {
+        return companions.stream().map(AgentConversationData::getUUID).collect(Collectors.toSet());
     }
 
     private static boolean admitted(AiChatPermission.Admission admission, UserMessage msg, MinecraftServer server) {
@@ -393,7 +412,7 @@ public class ConversationManager {
             AgentSideEffects.broadcastChatToPlayer(player.getServer(), AiChatPermission.notSaved(), player);
         }
         if (chosen.held() != null) {
-            onUserChatMessage(chosen.held());
+            deliverHeld(chosen.held());
         }
     }
 

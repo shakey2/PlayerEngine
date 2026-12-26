@@ -1,5 +1,7 @@
 package com.player2.playerengine.player2api.utils;
 
+import java.io.IOException;
+import java.net.ConnectException;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -11,6 +13,7 @@ import com.player2.playerengine.player2api.ChatclefConfigPersistantState;
 import dev.architectury.networking.NetworkManager;
 import io.netty.buffer.Unpooled;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
@@ -49,6 +52,10 @@ public class STTUtils {
     private static volatile boolean stopPendingAfterStart = false;
     /** Who the running session was started for: it must be stoppable after leaving the world too. STT thread only. */
     private static Player sessionPlayer;
+    /** The server the player was on when they spoke: their words never go to another one. STT thread only. */
+    private static ClientPacketListener sessionConnection;
+    /** A key press whose turn comes later than this after the release is dropped: nobody expects a recording any more. */
+    private static final long MAX_AFTER_RELEASE_MS = 1_000L;
     /** When the app was asked to record (nanoTime), 0 once it confirmed the stop. */
     private static volatile long microphoneSinceNanos = 0L;
 
@@ -191,6 +198,10 @@ public class STTUtils {
             resetPushToTalkState();
             return;
         }
+        if (releasedTooLongAgo()) {
+            LOGGER.info("STT: start skipped, the key was released long before (cycle={})", currentCycleId);
+            return;
+        }
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || clientId == null || clientId.isEmpty()) {
             LOGGER.warn("STT: cannot start session (player={}, clientId={})",
@@ -203,6 +214,7 @@ public class STTUtils {
             requestBody.addProperty("timeout", STT_TIMEOUT_SECONDS);
             startRequestNanos = System.nanoTime();
             sessionPlayer = mc.player;
+            sessionConnection = mc.getConnection();
             microphoneSinceNanos = startRequestNanos;
             Map<String, JsonElement> startResponse =
                     Player2HTTPUtils.sendRequest(mc.player, clientId, "/v1/stt/start", true, requestBody);
@@ -216,6 +228,12 @@ public class STTUtils {
                 // recording window only just opened. Guarantee a minimum capture window before stopping
                 // so an instant tap does not yield an empty transcript (the regression's core mechanism).
                 stopPendingAfterStart = false;
+                if (releasedTooLongAgo()) {
+                    LOGGER.warn("STT: the app started late, long after the key was released; stopping without a transcript (cycle={})",
+                            currentCycleId);
+                    stopSessionInternal(false);
+                    return;
+                }
                 long windowSoFarMs = msSince(startCompleteNanos);
                 long remainingMs = MIN_CAPTURE_WINDOW_MS - Math.max(0L, windowSoFarMs);
                 LOGGER.info("STT: stop was queued while start was in flight (cycle={}); enforcing min capture window (remainingMs={})",
@@ -236,10 +254,19 @@ public class STTUtils {
             }
         } catch (Exception e) {
             LOGGER.error("STT: failed to start session via /v1/stt/start", e);
-            microphoneSinceNanos = 0L;
-            sessionStarted = false;
             resetPushToTalkState();
+            if (e instanceof IOException && !(e instanceof ConnectException)) {
+                // No clear answer: the app may be recording all the same.
+                stopSessionInternal(false);
+            } else {
+                microphoneSinceNanos = 0L;
+                sessionStarted = false;
+            }
         }
+    }
+
+    private static boolean releasedTooLongAgo() {
+        return !pushToTalkActive && releaseNanos != 0L && msSince(releaseNanos) > MAX_AFTER_RELEASE_MS;
     }
 
     private static void stopSession() {
@@ -350,6 +377,10 @@ public class STTUtils {
         if (mc.player == null) {
             LOGGER.error("STT: cannot send user_message packet (local player is null); transcript lost: \"{}\"",
                     SttLogging.messagePreview(message));
+            return;
+        }
+        if (mc.getConnection() != sessionConnection) {
+            LOGGER.warn("STT: transcript dropped, the player left the server they spoke on (len={})", message.length());
             return;
         }
         if (mc.getConnection() == null) {

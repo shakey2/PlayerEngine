@@ -1059,7 +1059,7 @@
   "message.playerengine.ai_chat.state_unset": "You haven't answered yet, so nothing you type or say goes to a companion's AI.",
   "message.playerengine.ai_chat.state_named": "AI chat is on: messages in which you say a companion's name go to the AI.",
   "message.playerengine.ai_chat.state_all": "AI chat is on: everything companions hear from you goes to the AI.",
-  "message.playerengine.ai_chat.state_off": "AI chat is off: nothing you type or say goes to a companion's AI. What companions already heard from you stays in their memory.",
+  "message.playerengine.ai_chat.state_off": "AI chat is off: nothing you type or say goes to a companion's AI. What companions already heard from you stays in their memory and can still be sent to the AI.",
   "message.playerengine.ai_chat.change": "Change it any time: %s",
   "message.playerengine.ai_chat.off_reminder": "The companion can't hear you, because your AI chat is off. Change it: %s",
   "message.playerengine.ai_chat.not_saved": "Your answer couldn't be saved. You'll be asked again after a restart."

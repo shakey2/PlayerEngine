@@ -83,14 +83,15 @@ public final class AiChatPermission {
     }
 
     /** @param held the message that waited for this answer and may be delivered now, or null */
-    public record Chosen(boolean saved, @Nullable Event.UserMessage held) {
+    public record Chosen(boolean saved, @Nullable Held held) {
+    }
+
+    /** @param audience the companions the message was meant for when it was said: nobody else may get it later */
+    public record Held(Event.UserMessage message, Set<UUID> audience, long atMs) {
     }
 
     /** @param aboutNearbyChat given where companions listen to all nearby chat, so the player knew about that */
     private record Answer(Choice choice, boolean aboutNearbyChat, String chosenAt) {
-    }
-
-    private record Held(Event.UserMessage message, long atMs) {
     }
 
     private static final class Live {
@@ -122,10 +123,12 @@ public final class AiChatPermission {
     /**
      * Whether this message may go on to the companions it was routed to.
      *
+     * @param audience   the companions that would get it now
      * @param nearbyChat companions listen to all nearby chat here; false: only when they are named
      * @param named      the message names a companion
      */
-    public synchronized Admission admit(Event.UserMessage message, boolean nearbyChat, boolean named, long nowMs) {
+    public synchronized Admission admit(Event.UserMessage message, Set<UUID> audience, boolean nearbyChat, boolean named,
+            long nowMs) {
         UUID player = message.authenticatedUserUuid();
         if (player == null) {
             return Admission.refused(null);
@@ -146,7 +149,7 @@ public final class AiChatPermission {
             lastReminded.put(player, nowMs);
             return Admission.refused(Component.translatable(KEY + "off_reminder", commandLink()));
         }
-        held.put(player, new Held(message, nowMs));
+        held.put(player, new Held(message, Set.copyOf(audience), nowMs));
         // Ordinary chat near a companion asks once; naming one asks again after a while, or it would seem broken.
         boolean ask = named ? !recently(lastAsked, player, nowMs, ASK_AGAIN_MS) : askedAboutNearbyChat.add(player);
         if (!ask) {
@@ -163,9 +166,13 @@ public final class AiChatPermission {
         lastAsked.remove(player);
         lastReminded.remove(player);
         Held waiting = held.remove(player);
-        Event.UserMessage message = waiting == null || choice == Choice.OFF || nowMs - waiting.atMs() > HOLD_MS
-                ? null : waiting.message();
-        return new Chosen(save(), message);
+        boolean goesOn = waiting != null && choice != Choice.OFF && nowMs - waiting.atMs() <= HOLD_MS;
+        return new Chosen(save(), goesOn ? waiting : null);
+    }
+
+    /** The player told their companion to stop: an order that still waits for the answer is over too. */
+    public synchronized void forgetHeld(UUID player) {
+        held.remove(player);
     }
 
     private static boolean recently(Map<UUID, Long> times, UUID player, long nowMs, long spanMs) {
@@ -186,9 +193,10 @@ public final class AiChatPermission {
 
     /** What the player's answer means now, with the buttons to change it. */
     public static Component status(@Nullable Choice choice, boolean nearbyChat) {
-        return Component.empty()
+        MutableComponent text = Component.empty()
                 .append(Component.translatable(KEY + "state_" + (choice == null ? "unset" : choice.id())))
-                .append("\n").append(buttons(nearbyChat));
+                .append("\n");
+        return text.append(choice == null ? question(nearbyChat) : buttons(nearbyChat));
     }
 
     /** Shown right after the player answered. */
@@ -272,6 +280,12 @@ public final class AiChatPermission {
             return true;
         } catch (IOException | RuntimeException failed) {
             LOGGER.warn("AI chat permissions could not be saved ({})", failed.getClass().getSimpleName());
+            try {
+                // An older yes left on disk would come back after a restart: better ask everyone again.
+                Files.deleteIfExists(file);
+            } catch (IOException | RuntimeException kept) {
+                LOGGER.warn("AI chat permissions: the older answers stay on disk ({})", kept.getClass().getSimpleName());
+            }
             return false;
         }
     }
