@@ -42,6 +42,7 @@ public class GetToXZTask extends CustomBaritoneGoalTask {
 
    @Override
    public boolean isFinished() {
+      if (this.gaveUp()) return true;
       BlockPos cur = this.controller.getPlayer().blockPosition();
       return cur.getX() == this.x && cur.getZ() == this.z && (this.dimension == null || this.dimension == WorldHelper.getCurrentDimension(this.controller));
    }

@@ -184,13 +184,15 @@ public class StorageHelper {
    }
 
    public static int getBuildingMaterialCount(PlayerEngineController controller) {
-      return controller.getItemStorage()
-         .getItemCount(
-            Arrays.stream(controller.getModSettings().getThrowawayItems(controller, true))
-               .filter(item -> item instanceof BlockItem && !item.equals(Items.GRAVEL) && !item.equals(Items.SAND)
-                  && !MadeBlocks.isMadeItem(controller.getBaritoneSettings(), controller.getWorld(), item.getDefaultInstance()))
-               .toArray(Item[]::new)
-         );
+      return controller.getItemStorage().getItemCount(getBuildingMaterials(controller));
+   }
+
+   /** What is counted and what is fetched has to be one list. Not bricks: paths don't place them, and those that stand around belong to somebody. */
+   public static Item[] getBuildingMaterials(PlayerEngineController controller) {
+      return Arrays.stream(controller.getModSettings().getThrowawayItems(controller, true))
+         .filter(item -> item instanceof BlockItem && !item.equals(Items.GRAVEL) && !item.equals(Items.SAND)
+            && !MadeBlocks.isMadeItem(controller.getBaritoneSettings(), controller.getWorld(), item.getDefaultInstance()))
+         .toArray(Item[]::new);
    }
 
    public static boolean itemTargetsMet(PlayerEngineController controller, ItemTarget... targetsToMeet) {

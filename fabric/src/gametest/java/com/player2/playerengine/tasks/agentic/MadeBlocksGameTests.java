@@ -1,5 +1,6 @@
 package com.player2.playerengine.tasks.agentic;
 
+import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.agentic.resume.MineBlockRecoveryAdapter.MaterialAcquisition;
 import com.player2.playerengine.automaton.api.pathing.goals.GoalBlock;
 import com.player2.playerengine.automaton.api.pathing.movement.MovementStatus;
@@ -27,6 +28,7 @@ import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.movement.CustomBaritoneGoalTask;
 import com.player2.playerengine.tasks.movement.GetToBlockTask;
 import com.player2.playerengine.tasks.movement.GetToEntityTask;
+import com.player2.playerengine.trackers.TrackerManager;
 import com.player2.playerengine.util.time.TimerGame;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -39,6 +41,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -316,6 +319,58 @@ public final class MadeBlocksGameTests implements FabricGameTest {
             for (int tick = 0; tick < 30 * 20; tick++) {
                 tick(site);
                 check(sub.get(follow) == null, "she is there, and tries " + sub.get(follow) + " after " + tick + " ticks");
+            }
+        }
+        helper.succeed();
+    }
+
+    /** Nine health and an angry zombie: the way out that she found stays hers from tick to tick, attacks on or off. */
+    @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 100, required = true)
+    public void sheKeepsRunning(GameTestHelper helper) throws Exception {
+        for (boolean attacks : new boolean[]{false, true}) {
+            try (Site site = new Site(helper)) {
+                for (int z = 1; z < 7; z++) for (int y = 1; y < 4; y++) site.set(new BlockPos(4, y, z), Blocks.AIR);
+                site.body.controller.setAttackHostiles(attacks);
+                site.body.setHealth(9.0F);
+                if (!attacks) site.body.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD)); // with attacks on she fights behind it
+                var zombie = EntityType.ZOMBIE.create(helper.getLevel());
+                zombie.setNoAi(true);
+                zombie.setPersistenceRequired();
+                // In one corner, with the other corner free: a search takes no way of less than 5 blocks.
+                // 30 blocks from a zombie is nowhere in this room, so she gets that corner as her goal.
+                var goal = CustomBaritoneGoalTask.class.getDeclaredField("cachedGoal");
+                goal.setAccessible(true);
+                var otherCorner = new GoalBlock(site.at(new BlockPos(6, 1, 6)));
+                BlockPos corner = site.at(new BlockPos(1, 1, 1));
+                zombie.moveTo(corner.getX() + 0.5, corner.getY(), corner.getZ() + 0.5, 0.0F, 0.0F);
+                site.body.moveTo(corner.getX() + 0.5, corner.getY(), corner.getZ() + 1.5, 0.0F, 0.0F);
+                zombie.setTarget(site.body);
+                helper.getLevel().addFreshEntity(zombie);
+                var defence = site.controller().getMobDefenseChain();
+                var trackers = PlayerEngineController.class.getDeclaredField("trackerManager");
+                trackers.setAccessible(true);
+                var way = site.baritone().getPathingBehavior();
+                int onHerWay = 0, most = 0, all = 0, shield = 0;
+                for (int tick = 0; tick < 400 && onHerWay < 20; tick++) {
+                    TimerGame.incrementServerTick();
+                    ((TrackerManager) trackers.get(site.controller())).tick();
+                    float priority = defence.getPriority();
+                    check(priority > 0.0F, "she doesn't run at all, attacks " + attacks + ", priority " + priority);
+                    defence.tick();
+                    if (tick == 0) {
+                        goal.set(defence.getCurrentTask(), otherCorner);
+                        site.baritone().getCustomGoalProcess().setGoalAndPath(otherCorner);
+                    }
+                    site.baritone().serverTick();
+                    onHerWay = way.isPathing() ? onHerWay + 1 : 0;
+                    most = Math.max(most, onHerWay);
+                    if (way.isPathing()) all++;
+                    if (defence.isShielding()) shield++;
+                    Thread.sleep(2); // the search has its own thread
+                }
+                zombie.discard();
+                check(onHerWay == 20, "her way is cancelled again and again, attacks " + attacks + ": ticks on it " + all + ", in a row " + most
+                        + ", shield up " + shield + ", at " + site.body.position() + ", task " + defence.getCurrentTask());
             }
         }
         helper.succeed();

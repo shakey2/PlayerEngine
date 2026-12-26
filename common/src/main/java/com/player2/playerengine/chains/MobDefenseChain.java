@@ -91,7 +91,7 @@ public class MobDefenseChain extends SingleTaskChain {
       MagmaCube.class,
       ZombifiedPiglin.class
    );
-   private static boolean shielding = false;
+   private boolean shielding = false; // each companion has her own
    private final DragonBreathTracker dragonBreathTracker = new DragonBreathTracker();
    private final KillAura killAura = new KillAura();
    private Entity targetEntity;
@@ -162,6 +162,16 @@ public class MobDefenseChain extends SingleTaskChain {
             && !mod.getBaritone().getPathingBehavior().isPathing();
    }
 
+   /**
+    * The installed task, not {@link #runAwayTask}: while the danger lasts, that is a fresh copy in every tick, and asking a
+    * copy whether it is finished makes it look for its goal, which cancels the path she runs on.
+    */
+   private boolean isRetreating() {
+      // Without runAwayTask the danger is over; the installed task stays as it was until the chain has its next turn.
+      return this.runAwayTask != null
+            && this.mainTask instanceof CustomBaritoneGoalTask && this.mainTask.isActive() && !this.mainTask.stopped();
+   }
+
    /** Round 6 (joint review): she shields while off only standing with nowhere to go and not getting away. */
    public static boolean shieldsWhileOff(PlayerEngineController mod, float health, boolean angryHostileClose,
          boolean retreating) {
@@ -179,7 +189,7 @@ public class MobDefenseChain extends SingleTaskChain {
       return fuse <= 0.001F ? distance : distance * 0.2;
    }
 
-   private static void startShielding(PlayerEngineController mod) {
+   private void startShielding(PlayerEngineController mod) {
       shielding = true;
       ((PathingBehavior)mod.getBaritone().getPathingBehavior()).requestPause();
       mod.getExtraBaritoneSettings().setInteractionPaused(true);
@@ -219,6 +229,7 @@ public class MobDefenseChain extends SingleTaskChain {
    @Override
    public float getPriority() {
       if(this.controller.getShouldDefendFromHostiles()){
+         this.letGoOfTheShield(this.controller);
          return 0.0F;
       }
       this.retireOwnFightWhenOff();
@@ -244,6 +255,12 @@ public class MobDefenseChain extends SingleTaskChain {
       if (this.mainTask instanceof KillEntitiesTask) {
          this.setTask(null);
       }
+   }
+
+   /** Where the defence ends with a shield still up: nothing else releases the inputs and the interaction pause. */
+   private void letGoOfTheShield(PlayerEngineController mod) {
+      this.killAura.stopShielding(mod);
+      this.stopShielding(mod);
    }
 
    private void stopShielding(PlayerEngineController mod) {
@@ -286,8 +303,10 @@ public class MobDefenseChain extends SingleTaskChain {
       } else {
          PlayerEngineController mod = this.controller;
          if (!mod.getModSettings().isMobDefense()) {
+            this.letGoOfTheShield(mod);
             return Float.NEGATIVE_INFINITY;
          } else if (mod.getWorld().getDifficulty() == Difficulty.PEACEFUL) {
+            this.letGoOfTheShield(mod);
             return Float.NEGATIVE_INFINITY;
          } else {
             if (this.needsChangeOnAttack && (mod.getPlayer().getHealth() < this.prevHealth || this.killAura.attackedLastTick)) {
@@ -363,9 +382,9 @@ public class MobDefenseChain extends SingleTaskChain {
                   && !mod.getMLGBucketChain().isChorusFruiting()) {
                   // Round 6 (A1 review): while she may not strike, the force field only shields and bats back a fireball;
                   // (joint review) and it shields only while she has nowhere to go, so it never holds up her way.
-                  boolean retreating = this.runAwayTask != null && !this.runAwayTask.isFinished();
-                  this.doForceField(mod, strikesAllowed(mod), shieldsWhileOff(mod, mod.getPlayer().getHealth(),
-                        this.angryHostileWithin(mod, SAFE_KEEP_DISTANCE), retreating));
+                  boolean strikes = strikesAllowed(mod);
+                  this.doForceField(mod, strikes, strikes || shieldsWhileOff(mod, mod.getPlayer().getHealth(),
+                        this.angryHostileWithin(mod, SAFE_KEEP_DISTANCE), this.isRetreating()));
                   if (mod.getPlayer().getHealth() <= 10.0F && !hasShield(mod)) {
                      if (StorageHelper.getNumberOfThrowawayBlocks(mod) > 0
                         && !mod.getFoodChain().needsToEat()
