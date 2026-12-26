@@ -41,6 +41,17 @@ public abstract class CustomBaritoneGoalTask extends Task implements ITaskRequir
    };
    private Task unstuckTask = null;
    private boolean shimmied = false;
+   /**
+    * Round 6 (joint review): a walk she chose herself (autonomous mode) that gets no nearer for this long gives up, so that
+    * autonomous mode gets its turn back; judged by progress toward the goal, not by the time of the whole walk. A player's
+    * walk goes on trying, as before.
+    */
+   public static final long OWN_WALK_NO_PROGRESS_TICKS = 2400L;
+   /** The result the model reads when she gives up (the command reports it). */
+   public static final String NO_WAY_MODEL_ERROR = "no way found to that place; somebody's build may be in the way";
+   private double bestHeuristic = Double.POSITIVE_INFINITY;
+   private long lastProgressTick = Long.MIN_VALUE;
+   private boolean gaveUp;
 
    public CustomBaritoneGoalTask(boolean wander) {
       this.wander = wander;
@@ -116,6 +127,31 @@ public abstract class CustomBaritoneGoalTask extends Task implements ITaskRequir
       this.controller.getBaritone().getPathingBehavior().forceCancel();
       this.checker.reset();
       this.stuckCheck.reset();
+      this.bestHeuristic = Double.POSITIVE_INFINITY;
+      this.lastProgressTick = Long.MIN_VALUE;
+      this.gaveUp = false;
+   }
+
+   /** Round 6 (joint review): she gave up a walk she chose herself; the job around it reports {@link #NO_WAY_MODEL_ERROR}. */
+   public boolean gaveUp() {
+      return this.gaveUp;
+   }
+
+   /** Round 6 (joint review): her own walk, as the root of her job, gets no nearer for {@link #OWN_WALK_NO_PROGRESS_TICKS}. */
+   private boolean ownWalkWithoutProgress(PlayerEngineController mod) {
+      if (this.cachedGoal == null || mod.getUserTaskChain().getCurrentTask() != this
+            || !mod.currentAutonomyRun().ownChoice()) {
+         this.lastProgressTick = Long.MIN_VALUE;
+         return false;
+      }
+      long now = mod.getWorld().getGameTime();
+      double heuristic = this.cachedGoal.heuristic(mod.getPlayer().blockPosition());
+      if (this.lastProgressTick == Long.MIN_VALUE || heuristic < this.bestHeuristic - 1.0) {
+         this.bestHeuristic = Math.min(this.bestHeuristic, heuristic);
+         this.lastProgressTick = now;
+         return false;
+      }
+      return now - this.lastProgressTick >= OWN_WALK_NO_PROGRESS_TICKS;
    }
 
    @Override
@@ -177,6 +213,13 @@ public abstract class CustomBaritoneGoalTask extends Task implements ITaskRequir
             this.cachedGoal = this.newGoal(mod);
          }
 
+         if (this.ownWalkWithoutProgress(mod)) {
+            Debug.logMessage("Own walk made no progress for 2 minutes, giving up.");
+            this.gaveUp = true;
+            mod.getBaritone().getPathingBehavior().forceCancel();
+            return null;
+         }
+
          if (this.wander) {
             if (this.isFinished()) {
                this.checker.reset();
@@ -212,7 +255,8 @@ public abstract class CustomBaritoneGoalTask extends Task implements ITaskRequir
          this.cachedGoal = this.newGoal(this.controller);
       }
 
-      return this.cachedGoal != null && this.cachedGoal.isInGoal(this.controller.getPlayer().blockPosition());
+      return this.gaveUp
+            || this.cachedGoal != null && this.cachedGoal.isInGoal(this.controller.getPlayer().blockPosition());
    }
 
    @Override

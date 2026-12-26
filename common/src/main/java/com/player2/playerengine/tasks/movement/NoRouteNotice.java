@@ -31,6 +31,6 @@ final class NoRouteNotice {
       LAST.put(mod, new Told(place, now));
       mod.reportAgenticProgress(Component.translatable("message.playerengine.path.no_route", place), true);
       AiConversationFeedback.deferInfo(mod, "No route to " + place
-            + " so far. I don't break what somebody built, so something may have to be opened for me. I keep trying.");
+            + " so far. I don't break what somebody built, so something may have to be opened for me. I can't get through trapdoors. I keep trying.");
    }
 }

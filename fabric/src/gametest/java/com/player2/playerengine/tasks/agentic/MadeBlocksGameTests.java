@@ -112,7 +112,7 @@ public final class MadeBlocksGameTests implements FabricGameTest {
             keeps(helper, site, before, torch.setValue(WallTorchBlock.FACING, Direction.WEST));
             keeps(helper, site, behind, ladder.setValue(LadderBlock.FACING, Direction.EAST));
             for (Block standing : new Block[]{Blocks.POWERED_RAIL, Blocks.TORCH, Blocks.REDSTONE_WIRE, Blocks.OAK_DOOR,
-                    Blocks.WHITE_CARPET, Blocks.STONE_PRESSURE_PLATE}) {
+                    Blocks.WHITE_CARPET, Blocks.STONE_PRESSURE_PLATE, Blocks.SCAFFOLDING, Blocks.ANVIL, Blocks.WHITE_CONCRETE_POWDER}) {
                 keeps(helper, site, over, standing.defaultBlockState());
             }
 

@@ -410,7 +410,7 @@
   "message.playerengine.mine.failed_blocks_skipped.earlier": "Couldn't mine %1$s: I gave up on %2$s in range during an earlier request and won't try again for up to 5 minutes.",
   "message.playerengine.mine.skipped_unknown_suffix": " I also couldn't work out a way to %s more in time.",
   "message.playerengine.mine.skipped_earlier_suffix": " Still skipped from an earlier request: %s more.",
-  "message.playerengine.path.no_route": "I haven't found a way to %1$s yet. I don't break what somebody built, so something may have to be opened for me.",
+  "message.playerengine.path.no_route": "I haven't found a way to %1$s yet. I don't break what somebody built, so something may have to be opened for me. I can't get through trapdoors.",
 
   "message.playerengine.smelt.disabled": "Deferred smelting is disabled in the configuration.",
   "message.playerengine.smelt.invalid_args_count": "Specify exactly one item to smelt, e.g. `smelt iron 16`.",

@@ -16,11 +16,13 @@ import net.minecraft.world.level.block.BaseRailBlock;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.GlazedTerracottaBlock;
 import net.minecraft.world.level.block.IronBarsBlock;
 import net.minecraft.world.level.block.LanternBlock;
+import net.minecraft.world.level.block.ScaffoldingBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
@@ -87,10 +89,15 @@ public final class MadeBlocks {
         BlockPos.MutableBlockPos beside = new BlockPos.MutableBlockPos();
         for (Direction side : SIDES) {
             BlockState state = blocks.getBlockState(beside.set(x + side.getStepX(), y + side.getStepY(), z + side.getStepZ()));
-            if (made.contains(state.getBlock())
-                    && !staysWithout(state, new WithoutBlock(blocks, level, new BlockPos(x, y, z)), beside.immutable())) return true;
+            if (made.contains(state.getBlock()) && (side == Direction.UP && fallsLater(state.getBlock())
+                    || !staysWithout(state, new WithoutBlock(blocks, level, new BlockPos(x, y, z)), beside.immutable()))) return true;
         }
         return false;
+    }
+
+    /** An anvil, concrete powder, a scaffold: they say that they could stay, and fall some ticks later. */
+    private static boolean fallsLater(Block block) {
+        return block instanceof FallingBlock || block instanceof ScaffoldingBlock;
     }
 
     /** A block of another mod may want a real world here. Then it counts as one that would fall off, and the search goes on. */

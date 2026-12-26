@@ -94,6 +94,10 @@ public final class AutonomyCommandsSelfTest {
         run(failures, "r6a1 guard order", AutonomyCommandsSelfTest::theLastWordAboutFightingWins);
         run(failures, "r6a1 portals nod", AutonomyCommandsSelfTest::aNodIsNoJobForAPortal);
         run(failures, "r6a1 portals follow", AutonomyCommandsSelfTest::aPortalFollowsTheIntent);
+        run(failures, "r6j shield on her way", AutonomyCommandsSelfTest::theShieldNeverHoldsUpHerWay);
+        run(failures, "r6j own walk without a way", AutonomyCommandsSelfTest::herOwnWalkWithoutAWayEnds);
+        run(failures, "r6j own walk with progress", AutonomyCommandsSelfTest::herOwnLongWalkGoesOn);
+        run(failures, "r6j player's walk", AutonomyCommandsSelfTest::aPlayersWalkGoesOnTrying);
         if (failures.getSuppressed().length != 0) throw failures;
         require(!AutonomyFixture.hasCaseSelector() || executedCases > 0, "case selector matched no command case");
         System.out.println("AutonomyCommandsSelfTest: " + (AutonomyFixture.hasCaseSelector() ? "selected" : "all") + " checks passed");
@@ -1146,6 +1150,116 @@ public final class AutonomyCommandsSelfTest {
             require(body(f) != CompanionDefaultExecutionStatus.ACTIVE_FOLLOW_OWNER, "r6a1: the owner crossed, she waits: " + body(f));
             require(f.controller.onHerWayThroughPortals(), "r6a1: following her owner who crossed, she goes through");
             f.owner.world = f.world;
+        }
+    }
+
+    /** One tick of the force field without strikes, with the chain's own rule for the shield (round 6, joint review). */
+    private static boolean shieldTick(AutonomyFixture f, com.player2.playerengine.control.KillAura aura,
+            net.minecraft.world.entity.Entity mob, float health, boolean retreating) {
+        boolean mayShield = com.player2.playerengine.chains.MobDefenseChain.shieldsWhileOff(f.controller, health, true, retreating);
+        aura.tickStart();
+        aura.applyAura(mob);
+        aura.tickEndWithoutStrikes(f.controller, mayShield);
+        return mayShield;
+    }
+
+    /**
+     * Round 6, joint review (Astra 3): with attacks off and a shield, one angry zombie beside her: standing with nothing to
+     * do she shields; on a job, following her owner, at 9 health (she gets away) or retreating the shield stays down and a
+     * shield held before is let go (inputs and the interaction pause); never a strike.
+     */
+    private static void theShieldNeverHoldsUpHerWay() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            meet(f);
+            var mob = aHostileBeside(f);
+            f.body.inventory.offHand.set(0, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.SHIELD));
+            f.controller.setAttackHostiles(false);
+            var aura = new com.player2.playerengine.control.KillAura();
+            require(shieldTick(f, aura, mob, 20.0F, false) && aura.isShielding(), "rj: standing with nothing to do she shields");
+            say(f, "go there", command("goto 500 64 500"));
+            require(!shieldTick(f, aura, mob, 20.0F, false) && !aura.isShielding()
+                    && !f.controller.getInputControls().isHeldDown(com.player2.playerengine.automaton.api.utils.input.Input.SNEAK)
+                    && !f.controller.getExtraBaritoneSettings().isInteractionPaused(),
+                    "rj: on a job the shield is let go and her job goes on");
+            f.controller.getUserTaskChain().cancel(f.controller);
+            f.ticks(2);
+            require(shieldTick(f, aura, mob, 20.0F, false) && aura.isShielding(), "rj: idle again, she shields");
+            require(!shieldTick(f, aura, mob, 9.0F, false) && !aura.isShielding(), "rj: at 9 health she gets away instead");
+            require(!shieldTick(f, aura, mob, 20.0F, true) && !aura.isShielding(), "rj: retreating, no shield");
+            switchTo(f, false);
+            f.conversation.clearTtsCooldown();
+            say(f, "follow me", command("follow"), EMPTY);
+            f.ticks(5);
+            f.settle();
+            require(!shieldTick(f, aura, mob, 20.0F, false) && !aura.isShielding(), "rj: following, no shield");
+            require(struck(f).isEmpty(), "rj: never a strike");
+        }
+    }
+
+    /** Ticks until the predicate holds or the limit is reached; the number of ticks. */
+    private static int ticksUntil(AutonomyFixture f, int limit, java.util.function.BooleanSupplier done) throws Exception {
+        int ticks = 0;
+        while (!done.getAsBoolean() && ticks < limit) {
+            f.conversation.clearTtsCooldown();
+            f.ticks(1);
+            ticks++;
+        }
+        return ticks;
+    }
+
+    /**
+     * Round 6, joint review (Astra 8, Opus N1): her own goto that gets no nearer ends after 2 minutes with one result the
+     * model reads, and her next own decision comes as after any other ended job.
+     */
+    private static void herOwnWalkWithoutAWayEnds() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            meet(f);
+            turn(f, true, command("goto 500 64 500"));
+            require(f.controller.getUserTaskChain().getCurrentTask() != null, "rj: her own walk runs");
+            int ticks = ticksUntil(f, 3_000, () -> f.controller.getUserTaskChain().getCurrentTask() == null);
+            require(f.controller.getUserTaskChain().getCurrentTask() == null
+                    && ticks >= (int) com.player2.playerengine.tasks.movement.CustomBaritoneGoalTask.OWN_WALK_NO_PROGRESS_TICKS - 5,
+                    "rj: her own walk without a way ends after 2 minutes, here after " + ticks + " ticks");
+            f.settle();
+            List<String> lines = actionLines(f);
+            require(lines.get(0).startsWith("goto 500 64 500: failed: no way found to that place")
+                    && lines.stream().filter(line -> line.contains("no way found")).count() == 1,
+                    "rj: one result she reads: " + lines);
+            int before = f.chats().size();
+            f.transport.script(EMPTY, false);
+            ticksUntil(f, 1_000, () -> f.chats().size() > before);
+            require(f.chats().size() > before, "rj: her next own decision comes");
+        }
+    }
+
+    /** Round 6, joint review: her own long walk that keeps getting nearer goes on past 2 minutes. */
+    private static void herOwnLongWalkGoesOn() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            meet(f);
+            turn(f, true, command("goto 5000 64 0"));
+            for (int step = 1; step <= 6; step++) {
+                ticksUntil(f, 600, () -> false);
+                var at = new net.minecraft.world.phys.Vec3(step * 200, 64, 0);
+                AutonomyFixture.set(f.body, "position", at);
+                AutonomyFixture.set(f.body, "blockPosition", net.minecraft.core.BlockPos.containing(at));
+            }
+            require(f.controller.getUserTaskChain().getCurrentTask() != null && actionLines(f).stream()
+                    .noneMatch(line -> line.contains("no way found")), "rj: getting nearer, her walk goes on after 3 minutes");
+            say(f, "stop", command("stop"));
+            f.ticks(2);
+            require(f.controller.getUserTaskChain().getCurrentTask() == null && actionLines(f).stream()
+                    .noneMatch(line -> line.contains("no way found")), "rj: a stop ends it as before");
+        }
+    }
+
+    /** Round 6, joint review: a walk a player ordered goes on trying, as before. */
+    private static void aPlayersWalkGoesOnTrying() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            meet(f);
+            say(f, "go there", command("goto 500 64 500"));
+            ticksUntil(f, 3_000, () -> false);
+            require(f.controller.getUserTaskChain().getCurrentTask() != null && actionLines(f).stream()
+                    .noneMatch(line -> line.contains("no way found")), "rj: a player's walk goes on trying");
         }
     }
 
