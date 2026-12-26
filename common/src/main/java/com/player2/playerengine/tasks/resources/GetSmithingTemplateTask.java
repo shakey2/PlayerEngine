@@ -43,7 +43,8 @@ public class GetSmithingTemplateTask extends ResourceTask {
 
          if (this.chestloc != null) {
             this.setDebugState("Destroying Chest");
-            if (WorldHelper.isInteractableBlock(mod, this.chestloc)) {
+            // The known places can be out of date, and somebody may have built something else there.
+            if (WorldHelper.isInteractableBlock(mod, this.chestloc) && mod.getWorld().getBlockState(this.chestloc).is(Blocks.CHEST)) {
                return new DestroyBlockTask(this.chestloc);
             }
 

@@ -215,6 +215,10 @@ public class MovementDescend extends Movement {
          BlockPos fakeDest = new BlockPos(this.dest.getX() * 2 - this.src.getX(), this.dest.getY(), this.dest.getZ() * 2 - this.src.getZ());
          if (!playerFeet.equals(this.dest) && !playerFeet.equals(fakeDest)
             || !MovementHelper.isLiquid(this.ctx, this.dest) && !(this.ctx.entity().getY() - this.dest.getY() < 0.5)) {
+            if (this.openDoorsOnStep(state)) {
+               return state;
+            }
+
             double diffX = this.ctx.entity().getX() - (this.dest.getX() + 0.5);
             double diffZ = this.ctx.entity().getZ() - (this.dest.getZ() + 0.5);
             double ab = Math.sqrt(diffX * diffX + diffZ * diffZ);

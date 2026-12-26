@@ -38,6 +38,11 @@ public class GetToYTask extends CustomBaritoneGoalTask {
    }
 
    @Override
+   protected String orderedPlace() {
+      return "y " + this.yLevel;
+   }
+
+   @Override
    protected String toDebugString() {
       return "Going to y=" + this.yLevel + (this.dimension != null ? "in dimension" + this.dimension : "");
    }

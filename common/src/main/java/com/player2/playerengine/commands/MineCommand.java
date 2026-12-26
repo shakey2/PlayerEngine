@@ -141,6 +141,8 @@ public class MineCommand extends Command {
                     + o.lostDrops() + " drop(s) fell into water/void and could not be collected";
             case PARTIAL_PATH_MATERIAL -> "partial: mined " + o.mined() + " " + o.blockId()
                     + "; " + MineBlockTask.pathFailureForModel(o.reasonToken());
+            case PARTIAL_INVENTORY_FULL -> "partial: mined " + o.mined() + " " + o.blockId() + "; "
+                    + MineResultText.INVENTORY_FULL_NOTE;
             case PARTIAL_BLOCKS_SKIPPED, FAILED -> "could not mine " + o.blockId() + ": "
                     + readable(o.reasonToken()) + reachNote(o);
         };

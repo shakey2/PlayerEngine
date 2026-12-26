@@ -31,22 +31,22 @@ import net.minecraft.world.level.block.Blocks;
 
 /** The real pathfinder, the real protection and the real loot tables behind {@code mine_block}. Nothing is mined. */
 public final class MineRouteGameTests implements FabricGameTest {
-    /** Two rooms in bedrock with a passage of two planks between them. The companion is in one, the ore in the other. */
-    private static final BlockPos START = new BlockPos(1, 1, 3);
-    private static final BlockPos ORE = new BlockPos(6, 1, 3);
-    private static final List<BlockPos> PASSAGE = List.of(new BlockPos(4, 1, 3), new BlockPos(4, 2, 3));
+    /** Two rooms in bedrock with a passage of two melons between them. The companion is in one, the ore in the other. */
+    static final BlockPos START = new BlockPos(1, 1, 3);
+    static final BlockPos ORE = new BlockPos(6, 1, 3);
+    static final List<BlockPos> PASSAGE = List.of(new BlockPos(4, 1, 3), new BlockPos(4, 2, 3));
 
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 100, required = true)
     public void protectedBlocksAreNoWayThrough(GameTestHelper helper) throws Exception {
         try (Site site = new Site(helper)) {
-            check(site.probe().complete(), "the open planks: " + site.probe());
+            check(site.probe().complete(), "the open passage: " + site.probe());
             site.protection.add(site.dimension, site.at(ORE));
             check(site.probe().complete(), "a protected target was asked for by name: " + site.probe());
 
-            for (BlockPos plank : PASSAGE) site.protection.add(site.dimension, site.at(plank));
-            noWay(site, "through a player's planks");
-            for (BlockPos plank : PASSAGE) site.protection.remove(site.dimension, site.at(plank));
-            check(site.probe().complete(), "the planks are free again: " + site.probe());
+            for (BlockPos melon : PASSAGE) site.protection.add(site.dimension, site.at(melon));
+            noWay(site, "through a player's melons");
+            for (BlockPos melon : PASSAGE) site.protection.remove(site.dimension, site.at(melon));
+            check(site.probe().complete(), "the melons are free again: " + site.probe());
 
             check(site.protection.acquireHardLease("mine-route-test", site.dimension,
                     PASSAGE.stream().map(site::at).toList(), List.of()).acquired(), "no lease");
@@ -71,7 +71,7 @@ public final class MineRouteGameTests implements FabricGameTest {
                 check(result.search().nodes() <= limit, limit + " positions allowed, looked at " + result.search());
                 check(limit > 4 || !result.complete() && result.search().searches() == 3, "at the lowest limit " + result);
             }
-            for (BlockPos plank : PASSAGE) site.set(plank, Blocks.BEDROCK);
+            for (BlockPos melon : PASSAGE) site.set(melon, Blocks.BEDROCK);
             noWay(site, "through bedrock");
             var far = MinePathMaterialProbe.probe(site.controller(), site.at(START), site.at(ORE).offset(100_000, 0, 0),
                     200_000.0, 0, true, Set.of());
@@ -93,7 +93,7 @@ public final class MineRouteGameTests implements FabricGameTest {
             IPath path = site.path(START, START.offset(2, 0, 0));
             check(walks(task, path), "a free floor was refused");
             check(walks(task, path), "the second tick was refused");
-            site.set(ahead, Blocks.OAK_PLANKS);
+            site.set(ahead, Blocks.MELON);
             check(walks(task, path), "a block that belongs to nobody was refused");
             site.protection.add(site.dimension, site.at(ahead));
             check(!walks(task, path), "the walk goes on through a block that was placed a tick ago");
@@ -258,15 +258,15 @@ public final class MineRouteGameTests implements FabricGameTest {
         if (!ok) throw new AssertionError(message);
     }
 
-    private static final class Site implements AutoCloseable {
+    static final class Site implements AutoCloseable {
         private final GameTestHelper helper;
         private final String dimension;
-        private final MineTestBody body;
+        final MineTestBody body;
         private final Path files = Files.createTempDirectory("mine-route-game-test-");
         private final PlayerPlacedBlockStore protection;
         private final AutoCloseable installed;
 
-        private Site(GameTestHelper helper) throws Exception {
+        Site(GameTestHelper helper) throws Exception {
             this.helper = helper;
             dimension = helper.getLevel().dimension().location().toString();
             for (BlockPos pos : BlockPos.betweenClosed(0, 0, 0, 7, 4, 7)) {
@@ -274,7 +274,7 @@ public final class MineRouteGameTests implements FabricGameTest {
                         && pos.getZ() > 0 && pos.getZ() < 7;
                 set(pos, room ? Blocks.AIR : Blocks.BEDROCK);
             }
-            for (BlockPos plank : PASSAGE) set(plank, Blocks.OAK_PLANKS);
+            for (BlockPos melon : PASSAGE) set(melon, Blocks.MELON);
             set(ORE, Blocks.IRON_ORE);
             protection = PlayerPlacedBlockStore.forFarmAuthoritySelfTest(files, new EllieGPSMigrationService().prepare(files).createRuntime());
             installed = PlayerPlacedBlockStore.overrideForFarmAuthoritySelfTest(protection);
@@ -285,17 +285,17 @@ public final class MineRouteGameTests implements FabricGameTest {
             body.start();
         }
 
-        private com.player2.playerengine.PlayerEngineController controller() { return body.controller; }
+        com.player2.playerengine.PlayerEngineController controller() { return body.controller; }
 
-        private Baritone baritone() { return (Baritone) body.controller.getBaritone(); }
+        Baritone baritone() { return (Baritone) body.controller.getBaritone(); }
 
-        private BlockPos at(BlockPos inTheRoom) { return helper.absolutePos(inTheRoom); }
+        BlockPos at(BlockPos inTheRoom) { return helper.absolutePos(inTheRoom); }
 
-        private void set(BlockPos inTheRoom, Block block) {
+        void set(BlockPos inTheRoom, Block block) {
             helper.getLevel().setBlock(at(inTheRoom), block.defaultBlockState(), 2);
         }
 
-        private MinePathMaterialProbe.Result probe() {
+        MinePathMaterialProbe.Result probe() {
             return probe(MinePathMaterialProbe.SEARCH_NODES);
         }
 

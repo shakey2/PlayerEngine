@@ -130,7 +130,7 @@ public interface MovementHelper extends ActionCosts {
          if (settings.blocksToAvoid.get().contains(state.getBlock())) {
             return false;
          } else if (block instanceof DoorBlock || block instanceof FenceGateBlock) {
-            return block instanceof FenceGateBlock || DoorBlock.isWoodenDoor(state);
+            return block instanceof FenceGateBlock || DoorBlock.isWoodenDoor(state) || isWayThroughOpenDoor(bsi, x, y, z, state);
          } else if (block instanceof CarpetBlock) {
             return canWalkOn(bsi, x, y - 1, z, settings);
          } else if (block instanceof SnowLayerBlock) {
@@ -155,6 +155,14 @@ public interface MovementHelper extends ActionCosts {
       } else {
          return false;
       }
+   }
+
+   /** She can't turn an iron door. It is a way while it stands open and leads somewhere: open, it closes the other direction. */
+   private static boolean isWayThroughOpenDoor(BlockStateInterface bsi, int x, int y, int z, BlockState door) {
+      Direction out = door.getValue(DoorBlock.FACING);
+      return door.getValue(DoorBlock.OPEN)
+         && !isBlockNormalCube(bsi.get0(x + out.getStepX(), y, z + out.getStepZ()))
+         && !isBlockNormalCube(bsi.get0(x - out.getStepX(), y, z - out.getStepZ()));
    }
 
    static boolean fullyPassable(CalculationContext context, int x, int y, int z) {
@@ -325,8 +333,13 @@ public interface MovementHelper extends ActionCosts {
    }
 
    static double getMiningDurationTicks(CalculationContext context, int x, int y, int z, BlockState state, boolean includeFalling) {
+      return getMiningDurationTicks(context, x, y, z, state, includeFalling, false);
+   }
+
+   /** @param ordered this block is what she was told to break, and not one in her way */
+   static double getMiningDurationTicks(CalculationContext context, int x, int y, int z, BlockState state, boolean includeFalling, boolean ordered) {
       if (!canWalkThrough(context.bsi, x, y, z, state, context.baritone.settings())) {
-         if (!state.getFluidState().isEmpty()) {
+         if (!state.getFluidState().isEmpty() || !ordered && context.isMadeOrCarries(x, y, z, state)) {
             return 1000000.0;
          } else {
             double mult = context.breakCostMultiplierAt(x, y, z, state);
@@ -347,7 +360,7 @@ public interface MovementHelper extends ActionCosts {
                   if (includeFalling) {
                      BlockState above = context.get(x, y + 1, z);
                      if (above.getBlock() instanceof FallingBlock) {
-                        result += getMiningDurationTicks(context, x, y + 1, z, above, true);
+                        result += getMiningDurationTicks(context, x, y + 1, z, above, true, ordered);
                      }
                   }
 

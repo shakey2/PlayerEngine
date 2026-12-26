@@ -205,6 +205,10 @@ public class MovementAscend extends Movement {
          if (state.getStatus() != MovementStatus.RUNNING) {
             return state;
          } else if (!this.ctx.feetPos().equals(this.dest) && !this.ctx.feetPos().equals(this.dest.offset(this.getDirection().below()))) {
+            if (this.openDoorsOnStep(state)) {
+               return state;
+            }
+
             BlockState jumpingOnto = BlockStateInterface.get(this.ctx, this.positionToPlace);
             if (!MovementHelper.canWalkOn(this.ctx, this.positionToPlace, jumpingOnto)) {
                this.ticksWithoutPlacement++;

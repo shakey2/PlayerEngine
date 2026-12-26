@@ -32,11 +32,13 @@ import com.player2.playerengine.automaton.pathing.calc.AStarPathFinder;
 import com.player2.playerengine.automaton.pathing.calc.AbstractNodeCostSearch;
 import com.player2.playerengine.automaton.pathing.movement.CalculationContext;
 import com.player2.playerengine.automaton.pathing.movement.MovementHelper;
+import com.player2.playerengine.automaton.pathing.movement.OpenedDoorTracker;
 import com.player2.playerengine.automaton.pathing.path.PathExecutor;
 import com.player2.playerengine.automaton.utils.PathingCommandContext;
 import com.player2.playerengine.automaton.utils.pathing.Favoring;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -56,6 +58,7 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior 
    private boolean pausedThisTick;
    private boolean cancelRequested;
    private boolean calcFailedLastTick;
+   private volatile boolean shutIn;
    private volatile AbstractNodeCostSearch inProgress;
    private final Object pathCalcLock = new Object();
    private final Object pathPlanLock = new Object();
@@ -111,8 +114,19 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior 
       this.expectedSegmentStart = this.pathStart();
       this.baritone.getPathingControlManager().prePathingTick();
       this.tickPath();
+      this.closeDoorsBehind();
       this.ticksElapsedSoFar++;
       this.dispatchEvents();
+   }
+
+   private void closeDoorsBehind() {
+      if (!this.baritone.settings().closeDoorsBehindBot.get()) return;
+      List<BetterBlockPos> ahead = null;
+      if (this.current != null) {
+         List<BetterBlockPos> steps = this.current.getPath().positions();
+         ahead = steps.subList(Math.min(Math.max(0, this.current.getPosition()), steps.size()), steps.size());
+      }
+      OpenedDoorTracker.forBaritone(this.baritone).tick(this.ctx, ahead);
    }
 
    public void shutdown() {
@@ -327,6 +341,11 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior 
       return doIt;
    }
 
+   /** The last search looked at every place she can get to, and the goal wasn't among them. */
+   public boolean isShutIn() {
+      return this.shutIn;
+   }
+
    public boolean calcFailedLastTick() {
       return this.calcFailedLastTick;
    }
@@ -497,6 +516,7 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior 
          if (this.inProgress != pathfinder) return;
          try {
             if (pathfinder.isCancellationRequested()) return;
+            this.shutIn = pathfinder.stopCause() == AbstractNodeCostSearch.Stop.EXHAUSTED;
             Optional<PathExecutor> executor = calcResult.getPath().map(p -> new PathExecutor(this, p));
             if (this.current == null) {
                if (executor.isPresent()) {

@@ -91,6 +91,7 @@ public abstract class AbstractNodeCostSearch implements IPathFinder {
 
          PathCalculationResult var8;
          try {
+            this.context.searchStarts();
             IPath path = this.calculate0(primaryTimeout, failureTimeout).map(IPath::postProcess).orElse(null);
             if (this.cancelRequested) {
                return new PathCalculationResult(PathCalculationResult.Type.CANCELLATION);
@@ -126,6 +127,7 @@ public abstract class AbstractNodeCostSearch implements IPathFinder {
             PlayerEngine.LOGGER.error("Pathing exception: ", var12);
             return new PathCalculationResult(PathCalculationResult.Type.EXCEPTION);
          } finally {
+            this.context.searchEnds();
             this.isFinished = true;
          }
 

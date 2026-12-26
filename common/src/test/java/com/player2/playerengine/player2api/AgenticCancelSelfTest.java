@@ -78,14 +78,18 @@ public final class AgenticCancelSelfTest {
     private static final List<String> STOP_ANSWER = List.of("message.playerengine.agent.owner_stop_ack[Ada]");
     private static final String GATHERED = gathered(0, "nothing_there");
     private static final String REPAIRED = "message.playerengine.recovery.repair_succeeded";
-    /** What she is doing right now. The player reads it only if the last line is 1.5 s old, so a slow PC shows more. */
+    /**
+     * What she is doing right now. The player reads it only if the last line is 1.5 s old, so a slow PC shows more. And no
+     * way leads anywhere in this empty world.
+     */
     private static final List<String> DOING = List.of("message.playerengine.gather.started",
             "message.playerengine.gather.moving", "message.playerengine.gather.freeing_slot",
             "message.playerengine.storage_chest.searching", "message.playerengine.storage_chest.none_nearby",
             "message.playerengine.storage_chest.found", "message.playerengine.storage_chest.placing",
             "message.playerengine.storage_chest.verifying", "message.playerengine.tool.searching",
             "message.playerengine.tool.none_in_chests", "message.playerengine.tool.taking",
-            "message.playerengine.tool.crafting", "mining ", "breaking ", "collecting ");
+            "message.playerengine.tool.crafting", "message.playerengine.mine.step.",
+            "message.playerengine.path.no_route");
     /** The second line is the guard's own: there is nothing to scan in this empty world. */
     private static final List<String> GUARD_ANSWER = List.of("message.playerengine.autonomy.order_hero[Ada]",
             "message.playerengine.default_state.runtime.hero_scan_unavailable");

@@ -534,6 +534,11 @@ public final class AgenticDegradationSummary {
         if (reason != null && reason.startsWith("path_material_")) {
             return "mine partial: " + com.player2.playerengine.tasks.agentic.MineBlockTask.pathFailureForModel(reason);
         }
+        if (com.player2.playerengine.tasks.agentic.MineBlockTask.INVENTORY_FULL.equals(reason)) {
+            return "mine partial: mined " + Math.max(0, parseToken(progress, "mined=")) + " "
+                    + parseStringToken(progress, "block=") + "; "
+                    + com.player2.playerengine.tasks.agentic.MineResultText.INVENTORY_FULL_NOTE;
+        }
         if (reason == null) {
             reason = "";
         }

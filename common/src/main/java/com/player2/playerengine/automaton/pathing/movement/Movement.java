@@ -28,7 +28,9 @@ import com.player2.playerengine.automaton.api.utils.VecUtils;
 import com.player2.playerengine.automaton.api.utils.input.Input;
 import com.player2.playerengine.automaton.behavior.PathingBehavior;
 import com.player2.playerengine.automaton.utils.BlockStateInterface;
+import com.player2.playerengine.automaton.utils.InputOverrideHandler;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -37,6 +39,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
 public abstract class Movement implements IMovement, MovementHelper {
@@ -132,12 +137,22 @@ public abstract class Movement implements IMovement, MovementHelper {
          .ifPresent(rotation -> this.baritone.getLookBehavior().updateTarget(rotation, this.currentState.getTarget().hasToForceRotations()));
       this.baritone.getInputOverrideHandler().clearAllKeys();
       this.currentState.getInputStates().forEach((input, forced) -> this.baritone.getInputOverrideHandler().setInputForceState(input, forced));
+      if (this.currentState.getInputStates().getOrDefault(Input.CLICK_LEFT, false)) {
+         ((InputOverrideHandler)this.baritone.getInputOverrideHandler()).clickOnTheWay(this::isOrdered);
+      }
       this.currentState.getInputStates().clear();
       if (this.currentState.getStatus().isComplete()) {
          this.baritone.getInputOverrideHandler().clearAllKeys();
       }
 
       return this.currentState.getStatus();
+   }
+
+   /** Only what she was told to break may be made by somebody. A torch in the space she walks through costs the path nothing. */
+   private boolean isOrdered(BlockPos pos) {
+      CalculationContext context = ((PathingBehavior)this.baritone.getPathingBehavior()).secretInternalGetCalculationContext();
+      return context != null && Arrays.asList(this.positionsToBreak).contains(pos)
+         && context.isOrdered(pos.getX(), pos.getY(), pos.getZ(), BlockStateInterface.get(this.ctx, pos));
    }
 
    protected boolean prepared(MovementState state) {
@@ -288,5 +303,58 @@ public abstract class Movement implements IMovement, MovementHelper {
 
    public BlockPos[] toBreakAll() {
       return this.positionsToBreak;
+   }
+
+   protected boolean tryOpenDoors(MovementState state, BlockState bs, BetterBlockPos dest, BetterBlockPos src) {
+      if (bs.getBlock() instanceof DoorBlock) {
+         boolean notPassable = bs.getBlock() instanceof DoorBlock && !MovementHelper.isDoorPassable(this.ctx, dest, src);
+         boolean canOpen = DoorBlock.isWoodenDoor(bs);
+         if (notPassable && canOpen) {
+            // The bot is the opener: this door is a closed/blocking wooden door it is about to right-click.
+            // Record it so we can close it again once we've moved beyond (player-left-open doors are
+            // already passable and never reach this branch). Gated by the close-behind setting.
+            if (this.baritone.settings().closeDoorsBehindBot.get()) {
+               OpenedDoorTracker.forBaritone(this.baritone).recordOpened(this.ctx.world(), dest);
+            }
+            // Always aim at the door this tick so we keep "trying to open" (the movement re-enters this
+            // method every tick until the door is open, which is the retry loop). Only actually fire the
+            // right-click once the rotation has settled onto the door / it is reachable — otherwise the
+            // click lands in the air mid-stride and the door never opens, the movement makes no progress
+            // and PathExecutor eventually times it out. Mirrors the reachability gate the fence-gate
+            // branch below already uses (and the look-then-click pattern in Movement/MineProcess).
+            Rotation doorRot = RotationUtils.calcRotationFromVec3d(
+               this.ctx.headPos(), VecUtils.calculateBlockCenter(this.ctx.world(), dest.up()), this.ctx.entityRotations()
+            );
+            state.setTarget(new MovementState.MovementTarget(doorRot, true));
+            if (this.ctx.isLookingAt(dest) || this.ctx.isLookingAt(dest.up()) || this.ctx.entityRotations().isReallyCloseTo(doorRot)) {
+               state.setInput(Input.CLICK_RIGHT, true);
+            }
+            return true;
+         }
+      } else if (bs.getBlock() instanceof FenceGateBlock) {
+         BlockPos blocked = !MovementHelper.isGatePassable(this.ctx, dest.up(), src.up())
+            ? dest.up()
+            : (!MovementHelper.isGatePassable(this.ctx, dest, src) ? dest : null);
+         if (blocked != null) {
+            Optional<Rotation> rotation = RotationUtils.reachable(this.ctx, blocked);
+            if (rotation.isPresent()) {
+               if (this.baritone.settings().closeDoorsBehindBot.get()) {
+                  OpenedDoorTracker.forBaritone(this.baritone).recordOpened(this.ctx.world(), blocked);
+               }
+               state.setTarget(new MovementState.MovementTarget(rotation.get(), true)).setInput(Input.CLICK_RIGHT, true);
+               return true;
+            }
+         }
+      }
+
+      return false;
+   }
+
+   /** Opens the door or gate that a step up or down leads into or out of. */
+   protected boolean openDoorsOnStep(MovementState state) {
+      BetterBlockPos before = new BetterBlockPos(this.src.x, this.dest.y, this.src.z);
+      BetterBlockPos behind = new BetterBlockPos(this.dest.x, this.src.y, this.dest.z);
+      return this.tryOpenDoors(state, BlockStateInterface.get(this.ctx, this.dest), this.dest, before)
+         || this.tryOpenDoors(state, BlockStateInterface.get(this.ctx, this.src), this.src, behind);
    }
 }

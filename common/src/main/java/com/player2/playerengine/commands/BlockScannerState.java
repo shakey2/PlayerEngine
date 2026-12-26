@@ -171,10 +171,10 @@ public final class BlockScannerState {
                 minBuildHeight,
                 maxBuildHeight);
         WindowBounds previous = this.nearBounds;
-        boolean compatible = previous != null
-                && this.scannerEpoch == epoch
+        boolean sameWorld = previous != null
                 && this.worldIdentity == world
                 && this.dimensionKey.equals(dimension);
+        boolean compatible = sameWorld && this.scannerEpoch == epoch;
         boolean overlap = compatible && previous.overlaps(next);
         boolean rebuild = previous == null || !overlap;
         boolean farRebuild = previous != null && rebuild;
@@ -184,9 +184,10 @@ public final class BlockScannerState {
         }
 
         if (previous != null && (!compatible || rebuild)) {
-            // Advisory positions and blacklist decisions belong to one world/dimension epoch.
-            // A same-world far move deliberately retains them; an incompatible epoch cannot.
-            this.clearAdvisory();
+            // After a teleport the blocks she knows are still there, but another way may lead to them now.
+            if (!sameWorld) {
+                this.clearAdvisory();
+            }
             this.blacklist.clear();
             if (!compatible) {
                 this.cancelActiveProspect();
@@ -631,8 +632,7 @@ public final class BlockScannerState {
     public List<AdvisoryEntry> advisoryEntries(boolean includeBlacklisted) {
         ArrayList<AdvisoryEntry> entries = new ArrayList<>();
         for (AdvisoryEntry entry : this.advisoryByPosition.values()) {
-            if (entry.epoch() == this.scannerEpoch
-                    && (includeBlacklisted || !this.blacklist.contains(entry.packedPosition()))) {
+            if (includeBlacklisted || !this.blacklist.contains(entry.packedPosition())) {
                 entries.add(entry);
             }
         }

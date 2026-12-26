@@ -10,7 +10,9 @@ import com.player2.playerengine.automaton.api.entity.LivingEntityHungerManager;
 import com.player2.playerengine.automaton.api.entity.LivingEntityInteractionManager;
 import com.player2.playerengine.automaton.api.entity.LivingEntityInventory;
 import com.player2.playerengine.player2api.Character;
+import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.HumanoidArm;
@@ -24,6 +26,7 @@ final class MineTestBody extends LivingEntity implements IAutomatone, IInventory
     private final LivingEntityInteractionManager hands;
     private final LivingEntityInventory inventory;
     private final LivingEntityHungerManager hunger = new LivingEntityHungerManager();
+    final List<Component> said = new ArrayList<>();
     PlayerEngineController controller;
 
     MineTestBody(Level level) {
@@ -34,7 +37,9 @@ final class MineTestBody extends LivingEntity implements IAutomatone, IInventory
 
     void start() {
         controller = new PlayerEngineController(IBaritone.KEY.get(this),
-                new Character("mine-test", "Mine test", "Mine test", "", "", "", new String[0]), "mine-test", null);
+                new Character("mine-test", "Mine test", "Mine test", "", "", "", new String[0]), "mine-test", null) {
+            @Override public void reportAgenticProgress(Component line, boolean force) { said.add(line); }
+        };
     }
 
     @Override public LivingEntityInventory getLivingInventory() { return inventory; }

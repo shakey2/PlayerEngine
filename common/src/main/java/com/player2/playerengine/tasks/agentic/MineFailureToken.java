@@ -34,7 +34,7 @@ public final class MineFailureToken {
      */
     private static final Pattern SHORT = Pattern.compile("mined\\.(\\d{1,3})\\.(\\d{1,3})\\.([a-z].*)");
     private static final Pattern LOSS = Pattern.compile("(lost|no_drops)\\.(\\d{1,3})");
-    private static final List<String> SHORT_REASONS = List.of("range", "time", "early", "lost.1", "no_drops.1");
+    private static final List<String> SHORT_REASONS = List.of("range", "time", "early", "full", "lost.1", "no_drops.1");
     private static final String FAILED = "mining failed: ";
 
     private static final Pattern NUMBER = Pattern.compile("-?\\d+");
@@ -111,6 +111,7 @@ public final class MineFailureToken {
             case PARTIAL_DROPS_LOST -> "lost." + o.lostDrops();
             case PARTIAL_NO_DROPS -> "no_drops." + o.noDrops();
             case PARTIAL_TIMEOUT -> "time";
+            case PARTIAL_INVENTORY_FULL -> "full";
             case PARTIAL_RANGE_EXHAUSTED -> asked == 0 || o.reach() == null || o.reach().farther() == null
                     ? "range" : fartherOne(o.reach());
             default -> of(o);
@@ -143,6 +144,7 @@ public final class MineFailureToken {
                     case "range" -> Optional.of("no more of them within range" + (named ? ", move on to mine more" : ""));
                     case "time" -> Optional.of("the time for the job ran out, more of them may be left");
                     case "early" -> Optional.of("the job stopped early");
+                    case "full" -> Optional.of(MineResultText.INVENTORY_FULL_NOTE);
                     default -> modelText(reason).filter(text -> text.startsWith(FAILED))
                             .map(text -> text.substring(FAILED.length()));
                 };

@@ -1,5 +1,6 @@
 package com.player2.playerengine.tasks.agentic;
 
+import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.agentic.AgenticRunRegistry;
 import com.player2.playerengine.agentic.AgenticRunRegistry.DegradationLevel;
 import com.player2.playerengine.agentic.MaterialReservationService;
@@ -25,7 +26,6 @@ import com.player2.playerengine.tasks.construction.DestroyBlockTask;
 import com.player2.playerengine.tasks.movement.PickupDroppedItemTask;
 import com.player2.playerengine.util.ItemTarget;
 import com.player2.playerengine.util.MiningRequirement;
-import com.player2.playerengine.util.helpers.ItemHelper;
 import com.player2.playerengine.util.helpers.StorageHelper;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -37,6 +37,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
+import java.util.function.ToDoubleFunction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -103,6 +105,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         PARTIAL_DROPS_LOST,
         PARTIAL_PATH_MATERIAL,
         PARTIAL_BLOCKS_SKIPPED,
+        PARTIAL_INVENTORY_FULL,
         FAILED
     }
 
@@ -126,6 +129,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
      *       reached within the pickup budget (fell into water/void). The ore WAS destroyed, so this is still
      *       a partial SUCCESS with a visible degradation — never a failure.</li>
      *   <li>{@link #BLOCKS_SKIPPED} — matching blocks are left in range, but all of them were given up on.</li>
+     *   <li>{@link #INVENTORY_FULL} — a drop lies there, and nothing may be thrown away to make room for it.</li>
      * </ul>
      */
     private enum PartialCause {
@@ -133,7 +137,8 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         RANGE_EXHAUSTED,
         DROPS_UNREACHABLE,
         PATH_MATERIAL,
-        BLOCKS_SKIPPED
+        BLOCKS_SKIPPED,
+        INVENTORY_FULL
     }
 
     /** What the current target needs this tick. The order is the order of the checks; the first match wins. */
@@ -151,7 +156,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
     /**
      * What is known about the current target. While its chunk isn't ready, nothing about its block is.
      *
-     * @param sameBlock  the block that was chosen is still there
+     * @param sameBlock  the block that was chosen is still there, and no build has reserved it since
      * @param brokenAway the position holds another state now, and that is air or a plain fluid
      */
     record TargetFacts(boolean pendingHarvest, boolean chunkReady, boolean breakStarted, boolean sameBlock,
@@ -282,6 +287,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
      * constant is used deliberately.
      */
     private static final long PICKUP_BUDGET_MS = 10_000L;
+    public static final String INVENTORY_FULL = "mine_inventory_full";
 
     private long startMs;
     private long settleStartMs = -1L;
@@ -373,6 +379,8 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
     static final int MAX_VEIN = 64;
     /** A pickaxe is fetched from no farther than before, whatever the reach of the mine. */
     private static final double TOOL_SEARCH_RADIUS = 32.0;
+    /** Blocks are left, but another companion digs each of them: a look every second until one is free. */
+    static final int SHARED_WAIT_TICKS = 20;
     private static final AtomicLong REQUEST_IDS = new AtomicLong();
 
     /** Marks this task's entries in the controller's skip list. */
@@ -380,6 +388,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
     /** One per chosen target; it survives a transient suspend. */
     private MineBlockProgressLimit progressLimit;
     private int chunkWaitTicks;
+    private int sharedWaitTicks;
     private int stockWaitTicks;
     private int breakPathFailures;
     private int rejections;
@@ -635,9 +644,19 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
             }
         }
         if (resuming) forgetWalk();
+        if (activePos != null && pendingHarvestSequence < 0 && !targetBlocks.isEmpty()) {
+            boolean settled = materialCheckpoint == null || materialCheckpoint.pending() == null;
+            if (settled && claims().isTargetOfAnother(self(), activePos, gameTime())) {
+                if (materialCheckpoint != null) settleMaterial();
+                releaseTarget(null); // Somebody took it over during the pause.
+                phase = Phase.RESOLVING;
+            } else {
+                claimVein();
+            }
+        }
         if (activePos != null && pendingHarvestSequence < 0) installPathScopes();
         setDebugState(phase.name());
-        report("mining " + describeTarget(), false);
+        report("start", false, MineSkipReport.blockName(params.blockId()));
     }
 
     @Override
@@ -658,6 +677,12 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         }
         if (recoveryRemainingActiveTicks != Long.MAX_VALUE) {
             recoveryRemainingActiveTicks--;
+        }
+        if (!keepVein()) {
+            controller.log("[Agentic] mine_block: a nearer companion took " + activePos.toShortString() + " over");
+            stopBreaking();
+            releaseTarget(null);
+            return null;
         }
 
         // Overall timeout: partial-success if any block was mined, else a hard failure.
@@ -893,7 +918,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         acquireChild = new ToolAcquisitionTask(requirement, new MineBlockParams(params.blockId(), params.maxBlocks(),
                 Math.min(params.radius(), TOOL_SEARCH_RADIUS), params.timeoutSeconds(),
                 params.toolAcquireMaxContainers(), params.toolAcquireClimbBudget()), runState, ledger);
-        report("getting a " + tierWord() + " pickaxe before mining...", false);
+        report("get_tool", false, requirement.getMinimumPickaxe().getDescription());
         setDebugState(phase.name());
         return acquireChild;
     }
@@ -910,12 +935,15 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
             setDebugState(phase.name());
             return null;
         }
-        Optional<BlockPos> nearest = rejections >= MAX_REJECTIONS ? Optional.empty() : getClosestBlock(true);
+        if (sharedWaitTicks > 0 && --sharedWaitTicks > 0) return null;
+        Optional<BlockPos> nearest = rejections >= MAX_REJECTIONS ? Optional.empty() : chooseBlock();
         if (nearest.isEmpty()) {
-            endWithoutTarget();
+            releaseVein(); // She may wait for others now, and they must not wait for her.
+            if (sharedWaitTicks == 0) endWithoutTarget();
             return null;
         }
         this.activePos = nearest.get();
+        claimVein();
         ResourceLocation activeId = BuiltInRegistries.BLOCK.getKey(
                 MinePathMaterialProbe.liveState(controller, activePos).getBlock());
         this.activeBlockId = activeId != null ? activeId.toString() : null;
@@ -935,9 +963,64 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         return null;
     }
 
+    /**
+     * A vein that nobody works on, else a block that nobody has chosen, else one that its companion is still farther away
+     * from. Waits while there are only blocks that others dig.
+     */
+    private Optional<BlockPos> chooseBlock() {
+        MineVeinClaims claims = claims();
+        long now = gameTime();
+        if (!claims.othersWork(self(), now)) return getClosestBlock(true, pos -> true);
+        Optional<BlockPos> found = getClosestBlock(true, pos -> !claims.isVeinOfAnother(self(), pos, now));
+        if (found.isEmpty()) found = getClosestBlock(true, pos -> !claims.isTargetOfAnother(self(), pos, now));
+        if (found.isEmpty()) found = getClosestBlock(true, pos -> claims.mayTakeOver(self(), pos, away(pos), now));
+        if (found.isEmpty() && getClosestBlock(true, pos -> true).isPresent()) {
+            sharedWaitTicks = SHARED_WAIT_TICKS;
+            setDebugState("WAITING_FOR_OTHERS");
+        }
+        return found;
+    }
+
+    private void claimVein() {
+        claims().claim(self(), activePos, vein(activePos), away(activePos), gameTime());
+    }
+
+    /**
+     * False when a nearer companion has taken over the block that she was still on her way to. Between two targets nothing
+     * is kept up, so that a claim ends by itself.
+     */
+    private boolean keepVein() {
+        if (activePos == null) return true;
+        boolean onTheWay = pendingHarvestSequence < 0 && materialCheckpoint == null
+                && (phase == Phase.PROBING_PATH || phase == Phase.APPROACHING || phase == Phase.BREAKING)
+                && !activePos.equals(live.breakSight().pos());
+        claims().keep(self(), onTheWay ? away(activePos) : 0.0, gameTime());
+        return !onTheWay || !claims().isTargetOfAnother(self(), activePos, gameTime());
+    }
+
+    private double away(BlockPos pos) {
+        return Math.sqrt(controller.getPlayer().blockPosition().distSqr(pos));
+    }
+
+    private void releaseVein() {
+        if (controller != null && controller.getPlayer() != null) claims().release(self());
+    }
+
+    private MineVeinClaims claims() {
+        return MineVeinClaims.of(controller.getWorld());
+    }
+
+    private UUID self() {
+        return controller.getPlayer().getUUID();
+    }
+
+    private long gameTime() {
+        return controller.getWorld().getGameTime();
+    }
+
     /** Nothing can be chosen, or too many targets in a row were given up. */
     private void endWithoutTarget() {
-        boolean skippedInRange = lastGivenUp == null && getClosestBlock(false).isPresent();
+        boolean skippedInRange = lastGivenUp == null && getClosestBlock(false, pos -> true).isPresent();
         String result = resultWithoutTarget(lastGivenUp, skippedInRange, mined() > 0);
         if (result.endsWith("_in_range")) reach = findReach();
         if (result.startsWith("path_material_")) {
@@ -958,8 +1041,9 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
      * rather than extending {@code MineAndCollectTask}.
      *
      * @param useSkips false ignores the skip list and leaves the count of earlier skips as it was
+     * @param free     what other companions leave to her
      */
-    private Optional<BlockPos> getClosestBlock(boolean useSkips) {
+    private Optional<BlockPos> getClosestBlock(boolean useSkips, Predicate<BlockPos> free) {
         MineTargetSkipList skips = this.controller.getMineTargetSkipList();
         Vec3 origin = this.controller.getPlayer().position();
         if (searchCentre == null) searchCentre = origin;
@@ -970,6 +1054,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         Optional<BlockPos> found = this.controller.getBlockScanner().getNearestBlock(
                 origin,
                 check -> withinRadius(searchCentre, check, params.radius())
+                        && free.test(check)
                         && MinePathMaterialProbe.loaded(this.controller.getWorld(), check)
                         && workable.test(check)
                         && !this.controller.getBlockScanner().isUnreachable(check)
@@ -1081,7 +1166,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         if (pending || !ready) return new TargetFacts(pending, ready, breakChild != null, false, false, false, false);
         BlockState state = MinePathMaterialProbe.liveState(controller, activePos);
         boolean sameId = activeBlockId.equals(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString());
-        boolean sameBlock = sameId && targetBlocks.contains(state.getBlock());
+        boolean sameBlock = sameId && targetBlocks.contains(state.getBlock()) && !live.reserved(activePos);
         boolean routeFailed = sameBlock && breakChild != null
                 && (breakChild.pathFailed() || breakChild.stopped() || breakChild.isFinished());
         return new TargetFacts(false, true, breakChild != null, sameBlock, !sameId && brokenAway(state),
@@ -1179,6 +1264,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
     }
 
     private void releaseTarget(String result) {
+        releaseVein();
         lastGivenUp = result;
         activePos = null;
         activeBlockId = null;
@@ -1267,7 +1353,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
             tellGivenUp();
             breakChild = live.newBreakChild(
                     activePos, () -> ++breakPathFailures >= MAX_BREAK_PATH_FAILURES);
-            report("breaking " + blockNameAt(activePos), false);
+            report("breaking", false, blockNameAt(activePos));
             setDebugState(phase.name() + "@" + activePos.toShortString());
         }
         return breakChild;
@@ -1302,8 +1388,8 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
             usedWrongTool = false;
             clearPickupState();
             activePos = null;
-            report("broke " + describeTarget() + " but my " + tierWord()
-                    + " tool isn't strong enough — got no drops.", true);
+            report("no_drops", true, MineSkipReport.blockName(params.blockId()),
+                    requirement.getMinimumPickaxe().getDescription());
             updateProgress();
             this.phase = Phase.FINDING_BLOCK;
             setDebugState(phase.name());
@@ -1311,20 +1397,23 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         }
 
         // Correct tool: prefer the nearby drop (copy the MineOrCollectTask prefer-drop loop).
-        Vec3 origin = this.controller.getPlayer().position();
         if (pickupChild == null) {
             // The nearest drop of this break (a wrong-tool break is handled above, so the drop is whatever the loot
             // table produced). The stone that was dug away before it lies around here too.
             double pickupRadius = Math.min(8.0, params.radius());
-            // She breaks blocks within reach, but a fight can end far away. The drop lies at the block then, not around her.
-            if (activePos != null && !activePos.closerToCenterThan(origin, 6.0)) origin = Vec3.atCenterOf(activePos);
-            Vec3 around = origin;
+            // A fight can end far from the block, and water carries a drop along, often with her behind it: around both.
+            Vec3 her = this.controller.getPlayer().position();
+            Vec3 block = activePos == null ? her : Vec3.atCenterOf(activePos);
+            ToDoubleFunction<ItemEntity> distance = e -> Math.min(e.distanceToSqr(her), e.distanceToSqr(block));
             Set<Item> usual = usualDrops();
+            // An older pile of the same item is only taken for the drop when nothing as young as the break is there.
             Optional<ItemEntity> nearby = this.controller.getEntityTracker()
-                    .getItemDropsWithin(around, pickupRadius, e -> !e.isRemoved() && fromThisBreak(usual, e))
+                    .getItemDropsWithin(block, pickupRadius + Math.sqrt(her.distanceToSqr(block)), e -> !e.isRemoved()
+                            && distance.applyAsDouble(e) <= pickupRadius * pickupRadius && fromThisBreak(usual, e))
                     .stream()
                     .min(java.util.Comparator.comparing((ItemEntity e) -> !usual.contains(e.getItem().getItem()))
-                            .thenComparingDouble(e -> e.distanceToSqr(around)));
+                            .thenComparing(e -> !asYoungAsTheBreak(e))
+                            .thenComparingDouble(distance));
             ticksSinceBreak++;
             if (nearby.isEmpty()) {
                 // Nothing left to pick up for this break — settle briefly, then continue mining.
@@ -1348,6 +1437,10 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
             ItemEntity target = nearby.get();
             Item item = target.getItem().getItem();
             int count = Math.max(1, target.getItem().getCount());
+            if (!live.roomFor(target.getItem())) {
+                endWithFullInventory(item, count);
+                return null;
+            }
             // Capture the ground-truth pickup baseline BEFORE the child runs. Because the pickup child is
             // infinite and never self-finishes, collection is detected below from the inventory delta of
             // this exact item — NOT from the child stopping. pickupTarget corroborates void/destroyed vs.
@@ -1358,8 +1451,8 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
             pickupTarget = target;
             if (runState != null) runState.setMineDropBaseline(pickupPreCount);
             observeHarvestOutput(item, count);
-            pickupChild = new PickupDroppedItemTask(new ItemTarget(item, count), true);
-            report("collecting " + ItemHelper.stripItemName(item) + " drop", false);
+            pickupChild = pickup(target, new ItemTarget(item, count));
+            report("collecting", false, item.getDescription());
             setDebugState(phase.name() + ":pickup");
             return pickupChild;
         }
@@ -1416,6 +1509,10 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
                 if (!pickupChild.stopped()) {
                     pickupChild.stop(this);
                 }
+                if (!gone && pickupTarget != null && !live.roomFor(pickupTarget.getItem())) {
+                    endWithFullInventory(pickupItem, Math.max(1, pickupExpected)); // It filled up on the way.
+                    return null;
+                }
                 finishHarvestReceipt(
                         HarvestStatus.LOST_OUTPUT,
                         itemId(pickupItem),
@@ -1457,6 +1554,26 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         return null;
     }
 
+    /** Goes to the drop that was chosen, not to an older pile that lies nearer. When it joined another one, that one counts. */
+    private static PickupDroppedItemTask pickup(ItemEntity chosen, ItemTarget item) {
+        return new PickupDroppedItemTask(item, true) {
+            @Override
+            protected Optional<ItemEntity> getClosestTo(PlayerEngineController mod, Vec3 pos) {
+                return isValid(mod, chosen) ? Optional.of(chosen) : super.getClosestTo(mod, pos);
+            }
+        };
+    }
+
+    /** The drop stays where it is. Every further block would only add another one. */
+    private void endWithFullInventory(Item item, int count) {
+        finishHarvestReceipt(HarvestStatus.LOST_OUTPUT, itemId(item), count);
+        clearPickupState();
+        activePos = null;
+        activeBlockId = null;
+        updateProgress();
+        finishPartial("inventory full", PartialCause.INVENTORY_FULL);
+    }
+
     /** No drop lies there. She may have seen it before a fight: then she has it by now, or it is lost. */
     private void finishDropNotSeen() {
         var seen = pendingHarvestSequence < 0 ? null : harvestReceipts.get(pendingHarvestSequence);
@@ -1474,14 +1591,16 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
     }
 
     private void reportLostDrop(boolean gone) {
-        report("broke " + describeTarget() + " but the drop is unreachable ("
-                + (gone ? "gone — destroyed or taken by another entity" : "fell into water/void")
-                + ") — lost the drop, moving on.", true);
+        report(gone ? "drop_gone" : "drop_unreachable", true, MineSkipReport.blockName(params.blockId()));
     }
 
     /** An item that this block leaves behind, or anything as young as the break: a mod may have changed the loot. */
     private boolean fromThisBreak(Set<Item> usual, ItemEntity drop) {
-        return usual.contains(drop.getItem().getItem()) || drop.getAge() <= ticksSinceBreak + 2;
+        return usual.contains(drop.getItem().getItem()) || asYoungAsTheBreak(drop);
+    }
+
+    private boolean asYoungAsTheBreak(ItemEntity drop) {
+        return drop.getAge() <= ticksSinceBreak + 2;
     }
 
     private Set<Item> usualDrops() {
@@ -1804,8 +1923,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
             }
             movement.resetBlockCache();
             boolean places = !known && i == current && !movement.toPlace(context.bsi).isEmpty();
-            if (places || movement.toBreak(context.bsi).stream()
-                    .anyMatch(pos -> context.isProtected(pos.getX(), pos.getY(), pos.getZ()))) {
+            if (places || movement.toBreak(context.bsi).stream().anyMatch(context::mustStay)) {
                 controller.log("[Agentic] mine_block: walk refused, the step to " + step.getDest().toShortString()
                         + (places ? " needs a placed block" : " breaks a protected block"));
                 return false;
@@ -1868,11 +1986,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
             terminatePathFailure(returnedStock.available() ? "path_material_stock_short" : returnedStock.reason());
             return null;
         }
-        pathAcquired += materialCheckpoint.acquired();
-        pathExcavated += materialCheckpoint.excavated();
-        materialCheckpoint = null;
-        materialChild = null;
-        releaseMaterialEvidence();
+        settleMaterial();
         phase = Phase.PROBING_PATH;
         routeGeneration++;
         probeFailures = 0;
@@ -1881,6 +1995,15 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
                 "message.playerengine.mine.path_material_resume", pathAcquired), true);
         recordProgress();
         return null;
+    }
+
+    /** Counts what the trip for path material brought, and ends it. */
+    private void settleMaterial() {
+        pathAcquired += materialCheckpoint.acquired();
+        pathExcavated += materialCheckpoint.excavated();
+        materialCheckpoint = null;
+        materialChild = null;
+        releaseMaterialEvidence();
     }
 
     /** While path material is gathered, every change ends the run: the material belongs to this one target. */
@@ -1921,8 +2044,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
 
     /** Asked on every tick of a dig: a block can become protected after its path was admitted. */
     private boolean mayHit(BlockPos pos) {
-        return pos.equals(activePos) || !new CalculationContext(controller.getBaritone())
-                .isProtected(pos.getX(), pos.getY(), pos.getZ());
+        return pos.equals(activePos) || !new CalculationContext(controller.getBaritone()).mustStay(pos);
     }
 
     private boolean admitPath(IPath path) {
@@ -2154,6 +2276,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
     private void finishDone() {
         this.phase = Phase.DONE;
         this.finished = true;
+        releaseVein();
         this.outcome = newOutcome(OutcomeKind.CLEAN_SUCCESS, mined(), 0, 0, targetLabel(), null);
         recordProgress();
         // Clean success: no degradation set, factual count only (AgenticDegradationSummary mine arm
@@ -2166,7 +2289,11 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
     private void finishPartial(String message, PartialCause cause) {
         this.phase = Phase.PARTIAL;
         this.finished = true; // PARTIAL maps to a SUCCEEDED step with a visible degradation note.
-        if (minedNoDrops > 0) {
+        releaseVein();
+        if (cause == PartialCause.INVENTORY_FULL) {
+            this.outcome = newOutcome(OutcomeKind.PARTIAL_INVENTORY_FULL, mined(), minedNoDrops, lostDrops,
+                    targetLabel(), INVENTORY_FULL);
+        } else if (minedNoDrops > 0) {
             // No-drops degradation always wins regardless of why we stopped iterating.
             this.outcome = newOutcome(OutcomeKind.PARTIAL_NO_DROPS, mined(), minedNoDrops, lostDrops,
                     targetLabel(), "incorrect_tool_no_drops");
@@ -2199,7 +2326,9 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
             // no-drops case wins regardless of why iteration stopped; otherwise the cause picks the
             // truthful token (timeout vs relocate-to-mine-more). AgenticDegradationSummary.mineClause()
             // humanizes each token into an actionable model clause.
-            if (minedNoDrops > 0) {
+            if (cause == PartialCause.INVENTORY_FULL) {
+                runState.setMineDegraded(DegradationLevel.PARTIAL, INVENTORY_FULL);
+            } else if (minedNoDrops > 0) {
                 runState.setMineDegraded(DegradationLevel.PARTIAL, "incorrect_tool_no_drops");
             } else if (cause == PartialCause.DROPS_UNREACHABLE || lostDrops > 0) {
                 runState.setMineDegraded(DegradationLevel.PARTIAL, "drops_unreachable");
@@ -2311,6 +2440,7 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
 
     @Override
     public void afterChildrenStopped() {
+        releaseVein(); // After every pause, stop and failure.
         materialChild = null;
         clearPathScopes();
         approachChild = null;
@@ -2362,30 +2492,21 @@ public final class MineBlockTask extends Task implements TransientlyResumableTas
         return requirement.name().toLowerCase(Locale.ROOT);
     }
 
-    private String describeTarget() {
-        return targetLabel();
-    }
-
     private String targetLabel() {
         String raw = params.blockId();
         return raw != null ? raw : "block";
     }
 
-    private String blockNameAt(BlockPos pos) {
-        try {
-            Block block = this.controller.getWorld().getBlockState(pos).getBlock();
-            ResourceLocation id = BuiltInRegistries.BLOCK.getKey(block);
-            return id != null ? id.getPath() : describeTarget();
-        } catch (Exception e) {
-            return describeTarget();
-        }
+    private Component blockNameAt(BlockPos pos) {
+        return MinePathMaterialProbe.liveState(controller, pos).getBlock().getName();
     }
 
     /** Player-facing progress note via the controller seam; suppressed once the run is terminal. */
-    private void report(String message, boolean milestone) {
+    private void report(String step, boolean milestone, Object... args) {
         if (runState != null && runState.isTerminal()) {
             return;
         }
-        this.controller.reportAgenticProgress(message, milestone);
+        this.controller.reportAgenticProgress(
+                Component.translatable("message.playerengine.mine.step." + step, args), milestone);
     }
 }

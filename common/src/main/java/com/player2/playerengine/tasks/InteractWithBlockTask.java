@@ -66,6 +66,7 @@ public class InteractWithBlockTask extends Task {
       Blocks.SWEET_BERRY_BUSH
    };
    private Task unstuckTask = null;
+   private boolean shimmied = false;
    private InteractWithBlockTask.ClickResponse cachedClickStatus = InteractWithBlockTask.ClickResponse.CANT_REACH;
    private int waitingForClickTicks = 0;
 
@@ -227,7 +228,7 @@ public class InteractWithBlockTask extends Task {
    }
 
    private Task getFenceUnstuckTask() {
-      return new SafeRandomShimmyTask();
+      return SafeRandomShimmyTask.brief();
    }
 
    @Override
@@ -263,6 +264,14 @@ public class InteractWithBlockTask extends Task {
          mod.getInputControls().release(Input.MOVE_FORWARD);
       }
 
+      if (SafeRandomShimmyTask.isOver(this.unstuckTask)) {
+         // It didn't help. The task gets its turn again, and after that whatever it does when it finds no way.
+         this.unstuckTask = null;
+         this.shimmied = true;
+         this.moveChecker.reset();
+         this.stuckCheck.reset();
+      }
+
       if (this.unstuckTask != null && this.unstuckTask.isActive() && !this.unstuckTask.isFinished() && this.stuckInBlock(mod) != null) {
          this.setDebugState("Getting unstuck from block.");
          this.stuckCheck.reset();
@@ -271,7 +280,8 @@ public class InteractWithBlockTask extends Task {
          return this.unstuckTask;
       } else {
          if (!this.moveChecker.check(mod) || !this.stuckCheck.check(mod)) {
-            BlockPos blockStuck = this.stuckInBlock(mod);
+            BlockPos blockStuck = this.shimmied ? null : this.stuckInBlock(mod);
+            this.shimmied = false;
             if (blockStuck != null) {
                this.unstuckTask = this.getFenceUnstuckTask();
                return this.unstuckTask;

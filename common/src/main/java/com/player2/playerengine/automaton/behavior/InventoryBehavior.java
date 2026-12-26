@@ -22,6 +22,7 @@ import com.player2.playerengine.automaton.api.entity.IInventoryProvider;
 import com.player2.playerengine.automaton.api.entity.LivingEntityInventory;
 import com.player2.playerengine.automaton.api.entity.LivingEntityPlacementContext;
 import com.player2.playerengine.automaton.utils.ToolSet;
+import com.player2.playerengine.structureprotection.MadeBlocks;
 import java.util.ArrayList;
 import java.util.OptionalInt;
 import java.util.Random;
@@ -141,8 +142,7 @@ public final class InventoryBehavior extends Behavior {
       NonNullList<ItemStack> invy = inventory.main;
 
       for (int i = 0; i < invy.size(); i++) {
-         if (this.permittedThrowaway(invy.get(i))
-               && this.baritone.settings().acceptableThrowawayItems.get().contains(invy.get(i).getItem())) {
+         if (this.permittedThrowaway(invy.get(i)) && this.isPathMaterial(invy.get(i))) {
             return i;
          }
       }
@@ -172,7 +172,13 @@ public final class InventoryBehavior extends Behavior {
    }
 
    public boolean hasGenericThrowaway() {
-      return this.throwaway(false, stack -> this.baritone.settings().acceptableThrowawayItems.get().contains(stack.getItem()));
+      return this.throwaway(false, this::isPathMaterial);
+   }
+
+   /** On the list, and no block that counts as made by somebody: once placed, no path of hers would remove it again. */
+   private boolean isPathMaterial(ItemStack stack) {
+      return this.baritone.settings().acceptableThrowawayItems.get().contains(stack.getItem())
+         && !MadeBlocks.isMadeItem(this.baritone.settings(), this.ctx.world(), stack);
    }
 
    public boolean selectThrowawayForLocation(boolean select, int x, int y, int z) {
@@ -214,7 +220,7 @@ public final class InventoryBehavior extends Behavior {
          return maybe != null
                && this.throwaway(select, stack -> stack.getItem() instanceof BlockItem && ((BlockItem)stack.getItem()).getBlock().equals(maybe.getBlock()))
             ? true
-            : this.throwaway(select, stack -> this.baritone.settings().acceptableThrowawayItems.get().contains(stack.getItem()));
+            : this.throwaway(select, this::isPathMaterial);
       }
    }
 

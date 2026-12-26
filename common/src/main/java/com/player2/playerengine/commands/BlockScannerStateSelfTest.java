@@ -97,10 +97,16 @@ public final class BlockScannerStateSelfTest {
                 BlockScannerState.AdvisoryOrigin.NEAR_OBSERVED, 1L, 1L);
         BlockScannerState.ProspectLease farLease = farState.requestOrRefreshProspect(
                 null, 1L, List.of("minecraft:stone"), 1L, 0L, 1);
-        farState.updateNearWindow(1L, farWorld, "minecraft:overworld", 100, 64, 100);
-        require(farState.advisorySize() == 0
-                        && farLease.status() == BlockScannerState.ProspectTerminal.CANCELLED,
-                "a same-world far rebuild purges advisory history and cancels prospect authority");
+        farState.blacklist(BlockPos.asLong(0, 64, 0));
+        // The scanner counts its epoch up for a far move.
+        farState.updateNearWindow(2L, farWorld, "minecraft:overworld", 100, 64, 100);
+        require(farState.advisoryPositions(Blocks.STONE, false).equals(List.of(BlockPos.asLong(0, 64, 0)))
+                        && farState.advisoryEntries(false).size() == 1,
+                "a teleport in the same world keeps the blocks she knows, and gives unreachable ones another chance");
+        require(farLease.status() == BlockScannerState.ProspectTerminal.CANCELLED,
+                "a same-world far rebuild cancels prospect authority");
+        farState.updateNearWindow(3L, farWorld, "minecraft:the_nether", 100, 64, 100);
+        require(farState.advisorySize() == 0, "another dimension purges advisory history");
     }
 
     private static void overlapDifferenceSets() {

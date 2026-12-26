@@ -55,6 +55,7 @@ public class TimeoutWanderTask extends Task implements ITaskRequiresGrounded {
    private Vec3 origin;
    private boolean forceExplore;
    private Task unstuckTask = null;
+   private boolean shimmied = false;
    private int failCounter;
    private double wanderDistanceExtension;
 
@@ -196,7 +197,7 @@ public class TimeoutWanderTask extends Task implements ITaskRequiresGrounded {
    }
 
    private Task getFenceUnstuckTask() {
-      return new SafeRandomShimmyTask();
+      return SafeRandomShimmyTask.brief();
    }
 
    @Override
@@ -263,6 +264,14 @@ public class TimeoutWanderTask extends Task implements ITaskRequiresGrounded {
          mod.getInputControls().release(Input.MOVE_FORWARD);
       }
 
+      if (SafeRandomShimmyTask.isOver(this.unstuckTask)) {
+         // It didn't help. The task gets its turn again, and after that whatever it does when it finds no way.
+         this.unstuckTask = null;
+         this.shimmied = true;
+         this.progressChecker.reset();
+         this.stuckCheck.reset();
+      }
+
       if (this.unstuckTask != null && this.unstuckTask.isActive() && !this.unstuckTask.isFinished() && this.stuckInBlock(mod) != null) {
          this.setDebugState("Getting unstuck from block.");
          this.stuckCheck.reset();
@@ -283,7 +292,8 @@ public class TimeoutWanderTask extends Task implements ITaskRequiresGrounded {
                }
             }
 
-            BlockPos blockStuck = this.stuckInBlock(mod);
+            BlockPos blockStuck = this.shimmied ? null : this.stuckInBlock(mod);
+            this.shimmied = false;
             if (blockStuck != null) {
                this.failCounter++;
                this.unstuckTask = this.getFenceUnstuckTask();

@@ -183,6 +183,7 @@ public final class MineBlockProgressSelfTest {
         fellShort(OutcomeKind.PARTIAL_TIMEOUT, "timeout", none, null, "time", "ran out, more of them may be left");
         fellShort(OutcomeKind.PARTIAL_DROPS_LOST, "drops_unreachable", none, null, "lost.1", "1 drop(s) could not be reached");
         fellShort(OutcomeKind.PARTIAL_NO_DROPS, "incorrect_tool_no_drops", none, null, "no_drops.2", "2 of them gave no drops");
+        fellShort(OutcomeKind.PARTIAL_INVENTORY_FULL, MineBlockTask.INVENTORY_FULL, none, null, "full", "the inventory is full");
         fellShort(OutcomeKind.PARTIAL_BLOCKS_SKIPPED, MineSkipReport.REASON, new MineSkipReport(0, 0, 4, 2), null,
                 "mine_route_unknown.4", "couldn't work out a way to 4 ");
         fellShort(OutcomeKind.PARTIAL_BLOCKS_SKIPPED, MineSkipReport.REASON, new MineSkipReport(3, 5, 4, 0), null,

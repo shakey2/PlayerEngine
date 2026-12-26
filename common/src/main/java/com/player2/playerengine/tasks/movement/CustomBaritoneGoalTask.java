@@ -40,6 +40,7 @@ public abstract class CustomBaritoneGoalTask extends Task implements ITaskRequir
       Blocks.SWEET_BERRY_BUSH
    };
    private Task unstuckTask = null;
+   private boolean shimmied = false;
 
    public CustomBaritoneGoalTask(boolean wander) {
       this.wander = wander;
@@ -107,7 +108,7 @@ public abstract class CustomBaritoneGoalTask extends Task implements ITaskRequir
 
    /** May return null when a mutation-owning task must forbid the manual attack fallback. */
    protected Task getFenceUnstuckTask() {
-      return new SafeRandomShimmyTask();
+      return SafeRandomShimmyTask.brief();
    }
 
    @Override
@@ -142,6 +143,14 @@ public abstract class CustomBaritoneGoalTask extends Task implements ITaskRequir
          controls.release(Input.MOVE_FORWARD);
       }
 
+      if (SafeRandomShimmyTask.isOver(this.unstuckTask)) {
+         // It didn't help. The task gets its turn again, and after that whatever it does when it finds no way.
+         this.unstuckTask = null;
+         this.shimmied = true;
+         this.checker.reset();
+         this.stuckCheck.reset();
+      }
+
       if (this.unstuckTask != null && this.unstuckTask.isActive() && !this.unstuckTask.isFinished() && this.stuckInBlock(mod) != null) {
          this.setDebugState("Getting unstuck from block.");
          this.stuckCheck.reset();
@@ -150,7 +159,8 @@ public abstract class CustomBaritoneGoalTask extends Task implements ITaskRequir
          return this.unstuckTask;
       } else {
          if (!this.checker.check(mod) || !this.stuckCheck.check(mod)) {
-            BlockPos blockStuck = this.stuckInBlock(mod);
+            BlockPos blockStuck = this.shimmied ? null : this.stuckInBlock(mod);
+            this.shimmied = false;
             if (blockStuck != null) {
                this.unstuckTask = this.getFenceUnstuckTask();
                return this.unstuckTask;
@@ -180,6 +190,8 @@ public abstract class CustomBaritoneGoalTask extends Task implements ITaskRequir
                if (!this.checker.check(mod)) {
                   Debug.logMessage("Failed to make progress on goal, wandering.");
                   this.onWander(mod);
+                  String place = this.orderedPlace();
+                  if (place != null && mod.getUserTaskChain().getCurrentTask() == this) NoRouteNotice.tell(mod, place);
                   return this.wanderTask;
                }
             }
@@ -209,6 +221,11 @@ public abstract class CustomBaritoneGoalTask extends Task implements ITaskRequir
    }
 
    protected abstract Goal newGoal(PlayerEngineController var1);
+
+   /** Where the player sent her, for the line that she finds no way there. Null: the job around this task reports. */
+   protected String orderedPlace() {
+      return null;
+   }
 
    protected void onWander(PlayerEngineController mod) {
    }

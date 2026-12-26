@@ -88,6 +88,11 @@ public class GetToBlockTask extends CustomBaritoneGoalTask implements ITaskRequi
    }
 
    @Override
+   protected String orderedPlace() {
+      return this.position.toShortString();
+   }
+
+   @Override
    protected String toDebugString() {
       return "Getting to block " + this.position + (this.dimension != null ? " in dimension " + this.dimension : "");
    }

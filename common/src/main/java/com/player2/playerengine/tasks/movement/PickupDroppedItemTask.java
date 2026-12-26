@@ -53,6 +53,7 @@ public class PickupDroppedItemTask extends AbstractDoToClosestObjectTask<ItemEnt
       Blocks.GRASS
    };
    private Task unstuckTask = null;
+   private boolean shimmied = false;
    private PlayerEngineController mod;
    private boolean collectingPickaxeForThisResource = false;
    private ItemEntity currentDrop = null;
@@ -137,7 +138,7 @@ public class PickupDroppedItemTask extends AbstractDoToClosestObjectTask<ItemEnt
    }
 
    private Task getFenceUnstuckTask() {
-      return new SafeRandomShimmyTask();
+      return SafeRandomShimmyTask.brief();
    }
 
    public boolean isCollectingPickaxeForThis() {
@@ -166,6 +167,14 @@ public class PickupDroppedItemTask extends AbstractDoToClosestObjectTask<ItemEnt
             this.progressChecker.reset();
          }
 
+         if (SafeRandomShimmyTask.isOver(this.unstuckTask)) {
+            // It didn't help. The task gets its turn again, and after that whatever it does when it finds no way.
+            this.unstuckTask = null;
+            this.shimmied = true;
+            this.progressChecker.reset();
+            this.stuckCheck.reset();
+         }
+
          if (this.unstuckTask != null && this.unstuckTask.isActive() && !this.unstuckTask.isFinished() && this.stuckInBlock(mod) != null) {
             this.setDebugState("Getting unstuck from block.");
             this.stuckCheck.reset();
@@ -174,7 +183,8 @@ public class PickupDroppedItemTask extends AbstractDoToClosestObjectTask<ItemEnt
             return this.unstuckTask;
          } else {
             if (!this.progressChecker.check(mod) || !this.stuckCheck.check(mod)) {
-               BlockPos blockStuck = this.stuckInBlock(mod);
+               BlockPos blockStuck = this.shimmied ? null : this.stuckInBlock(mod);
+               this.shimmied = false;
                if (blockStuck != null) {
                   this.unstuckTask = this.getFenceUnstuckTask();
                   return this.unstuckTask;

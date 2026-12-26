@@ -28,11 +28,9 @@ import com.player2.playerengine.automaton.pathing.movement.CalculationContext;
 import com.player2.playerengine.automaton.pathing.movement.Movement;
 import com.player2.playerengine.automaton.pathing.movement.MovementHelper;
 import com.player2.playerengine.automaton.pathing.movement.MovementState;
-import com.player2.playerengine.automaton.pathing.movement.OpenedDoorTracker;
 import com.player2.playerengine.automaton.utils.BlockStateInterface;
 import com.player2.playerengine.automaton.utils.pathing.MutableMoveResult;
 import com.google.common.collect.ImmutableSet;
-import java.util.Optional;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.BlockTags;
@@ -43,8 +41,6 @@ import net.minecraft.world.entity.Pose;
 import net.minecraft.world.level.block.AirBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.DoorBlock;
-import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.WaterFluid;
 import net.minecraft.world.phys.Vec3;
@@ -275,16 +271,6 @@ public class MovementTraverse extends Movement {
          }
       } else {
          state.setInput(Input.SNEAK, false);
-         // Best-effort: close any wooden door this bot opened earlier once it has cleared it. The
-         // positions this movement still needs (src, dest, and the bot's current feet) are excluded so
-         // we never close the door we are currently walking through.
-         if (this.baritone.settings().closeDoorsBehindBot.get()) {
-            java.util.Set<net.minecraft.core.BlockPos> stillNeeded = new java.util.HashSet<>();
-            stillNeeded.add(this.src);
-            stillNeeded.add(this.dest);
-            stillNeeded.add(this.ctx.feetPos());
-            OpenedDoorTracker.forBaritone(this.baritone).closeClearedDoors(this.ctx, stillNeeded);
-         }
          BlockState fd = BlockStateInterface.get(this.ctx, this.src.down());
          boolean ladder = fd.is(BlockTags.CLIMBABLE);
 
@@ -434,48 +420,6 @@ public class MovementTraverse extends Movement {
             return state;
          }
       }
-   }
-
-   private boolean tryOpenDoors(MovementState state, BlockState bs, BetterBlockPos dest, BetterBlockPos src) {
-      if (bs.getBlock() instanceof DoorBlock) {
-         boolean notPassable = bs.getBlock() instanceof DoorBlock && !MovementHelper.isDoorPassable(this.ctx, dest, src);
-         boolean canOpen = DoorBlock.isWoodenDoor(bs);
-         if (notPassable && canOpen) {
-            // The bot is the opener: this door is a closed/blocking wooden door it is about to right-click.
-            // Record it so we can close it again once we've moved beyond (player-left-open doors are
-            // already passable and never reach this branch). Gated by the close-behind setting.
-            if (this.baritone.settings().closeDoorsBehindBot.get()) {
-               OpenedDoorTracker.forBaritone(this.baritone).recordOpened(this.ctx.world(), dest);
-            }
-            // Always aim at the door this tick so we keep "trying to open" (the movement re-enters this
-            // method every tick until the door is open, which is the retry loop). Only actually fire the
-            // right-click once the rotation has settled onto the door / it is reachable — otherwise the
-            // click lands in the air mid-stride and the door never opens, the movement makes no progress
-            // and PathExecutor eventually times it out. Mirrors the reachability gate the fence-gate
-            // branch below already uses (and the look-then-click pattern in Movement/MineProcess).
-            Rotation doorRot = RotationUtils.calcRotationFromVec3d(
-               this.ctx.headPos(), VecUtils.calculateBlockCenter(this.ctx.world(), dest.up()), this.ctx.entityRotations()
-            );
-            state.setTarget(new MovementState.MovementTarget(doorRot, true));
-            if (this.ctx.isLookingAt(dest) || this.ctx.isLookingAt(dest.up()) || this.ctx.entityRotations().isReallyCloseTo(doorRot)) {
-               state.setInput(Input.CLICK_RIGHT, true);
-            }
-            return true;
-         }
-      } else if (bs.getBlock() instanceof FenceGateBlock) {
-         BlockPos blocked = !MovementHelper.isGatePassable(this.ctx, dest.up(), src.up())
-            ? dest.up()
-            : (!MovementHelper.isGatePassable(this.ctx, dest, src) ? dest : null);
-         if (blocked != null) {
-            Optional<Rotation> rotation = RotationUtils.reachable(this.ctx, blocked);
-            if (rotation.isPresent()) {
-               state.setTarget(new MovementState.MovementTarget(rotation.get(), true)).setInput(Input.CLICK_RIGHT, true);
-               return true;
-            }
-         }
-      }
-
-      return false;
    }
 
    @Override

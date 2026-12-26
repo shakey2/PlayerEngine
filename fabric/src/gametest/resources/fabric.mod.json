@@ -10,6 +10,8 @@
       "com.player2.playerengine.enchanting.oracle.EnchantingMenuOracleGameTests",
       "com.player2.playerengine.experience.oracle.ExperienceRewardOracleGameTests",
       "com.player2.playerengine.gametest.schematic.SchematicHardeningGameTests",
+      "com.player2.playerengine.tasks.agentic.MadeBlocksGameTests",
+      "com.player2.playerengine.tasks.agentic.MineCollectGameTests",
       "com.player2.playerengine.tasks.agentic.MineRouteGameTests",
       "com.player2.playerengine.tasks.agentic.PortalWithoutAJobGameTests"
     ]
