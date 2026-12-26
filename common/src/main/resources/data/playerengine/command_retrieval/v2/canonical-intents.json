@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "normalizationVersion": 1,
-  "canonicalCommandSetHash": "ae191c1e48ec4675dfc8dd016061088d157acebb575cf647603d69ed6e805c31",
+  "canonicalCommandSetHash": "edcedeeff772db72bf06f06b9e4851d87704c5df6dd3eda1a07bc79554de83c5",
   "commands": [
     {
       "commandId": "agentic",
@@ -375,15 +375,16 @@
     {
       "commandId": "follow",
       "registrationClass": "FollowCommand",
-      "sourceIntentRevision": 2,
-      "canonicalAction": "follow_owner_or_named_player",
-      "scope": "the owner when a player asks: the follow state while the companion has no job, saved as its default state while autonomous mode is off and kept as an order while it is on; the owner when the companion chooses it by itself in autonomous mode, or another named player: one foreground job",
+      "sourceIntentRevision": 3,
+      "canonicalAction": "follow_owner_or_named_player_or_companion",
+      "scope": "the owner when a player asks: the follow state while the companion has no job; autonomous mode off: saved as its default state; autonomous mode on: kept as an order that ends a job the companion chose by itself, and the saved default state is not written; the owner when no player asks in autonomous mode, another player by name, or another companion by name or id: one foreground job",
       "nonIntents": [
-        "does not attack the followed player",
+        "does not attack the followed player or companion",
+        "does not end a player's job or order when no player asks in autonomous mode",
         "does not outlast the player's next job while autonomous mode is on",
         "does not stop a job a player asked for when a player asks to follow the owner",
         "does not switch autonomous mode on or off",
-        "does not write the saved default state when following another player or by the companion's own choice"
+        "does not write the saved default state when following another player or companion, or when no player asks in autonomous mode"
       ],
       "confusableIds": [
         "goto",
@@ -396,7 +397,7 @@
         "common/src/main/java/com/player2/playerengine/commands/FollowCommand.java",
         "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
       ],
-      "canonicalContractHash": "02a500837ac280ab0a844e425e34de547c997e7899a4bb601971a03d76314818"
+      "canonicalContractHash": "0ce842f17f2ab931ae1caf8f6b9c1764de6759c79994f665315fd86e851043e9"
     },
     {
       "commandId": "food",
@@ -525,9 +526,9 @@
     {
       "commandId": "hero",
       "registrationClass": "HeroCommand",
-      "sourceIntentRevision": 2,
+      "sourceIntentRevision": 3,
       "canonicalAction": "set_hero_guard_state_between_jobs",
-      "scope": "local hostile-defense behavior around a fixed anchor while the companion has no job; autonomous mode off: saved as its default state; autonomous mode on: kept as an order, and the saved default state is not written",
+      "scope": "local hostile-defense behavior around a fixed anchor while the companion has no job; it also turns the companion's own attacks on hostile mobs on again; autonomous mode off: saved as its default state; autonomous mode on: kept as an order that ends a job the companion chose by itself, and the saved default state is not written",
       "nonIntents": [
         "does not issue a one-shot attack",
         "does not outlast the player's next job while autonomous mode is on",
@@ -543,7 +544,7 @@
         "common/src/main/java/com/player2/playerengine/commands/HeroCommand.java",
         "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
       ],
-      "canonicalContractHash": "e0c76c613f7ee3bce2a272302bcda83d54d3d8032dbd3caa7367c6e392e74fac"
+      "canonicalContractHash": "2475307e9b83fb42c6a5b945f8c9669871f0caa363679cc8494336ecc3c35995"
     },
     {
       "commandId": "idle",
@@ -933,13 +934,15 @@
     {
       "commandId": "set_attack_hostiles",
       "registrationClass": "SetHostileAttackCommand",
-      "sourceIntentRevision": 2,
+      "sourceIntentRevision": 3,
       "canonicalAction": "toggle_automatic_hostile_attack",
-      "scope": "bot hostile-defense combat policy; it shares one switch with the chat bridge, so off also turns the chat bridge and the task runner off, and on turns the chat bridge on, and the task runner too while autonomous mode is on and the companion was not stopped",
+      "scope": "the companion's own attacks on hostile mobs, saved with her; off: she no longer starts fights or strikes mobs by herself, she still gets away from danger, shields and puts out fire, and a direct attack order or a fighting job still fights; the only job it ends is a fight she chose by herself in autonomous mode",
       "nonIntents": [
         "does not attack immediately",
+        "does not cancel the current job",
         "does not change the follow mode",
-        "does not switch autonomous mode on or off"
+        "does not switch autonomous mode on or off",
+        "does not turn the chat bridge or the task runner off"
       ],
       "confusableIds": [
         "attack",
@@ -952,14 +955,14 @@
         "common/src/main/java/com/player2/playerengine/commands/SetHostileAttackCommand.java",
         "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
       ],
-      "canonicalContractHash": "b65570c431d43f6c18703e486820534cecf9c4f5a2d599fee10f925aa3ca1401"
+      "canonicalContractHash": "8db82dae09abfcbcc56ae9d2b045caf0c58a89a87ac30e5998e70fecb32ab4b7"
     },
     {
       "commandId": "set_default_state",
       "registrationClass": "SetDefaultStateCommand",
-      "sourceIntentRevision": 2,
+      "sourceIntentRevision": 3,
       "canonicalAction": "set_companion_state_between_jobs",
-      "scope": "what one companion does while it has no job; autonomous mode off: saved as its default state; autonomous mode on: kept as an order, and the saved default state is not written",
+      "scope": "what one companion does while it has no job; the state HERO also turns the companion's own attacks on hostile mobs on again; autonomous mode off: saved as its default state; autonomous mode on: kept as an order that ends a job the companion chose by itself, and the saved default state is not written",
       "nonIntents": [
         "does not immediately navigate the bot",
         "does not outlast the player's next job while autonomous mode is on",
@@ -978,7 +981,7 @@
         "common/src/main/java/com/player2/playerengine/commands/SetDefaultStateCommand.java",
         "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
       ],
-      "canonicalContractHash": "9590b47f09550e1e637ddc1c36e8e31e0b143136bf2c72d78ac6a4f439787e09"
+      "canonicalContractHash": "5fcf31f585978869ac9411472729da60e2c9bda8cadf2b43a318bdc02c97f430"
     },
     {
       "commandId": "set_follow_mode",

@@ -530,6 +530,48 @@
       "query": "أوقف مهاجمة الوحوش",
       "expectedCommandId": "set_attack_hostiles",
       "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "protège cet endroit en mode héros",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "passe en mode héros et surveille les alentours",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "quiero que sigas al otro compañero",
+      "expectedCommandId": "follow",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "иди следом за другим компаньоном",
+      "expectedCommandId": "follow",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "أريدك في وضع الحراسة حين لا يكون لديك عمل",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "دافع عن هذا الموقع كلما انتهيت من عملك",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "لا تبدأ قتال الوحوش إلا إذا طلبت منك ذلك",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
     }
   ]
 }
