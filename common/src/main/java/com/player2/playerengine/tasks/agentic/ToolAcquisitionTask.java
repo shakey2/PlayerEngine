@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
@@ -150,7 +151,7 @@ public final class ToolAcquisitionTask extends Task {
             case CHECK_INVENTORY:
                 // isFinished() already covers the "already holds it" case above; advance to marked search.
                 this.phase = Phase.SEARCH_MARKED;
-                report("looking for a " + tierWord() + " pickaxe in marked storage...", false);
+                report(text("searching_marked", ItemHelper.displayName(requirement.getMinimumPickaxe())), false);
                 setDebugState(phase.name());
                 return null;
 
@@ -192,7 +193,7 @@ public final class ToolAcquisitionTask extends Task {
             }
             if (markedCandidates.isEmpty()) {
                 this.phase = Phase.SEARCH_UNMARKED;
-                report("nothing marked; checking nearby chests for a " + tierWord() + " pickaxe...", false);
+                report(text("searching_nearby", ItemHelper.displayName(requirement.getMinimumPickaxe())), false);
                 setDebugState(phase.name());
                 return null;
             }
@@ -245,7 +246,7 @@ public final class ToolAcquisitionTask extends Task {
 
             if (unmarkedCandidates.isEmpty()) {
                 this.phase = Phase.CLIMB_CHAIN;
-                report("no chest has a " + tierWord() + " pickaxe; trying to craft one...", false);
+                report(text("none_in_chests", ItemHelper.displayName(requirement.getMinimumPickaxe())), false);
                 setDebugState(phase.name());
                 return null;
             }
@@ -298,8 +299,7 @@ public final class ToolAcquisitionTask extends Task {
                 new StorageItemArgs.ItemQuery(pick, ItemHelper.stripItemName(pick), 1));
         withdrawChild = new BoundedContainerTransferTask(
                 ScanReportFormatter.TransferDirection.WITHDRAW, pos, queries);
-        report("withdrawing a " + tierWord() + " pickaxe from a chest at "
-                + pos.getX() + "," + pos.getY() + "," + pos.getZ() + "...", false);
+        report(text("taking", pos.getX(), pos.getY(), pos.getZ(), ItemHelper.displayName(pick)), false);
         setDebugState(phase.name() + "@" + pos.toShortString());
         return withdrawChild;
     }
@@ -355,7 +355,7 @@ public final class ToolAcquisitionTask extends Task {
             return null;
         }
         climbChild = child;
-        report("crafting a " + tierWord() + " pickaxe (gathering its materials)...", false);
+        report(text("crafting", ItemHelper.displayName(pick)), false);
         setDebugState(phase.name() + ":" + tier.name());
         return climbChild;
     }
@@ -428,10 +428,6 @@ public final class ToolAcquisitionTask extends Task {
         return params != null ? Math.max(1, params.toolAcquireMaxContainers()) : 1;
     }
 
-    private String tierWord() {
-        return requirement.name().toLowerCase(java.util.Locale.ROOT);
-    }
-
     private String dimensionId() {
         try {
             return this.controller.getWorld().dimension().location().toString();
@@ -447,8 +443,12 @@ public final class ToolAcquisitionTask extends Task {
         return dx * dx + dy * dy + dz * dz;
     }
 
+    private static Component text(String key, Object... args) {
+        return Component.translatable("message.playerengine.tool." + key, args);
+    }
+
     /** Player-facing progress note via the controller seam; suppressed once the run is terminal. */
-    private void report(String message, boolean milestone) {
+    private void report(Component message, boolean milestone) {
         if (runState != null && runState.isTerminal()) {
             return;
         }

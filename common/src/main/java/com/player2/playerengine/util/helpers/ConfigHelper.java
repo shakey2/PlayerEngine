@@ -2,7 +2,7 @@ package com.player2.playerengine.util.helpers;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.JsonSyntaxException;
+import com.google.gson.JsonParseException;
 import com.google.gson.reflect.TypeToken;
 import com.player2.playerengine.PlayerEnginePaths;
 import com.player2.playerengine.util.Debug;
@@ -61,26 +61,41 @@ public class ConfigHelper {
       loadedConfigs.put(path, onReload);
    }
 
+   /** What {@link #readConfig} found. */
+   public enum ReadState { LOADED, MISSING, EMPTY, FAILED }
+
+   /** {@code config} is null unless the state is {@code LOADED}. */
+   public record ReadResult<T>(ReadState state, T config) {
+   }
+
    public static <T> T getConfig(String path, Supplier<T> getDefault, Class<T> classToLoad) {
       T result = getDefault.get();
-      File loadFrom = getConfigFile(path);
-
-      if (!loadFrom.exists()) {
-         saveConfig(path, result);
-         return result;
+      ReadResult<T> read = readConfig(path, classToLoad);
+      if (read.state() == ReadState.LOADED) {
+         result = read.config();
+      } else if (read.state() != ReadState.MISSING && result instanceof IFailableConfigFile failable) {
+         failable.onFailLoad();
       }
+      if (read.state() != ReadState.FAILED) {
+         saveConfig(path, result);
+      }
+      return result;
+   }
 
+   /** Reads the file and writes nothing. Only a file that is surely not there counts as missing. */
+   public static <T> ReadResult<T> readConfig(String path, Class<T> classToLoad) {
+      File loadFrom = getConfigFile(path);
+      if (Files.notExists(loadFrom.toPath())) {
+         return new ReadResult<>(ReadState.MISSING, null);
+      }
       try (FileReader reader = new FileReader(loadFrom)) {
          T loaded = GSON.fromJson(reader, classToLoad);
          if (loaded != null) {
-            result = loaded;
-         } else {
-            Debug.logWarning("Config at " + path + " deserialized to null; using defaults.");
-            if (result instanceof IFailableConfigFile failable) {
-               failable.onFailLoad();
-            }
+            return new ReadResult<>(ReadState.LOADED, loaded);
          }
-      } catch (JsonSyntaxException e) {
+         Debug.logWarning("Config at " + path + " deserialized to null.");
+         return new ReadResult<>(ReadState.EMPTY, null);
+      } catch (JsonParseException e) {
          Debug.logError(
                  "Failed to parse Config file of type "
                          + classToLoad.getSimpleName()
@@ -90,21 +105,12 @@ public class ConfigHelper {
                          + e.getMessage()
          );
          e.printStackTrace();
-         if (result instanceof IFailableConfigFile failable) {
-            failable.onFailLoad();
-         }
-         return result;
+         return new ReadResult<>(ReadState.FAILED, null);
       } catch (IOException e) {
          Debug.logError("Failed to read Config at " + path + ".");
          e.printStackTrace();
-         if (result instanceof IFailableConfigFile failable) {
-            failable.onFailLoad();
-         }
-         return result;
+         return new ReadResult<>(ReadState.FAILED, null);
       }
-
-      saveConfig(path, result);
-      return result;
    }
 
    public static <T> void saveConfig(String path, T config) {

@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import com.player2.playerengine.PlayerEnginePaths;
 import com.player2.playerengine.chunkloading.ChunkLoadingPolicy;
+import com.player2.playerengine.player2api.BudgetLimitChange;
 import com.player2.playerengine.util.helpers.ConfigHelper;
 import java.io.IOException;
 import java.io.Reader;
@@ -28,6 +29,10 @@ public final class Player2ServerConfigHolder {
     private static final Gson READER_GSON = new Gson();
 
     private static volatile Player2ServerRuntimeConfig cached = defaultConfig();
+    /** The file the settings in use were read from or written to; null while they are only the defaults. */
+    private static volatile Path inUseFrom;
+    /** The defaults stand in for a file that is there but could not be read: they must never be written over it. */
+    private static volatile boolean standIn;
 
     /**
      * TEST ONLY: makes {@link #saveChecked()} and {@link #setAndSaveChecked} fail as if the disk refused the
@@ -40,6 +45,13 @@ public final class Player2ServerConfigHolder {
 
     private static Player2ServerRuntimeConfig defaultConfig() {
         return new Player2ServerRuntimeConfig();
+    }
+
+    /** TEST ONLY: as at the start of the program, before the first {@link #load}. */
+    static synchronized void forgetForTest() {
+        cached = defaultConfig();
+        inUseFrom = null;
+        standIn = false;
     }
 
     public static Player2ServerRuntimeConfig get() {
@@ -64,7 +76,8 @@ public final class Player2ServerConfigHolder {
         boolean loadFailed = false;
         Path path = PlayerEnginePaths.userFile(CONFIG_PATH);
         if (Files.notExists(path)) {
-            fresh = defaultConfig();
+            // Moved away or deleted while its settings are in use: a change starts from those, not from the defaults.
+            fresh = path.equals(inUseFrom) ? copyCurrent() : defaultConfig();
         } else {
             try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
                 JsonElement root = JsonParser.parseReader(reader);
@@ -95,18 +108,36 @@ public final class Player2ServerConfigHolder {
     /**
      * The one ordered load transaction (also run by {@code /playerengine player2 reload}): bind the file,
      * migrate the retired profile settings once, normalise, publish, then save the published object.
+     *
+     * <p>False when the file is there but can't be read. Nothing is written then, and settings that came from this
+     * file stay in use; before the first good read the defaults stand in for it. Without a file, the settings in use
+     * are written again, at a first start the defaults.
      */
-    public static synchronized void load() {
-        // 1. Bind. getConfig's own pre-return save still writes the legacy keys (nothing is converted yet);
-        //    that is harmless, and a crash here just repeats the conversion on the next start.
-        Player2ServerRuntimeConfig next = ConfigHelper.getConfig(CONFIG_PATH, Player2ServerConfigHolder::defaultConfig,
-                Player2ServerRuntimeConfig.class);
+    public static synchronized boolean load() {
+        // 1. Bind. The save right after it still writes the legacy keys (nothing is converted yet); that is
+        //    harmless, and a crash here just repeats the conversion on the next start.
+        Path path = PlayerEnginePaths.userFile(CONFIG_PATH);
+        boolean inUse = path.equals(inUseFrom);
+        ConfigHelper.ReadResult<Player2ServerRuntimeConfig> read =
+                ConfigHelper.readConfig(CONFIG_PATH, Player2ServerRuntimeConfig.class);
+        boolean failed = read.state() == ConfigHelper.ReadState.FAILED
+                || inUse && read.state() == ConfigHelper.ReadState.EMPTY;
+        if (failed && (inUse || standIn)) {
+            LOGGER.warn("Player2 config: {} could not be read; the settings in use stay as they are.", path);
+            return false;
+        }
+        Player2ServerRuntimeConfig next = read.config() != null ? read.config() : inUse ? copyCurrent() : defaultConfig();
+        if (!failed) {
+            ConfigHelper.saveConfig(CONFIG_PATH, next);
+        }
         // 2. Migrate once. This is the only call in the load path; validateAndFix does not call it.
         LegacyProfileRoutingMigration.MigrationOutcome outcome = LegacyProfileRoutingMigration.apply(next);
         // 3. Normalise.
         validateAndFix(next);
         // 4. Publish the intended object.
         cached = next;
+        inUseFrom = failed ? null : path;
+        standIn = failed;
         // 5. Persist exactly the published object, so the legacy keys leave the file.
         if (outcome.changed()) {
             boolean saved = saveChecked();
@@ -136,6 +167,20 @@ public final class Player2ServerConfigHolder {
                 cached.getModIntelligenceMaxEnrichmentCallsPerLaunch() <= 0
                         ? "unlimited" : cached.getModIntelligenceMaxEnrichmentCallsPerLaunch(),
                 cached.getModIntelligenceMaxEnrichmentFailuresPerLaunch());
+        return !failed;
+    }
+
+    /**
+     * True when the settings in use may not be the base of a save, because the defaults only stand in for the file.
+     * Reads the file again, so that the next change finds its settings once it can be read.
+     */
+    private static boolean refuseStandIn() {
+        if (!standIn) {
+            return false;
+        }
+        LOGGER.warn("Player2 config: not saved, because the file could not be read when it was loaded; reading it again.");
+        load();
+        return true;
     }
 
     public static void save() {
@@ -146,14 +191,20 @@ public final class Player2ServerConfigHolder {
         if (failSavesForTest) {
             return false;
         }
+        if (refuseStandIn()) {
+            return false;
+        }
         Player2ServerRuntimeConfig current = cached;
-        if (!hasValidBudgetThresholdPairs(current) || freshLoadResult().loadFailed()) {
+        if (!hasValidCallLimitPair(current) || freshLoadResult().loadFailed()) {
             return false;
         }
         validateAndFix(current);
         // Re-publish after mutation so readers that acquire the volatile reference observe all field writes.
         cached = current;
         boolean saved = ConfigHelper.saveConfigChecked(CONFIG_PATH, current);
+        if (saved) {
+            inUseFrom = PlayerEnginePaths.userFile(CONFIG_PATH);
+        }
         return saved;
     }
 
@@ -165,7 +216,7 @@ public final class Player2ServerConfigHolder {
         if (failSavesForTest) {
             return false;
         }
-        if (cfg == null || !hasValidBudgetThresholdPairs(cfg) || freshLoadResult().loadFailed()) {
+        if (refuseStandIn() || cfg == null || !hasValidCallLimitPair(cfg) || freshLoadResult().loadFailed()) {
             return false;
         }
         // The notice flag is holder-owned: an admin copy can neither resurrect a delivered notice nor clear a
@@ -176,6 +227,7 @@ public final class Player2ServerConfigHolder {
             return false;
         }
         cached = cfg;
+        inUseFrom = PlayerEnginePaths.userFile(CONFIG_PATH);
         return true;
     }
 
@@ -252,12 +304,8 @@ public final class Player2ServerConfigHolder {
             LOGGER.warn("Player2 config: softBudgetCallsPerWindow ({}) >= hardBudgetCallsPerWindow ({}) — soft should be lower than hard.", soft, hard);
         }
 
-        int softJoules = c.getSoftJoulesThreshold();
-        int hardJoules = c.getHardJoulesThreshold();
-        if (softJoules > 0 && hardJoules > 0 && softJoules >= hardJoules) {
-            LOGGER.warn("Player2 config: softJoulesThreshold ({}) >= hardJoulesThreshold ({}); disabling the invalid soft limit.", softJoules, hardJoules);
-            c.setSoftJoulesThreshold(0);
-        }
+        // Joules limits are kept as saved, in either order: switching one off here would lift a limit somebody set.
+        // BudgetLimitChange refuses new pairs in the wrong order.
 
         int ragTopK = c.getRagTopK();
         if (ragTopK < 1 || ragTopK > 50) {
@@ -350,19 +398,10 @@ public final class Player2ServerConfigHolder {
         return Math.max(0.0, Math.min(1.0, value));
     }
 
-    /** Strict persistence invariant for the specialized Budget & Joules controls. */
-    public static boolean hasValidBudgetThresholdPairs(BudgetThresholds thresholds) {
-        if (thresholds == null) {
-            return false;
-        }
-        int softCalls = thresholds.getSoftBudgetCallsPerWindow();
-        int hardCalls = thresholds.getHardBudgetCallsPerWindow();
-        if (softCalls > 0 && hardCalls > 0 && softCalls >= hardCalls) {
-            return false;
-        }
-        int softJoules = thresholds.getSoftJoulesThreshold();
-        int hardJoules = thresholds.getHardJoulesThreshold();
-        return softJoules <= 0 || hardJoules <= 0 || softJoules < hardJoules;
+    /** False for a call pair that {@link #validateAndFix} would change, so no save switches a limit off. */
+    private static boolean hasValidCallLimitPair(BudgetThresholds thresholds) {
+        return thresholds != null && BudgetLimitChange.callsInOrder(
+                thresholds.getSoftBudgetCallsPerWindow(), thresholds.getHardBudgetCallsPerWindow());
     }
 
     /** When true, companion controller tick may send /v1/health from the server for owner-paid mode. */

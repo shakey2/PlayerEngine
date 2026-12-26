@@ -13,6 +13,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
@@ -830,6 +831,13 @@ public class ItemHelper {
                   }
             }
             return item.getDescriptionId();
+      }
+
+      /** The item's name in the language of whoever reads it. For chat lines only: the AI, the logs and saved data use {@link #stripItemName}. */
+      public static Component displayName(Item item) {
+            return item == null || item == Items.AIR
+                        ? Component.translatable("message.playerengine.item.fallback")
+                        : item.getDescription();
       }
 
       public static Item[] blocksToItems(Block[] blocks) {

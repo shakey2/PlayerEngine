@@ -26,6 +26,7 @@ import com.player2.playerengine.util.helpers.WorldHelper;
 import java.util.Locale;
 import java.util.Optional;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -101,6 +102,8 @@ public final class ResolveStorageChestTask extends Task implements DescribesProg
     // "no_chest_item" / "could not obtain a chest". Keep the LAST/most-specific reason across the up-to-4
     // obtain attempts; only read when the obtain ultimately fails (irrelevant if a later attempt succeeds).
     private String lastObtainFailureReason = null;
+    /** The same failure as a player reads it; null when the craft has no line of its own for it. */
+    private Component lastObtainPlayerFailure = null;
 
     public ResolveStorageChestTask(ResolveStorageChestParams params, AgenticExecutionContext context) {
         this.params = params;
@@ -126,7 +129,7 @@ public final class ResolveStorageChestTask extends Task implements DescribesProg
         this.startMs = System.currentTimeMillis();
         this.lastProgressMs = this.startMs;
         updateProgress("scanning for nearby chest");
-        report("scanning for a nearby chest", false);
+        report(text("searching"), false);
     }
 
     @Override
@@ -215,7 +218,7 @@ public final class ResolveStorageChestTask extends Task implements DescribesProg
             } else {
                 phase = Phase.ENSURING_CHEST_ITEM;
                 updateProgress("no existing chest; obtaining chest item");
-                report("no chest nearby; obtaining materials", false);
+                report(text("none_nearby"), false);
             }
             return null;
         }
@@ -227,7 +230,7 @@ public final class ResolveStorageChestTask extends Task implements DescribesProg
             targetSource = existingCandidate.source();
             phase = Phase.MOVING_TO_EXISTING;
             updateProgress("moving to existing chest at " + formatPos(targetPos));
-            report("found existing chest at " + formatPos(targetPos), false);
+            report(text("found", targetPos.getX(), targetPos.getY(), targetPos.getZ()), false);
             child = new GetToBlockTask(targetPos);
             return child;
         }
@@ -237,7 +240,7 @@ public final class ResolveStorageChestTask extends Task implements DescribesProg
         }
         phase = Phase.ENSURING_CHEST_ITEM;
         updateProgress("no existing chest; obtaining chest item");
-        report("no chest nearby; obtaining materials", false);
+        report(text("none_nearby"), false);
         return null;
     }
 
@@ -304,6 +307,7 @@ public final class ResolveStorageChestTask extends Task implements DescribesProg
             String reason = macro.getFailureReason();
             if (reason != null && !reason.isBlank()) {
                 this.lastObtainFailureReason = reason;
+                this.lastObtainPlayerFailure = macro.getPlayerFailure();
             }
         }
     }
@@ -333,7 +337,7 @@ public final class ResolveStorageChestTask extends Task implements DescribesProg
         targetPos = placementCandidate.pos();
         phase = Phase.PLACING_CHEST;
         updateProgress("placing chest at " + formatPos(targetPos));
-        report("placing chest at " + formatPos(targetPos), false);
+        report(text("placing", targetPos.getX(), targetPos.getY(), targetPos.getZ()), false);
         child = new PlaceItemBlockAtPosTask(targetPos, Blocks.CHEST);
         return child;
     }
@@ -355,7 +359,7 @@ public final class ResolveStorageChestTask extends Task implements DescribesProg
         targetSource = StorageTargetSource.PLACED_BY_BOT;
         phase = Phase.VERIFYING_TARGET;
         updateProgress("verifying chest at " + formatPos(targetPos));
-        report("verifying chest placement", false);
+        report(text("verifying"), false);
         return null;
     }
 
@@ -443,7 +447,7 @@ public final class ResolveStorageChestTask extends Task implements DescribesProg
         phase = Phase.DONE;
         finished = true;
         updateProgress(message);
-        report("chest ready at " + formatPos(targetPos), true);
+        report(text("ready", targetPos.getX(), targetPos.getY(), targetPos.getZ()), true);
         this.controller.log("[Agentic] resolve_storage_chest: " + message);
     }
 
@@ -461,9 +465,9 @@ public final class ResolveStorageChestTask extends Task implements DescribesProg
         captureObtainFailureReason();
         child = null;
         // ISSUE 2 (DESIGN.md §3): when the obtain failed and we captured the CraftMacro's real reason,
-        // surface THAT to both audiences instead of the generic code. The player line is humanized; the
-        // model feedback is the SAME string the executor reads back via runState.progressForKind (set by
-        // updateProgress below), so both player and model receive the accurate cause. Fall back to the
+        // surface THAT to both audiences instead of the generic code. The player reads the craft's own
+        // translated line; the model feedback is the English string the executor reads back via
+        // runState.progressForKind (set by updateProgress below). Fall back to the
         // generic vocabulary when no specific macro reason was captured (no regression to empty messages).
         boolean obtainFailure = "no_chest_item".equals(reason)
                 || "could_not_obtain_chest_materials".equals(reason);
@@ -474,7 +478,7 @@ public final class ResolveStorageChestTask extends Task implements DescribesProg
         updateProgress(humanReason);
         // Mid-step actionable note (milestone -> bypasses throttle). Emitted here, before the executor's
         // terminal("failed", ...) runs, so the run-state terminal guard does not suppress it.
-        report("could not resolve chest: " + humanReason, true);
+        report(text("failed", obtainFailure && lastObtainPlayerFailure != null ? lastObtainPlayerFailure : playerReason(reason)), true);
         this.controller.log("[Agentic] resolve_storage_chest failed: " + reason
                 + (lastObtainFailureReason != null ? " (obtain: " + lastObtainFailureReason + ")" : ""));
         // Self-stop so SingleTaskChain takes the forced-stop path (stopped()==true while
@@ -527,6 +531,24 @@ public final class ResolveStorageChestTask extends Task implements DescribesProg
         };
     }
 
+    /** What a player reads for a resolve failure code. */
+    private static Component playerReason(String reason) {
+        return text("reason." + switch (reason) {
+            case "no_storage_chest_found" -> "none_found";
+            case "no_chest_item" -> "no_item";
+            case "could_not_obtain_chest_materials" -> "no_materials";
+            case "no_valid_site" -> "no_spot";
+            case "target_unreachable" -> "unreachable";
+            case "no_target" -> "target_lost";
+            case "timeout" -> "timeout";
+            default -> "placement_failed"; // placement_failed, placement_unverified
+        });
+    }
+
+    private static Component text(String key, Object... args) {
+        return Component.translatable("message.playerengine.storage_chest." + key, args);
+    }
+
     private void updateProgress(String message) {
         if (context != null && context.runState() != null) {
             context.runState().setStorageProgress(message);
@@ -539,7 +561,7 @@ public final class ResolveStorageChestTask extends Task implements DescribesProg
      * terminal flag so a late callback cannot overwrite a failure line. Uses {@code context.controller()}
      * (this task holds an AgenticExecutionContext).
      */
-    private void report(String message, boolean milestone) {
+    private void report(Component message, boolean milestone) {
         if (context == null) {
             return;
         }

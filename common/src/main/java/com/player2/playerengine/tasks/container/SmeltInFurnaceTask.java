@@ -224,7 +224,8 @@ public class SmeltInFurnaceTask extends ResourceTask {
                      : ", no acquirable fuel type (coal needs a pickaxe; no logs/planks reachable)";
                   // Player channel (milestone bypasses the throttle); distinct human string.
                   controller.reportAgenticProgress(
-                     Component.translatable("message.playerengine.furnace.partial", smelted, batchCount, itemName, playerTailComp), true);
+                     Component.translatable("message.playerengine.furnace.partial", smelted, batchCount,
+                        currentTarget.getItem().getMatches()[0].getDescription(), playerTailComp), true);
                   // Model channel (distinct machine string), aggregated up the wrapper by ResourceTask.getFailureReason().
                   this.recordFailureReason(
                      "smelt incomplete: smelted " + smelted + "/" + batchCount + " " + itemName + modelTail);

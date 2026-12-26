@@ -39,6 +39,7 @@ public final class BudgetSoftLimitStopSelfTest {
         withIsolatedRoot(BudgetSoftLimitStopSelfTest::softLimitStopsAfterMigration);
         withIsolatedRoot(BudgetSoftLimitStopSelfTest::softLimitStopsForOtherConfigsToo);
         withIsolatedRoot(BudgetSoftLimitStopSelfTest::hardLimitUnchanged);
+        withIsolatedRoot(BudgetSoftLimitStopSelfTest::joulesLimitsStopInBothOrders);
         withIsolatedRoot(BudgetSoftLimitStopSelfTest::allowedRequestRoutingUnchanged);
     }
 
@@ -95,6 +96,26 @@ public final class BudgetSoftLimitStopSelfTest {
         String failure = checkBudgetDenial(service);
         check(HARD_STOP.equals(failure), "the hard limit still ends with limit_reached (got " + failure + ")");
         check(service.chatRequests() == 3, "no chat request is sent past the hard limit");
+    }
+
+    /** Both Joules limits stop requests below their number, and the higher one is met first, whichever it is. */
+    private static void joulesLimitsStopInBothOrders() {
+        record Case(int soft, int hard, long balance, String stop) { }
+        for (Case c : new Case[]{
+                new Case(200, 100, 200, null), new Case(200, 100, 199, SOFT_STOP), new Case(200, 100, 100, SOFT_STOP),
+                new Case(200, 100, 99, HARD_STOP), new Case(100, 200, 200, null), new Case(100, 200, 199, HARD_STOP),
+                new Case(100, 200, 50, HARD_STOP), new Case(200, 0, 199, SOFT_STOP), new Case(0, 200, 199, HARD_STOP),
+                new Case(0, 0, 0, null)}) {
+            loadConfig("{\"softJoulesThreshold\":" + c.soft() + ",\"hardJoulesThreshold\":" + c.hard() + "}");
+            OfflineChatService service = newService();
+            service.joules = c.balance();
+            String failure = service.sendChatExpectingFailure();
+            check(java.util.Objects.equals(c.stop(), failure), c + " ended with " + failure);
+            check(service.chatRequests() == (c.stop() == null ? 1 : 0), c + " sent " + service.chatRequests());
+        }
+        check("message.playerengine.budget.soft_limit_paused".equals(Player2APIService.softLimitNotice(true))
+                && "message.playerengine.budget.soft_limit_joules".equals(Player2APIService.softLimitNotice(false)),
+                "a budget reset is offered only where it helps");
     }
 
     private static String checkBudgetDenial(OfflineChatService service) {

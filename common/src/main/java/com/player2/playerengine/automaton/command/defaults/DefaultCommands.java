@@ -216,9 +216,13 @@ public final class DefaultCommands {
                if (!isLogicalServer(ctx.getSource())) {
                   return 0;
                }
-               Player2ServerConfigHolder.load();
+               boolean loaded = Player2ServerConfigHolder.load();
                ModelSuggestionStore.reload();
                syncPlayer2ConfigToAllPlayers(ctx.getSource());
+               if (!loaded) {
+                  ctx.getSource().sendFailure(Component.translatable("message.playerengine.config.reload_failed"));
+                  return 0;
+               }
                ctx.getSource().sendSuccess(() -> Component.translatable("message.playerengine.config.reload_success"), false);
                return 1;
             }))

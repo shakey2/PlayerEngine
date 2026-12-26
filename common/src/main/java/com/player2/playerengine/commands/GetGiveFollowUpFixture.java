@@ -72,8 +72,8 @@ public final class GetGiveFollowUpFixture {
             }
 
             @Override
-            void reportPlayerProgress(PlayerEngineController mod, String message) {
-                playerLines.add(message);
+            void reportPlayerProgress(PlayerEngineController mod, Component message) {
+                playerLines.add(describe(message));
             }
         };
     }

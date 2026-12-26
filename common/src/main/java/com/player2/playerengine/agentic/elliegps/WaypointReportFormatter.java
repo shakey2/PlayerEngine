@@ -191,8 +191,17 @@ public final class WaypointReportFormatter {
         return Component.translatable("message.playerengine.elliegps.auto_registered", pos);
     }
 
-    public static Component autoSkippedLine(String reason) {
-        return Component.translatable("message.playerengine.elliegps.auto_skipped", boundReason(reason));
+    /** @param token the reason as the run state and the log keep it */
+    public static Component autoSkippedLine(String token) {
+        return Component.translatable("message.playerengine.elliegps.auto_skipped",
+                Component.translatable("message.playerengine.elliegps.skip_reason." + switch (token) {
+                    case "elliegps_disabled" -> "disabled";
+                    case "no_storage_target" -> "no_chest";
+                    case "worldgen_loot", "structure_piece", "origin_unverified", "origin_rejected" -> "not_ours";
+                    case "dimension_mismatch" -> "other_dimension";
+                    case "scan_failed" -> "scan_failed";
+                    default -> "not_saved";
+                }));
     }
 
     public static String indexDegradedModel(boolean committedChange) {

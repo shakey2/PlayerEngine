@@ -10,7 +10,7 @@ package com.player2.playerengine.player2api.config;
  * logic does not need to know which source provided the thresholds.
  */
 public interface BudgetThresholds {
-    /** Max AI calls per window before soft-limit behavior; 0 = disabled. */
+    /** Max AI calls per window before soft-limit behavior, lower than the hard limit; 0 = disabled. */
     int getSoftBudgetCallsPerWindow();
 
     /** Max AI calls per window before hard-limit behavior; 0 = disabled. */
@@ -19,7 +19,7 @@ public interface BudgetThresholds {
     /** Rolling window duration for call-count limits, in minutes. */
     int getBudgetWindowMinutes();
 
-    /** Cached Joules balance below which soft-limit behavior triggers; 0 = disabled. */
+    /** Cached Joules balance below which soft-limit behavior triggers, higher than the hard limit; 0 = disabled. */
     int getSoftJoulesThreshold();
 
     /** Cached Joules balance below which hard-limit behavior triggers; 0 = disabled. */

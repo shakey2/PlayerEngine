@@ -11,6 +11,7 @@ import com.player2.playerengine.containeraccess.ResolvedContainer;
 import com.player2.playerengine.containeraccess.ScanReportFormatter;
 import com.player2.playerengine.containeraccess.StorageAccessCode;
 import com.player2.playerengine.containeraccess.StorageItemArgs;
+import com.player2.playerengine.containeraccess.StoragePlayerText;
 import com.player2.playerengine.player2api.AiConversationFeedback;
 import com.player2.playerengine.tasks.container.SlotPreciseTransactionTask;
 import com.player2.playerengine.util.Debug;
@@ -133,8 +134,8 @@ public class WithdrawStorageSlotCommand extends Command {
                     task.displayId(), task.movedCount(), task.botSlotUsed());
             mod.reportAgenticProgress(
                     Component.translatable("message.playerengine.storage.withdraw_slot_ok",
-                            String.valueOf(task.movedCount()), task.displayId().replace('_', ' '),
-                            String.valueOf(task.containerSlotUsed()), humanKind(rc), humanPos(pos)), true);
+                            String.valueOf(task.movedCount()), StoragePlayerText.item(task.displayId()),
+                            String.valueOf(task.containerSlotUsed()), StoragePlayerText.kind(rc), StoragePlayerText.position(pos)), true);
             Debug.logMessage("storage-tx ok dir=withdraw_slot pos=" + ContainerResolver.formatPos(pos)
                     + " kind=" + kindToken(rc) + " slot=" + task.containerSlotUsed()
                     + " moved=" + task.displayId() + ":" + task.movedCount() + " bot=" + botName(mod));
@@ -171,10 +172,9 @@ public class WithdrawStorageSlotCommand extends Command {
                     "transaction ended without a result (session interrupted)"));
         }
         String text = ScanReportFormatter.transferFailure(failures);
-        String where = pos == null ? "storage" : "the " + humanKind(rc) + " at " + humanPos(pos);
         mod.reportAgenticProgress(
                 Component.translatable("message.playerengine.storage.withdraw_fail",
-                        where, failures.get(0).detail()),
+                        StoragePlayerText.where(rc, pos), StoragePlayerText.reason(failures.get(0), true)),
                 true);
         Debug.logWarning("storage-tx fail code=" + failures.get(0).code().token()
                 + " pos=" + (pos == null ? "?" : ContainerResolver.formatPos(pos))
@@ -186,16 +186,8 @@ public class WithdrawStorageSlotCommand extends Command {
 
     // ------------------------------------------------------------------ rendering helpers
 
-    private static String humanKind(ResolvedContainer rc) {
-        return rc == null ? "container" : rc.kind().token().replace('_', ' ');
-    }
-
     private static String kindToken(ResolvedContainer rc) {
         return rc == null ? "?" : rc.kind().token();
-    }
-
-    private static String humanPos(BlockPos pos) {
-        return pos.getX() + " " + pos.getY() + " " + pos.getZ();
     }
 
     private static String botName(PlayerEngineController mod) {

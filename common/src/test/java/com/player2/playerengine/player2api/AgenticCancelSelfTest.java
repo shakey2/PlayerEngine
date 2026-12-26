@@ -65,11 +65,16 @@ public final class AgenticCancelSelfTest {
     private static final List<String> SAVED_PLANS = List.of("gather_loose_items", "mine_block");
     private static final List<String> CANCELLED = List.of("message.playerengine.recovery.cancelled");
     private static final List<String> STOP_ANSWER = List.of("message.playerengine.agent.owner_stop_ack[Ada]");
-    private static final String GATHERED = "gathered 0 item(s): no eligible drops nearby";
+    private static final String GATHERED = gathered(0, "nothing_there");
     private static final String REPAIRED = "message.playerengine.recovery.repair_succeeded";
     /** What she is doing right now. The player reads it only if the last line is 1.5 s old, so a slow PC shows more. */
-    private static final List<String> DOING = List.of("gathering loose ", "moving to ", "inventory full; ", "mining ",
-            "breaking ", "collecting ");
+    private static final List<String> DOING = List.of("message.playerengine.gather.started",
+            "message.playerengine.gather.moving", "message.playerengine.gather.freeing_slot",
+            "message.playerengine.storage_chest.searching", "message.playerengine.storage_chest.none_nearby",
+            "message.playerengine.storage_chest.found", "message.playerengine.storage_chest.placing",
+            "message.playerengine.storage_chest.verifying", "message.playerengine.tool.searching",
+            "message.playerengine.tool.none_in_chests", "message.playerengine.tool.taking",
+            "message.playerengine.tool.crafting", "mining ", "breaking ", "collecting ");
     /** The second line is the guard's own: there is nothing to scan in this empty world. */
     private static final List<String> GUARD_ANSWER = List.of("message.playerengine.autonomy.order_hero[Ada]",
             "message.playerengine.default_state.runtime.hero_scan_unavailable");
@@ -315,7 +320,7 @@ public final class AgenticCancelSelfTest {
                 all += 2;
                 requireGathered(f, run, all);
             }
-            requireSuccess(f, run, told, List.of("gathered " + all + " item(s): gather complete"));
+            requireSuccess(f, run, told, List.of(gathered(all, "all_done")));
             requireClosed(f, "DONE", more == null || more == Items.DIRT ? Map.of("minecraft:dirt", (long) all)
                     : Map.of("minecraft:dirt", 3L, "minecraft:gravel", all - 3L));
             requireFree(f);
@@ -758,6 +763,10 @@ public final class AgenticCancelSelfTest {
             Thread.sleep(2);
         }
         told = f.owner.lines.size();
+        // The same line twice is told once. No texts are loaded here, so another number in it would not show.
+        var last = f.controller.getClass().getDeclaredField("lastAgenticReportMessage");
+        last.setAccessible(true);
+        last.set(f.controller, "");
         requireSuccess(f, planRun(f), told, List.of(GATHERED));
     }
 
@@ -1359,6 +1368,10 @@ public final class AgenticCancelSelfTest {
         require(lines.equals(expected), "the player reads " + lines + " instead of " + expected);
         List<String> ends = log(f).stream().filter(line -> line.startsWith("agentic")).toList();
         require(ends.size() == 1 && ends.get(0).startsWith("agentic do it " + end), "one end, " + end + ": " + ends);
+    }
+
+    private static String gathered(int items, String why) {
+        return "message.playerengine.gather.done[" + items + ", message.playerengine.gather.reason." + why + "]";
     }
 
     /** What the player reads since line {@code from}: her name in front of a line hides the line's own text. */

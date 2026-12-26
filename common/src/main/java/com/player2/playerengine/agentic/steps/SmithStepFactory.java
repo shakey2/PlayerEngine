@@ -11,6 +11,7 @@ import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.smithing.SmithDeferredParams;
 import com.player2.playerengine.tasks.smithing.SmithDeferredTask;
 import com.player2.playerengine.tasks.smithing.SmithDeferredTask.Outcome;
+import com.player2.playerengine.tasks.smithing.SmithResultText;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -167,7 +168,7 @@ public final class SmithStepFactory implements AgenticStepFactory {
             // Player channel: fire the concise human line as a milestone, guarded by the run-state
             // terminal flag so a late callback cannot overwrite a terminal failure line.
             if (run == null || !run.isTerminal()) {
-                context.controller().reportAgenticProgress(playerLine(o), true);
+                context.controller().reportAgenticProgress(SmithResultText.playerLine(o), true);
             }
 
             switch (o.kind()) {
@@ -223,28 +224,6 @@ public final class SmithStepFactory implements AgenticStepFactory {
                     this.stop(this);
                 }
             }
-        }
-
-        private static String playerLine(Outcome o) {
-            String out = o.outputItem() != null
-                    ? BuiltInRegistries.ITEM.getKey(o.outputItem()).getPath().replace('_', ' ')
-                    : "that item";
-            return switch (o.kind()) {
-                case CLEAN_SUCCESS -> "Upgraded " + o.collected() + " x " + out + " at the smithing table.";
-                case PARTIAL -> "Upgraded " + o.collected() + " of " + o.expected() + " x " + out
-                        + " — couldn't finish the batch.";
-                case TAMPERED -> "The smithing table or my inventory changed while I was working — upgraded "
-                        + o.collected() + " of " + o.expected() + " x " + out + ".";
-                case NO_TABLE -> "Couldn't upgrade " + out + " — no smithing table reachable or placeable.";
-                case NO_RECIPE -> "Can't upgrade to " + out + " — nothing in the smithing registry produces it.";
-                case MISSING_TEMPLATE -> "Couldn't get the smithing template needed to upgrade to "
-                        + out + " (" + o.reasonLabel() + ").";
-                case MISSING_BASE -> "Couldn't get the base item needed to upgrade to "
-                        + out + " (" + o.reasonLabel() + ").";
-                case MISSING_ADDITION -> "Couldn't get the upgrade material needed for "
-                        + out + " (" + o.reasonLabel() + ").";
-                case SETUP_FAILED -> "Couldn't start the smithing upgrade (" + o.reasonLabel() + ").";
-            };
         }
     }
 

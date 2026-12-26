@@ -3,8 +3,10 @@ package com.player2.playerengine.tasks.resources;
 import com.player2.playerengine.TaskCatalogue;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.util.MiningRequirement;
+import com.player2.playerengine.util.helpers.ItemHelper;
 import com.player2.playerengine.util.helpers.StorageHelper;
 import java.util.Optional;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Items;
 
 public class SatisfyMiningRequirementTask extends Task {
@@ -122,6 +124,13 @@ public class SatisfyMiningRequirementTask extends Task {
    public Optional<String> humanFailureReason() {
       return this.acquisitionFailed
          ? Optional.of("I can't make a " + tierWord() + " pickaxe right now — I'm missing the materials.")
+         : Optional.empty();
+   }
+
+   /** The same for the player, in their language. */
+   public Optional<Component> playerFailureLine() {
+      return this.acquisitionFailed
+         ? Optional.of(Component.translatable("message.playerengine.tool.no_materials", ItemHelper.displayName(this.requirement.getMinimumPickaxe())))
          : Optional.empty();
    }
 

@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Item;
 
@@ -108,7 +109,10 @@ public class GetCommand extends Command {
       // actually crafted (DESIGN.md S3 dual-audience reporting).
       String creationNote = null;
       String terminationReason = null;
+      // The player reads the reason in their own language, or a general line when it has none of its own.
+      Component playerReason = null;
       if (trackedTask instanceof CraftMacroResourceTask macro) {
+         playerReason = macro.getPlayerFailure();
          creationNote = blankToNull(macro.getCreationNote());
          terminationReason = blankToNull(macro.getFailureReason());
       } else if (trackedTask instanceof ResourceTask rt) {
@@ -128,7 +132,10 @@ public class GetCommand extends Command {
          String failureMsg = joinNotes(creationNote, getFailureReason(trackedTask));
          // The mining leaf already delivered its keyed player message. Its machine reason must not
          // be echoed as raw player text, and a wrapper must not downgrade it to success-with-note.
-         if (!miningFailure) this.reportPlayerProgress(mod, failureMsg);
+         if (!miningFailure) {
+            this.reportPlayerProgress(mod, playerReason != null ? playerReason
+                  : Component.translatable("message.playerengine.get.failed"));
+         }
          this.finishWithError(failureMsg);
       } else if (terminationReason != null || creationNote != null) {
          // Non-FATAL termination/degradation of a craft macro (e.g. under-gathered, unobtainable
@@ -138,9 +145,13 @@ public class GetCommand extends Command {
          // success the AI could mistake for an unqualified full completion (DESIGN.md S3 dual-audience
          // reporting). Blank/absent reasons degrade to a plain finish, byte-identical to a clean
          // success.
-         // Player channel: deliver the degradation note before the model-facing finish (DESIGN.md §3).
+         // Player channel: deliver the reason before the model-facing finish (DESIGN.md §3). A creation note
+         // alone says nothing new here: the player got it when the crafting started.
          String degradeMsg = joinNotes(creationNote, terminationReason);
-         this.reportPlayerProgress(mod, degradeMsg);
+         if (terminationReason != null) {
+            this.reportPlayerProgress(mod, playerReason != null ? playerReason
+                  : Component.translatable("message.playerengine.get.incomplete"));
+         }
          if (followUp == null) {
             this.finishWithNote(degradeMsg);
          } else if (terminationReason != null) {
@@ -158,7 +169,7 @@ public class GetCommand extends Command {
    }
 
    /** Player channel for completion reasons; a seam so callback tests can run without a live controller. */
-   void reportPlayerProgress(PlayerEngineController mod, String message) {
+   void reportPlayerProgress(PlayerEngineController mod, Component message) {
       mod.reportAgenticProgress(message, true);
    }
 
@@ -335,7 +346,8 @@ public class GetCommand extends Command {
                      // Smithing-able output: redirect both audiences to 'smith'.
                      String smithRedirect = itemName + " is a smithing-table upgrade — use"
                            + " `smith " + itemName.replace(' ', '_') + "` instead of `get`.";
-                     mod.reportAgenticProgress(smithRedirect, true);
+                     mod.reportAgenticProgress(Component.translatable("message.playerengine.get.smithing_only",
+                           ItemHelper.displayName(outputItem)), true);
                      this.finishWithError(smithRedirect);
                      return null;
                   }
@@ -351,7 +363,8 @@ public class GetCommand extends Command {
                   + " transform recipe for it. If it can be smelted or mined, use"
                   + " `smelt` or `mine` directly.";
             // Player channel (milestone = true so the rate limiter never swallows it).
-            mod.reportAgenticProgress(rejection, true);
+            mod.reportAgenticProgress(Component.translatable("message.playerengine.get.no_recipe", ItemHelper.displayName(
+                  items[0].getMatches().length == 1 ? items[0].getMatches()[0] : null)), true);
             // Model channel: route through finishWithError so the executor marks the command
             // FAILED and the model receives the explicit rejection in its command-completion
             // InfoMessage rather than a silent success.
@@ -391,7 +404,7 @@ public class GetCommand extends Command {
          // standard "Command feedback: get FAILED. The error was <msg>." InfoMessage via the
          // executor's error route; this adds the matching human-readable line (DESIGN.md §3 /
          // AGENTS.md dual-audience requirement).
-         mod.reportAgenticProgress(e.getMessage(), true);
+         mod.reportAgenticProgress(e.forPlayer(Component.translatable("message.playerengine.get.specify_item")), true);
          throw e;
       }
       // Capture who asked and the requested counts now: completion may arrive after another turn.

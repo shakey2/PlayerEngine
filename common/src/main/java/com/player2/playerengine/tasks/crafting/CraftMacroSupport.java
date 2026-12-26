@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Optional;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
@@ -137,9 +138,9 @@ public final class CraftMacroSupport {
 
    /**
     * Result of the creation-time explicit-sign funding gate: the (possibly substituted) request
-    * target, plus the dual-audience substitution notice ({@code null} when honored unchanged).
+    * target, plus the substitution notice for the model and for the player ({@code null} when honored unchanged).
     */
-   public record SignRequestAdjustment(ItemTarget target, String notice) {
+   public record SignRequestAdjustment(ItemTarget target, String notice, Component playerNotice) {
    }
 
    /**
@@ -158,11 +159,11 @@ public final class CraftMacroSupport {
    public static SignRequestAdjustment adjustSignRequestForFunding(PlayerEngineController mod, ItemTarget target) {
       Item requestedSign = explicitSignItem(target);
       if (requestedSign == null) {
-         return new SignRequestAdjustment(target, null);
+         return new SignRequestAdjustment(target, null, null);
       }
       ItemHelper.WoodItems requested = woodForSign(requestedSign);
       if (requested == null) {
-         return new SignRequestAdjustment(target, null);
+         return new SignRequestAdjustment(target, null, null);
       }
       List<SpeciesFunding> fundings = computeFundings(mod);
       SpeciesFunding requestedFunding = null;
@@ -179,14 +180,14 @@ public final class CraftMacroSupport {
       if (requestedFunding.fundable()) {
          Debug.logInternal("[[CRAFT-RESOLVER-DIAG]] SPECIES-PICK explicit=" + reqName + " "
                + describeFunding(requestedFunding) + " -> honored");
-         return new SignRequestAdjustment(target, null);
+         return new SignRequestAdjustment(target, null, null);
       }
       SpeciesFunding best = selectBestFundable(mod, fundings);
       if (best == null || best.wood() == requested) {
          Debug.logInternal("[[CRAFT-RESOLVER-DIAG]] SPECIES-PICK explicit=" + reqName + " "
                + describeFunding(requestedFunding) + " -> NOT fundable; no fundable species, honoring"
                + " as-is (bounded terminate downstream) scores=" + describeScores(fundings));
-         return new SignRequestAdjustment(target, null);
+         return new SignRequestAdjustment(target, null, null);
       }
       String subName = ItemHelper.stripItemName(best.wood().sign);
       Debug.logInternal("[[CRAFT-RESOLVER-DIAG]] SPECIES-PICK explicit=" + reqName + " "
@@ -194,7 +195,8 @@ public final class CraftMacroSupport {
             + " scores=" + describeScores(fundings));
       String species = reqName.endsWith("_sign") ? reqName.substring(0, reqName.length() - "_sign".length()) : reqName;
       String notice = species + " wood not available nearby; making " + subName + " instead of " + reqName;
-      return new SignRequestAdjustment(new ItemTarget(best.wood().sign, target.getTargetCount()), notice);
+      return new SignRequestAdjustment(new ItemTarget(best.wood().sign, target.getTargetCount()), notice,
+            CraftFailureText.line("sign_wood_swapped", ItemHelper.displayName(requestedSign), ItemHelper.displayName(best.wood().sign)));
    }
 
    /**

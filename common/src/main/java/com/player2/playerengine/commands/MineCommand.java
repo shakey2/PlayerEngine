@@ -66,7 +66,7 @@ public class MineCommand extends Command {
             // Missing/invalid arg (a bare `mine` throws "Not enough arguments supplied"): player line
             // BEFORE the model-facing finish so both audiences see the friendly message rather than a
             // raw executor error (DESIGN.md §3 / AGENTS.md dual-audience requirement).
-            mod.reportAgenticProgress(e.getMessage(), true);
+            mod.reportAgenticProgress(e.forPlayer(Component.translatable("message.playerengine.mine.specify_block")), true);
             this.finishWithError(e.getMessage(), CommandFailureCode.INVALID_ARGUMENT);
             return;
         }

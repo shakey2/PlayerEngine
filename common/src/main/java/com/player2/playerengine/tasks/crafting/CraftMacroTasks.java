@@ -139,7 +139,7 @@ public final class CraftMacroTasks {
                CraftMacroResourceTask craftTask = new CraftMacroResourceTask(plan, ledger);
                if (adj.notice() != null && !adj.notice().isBlank()) {
                   craftTask.setCreationNote(adj.notice());
-                  mod.reportAgenticProgress(adj.notice(), true);
+                  mod.reportAgenticProgress(adj.playerNotice(), true);
                }
                return (ResourceTask) craftTask;
             })

@@ -15,6 +15,7 @@ import it.unimi.dsi.fastutil.longs.LongSet;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -43,6 +44,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.ForcedChunksSavedData;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.storage.DimensionDataStorage;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 import sun.misc.Unsafe;
@@ -152,6 +154,7 @@ final class CommandAccessTestHarness {
         TestPlayer player = allocate(TestPlayer.class);
         player.profile = new GameProfile(UUID.nameUUIDFromBytes(name.getBytes(StandardCharsets.UTF_8)), name);
         player.permission = permission;
+        player.messages = new ArrayList<>();
         player.world = server.world;
         return player;
     }
@@ -252,12 +255,14 @@ final class CommandAccessTestHarness {
 
     static final class TestPlayer extends ServerPlayer {
         GameProfile profile;
+        List<Component> messages;
         int permission;
         TestLevel world;
         private TestPlayer() { super(null, null, null); }
         @Override protected int getPermissionLevel() { return permission; }
         @Override public GameProfile getGameProfile() { return profile; }
         @Override public UUID getUUID() { return profile.getId(); }
+        @Override public void sendSystemMessage(Component message) { messages.add(message); }
         @Override public ServerLevel serverLevel() { return world; }
         @Override public ServerLevel level() { return world; }
     }
@@ -302,6 +307,9 @@ final class CommandAccessTestHarness {
         List<ServerPlayer> online;
         private TestPlayers() { super(null, null, null, 2); }
         @Override public List<ServerPlayer> getPlayers() { return online; }
+        @Override public ServerPlayer getPlayer(UUID id) {
+            return online.stream().filter(player -> player.getUUID().equals(id)).findFirst().orElse(null);
+        }
         @Override public int getPlayerCount() { return online.size(); }
     }
 
@@ -313,6 +321,7 @@ final class CommandAccessTestHarness {
         TestLevel nether;
         TestPlayers players;
         CapturingStack console;
+        Path worldRoot;
         private TestServer() { super(null, null, null, null, null, null, null, null); }
         @Override public boolean isDedicatedServer() { return dedicated; }
         @Override public Iterable<ServerLevel> getAllLevels() { return List.of(world, nether); }
@@ -322,6 +331,7 @@ final class CommandAccessTestHarness {
             return !dedicated && profile != null && HOST.equalsIgnoreCase(profile.getName());
         }
         @Override public boolean isPublished() { return published; }
+        @Override public Path getWorldPath(LevelResource resource) { return worldRoot; }
         @Override public CommandSourceStack createCommandSourceStack() { return console; }
         @Override public Commands getCommands() { return commands; }
         @Override public PlayerList getPlayerList() { return players; }

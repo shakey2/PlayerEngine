@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import net.minecraft.network.chat.Component;
 
 /**
  * Offline checks that every pickup ending is decided only after the last receipt check, and that the
@@ -54,6 +55,11 @@ public final class GatherLooseItemsTerminalReconcileSelfTest {
                 new GatherLooseItemsParams(16.0, 8, 4, 1.0, 30.0, true, List.of()), runState);
     }
 
+    /** The player reads it in their own language; the reason beside it stays English for the AI. */
+    private static Component told(String key, Object... args) {
+        return Component.translatable("message.playerengine.gather." + key, args);
+    }
+
     /** Three were confirmed before the pause. The new attempt runs out of time without another one: not a failure. */
     private static void anAttemptAfterAPauseEndsWithTheWholeStep() throws Exception {
         AgenticRunRegistry.AgenticRunState runState = newRunState();
@@ -63,7 +69,7 @@ public final class GatherLooseItemsTerminalReconcileSelfTest {
         task.onTick();
         GatherLooseItemsTask.EndingFacts facts = task.endingFacts();
         require(facts.ending() == GatherLooseItemsTask.Ending.PARTIAL && task.isFinished()
-                        && "gather partial: timeout after partial gather".equals(facts.playerLine()),
+                        && told("partial", 3L, told("reason.timeout")).equals(facts.playerLine()),
                 "the step has three items: " + facts);
         require(runState.getGatherProgress().contains("gathered=3"), "progress: " + runState.getGatherProgress());
         var saved = task.durableRecoveryCheckpoint(java.util.UUID.randomUUID(), Long.MAX_VALUE, 100L);
@@ -268,7 +274,7 @@ public final class GatherLooseItemsTerminalReconcileSelfTest {
         GatherLooseItemsTask.EndingFacts facts = task.endingFacts();
         require(facts.ending() == GatherLooseItemsTask.Ending.PARTIAL, "positive timeout is partial: " + facts);
         require("timeout after partial gather".equals(facts.reason()), "partial reason: " + facts.reason());
-        require("gather partial: timeout after partial gather".equals(facts.playerLine()),
+        require(told("partial", 2L, told("reason.timeout")).equals(facts.playerLine()),
                 "player line from the same frozen record: " + facts.playerLine());
         require(Map.of("minecraft:oak_log", 2).equals(facts.acquired()) && facts.countsVerified(),
                 "frozen counts include the cleanup pickup");
@@ -298,7 +304,7 @@ public final class GatherLooseItemsTerminalReconcileSelfTest {
         GatherLooseItemsTask.EndingFacts facts = task.endingFacts();
         require(facts.ending() == GatherLooseItemsTask.Ending.FAILED
                         && "timeout with drops still nearby".equals(facts.reason())
-                        && "gather failed: timeout with drops still nearby".equals(facts.playerLine()),
+                        && told("failed", told("reason.timeout")).equals(facts.playerLine()),
                 "zero-progress timeout fails with its own reason: " + facts);
         require(!task.isFinished() && stepFor(task) == StepState.FAILED, "step fails");
         String ai = aiFor(task, runState, stepFor(task), stepLogFor(task));

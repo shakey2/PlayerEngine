@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
@@ -192,7 +193,26 @@ public class ItemList {
     * </ul>
     * In every case an alias hint from ModIntelligence is appended when one is available.
     */
-   private static String rejectionFor(String token) {
+   private static CommandException rejectionFor(String token) {
+      String suggestion = suggestionFor(token);
+      return new CommandException(rejectionText(token, suggestion), CommandFailureCode.INVALID_ARGUMENT).withPlayerLine(suggestion == null
+            ? Component.translatable("message.playerengine.commands.unknown_item", token)
+            : Component.translatable("message.playerengine.commands.unknown_item_suggestion", token, suggestion));
+   }
+
+   /** The known name that a bare, mistyped one probably stands for, or null. */
+   private static String suggestionFor(String token) {
+      if (DescriptionIdIndex.looksLikeLangKey(token) || token.contains(":")) {
+         return null;
+      }
+      // Bare name: a vanilla typo is plausible. Offer a fuzzy suggestion ONLY when it is genuinely
+      // close (distance-gated) so we never emit an absurd "did you mean" for an unrelated item.
+      String closestMatch = FuzzySearchHelper.getClosestMatchWithinThreshold(token, buildSuggestionCorpus());
+      return closestMatch != null && !closestMatch.equalsIgnoreCase(token)
+            && (resolveItem(closestMatch) != null || TaskCatalogue.taskExists(closestMatch)) ? closestMatch : null;
+   }
+
+   private static String rejectionText(String token, String closestMatch) {
       String aliasHint = queryModIntelligenceAlias(token);
       // queryModIntelligenceAlias already returns a formatted hint (id + "(also known as: ...)").
       String aliasSuffix = aliasHint != null ? " Related: " + aliasHint + "." : "";
@@ -226,26 +246,19 @@ public class ItemList {
          return "Item does not exist: \"" + token + "\". No item with that registry id is registered —"
                + " check the namespace and path, or the mod may not be installed." + candidateSuffix + aliasSuffix;
       }
-      // Bare name: a vanilla typo is plausible. Offer a fuzzy suggestion ONLY when it is genuinely
-      // close (distance-gated) so we never emit an absurd "did you mean" for an unrelated item.
-      String closestMatch = FuzzySearchHelper.getClosestMatchWithinThreshold(token, buildSuggestionCorpus());
       // Never suggest a token that resolveItem itself rejects (and never suggest the failing token back
       // to itself). buildSuggestionCorpus() unions the crafting-output corpus with TaskCatalogue resource
       // names, which CONTAINS generic catalogue aliases like "sign" that have no single registry item; an
       // unfiltered closest-match would echo "sign" (distance 0) as a fix for the very "sign" that just
       // failed. Suppress any suggestion that equals the token or that does not resolve to a real item.
-      if (closestMatch != null
-            && !closestMatch.equalsIgnoreCase(token)
-            && resolveItem(closestMatch) != null) {
+      if (closestMatch != null && resolveItem(closestMatch) != null) {
          return "Item does not exist: \"" + token + "\". Did you mean \"" + closestMatch + "\"?" + aliasSuffix;
       }
       // The closest match may be a generic catalogue alias (e.g. "planks", "chest", "boat") that
       // resolveItem rightly rejects (no single registry item) but that the TaskCatalogue still routes.
       // Without this, a genuine typo of such a name (e.g. "palnks" -> "planks") would get no hint. We
       // still require closestMatch != token, so the self-referential "sign" -> "sign" case stays suppressed.
-      if (closestMatch != null
-            && !closestMatch.equalsIgnoreCase(token)
-            && TaskCatalogue.taskExists(closestMatch)) {
+      if (closestMatch != null) {
          return "Item does not exist: \"" + token + "\". Did you mean the generic name \"" + closestMatch + "\"?" + aliasSuffix;
       }
       return "Item does not exist: \"" + token + "\". If it is a modded item, use its full registry id"
@@ -294,7 +307,7 @@ public class ItemList {
                   catalogueItems.merge(nameToken, count, Integer::sum);
                   continue;
                }
-               throw new CommandException(rejectionFor(nameToken), CommandFailureCode.INVALID_ARGUMENT);
+               throw rejectionFor(nameToken);
             }
 
             items.merge(item, count, Integer::sum);
@@ -338,7 +351,7 @@ public class ItemList {
                if (TaskCatalogue.taskExists(name)) {
                   return new ItemList(new ItemTarget[]{new ItemTarget(name, countx)});
                }
-               throw new CommandException(rejectionFor(name), CommandFailureCode.INVALID_ARGUMENT);
+               throw rejectionFor(name);
             }
 
             return new ItemList(new ItemTarget[]{new ItemTarget(item, countx)});

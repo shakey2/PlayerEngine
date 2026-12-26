@@ -12,9 +12,11 @@ import com.player2.playerengine.executor.RollbackPolicy;
 import com.player2.playerengine.tasks.cooking.SmeltDeferredParams;
 import com.player2.playerengine.tasks.cooking.SmeltDeferredTask;
 import com.player2.playerengine.tasks.cooking.SmeltDeferredTask.Outcome;
+import com.player2.playerengine.tasks.cooking.SmeltResultText;
 import com.player2.playerengine.tasks.cooking.resolver.CookingRecipeAccess;
 import com.player2.playerengine.tasks.cooking.resolver.CookingRecipeAccessImpl;
 import com.player2.playerengine.util.ItemTarget;
+import com.player2.playerengine.util.helpers.ItemHelper;
 import java.util.Optional;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -72,7 +74,7 @@ public class SmeltCommand extends Command {
             // Input-gate rejection (item does not exist / invalid name): player line BEFORE rethrow so
             // both audiences see it. The model gets the standard "smelt FAILED" InfoMessage via the
             // executor's error route (DESIGN.md §3 / AGENTS.md dual-audience requirement).
-            mod.reportAgenticProgress(e.getMessage(), true);
+            mod.reportAgenticProgress(e.forPlayer(Component.translatable("message.playerengine.smelt.invalid_args_count")), true);
             throw e;
         }
 
@@ -107,7 +109,7 @@ public class SmeltCommand extends Command {
             if (resolved.isEmpty()) {
                 String name = displayName(input);
                 // Player sees the localized form; model keeps a fixed English token (cardinal rule).
-                mod.reportAgenticProgress(Component.translatable("message.playerengine.smelt.no_recipe_preflight", name), true);
+                mod.reportAgenticProgress(Component.translatable("message.playerengine.smelt.no_recipe_preflight", ItemHelper.displayName(input)), true);
                 this.finishWithError("Can't smelt " + name + ": it has no furnace, blast furnace, or smoker recipe.");
                 return;
             }
@@ -140,7 +142,7 @@ public class SmeltCommand extends Command {
             this.finish();
             return;
         }
-        Component playerLine = playerLine(o);
+        Component playerLine = SmeltResultText.playerLine(o);
         mod.reportAgenticProgress(playerLine, true);
         switch (o.kind()) {
             case CLEAN_SUCCESS ->
@@ -177,33 +179,6 @@ public class SmeltCommand extends Command {
             case SETUP_FAILED ->
                     this.finishWithError("could not start the smelt (" + o.reasonLabel() + ")");
         }
-    }
-
-    /** Concise, human-readable player chat line for each terminal outcome. */
-    private static Component playerLine(Outcome o) {
-        String out = displayName(o.outputItem());
-        return switch (o.kind()) {
-            case CLEAN_SUCCESS -> Component.translatable(
-                    "message.playerengine.smelt.result.success", o.collected(), out);
-            case PARTIAL_OUT_OF_FUEL -> Component.translatable(
-                    "message.playerengine.smelt.result.partial_fuel", o.collected(), o.expected(), out);
-            case NO_FUEL -> Component.translatable(
-                    "message.playerengine.smelt.result.no_fuel", o.fuelNeeded());
-            case TAMPERED -> Component.translatable(
-                    "message.playerengine.smelt.result.tampered", o.collected());
-            case FURNACE_GONE -> Component.translatable(
-                    "message.playerengine.smelt.result.furnace_gone");
-            case STALLED_RETRYING -> Component.translatable(
-                    "message.playerengine.smelt.result.stalled_retrying", o.collected(), o.expected());
-            case STALLED_TIMEOUT -> Component.translatable(
-                    "message.playerengine.smelt.result.stalled_timeout");
-            case FURNACE_IN_USE -> Component.translatable(
-                    "message.playerengine.smelt.result.furnace_in_use");
-            case NO_RECIPE -> Component.translatable(
-                    "message.playerengine.smelt.result.no_recipe");
-            case SETUP_FAILED -> Component.translatable(
-                    "message.playerengine.smelt.result.setup_failed", o.reasonLabel());
-        };
     }
 
     private static String posSuffix(Outcome o) {

@@ -169,9 +169,6 @@ public final class Player2ServerConfigAdminService {
         if (applyResult != UpdateResult.OK) {
             return applyResult;
         }
-        if (!Player2ServerConfigHolder.hasValidBudgetThresholdPairs(cfg)) {
-            return UpdateResult.INVALID_VALUE;
-        }
         if (server == null && clientSyncFieldsChanged(previousLive, cfg)) {
             return UpdateResult.INVALID_VALUE;
         }
