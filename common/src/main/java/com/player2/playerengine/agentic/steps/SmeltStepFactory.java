@@ -17,15 +17,18 @@ import com.player2.playerengine.tasks.cooking.SmeltDeferredParams;
 import com.player2.playerengine.tasks.cooking.SmeltDeferredTask;
 import com.player2.playerengine.tasks.cooking.SmeltDeferredTask.Outcome;
 import com.player2.playerengine.tasks.cooking.SmeltDeferredTask.OutcomeKind;
+import com.player2.playerengine.tasks.cooking.SmeltResultText;
 import com.player2.playerengine.tasks.cooking.resolver.CookingRecipeAccess;
 import com.player2.playerengine.tasks.cooking.resolver.CookingRecipeAccess.CookKind;
 import com.player2.playerengine.tasks.cooking.resolver.CookingRecipeAccess.CookResolution;
 import com.player2.playerengine.tasks.cooking.resolver.CookingRecipeAccessImpl;
+import com.player2.playerengine.util.helpers.ItemHelper;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Item;
@@ -83,7 +86,7 @@ public final class SmeltStepFactory implements AgenticStepFactory {
             }
             if (run == null || !run.isTerminal()) {
                 context.controller().reportAgenticProgress(
-                        "Couldn't smelt " + itemName(input) + " — all of it is reserved for another step.",
+                        Component.translatable("message.playerengine.smelt.step.all_reserved", ItemHelper.displayName(input)),
                         true);
             }
             return Optional.empty();
@@ -348,8 +351,7 @@ public final class SmeltStepFactory implements AgenticStepFactory {
             }
             if (run == null || !run.isTerminal()) {
                 context.controller().reportAgenticProgress(
-                        "Tried to gather fuel automatically but couldn't get any — smelted 0 "
-                                + itemName(input) + ".",
+                        Component.translatable("message.playerengine.smelt.step.no_fuel_found", ItemHelper.displayName(input)),
                         true);
             }
             // SKIPPED is a soft outcome (the plan advances with the degradation noted), mirroring the
@@ -416,7 +418,7 @@ public final class SmeltStepFactory implements AgenticStepFactory {
                     && (loadShortfall > 0
                         || (clampedSmeltCount > 0 && clampedSmeltCount < requestedCount));
             if (!willDowngrade && (run == null || !run.isTerminal())) {
-                context.controller().reportAgenticProgress(playerLine(o), true);
+                context.controller().reportAgenticProgress(SmeltResultText.playerLine(o), true);
             }
 
             // Truthfulness (DESIGN §3): an input-shortfall-after-fuel-removal (fuel == input ate the
@@ -428,9 +430,8 @@ public final class SmeltStepFactory implements AgenticStepFactory {
                 int requested = o.collected() + loadShortfall;
                 if (run == null || !run.isTerminal()) {
                     context.controller().reportAgenticProgress(
-                            "Only smelted " + o.collected() + " of " + requested + " "
-                                    + itemName(o.outputItem()) + " — couldn't load the rest (it was"
-                                    + " also used as fuel or reserved).",
+                            Component.translatable("message.playerengine.smelt.step.partial_input",
+                                    o.collected(), requested, ItemHelper.displayName(o.outputItem())),
                             true);
                 }
                 if (run != null) {
@@ -453,8 +454,8 @@ public final class SmeltStepFactory implements AgenticStepFactory {
                 int collected = o.collected();
                 if (run == null || !run.isTerminal()) {
                     context.controller().reportAgenticProgress(
-                            "Auto-gathered fuel but only enough to smelt " + collected + " of "
-                                    + requestedCount + " " + itemName(o.outputItem()) + ".",
+                            Component.translatable("message.playerengine.smelt.step.partial_fuel",
+                                    collected, requestedCount, ItemHelper.displayName(o.outputItem())),
                             true);
                 }
                 if (run != null) {
@@ -526,29 +527,6 @@ public final class SmeltStepFactory implements AgenticStepFactory {
                 }
             }
         }
-
-        private static String playerLine(Outcome o) {
-            String out = o.outputItem() != null
-                    ? BuiltInRegistries.ITEM.getKey(o.outputItem()).getPath().replace('_', ' ')
-                    : "that item";
-            return switch (o.kind()) {
-                case CLEAN_SUCCESS -> "Smelted " + o.collected() + " x " + out + ".";
-                case PARTIAL_OUT_OF_FUEL -> "Smelted " + o.collected() + " of " + o.expected() + " x "
-                        + out + " — ran out of fuel.";
-                case NO_FUEL -> "Couldn't smelt — no fuel available (need about " + o.fuelNeeded() + ").";
-                case TAMPERED -> "The furnace contents changed while I was away — collected what I could ("
-                        + o.collected() + ").";
-                case FURNACE_GONE -> "The furnace I was using is gone — couldn't finish.";
-                case STALLED_RETRYING -> "The furnace chunk stopped ticking, so it can't finish on its own. I"
-                        + " smelted " + o.collected() + " of " + o.expected() + " — ask me to smelt again near"
-                        + " the furnace to finish the rest.";
-                case STALLED_TIMEOUT -> "Gave up smelting — the furnace chunk wasn't ticking and the job timed out.";
-                case FURNACE_IN_USE -> "That furnace already has something in it — I didn't load anything to"
-                        + " avoid mixing batches.";
-                case NO_RECIPE -> "I can't smelt that — it has no furnace, blast furnace, or smoker recipe.";
-                case SETUP_FAILED -> "Couldn't start the smelt (" + o.reasonLabel() + ").";
-            };
-        }
     }
 
     // -----------------------------------------------------------------------------------------
@@ -594,13 +572,6 @@ public final class SmeltStepFactory implements AgenticStepFactory {
     // -----------------------------------------------------------------------------------------
     // Arg parsing (mirrors DepositItemsStepFactory)
     // -----------------------------------------------------------------------------------------
-
-    /** Human-friendly item name (spaces, no namespace) for player chat lines; {@code "that item"} if null. */
-    private static String itemName(Item item) {
-        return item != null
-                ? BuiltInRegistries.ITEM.getKey(item).getPath().replace('_', ' ')
-                : "that item";
-    }
 
     private static Item resolveItem(String token) {
         if (token == null || token.isBlank()) {

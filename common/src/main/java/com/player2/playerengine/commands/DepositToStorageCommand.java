@@ -12,6 +12,7 @@ import com.player2.playerengine.containeraccess.ResolvedContainer;
 import com.player2.playerengine.containeraccess.ScanReportFormatter;
 import com.player2.playerengine.containeraccess.StorageAccessCode;
 import com.player2.playerengine.containeraccess.StorageItemArgs;
+import com.player2.playerengine.containeraccess.StoragePlayerText;
 import com.player2.playerengine.player2api.AiConversationFeedback;
 import com.player2.playerengine.tasks.container.BoundedContainerTransferTask;
 import com.player2.playerengine.util.Debug;
@@ -126,7 +127,7 @@ public class DepositToStorageCommand extends Command {
                     ScanReportFormatter.TransferDirection.DEPOSIT, rc, task.entryOutcomes());
             mod.reportAgenticProgress(
                     Component.translatable("message.playerengine.storage.deposit_ok",
-                            humanItems(task.entryOutcomes()), humanKind(rc), humanPos(pos)),
+                            StoragePlayerText.items(task.entryOutcomes()), StoragePlayerText.kind(rc), StoragePlayerText.position(pos)),
                     true);
             Debug.logMessage("storage-tx ok dir=deposit pos=" + ContainerResolver.formatPos(pos)
                     + " kind=" + kindToken(rc) + " moved=" + movedSummary(task.entryOutcomes())
@@ -138,8 +139,8 @@ public class DepositToStorageCommand extends Command {
                     ScanReportFormatter.TransferDirection.DEPOSIT, rc, task.entryOutcomes());
             mod.reportAgenticProgress(
                     Component.translatable("message.playerengine.storage.deposit_partial",
-                            humanItems(task.entryOutcomes()), humanKind(rc), humanPos(pos),
-                            firstShortReason(task.entryOutcomes())),
+                            StoragePlayerText.items(task.entryOutcomes()), StoragePlayerText.kind(rc), StoragePlayerText.position(pos),
+                            StoragePlayerText.partialReason(task.code(), task.entryOutcomes(), false)),
                     true);
             Debug.logMessage("storage-tx partial dir=deposit pos=" + ContainerResolver.formatPos(pos)
                     + " kind=" + kindToken(rc) + " code=" + task.code().token()
@@ -171,10 +172,9 @@ public class DepositToStorageCommand extends Command {
                     "transaction ended without a result (session interrupted)"));
         }
         String text = ScanReportFormatter.transferFailure(failures);
-        String where = pos == null ? "storage" : "the " + humanKind(rc) + " at " + humanPos(pos);
         mod.reportAgenticProgress(
                 Component.translatable("message.playerengine.storage.deposit_fail",
-                        where, failures.get(0).detail()),
+                        StoragePlayerText.where(rc, pos), StoragePlayerText.reason(failures.get(0), false)),
                 true);
         Debug.logWarning("storage-tx fail code=" + failures.get(0).code().token()
                 + " pos=" + (pos == null ? "?" : ContainerResolver.formatPos(pos))
@@ -215,40 +215,8 @@ public class DepositToStorageCommand extends Command {
         return sb.toString();
     }
 
-    /** Human item list for the player chat line, e.g. {@code "64 dirt, 30 oak planks"}. */
-    private static String humanItems(List<ScanReportFormatter.EntryOutcome> outcomes) {
-        StringBuilder sb = new StringBuilder();
-        for (ScanReportFormatter.EntryOutcome eo : outcomes) {
-            if (eo.moved() <= 0) {
-                continue;
-            }
-            if (sb.length() > 0) {
-                sb.append(", ");
-            }
-            sb.append(eo.moved()).append(" ").append(eo.displayId().replace('_', ' '));
-        }
-        return sb.length() == 0 ? "nothing" : sb.toString();
-    }
-
-    private static String firstShortReason(List<ScanReportFormatter.EntryOutcome> outcomes) {
-        for (ScanReportFormatter.EntryOutcome eo : outcomes) {
-            if (!eo.shortReason().isEmpty()) {
-                return eo.shortReason();
-            }
-        }
-        return "partial";
-    }
-
-    private static String humanKind(ResolvedContainer rc) {
-        return rc == null ? "container" : rc.kind().token().replace('_', ' ');
-    }
-
     private static String kindToken(ResolvedContainer rc) {
         return rc == null ? "?" : rc.kind().token();
-    }
-
-    private static String humanPos(BlockPos pos) {
-        return pos.getX() + " " + pos.getY() + " " + pos.getZ();
     }
 
     private static String botName(PlayerEngineController mod) {

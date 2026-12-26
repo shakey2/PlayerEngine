@@ -148,7 +148,8 @@ public class SmeltInSmokerTask extends ResourceTask {
                      ? ", gathered fuel but still short"
                      : ", no acquirable fuel type (coal needs a pickaxe; no logs/planks reachable)";
                   controller.reportAgenticProgress(
-                     Component.translatable("message.playerengine.smoker.partial", smelted, batchCount, itemName, playerTailComp), true);
+                     Component.translatable("message.playerengine.smoker.partial", smelted, batchCount,
+                        currentTarget.getItem().getMatches()[0].getDescription(), playerTailComp), true);
                   this.recordFailureReason(
                      "smoke incomplete: cooked " + smelted + "/" + batchCount + " " + itemName + modelTail);
                   this.stop(this);

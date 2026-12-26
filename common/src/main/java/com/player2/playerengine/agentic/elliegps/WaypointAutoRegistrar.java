@@ -175,7 +175,7 @@ public final class WaypointAutoRegistrar {
                     ContainerResolver.formatPos(pos), code, outcome.detail());
             context.runState().setWaypointDegraded(DegradationLevel.PARTIAL, code);
             mod.reportAgenticProgress(
-                    WaypointReportFormatter.autoSkippedLine("scan failed: " + code), true);
+                    WaypointReportFormatter.autoSkippedLine("scan_failed"), true);
             return;
         }
 

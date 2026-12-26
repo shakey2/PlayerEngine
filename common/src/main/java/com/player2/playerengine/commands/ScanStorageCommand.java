@@ -11,6 +11,7 @@ import com.player2.playerengine.containeraccess.ScanMode;
 import com.player2.playerengine.containeraccess.ScanReportFormatter;
 import com.player2.playerengine.containeraccess.StorageAccessCode;
 import com.player2.playerengine.containeraccess.StorageItemArgs;
+import com.player2.playerengine.containeraccess.StoragePlayerText;
 import com.player2.playerengine.player2api.AiConversationFeedback;
 import com.player2.playerengine.tasks.container.ScanContainerTask;
 import com.player2.playerengine.util.Debug;
@@ -114,7 +115,8 @@ public class ScanStorageCommand extends Command {
                 String errorText = ScanReportFormatter.transferFailure(entryFailures);
                 logScanFail(mod, "args", errorText);
                 mod.reportAgenticProgress(
-                        Component.translatable("message.playerengine.storage.scan_fail", errorText), true);
+                        Component.translatable("message.playerengine.storage.scan_fail",
+                                StoragePlayerText.reason(entryFailures.get(0), false)), true);
                 this.finishWithError(errorText, parseFailureCode(parsed.failures()));
                 return;
             }
@@ -170,7 +172,7 @@ public class ScanStorageCommand extends Command {
     private void failBeforeTarget(PlayerEngineController mod, StorageAccessCode code, String detail) {
         logScanFail(mod, "code=" + code.token(), detail);
         mod.reportAgenticProgress(
-                Component.translatable("message.playerengine.storage.scan_fail", detail), true);
+                Component.translatable("message.playerengine.storage.scan_fail", StoragePlayerText.reason(code)), true);
         this.finishWithError(code.token() + ": " + detail,
                 CommandFailureCode.fromStorageAccessCode(code));
     }
@@ -182,7 +184,7 @@ public class ScanStorageCommand extends Command {
                 + " mode=" + mode.token(), detail);
         mod.reportAgenticProgress(
                 Component.translatable("message.playerengine.storage.scan_fail_at",
-                        pos.getX(), pos.getY(), pos.getZ(), detail),
+                        pos.getX(), pos.getY(), pos.getZ(), StoragePlayerText.reason(code)),
                 true);
         this.finishWithError(code.token() + ": " + detail,
                 CommandFailureCode.fromStorageAccessCode(code));

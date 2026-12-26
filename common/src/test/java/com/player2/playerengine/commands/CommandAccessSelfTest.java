@@ -176,6 +176,8 @@ public final class CommandAccessSelfTest {
         clearKeepsThePendingSave();
         chunksPerDimensionAndHolds();
         chunksClearHelpIsRequired();
+        BudgetLimitChangeSelfTest.runAll();
+        PlayerLineLanguagesSelfTest.runAll();
         System.out.println("CommandAccessSelfTest: passed");
     }
 

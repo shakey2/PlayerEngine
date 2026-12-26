@@ -313,8 +313,8 @@ public final class GetGiveFollowUpSelfTest {
                         && feedback.contains("give only what you actually have")
                         && ("give " + requester + " <item> <count>").equals(suggested),
                         id + ": partial feedback must keep the reason and the requester's give template");
-                check(failures, playerLines.equals(List.of(GetGiveFollowUpFixture.PARTIAL_REASON)),
-                        id + ": the player still gets only the partial reason");
+                check(failures, playerLines.equals(List.of("message.playerengine.get.incomplete[]")),
+                        id + ": the player reads in their language that something is missing: " + playerLines);
             }
             case SUBSTITUTED -> {
                 check(failures, feedback.contains("finished running, but: " + GetGiveFollowUpFixture.SUBSTITUTION_NOTE)
@@ -322,15 +322,15 @@ public final class GetGiveFollowUpSelfTest {
                         && !feedback.contains("partial") && !feedback.contains("give only what you actually have")
                         && ("give " + requester + " <item> <count>").equals(suggested),
                         id + ": a creation note alone must carry the success text, not the partial text");
-                check(failures, playerLines.equals(List.of(GetGiveFollowUpFixture.SUBSTITUTION_NOTE)),
-                        id + ": the player gets the substitution note");
+                check(failures, playerLines.isEmpty(),
+                        id + ": the player got the substitution note when the crafting started: " + playerLines);
             }
             case FAILURE -> {
                 check(failures, feedback.equals("Command feedback: @" + getLine + " FAILED. The error was "
                                 + GetGiveFollowUpFixture.FAILURE_REASON + ".") && suggested == null,
                         id + ": failure feedback must be unchanged and must not suggest a give");
-                check(failures, playerLines.equals(List.of(GetGiveFollowUpFixture.FAILURE_REASON)),
-                        id + ": the player gets the failure reason");
+                check(failures, playerLines.equals(List.of("message.playerengine.get.failed[]")),
+                        id + ": the player reads in their language that it failed: " + playerLines);
             }
             case CANCELLED -> check(failures, feedback.startsWith("Command feedback: @" + getLine + " finished running.")
                             && !feedback.contains("obtained") && !feedback.contains("in your own inventory")

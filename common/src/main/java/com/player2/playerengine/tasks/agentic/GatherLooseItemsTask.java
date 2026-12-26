@@ -26,6 +26,8 @@ import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -87,7 +89,7 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
      * plan that was paused goes on with a new task, which knows how much the earlier attempts confirmed.
      */
     public record EndingFacts(
-            Ending ending, String reason, String playerLine, Map<String, Integer> acquired, boolean countsVerified) {
+            Ending ending, String reason, Component playerLine, Map<String, Integer> acquired, boolean countsVerified) {
     }
 
     private final GatherLooseItemsParams params;
@@ -285,7 +287,7 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
         this.inventoryBaselineCount = countInventoryItems(this.controller);
         this.phase = Phase.SCANNING;
         updateRunProgress();
-        report("gathering loose " + describeFilter(), false);
+        report(startLine(), false);
     }
 
     @Override
@@ -357,7 +359,7 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
                 this.phase = Phase.FREEING_INVENTORY;
                 triedFreeInventory = true;
                 updateRunProgress();
-                report("inventory full; freeing a slot", false);
+                report(text("freeing_slot"), false);
                 return new EnsureFreeInventorySlotTask();
             }
             endRun(EndCause.INVENTORY_FULL);
@@ -398,7 +400,7 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
             // including an oversized stack that would violate the remaining durable allowance.
             pickupChild = new GetToEntityTask(nearest);
             this.phase = Phase.MOVING_TO_DROP;
-            report("moving to " + ItemHelper.stripItemName(item) + " drop", false);
+            report(text("moving", ItemHelper.displayName(item)), false);
         }
 
         if (currentTarget.isRemoved() || currentTarget.getItem().isEmpty()) {
@@ -816,15 +818,10 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
         }
         // Terminal player note (milestone -> bypasses the interval throttle). PARTIAL outcomes are
         // surfaced explicitly so a degraded gather is visible, not silently treated as a clean done.
-        String prefix = switch (endPhase) {
-            case PARTIAL -> "gather partial: ";
-            case FAILED -> "gather failed: ";
-            default -> "gathered " + confirmedUnitTotal() + " item(s): ";
-        };
         // Whoever stops a run from outside tells the player so. A line from here would be a second one, and wrong:
         // a run that was replaced or cancelled did not fail.
         boolean stoppedFromOutside = endCause == EndCause.INTERRUPTED || endCause == EndCause.CANCELLED;
-        String playerLine = stoppedFromOutside ? null : prefix + message;
+        Component playerLine = stoppedFromOutside ? null : resultLine(endPhase, endCause, confirmedUnitTotal());
         // Freeze before reporting: the player line and the AI feedback read the same record.
         this.terminalFacts = new EndingFacts(
                 Ending.valueOf(endPhase.name()), message, playerLine,
@@ -848,12 +845,41 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
         this.setDebugState(phase.name());
     }
 
-    /** Human-readable summary of the gather filter for the start note. */
-    private String describeFilter() {
+    /** Names the items to look for, when the step names any. */
+    private Component startLine() {
         if (params.itemIdFilters().isEmpty()) {
-            return "items nearby";
+            return text("started");
         }
-        return String.join(", ", params.itemIdFilters());
+        MutableComponent names = Component.empty();
+        for (String filter : params.itemIdFilters()) {
+            ResourceLocation id = ResourceLocation.tryParse(filter);
+            Item item = id == null ? null : BuiltInRegistries.ITEM.getOptional(id).orElse(null);
+            if (!names.getSiblings().isEmpty()) names.append(", ");
+            // A filter can also be a part of a name, like "ore"; there is no translated name for that.
+            names.append(item == null ? Component.literal(filter) : ItemHelper.displayName(item));
+        }
+        return text("started_items", names);
+    }
+
+    /** What the player reads at the end. The AI and the saved run keep the {@link EndCause}'s own English reason. */
+    private static Component resultLine(Phase endPhase, EndCause cause, long pickedUp) {
+        Component why = text("reason." + switch (cause) {
+            case TIMEOUT -> "timeout";
+            case INVENTORY_FULL -> "inventory_full";
+            case NO_REACHABLE_DROPS -> "none_reachable";
+            case SETTLED -> pickedUp > 0 ? "all_done" : "nothing_there";
+            case REACHED_MAX_ITEMS, REACHED_MAX_STACKS -> "enough";
+            case INTERRUPTED, CANCELLED -> "cancelled";
+        });
+        return switch (endPhase) {
+            case PARTIAL -> text("partial", pickedUp, why);
+            case FAILED -> text("failed", why);
+            default -> text("done", pickedUp, why);
+        };
+    }
+
+    private static Component text(String key, Object... args) {
+        return Component.translatable("message.playerengine.gather." + key, args);
     }
 
     /**
@@ -861,7 +887,7 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
      * terminal flag so a late callback cannot overwrite a failure line after the run has terminated.
      * Uses {@code this.controller} (the Task base-class field): this task has no AgenticExecutionContext.
      */
-    private void report(String message, boolean milestone) {
+    private void report(Component message, boolean milestone) {
         if (runState != null && runState.isTerminal()) {
             return;
         }

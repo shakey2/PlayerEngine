@@ -14,6 +14,7 @@ import com.player2.playerengine.help.ArgNote;
 import com.player2.playerengine.help.HelpEntry;
 import com.player2.playerengine.help.HelpRegistry;
 import java.util.List;
+import java.util.function.Consumer;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.Component;
@@ -85,22 +86,17 @@ public final class BudgetConfigCommands {
             source.sendFailure(target.failure());
             return 0;
         }
-        Component fieldLabel = Component.translatable("message.playerengine.budget.field.window_minutes", minutes);
-        if (target.useServerFile()) {
-            var c = Player2ServerConfigHolder.get();
-            c.setBudgetWindowMinutes(minutes);
-            Player2ServerConfigHolder.validateAndFix(c);
-            Player2ServerConfigHolder.save();
-            BudgetTracker.resetAll();
-            sendSaved(source, fieldLabel, SERVER_FILE);
-        } else {
-            PlayerBudgetConfig cfg = PlayerBudgetConfigHolder.load(target.server(), target.playerUuid());
-            cfg.setBudgetWindowMinutes(minutes);
-            PlayerBudgetConfigHolder.save(target.server(), target.playerUuid(), cfg);
-            BudgetTracker.resetAll();
-            sendSaved(source, fieldLabel, PLAYER_FILE);
+        BudgetLimitChange.Result result = change(target,
+                c -> c.setBudgetWindowMinutes(minutes), c -> c.setBudgetWindowMinutes(minutes));
+        if (result == BudgetLimitChange.Result.SAVED) {
+            if (target.useServerFile()) {
+                BudgetTracker.resetAll();
+            } else {
+                BudgetTracker.reset(target.playerUuid().toString()); // the others' windows are not this player's
+            }
         }
-        return 1;
+        return sendResult(source, target, result,
+                Component.translatable("message.playerengine.budget.field.window_minutes", minutes));
     }
 
     public static int setJoulesSoft(CommandSourceStack source, int value) {
@@ -117,20 +113,10 @@ public final class BudgetConfigCommands {
             source.sendFailure(target.failure());
             return 0;
         }
-        Component fieldLabel = Component.translatable("message.playerengine.budget.field.joules_refresh", seconds);
-        if (target.useServerFile()) {
-            var c = Player2ServerConfigHolder.get();
-            c.setJoulesRefreshIntervalSeconds(seconds);
-            Player2ServerConfigHolder.validateAndFix(c);
-            Player2ServerConfigHolder.save();
-            sendSaved(source, fieldLabel, SERVER_FILE);
-        } else {
-            PlayerBudgetConfig cfg = PlayerBudgetConfigHolder.load(target.server(), target.playerUuid());
-            cfg.setJoulesRefreshIntervalSeconds(seconds);
-            PlayerBudgetConfigHolder.save(target.server(), target.playerUuid(), cfg);
-            sendSaved(source, fieldLabel, PLAYER_FILE);
-        }
-        return 1;
+        return sendResult(source, target,
+                change(target, c -> c.setJoulesRefreshIntervalSeconds(seconds),
+                        c -> c.setJoulesRefreshIntervalSeconds(seconds)),
+                Component.translatable("message.playerengine.budget.field.joules_refresh", seconds));
     }
 
     public static int status(CommandSourceStack source) {
@@ -195,7 +181,9 @@ public final class BudgetConfigCommands {
             long now = System.currentTimeMillis();
             for (var entry : windows.entrySet()) {
                 var snap = entry.getValue();
-                long resets = Math.max(0, snap.windowEndMs() - now) / 1000L;
+                long windowMs = (target.useServerFile() ? serverCfg : ownLimits(server, entry.getKey(), serverCfg))
+                        .getBudgetWindowMinutes() * 60_000L;
+                long resets = Math.max(0, snap.windowStartMs() + windowMs - now) / 1000L;
                 source.sendSuccess(() -> Component.translatable(
                         "message.playerengine.budget.status.call_window_entry",
                         entry.getKey(),
@@ -222,6 +210,15 @@ public final class BudgetConfigCommands {
             }
         }
         return 1;
+    }
+
+    /** The limits the calls of this billing key count against, where each player has their own. */
+    private static BudgetThresholds ownLimits(MinecraftServer server, String billingKey, BudgetThresholds otherwise) {
+        try {
+            return PlayerBudgetConfigHolder.load(server, UUID.fromString(billingKey));
+        } catch (IllegalArgumentException notAPlayer) {
+            return otherwise;
+        }
     }
 
     /** Builds the live decision status lines used by {@link #status(CommandSourceStack)}. */
@@ -278,19 +275,15 @@ public final class BudgetConfigCommands {
             case SOFT_JOULES -> Component.translatable("message.playerengine.budget.field.soft_joules", value);
             case HARD_JOULES -> Component.translatable("message.playerengine.budget.field.hard_joules", value);
         };
-        if (target.useServerFile()) {
-            var c = Player2ServerConfigHolder.get();
-            applyField(c, field, value);
-            Player2ServerConfigHolder.validateAndFix(c);
-            Player2ServerConfigHolder.save();
-            sendSaved(source, label, SERVER_FILE);
-        } else {
-            PlayerBudgetConfig cfg = PlayerBudgetConfigHolder.load(target.server(), target.playerUuid());
-            applyField(cfg, field, value);
-            PlayerBudgetConfigHolder.save(target.server(), target.playerUuid(), cfg);
-            sendSaved(source, label, PLAYER_FILE);
-        }
-        return 1;
+        return sendResult(source, target,
+                change(target, c -> applyField(c, field, value), c -> applyField(c, field, value)), label);
+    }
+
+    private static BudgetLimitChange.Result change(Target target, Consumer<Player2ServerRuntimeConfig> shared,
+            Consumer<PlayerBudgetConfig> own) {
+        return target.useServerFile()
+                ? BudgetLimitChange.shared(shared)
+                : BudgetLimitChange.own(target.server(), target.playerUuid(), own);
     }
 
     private static void applyField(Player2ServerRuntimeConfig c, Field field, int value) {
@@ -311,8 +304,20 @@ public final class BudgetConfigCommands {
         }
     }
 
-    private static void sendSaved(CommandSourceStack source, Component fieldLabel, String fileLabel) {
-        source.sendSuccess(() -> Component.translatable("message.playerengine.budget.saved", fieldLabel, fileLabel), false);
+    /** Tells the player what became of the change; the command's return value. */
+    private static int sendResult(CommandSourceStack source, Target target, BudgetLimitChange.Result result,
+            Component fieldLabel) {
+        if (result == BudgetLimitChange.Result.SAVED) {
+            source.sendSuccess(() -> Component.translatable("message.playerengine.budget.saved", fieldLabel,
+                    target.useServerFile() ? SERVER_FILE : PLAYER_FILE), false);
+            return 1;
+        }
+        source.sendFailure(Component.translatable(switch (result) {
+            case SOFT_CALLS_NOT_BELOW_HARD -> "message.playerengine.budget.error.soft_calls_not_below_hard";
+            case SOFT_JOULES_NOT_ABOVE_HARD -> "message.playerengine.budget.error.soft_joules_not_above_hard";
+            default -> "message.playerengine.budget.error.save_failed";
+        }));
+        return 0;
     }
 
     private static Target resolveTarget(CommandSourceStack source) {

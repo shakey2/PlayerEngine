@@ -43,8 +43,8 @@ public final class RoutingSelfTestSupport {
 
     /**
      * Runs {@code body} with {@code playerengine.selftest.paths}/{@code .root} pointing at a fresh temporary
-     * directory (so no real user file is touched) and the offline network guard on. The holder is reset to
-     * defaults before the directory is removed.
+     * directory (so no real user file is touched) and the offline network guard on. Afterwards the holder is as at
+     * the start of the program.
      */
     public static void withIsolatedRoot(Body body) {
         Path base;
@@ -73,8 +73,7 @@ public final class RoutingSelfTestSupport {
         } finally {
             try {
                 Player2ServerConfigHolder.failSavesForTest = false;
-                deleteTree(root());
-                Player2ServerConfigHolder.load();
+                Player2ServerConfigHolder.forgetForTest();
             } finally {
                 for (int i = 0; i < keys.length; i++) {
                     if (previous[i] == null) {
@@ -86,6 +85,11 @@ public final class RoutingSelfTestSupport {
                 deleteTree(base);
             }
         }
+    }
+
+    /** The server's settings as at the start of the program, before the file is read. */
+    public static void forgetServerSettings() {
+        Player2ServerConfigHolder.forgetForTest();
     }
 
     public static Path root() {

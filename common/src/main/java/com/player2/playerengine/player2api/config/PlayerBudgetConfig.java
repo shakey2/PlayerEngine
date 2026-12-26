@@ -11,15 +11,16 @@ package com.player2.playerengine.player2api.config;
  * since profile routing is a server-level decision.
  */
 public class PlayerBudgetConfig implements BudgetThresholds {
+    private static final int DEFAULT_WINDOW_MINUTES = 60;
 
-    /** Soft call-count limit per window; 0 = disabled. */
+    /** Soft call-count limit per window, the lower of the two; 0 = disabled. */
     private int softBudgetCallsPerWindow = 0;
     /** Hard call-count limit per window; 0 = disabled. */
     private int hardBudgetCallsPerWindow = 0;
     /** Rolling window duration in minutes [1–1440]. */
-    private int budgetWindowMinutes = 60;
+    private int budgetWindowMinutes = DEFAULT_WINDOW_MINUTES;
 
-    /** Joules balance below which soft limit triggers; 0 = disabled. */
+    /** Joules balance below which the soft limit triggers, the higher of the two; 0 = disabled. */
     private int softJoulesThreshold = 0;
     /** Joules balance below which hard limit triggers; 0 = disabled. */
     private int hardJoulesThreshold = 0;
@@ -27,6 +28,32 @@ public class PlayerBudgetConfig implements BudgetThresholds {
     private int joulesRefreshIntervalSeconds = 300;
 
     public PlayerBudgetConfig() {
+    }
+
+    /**
+     * For values read from a file, which come in without the setters: a number no setter would take becomes the
+     * nearest one that makes sense. A window of less than a minute would let every call through, so it becomes the
+     * default one. Both pairs of limits stay as they are, in either order.
+     */
+    public void bringIntoRange() {
+        setSoftBudgetCallsPerWindow(softBudgetCallsPerWindow);
+        setHardBudgetCallsPerWindow(hardBudgetCallsPerWindow);
+        setBudgetWindowMinutes(budgetWindowMinutes < 1 ? DEFAULT_WINDOW_MINUTES : budgetWindowMinutes);
+        setSoftJoulesThreshold(softJoulesThreshold);
+        setHardJoulesThreshold(hardJoulesThreshold);
+        setJoulesRefreshIntervalSeconds(joulesRefreshIntervalSeconds);
+    }
+
+    /** The same values. */
+    public PlayerBudgetConfig copy() {
+        PlayerBudgetConfig copy = new PlayerBudgetConfig();
+        copy.softBudgetCallsPerWindow = softBudgetCallsPerWindow;
+        copy.hardBudgetCallsPerWindow = hardBudgetCallsPerWindow;
+        copy.budgetWindowMinutes = budgetWindowMinutes;
+        copy.softJoulesThreshold = softJoulesThreshold;
+        copy.hardJoulesThreshold = hardJoulesThreshold;
+        copy.joulesRefreshIntervalSeconds = joulesRefreshIntervalSeconds;
+        return copy;
     }
 
     @Override

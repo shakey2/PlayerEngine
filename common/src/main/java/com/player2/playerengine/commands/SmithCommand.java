@@ -13,9 +13,11 @@ import com.player2.playerengine.executor.RollbackPolicy;
 import com.player2.playerengine.tasks.smithing.SmithDeferredParams;
 import com.player2.playerengine.tasks.smithing.SmithDeferredTask;
 import com.player2.playerengine.tasks.smithing.SmithDeferredTask.Outcome;
+import com.player2.playerengine.tasks.smithing.SmithResultText;
 import com.player2.playerengine.tasks.smithing.resolver.SmithingRecipeAccess;
 import com.player2.playerengine.tasks.smithing.resolver.SmithingRecipeAccessImpl;
 import com.player2.playerengine.util.ItemTarget;
+import com.player2.playerengine.util.helpers.ItemHelper;
 import java.util.Optional;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
@@ -76,7 +78,7 @@ public class SmithCommand extends Command {
             // Input-gate rejection (item does not exist / invalid name): player line BEFORE rethrow
             // so both audiences see it. The model gets the standard "smith FAILED" InfoMessage via
             // the executor's error route (DESIGN.md §3 / AGENTS.md dual-audience requirement).
-            mod.reportAgenticProgress(e.getMessage(), true);
+            mod.reportAgenticProgress(e.forPlayer(Component.translatable("message.playerengine.smith.invalid_args_count")), true);
             throw e;
         }
 
@@ -112,7 +114,7 @@ public class SmithCommand extends Command {
             if (resolved.isEmpty()) {
                 String name = displayName(output);
                 // Player sees the localized form; model keeps a fixed English token (cardinal rule).
-                mod.reportAgenticProgress(Component.translatable("message.playerengine.smith.no_recipe_preflight", name), true);
+                mod.reportAgenticProgress(Component.translatable("message.playerengine.smith.no_recipe_preflight", ItemHelper.displayName(output)), true);
                 this.finishWithError("Can't upgrade " + name
                         + ": nothing in the smithing registry produces it.");
                 return;
@@ -147,7 +149,7 @@ public class SmithCommand extends Command {
             this.finish();
             return;
         }
-        Component playerLine = playerLine(o);
+        Component playerLine = SmithResultText.playerLine(o);
         mod.reportAgenticProgress(playerLine, true);
         switch (o.kind()) {
             case CLEAN_SUCCESS ->
@@ -177,31 +179,6 @@ public class SmithCommand extends Command {
             case SETUP_FAILED ->
                     this.finishWithError("could not start the upgrade (" + o.reasonLabel() + ")");
         }
-    }
-
-    /** Concise, human-readable player chat line for each terminal outcome. */
-    private static Component playerLine(Outcome o) {
-        String out = displayName(o.outputItem());
-        return switch (o.kind()) {
-            case CLEAN_SUCCESS -> Component.translatable(
-                    "message.playerengine.smith.result.success", o.collected(), out);
-            case PARTIAL -> Component.translatable(
-                    "message.playerengine.smith.result.partial", o.collected(), o.expected(), out);
-            case TAMPERED -> Component.translatable(
-                    "message.playerengine.smith.result.tampered", o.collected(), o.expected(), out);
-            case NO_RECIPE -> Component.translatable(
-                    "message.playerengine.smith.result.no_recipe", out);
-            case NO_TABLE -> Component.translatable(
-                    "message.playerengine.smith.result.no_table", out);
-            case MISSING_TEMPLATE -> Component.translatable(
-                    "message.playerengine.smith.result.missing_template", out, o.reasonLabel());
-            case MISSING_BASE -> Component.translatable(
-                    "message.playerengine.smith.result.missing_base", out, o.reasonLabel());
-            case MISSING_ADDITION -> Component.translatable(
-                    "message.playerengine.smith.result.missing_addition", out, o.reasonLabel());
-            case SETUP_FAILED -> Component.translatable(
-                    "message.playerengine.smith.result.setup_failed", out, o.reasonLabel());
-        };
     }
 
     private static String displayName(Item item) {

@@ -76,6 +76,8 @@ final class OfflineChatService extends Player2APIService {
         return reply;
     }
     @Nullable BudgetThresholds thresholdsOverride;
+    /** The payer's balance; null leaves {@code /v1/joules} offline like every other endpoint. */
+    @Nullable Long joules;
     @Nullable Path worldRoot;
     boolean followActiveBilling;
     /** Answers a request by its body, before any scripted reply; null leaves it to the script. */
@@ -229,6 +231,9 @@ final class OfflineChatService extends Player2APIService {
             response.put("choices", choices);
             response.put("model", new JsonPrimitive("selftest-model"));
             return response;
+        }
+        if (joules != null && "/v1/joules".equals(endpoint)) {
+            return Map.of("joules", new JsonPrimitive(joules));
         }
         throw new IOException("offline self-test: no network for " + method + " " + endpoint);
     }

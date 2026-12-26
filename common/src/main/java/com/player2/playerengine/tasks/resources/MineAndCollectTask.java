@@ -56,6 +56,7 @@ public class MineAndCollectTask extends ResourceTask implements TrackedTaskOutco
    private SatisfyMiningRequirementTask satisfyTask;
    private boolean toolAcquisitionFailed;
    private String toolFailureHuman;
+   private Component toolFailureForPlayer;
    private String toolFailureMachine;
    private boolean toolFailureReportedToPlayer;
 
@@ -148,8 +149,8 @@ public class MineAndCollectTask extends ResourceTask implements TrackedTaskOutco
       // the machine reason is exposed to the enclosing CraftMacroResourceTask via the accessors below.
       if (this.toolAcquisitionFailed) {
          this.setDebugState(this.toolFailureHuman != null ? this.toolFailureHuman : "Could not acquire the required tool.");
-         if (!this.toolFailureReportedToPlayer && this.toolFailureHuman != null) {
-            mod.reportAgenticProgress(this.toolFailureHuman, true);
+         if (!this.toolFailureReportedToPlayer && this.toolFailureForPlayer != null) {
+            mod.reportAgenticProgress(this.toolFailureForPlayer, true);
             this.toolFailureReportedToPlayer = true;
          }
          // Self-terminate so STANDALONE (non-CraftMacroResourceTask) callers are not stranded: the strict
@@ -182,6 +183,7 @@ public class MineAndCollectTask extends ResourceTask implements TrackedTaskOutco
          if (this.satisfyTask.acquisitionFailed()) {
             this.toolAcquisitionFailed = true;
             this.toolFailureHuman = this.satisfyTask.humanFailureReason().orElse(null);
+            this.toolFailureForPlayer = this.satisfyTask.playerFailureLine().orElse(null);
             this.toolFailureMachine = this.satisfyTask.machineFailureReason().orElse(null);
             this.setDebugState(this.toolFailureHuman != null ? this.toolFailureHuman : "Could not acquire the required tool.");
             return null;

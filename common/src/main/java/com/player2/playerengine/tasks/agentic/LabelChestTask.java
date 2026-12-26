@@ -125,7 +125,7 @@ public final class LabelChestTask extends Task implements DescribesProgress {
             return;
         }
         updateProgress();
-        report("labeling chest", false);
+        report(text("started"), false);
     }
 
     @Override
@@ -234,7 +234,8 @@ public final class LabelChestTask extends Task implements DescribesProgress {
                     && macro.getFailureReason() != null && !macro.getFailureReason().isBlank()
                     ? macro.getFailureReason()
                     : "craft did not produce a sign";
-            finishWithWarning("sign_craft_failed: " + reason);
+            Component forPlayer = craftChild instanceof CraftMacroResourceTask macro ? macro.getPlayerFailure() : null;
+            finishWithWarning("sign_craft_failed: " + reason, forPlayer != null ? forPlayer : text("reason.craft_failed"));
             return null;
         }
         // Generic "sign" request: CraftMacroSupport.pickSignSpecies resolves the species
@@ -250,7 +251,7 @@ public final class LabelChestTask extends Task implements DescribesProgress {
         }
         craftChild = macro;
         updateProgress();
-        report("crafting a sign to label the chest", false);
+        report(text("crafting_sign"), false);
         return craftChild;
     }
 
@@ -501,11 +502,16 @@ public final class LabelChestTask extends Task implements DescribesProgress {
         this.lastMessage = message;
         stopChild();
         updateProgress();
-        report("labeled chest", true);
+        report(text("done"), true);
         this.controller.log("[Agentic] label_chest: " + message);
     }
 
     private void finishWithWarning(String reason) {
+        finishWithWarning(reason, playerReason(reason));
+    }
+
+    /** {@code reason} is for the AI, the saved run and the log; the player reads {@code forPlayer}. */
+    private void finishWithWarning(String reason, Component forPlayer) {
         if (finished) {
             return;
         }
@@ -524,28 +530,25 @@ public final class LabelChestTask extends Task implements DescribesProgress {
         }
         // Visible degradation note (milestone) — the label was skipped but the plan still succeeds, so
         // this is NOT a failure line. The plan's overall success is unaffected (finished stays true).
-        report("skipped chest label: " + describeLabelDegradation(reason), true);
+        report(text("skipped", forPlayer), true);
         this.controller.log("[Agentic] label_chest (best-effort, still ok): " + reason);
     }
 
-    /** Maps a label degradation code to a concise player-readable cause. Reuses, never redefines. */
-    private static String describeLabelDegradation(String reason) {
-        // sign_craft_failed carries a dynamic underlying reason -> match by prefix, keep the cause.
-        if (reason.startsWith("sign_craft_failed: ")) {
-            return "tried to craft a sign but couldn't ("
-                    + reason.substring("sign_craft_failed: ".length()) + ")";
-        }
-        return switch (reason) {
-            case "label_disabled" -> "labeling disabled";
-            case "label_timeout" -> "timed out";
-            // Legacy/defensive: the no-sign path now crafts (see sign_craft_* codes).
-            case "no_sign_item" -> "no sign item";
-            case "sign_craft_unavailable" -> "no sign item and sign crafting is disabled";
-            case "no_label_anchor" -> "no spot for a sign";
-            case "no_storage_target_for_label" -> "no chest to label";
-            case "interrupted" -> "interrupted";
-            default -> reason;
-        };
+    /** What a player reads for a degradation code. */
+    private static Component playerReason(String reason) {
+        return text("reason." + switch (reason) {
+            case "label_disabled" -> "disabled";
+            case "label_timeout" -> "timeout";
+            case "sign_craft_failed: no craft progress, timed out" -> "craft_timeout";
+            case "sign_craft_unavailable" -> "crafting_off";
+            case "no_label_anchor" -> "no_spot";
+            case "no_storage_target_for_label" -> "no_chest";
+            default -> "not_placed"; // label_skipped: <code>
+        });
+    }
+
+    private static Component text(String key, Object... args) {
+        return Component.translatable("message.playerengine.label_chest." + key, args);
     }
 
     private void stopChild() {
@@ -575,7 +578,7 @@ public final class LabelChestTask extends Task implements DescribesProgress {
      * terminal flag so a late callback cannot overwrite a failure line. Uses {@code context.controller()}.
      * Label is best-effort: degradations are reported as visible notes, NEVER as plan failures.
      */
-    private void report(String message, boolean milestone) {
+    private void report(Component message, boolean milestone) {
         if (context == null) {
             return;
         }

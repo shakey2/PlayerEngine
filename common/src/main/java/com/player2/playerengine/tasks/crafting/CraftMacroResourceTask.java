@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -47,6 +48,8 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
    private int inventoryStepIndex;
    private int tableCraftsRemaining;
    private String failureReason;
+   /** The same failure as a player reads it; null when the gather below has already told them. */
+   private Component playerFailure;
 
    /**
     * Deterministic material resolver (zero model calls). The macro consults it from LIVE inventory at
@@ -398,7 +401,7 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
                if (this.tableRequirementAdds >= MAX_TABLE_REQUIREMENT_ADDS) {
                   this.terminateMacro("Cannot finish crafting " + this.outputName()
                         + ": the crafting table was lost repeatedly (placed "
-                        + this.tableRequirementAdds + " times); giving up.");
+                        + this.tableRequirementAdds + " times); giving up.", this.playerLine("table_lost"));
                   return null;
                }
                this.tableRequirementAdds++;
@@ -445,7 +448,7 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
                      return null;
                   }
                   this.terminateMacro("Cannot finish crafting " + this.outputName()
-                        + ": the crafting table is unreachable (approach stalled).");
+                        + ": the crafting table is unreachable (approach stalled).", this.playerLine("table_unreachable"));
                   return null;
                }
                this.setDebugState("Moving to table " + this.craftingTablePos.toShortString());
@@ -578,7 +581,7 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
       // gather is this macro's sub (kept by the framework across ticks); walk the sub-chain to find it.
       String gatherReason = this.dispatchedGatherFailureReason();
       if (gatherReason != null) {
-         this.terminateMacro(gatherReason);
+         this.terminateMacro(gatherReason, null);
          return null;
       }
 
@@ -653,7 +656,8 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
                this.setDebugState("Waiting for just-mined drop before deciding materials unreachable");
                return null;
             }
-            this.terminateMacro(this.collectShortfallReason(mod, externals));
+            this.terminateMacro(this.collectShortfallReason(mod, externals),
+                  CraftFailureText.stillNeeded(this.plan.outputItem(), externals));
             return null;
          }
          // REQUIREMENT-PINNED dispatch (traps B + C). The dispatched ResourceTask judges its count as an
@@ -810,8 +814,9 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
     * child and its bounded obtain-attempt cap / absolute timeout engages, instead of re-returning a
     * never-finishing child forever.
     */
-   private void terminateMacro(String reason) {
+   private void terminateMacro(String reason, Component forPlayer) {
       this.failureReason = reason;
+      this.playerFailure = forPlayer;
       if (MineAndCollectTask.NO_PROGRESS_REASON.equals(reason)) this.recordFailureReason(reason);
       this.setDebugState(reason);
       this.phase = CraftMacroPhase.DONE;
@@ -989,7 +994,7 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
          return;
       }
       this.terminateMacro("Cannot finish crafting " + this.outputName()
-            + ": no remaining craft step or gatherable material can produce it.");
+            + ": no remaining craft step or gatherable material can produce it.", this.playerLine("stuck"));
    }
 
    /**
@@ -1297,7 +1302,8 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
     */
    private Task advanceAfterCollectFail(ItemTarget undispatchable) {
       this.terminateMacro("Cannot finish crafting " + this.outputName() + ": no gather task can obtain "
-            + undispatchable.getTargetCount() + " " + describeTarget(undispatchable) + ".");
+            + undispatchable.getTargetCount() + " " + describeTarget(undispatchable) + ".",
+            CraftFailureText.line("no_way_to_get", ItemHelper.displayName(this.plan.outputItem()), CraftFailureText.name(undispatchable)));
       return null;
    }
 
@@ -1331,7 +1337,8 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
             this.resetCraftFailTracker();
             this.inventoryStepIndex++;
          } else if (this.recordCraftFailAndShouldTerminate(mod, step)) {
-            this.terminateMacro(unsatisfiableStepReason(step));
+            this.terminateMacro(unsatisfiableStepReason(step), CraftFailureText.line("step_failed",
+                  ItemHelper.displayName(this.plan.outputItem()), ItemHelper.displayName(step.recipeTarget().getOutputItem())));
          } else {
             this.beginIngredientRecovery(mod);
          }
@@ -1438,7 +1445,7 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
       this.resolveAttempts++;
 
       if (this.lastResult.status() == ResolverResult.Status.UNOBTAINABLE) {
-         this.terminateMacro(meaningfulReason(this.lastResult));
+         this.terminateMacro(meaningfulReason(this.lastResult), this.meaningfulPlayerLine(this.lastResult));
          return true;
       }
 
@@ -1514,7 +1521,7 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
       this.lastDeficit = deficit;
 
       if (this.noProgressCount >= MAX_NO_PROGRESS_RESOLVES && !craftOrGatherPending) {
-         this.terminateMacro(meaningfulReason(this.lastResult));
+         this.terminateMacro(meaningfulReason(this.lastResult), this.meaningfulPlayerLine(this.lastResult));
          return true;
       }
       // Hard backstop against deficit OSCILLATION (a deficit that ping-pongs and so never trips the
@@ -1522,13 +1529,27 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
       // slow-but-progressing build (whose deficit keeps shrinking / resets noProgressCount, or which has a
       // craft/gather pending) is never cut off mid-build.
       if (this.resolveAttempts >= MAX_RESOLVE_ATTEMPTS && this.noProgressCount > 0 && !craftOrGatherPending) {
-         this.terminateMacro(meaningfulReason(this.lastResult));
+         this.terminateMacro(meaningfulReason(this.lastResult), this.meaningfulPlayerLine(this.lastResult));
          return true;
       }
       return false;
    }
 
-   /** A human-meaningful failure reason (reaches player + model per DESIGN.md §3); never blank. */
+   private Component playerLine(String key) {
+      return CraftFailureText.line(key, ItemHelper.displayName(this.plan.outputItem()));
+   }
+
+   /** {@link #meaningfulReason} for the player. */
+   private Component meaningfulPlayerLine(ResolverResult result) {
+      if (result == null || result.failureReason() == null || result.failureReason().isBlank()) {
+         return this.playerLine("stuck");
+      }
+      return result.failureReason().contains(MaterialResolver.NO_OBTAINABLE_ITEM)
+            ? this.playerLine("no_source")
+            : CraftFailureText.stillNeeded(this.plan.outputItem(), result.externalNeeded());
+   }
+
+   /** A human-meaningful failure reason for the model and the log; never blank. */
    private String meaningfulReason(ResolverResult result) {
       if (result != null && result.failureReason() != null && !result.failureReason().isBlank()) {
          return result.failureReason();
@@ -1611,6 +1632,11 @@ public class CraftMacroResourceTask extends ResourceTask implements DescribesPro
    /** Terminal failure reason recorded by {@link #terminateMacro}, or {@code null} if none. */
    public String getFailureReason() {
       return this.failureReason != null ? this.failureReason : super.failureReason;
+   }
+
+   /** The failure as a player reads it, in their language; null when there is none, or when they have been told already. */
+   public Component getPlayerFailure() {
+      return this.playerFailure;
    }
 
    /**

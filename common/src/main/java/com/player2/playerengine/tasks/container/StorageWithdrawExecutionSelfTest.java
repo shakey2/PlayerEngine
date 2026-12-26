@@ -121,6 +121,8 @@ final class StorageWithdrawExecutionSelfTest {
     }
 
     private static void capacity() throws Exception {
+        // "There's no room for it" would read as a full chest.
+        Component bagFull = Component.translatable("message.playerengine.storage.reason.no_room_in_bag");
         for (int room : List.of(0, 3)) {
             try (Fixture f = new Fixture()) {
                 f.chest.setItem(0, new ItemStack(Items.GOLD_INGOT, 5));
@@ -136,15 +138,16 @@ final class StorageWithdrawExecutionSelfTest {
                     require(f.error != null && f.error.getMessage().contains("cannot hold any gold_ingot")
                             && f.error.getMessage().contains("container has 5"), "full inventory not truthful to model");
                     TranslatableContents player = f.player("message.playerengine.storage.withdraw_fail");
-                    require(player.getArgs()[1].toString().contains("cannot hold any gold_ingot")
-                            && player.getArgs()[1].toString().contains("container has 5"),
-                            "full inventory not truthful to player");
+                    require(player.getArgs()[1].equals(Component.translatable("message.playerengine.storage.reason_item",
+                            bagFull, Items.GOLD_INGOT.getDescription())), "full inventory not truthful to player");
                 } else {
                     require(f.note != null && f.note.contains("gold_ingot x3 of 5 (bot inventory full)"),
                             "partial receipt not truthful to model");
                     TranslatableContents player = f.player("message.playerengine.storage.withdraw_partial");
-                    require(player.getArgs()[0].equals("3 gold ingot")
-                            && player.getArgs()[3].equals("bot inventory full"), "partial player result differs");
+                    require(player.getArgs()[0].equals(Component.empty().append(Component.translatable(
+                            "message.playerengine.item.count", 3, Items.GOLD_INGOT.getDescription())))
+                            && player.getArgs()[3].equals(bagFull),
+                            "partial player result differs");
                 }
             }
         }

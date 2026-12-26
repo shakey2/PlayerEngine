@@ -391,7 +391,7 @@ public class Player2APIService {
 
       if (result == BudgetTracker.BudgetCheckResult.SOFT_LIMIT) {
          // Profile switching was retired: every chat completion stops at the soft limit, exactly as HARD_STOP did.
-         throw softLimitHardStop(billingKey, payerToNotify);
+         throw softLimitHardStop(billingKey, payerToNotify, callResult == BudgetTracker.BudgetCheckResult.SOFT_LIMIT);
       }
       // --- end budget guard ---
 
@@ -409,15 +409,20 @@ public class Player2APIService {
       return ModelSuggestionResolver.resolve(feature, context);
    }
 
-   private static BudgetDeniedException softLimitHardStop(String billingKey, ServerPlayer payerToNotify) {
-      boolean shouldMsg = BudgetTracker.shouldSendSoftMessage(billingKey)
-              || JoulesCache.shouldSendSoftMessage(billingKey);
+   private static BudgetDeniedException softLimitHardStop(String billingKey, ServerPlayer payerToNotify,
+         boolean callLimit) {
+      boolean shouldMsg = callLimit ? BudgetTracker.shouldSendSoftMessage(billingKey)
+              : JoulesCache.shouldSendSoftMessage(billingKey);
       if (shouldMsg && payerToNotify != null) {
-         payerToNotify.sendSystemMessage(Component.translatable(
-                 "message.playerengine.budget.soft_limit_paused"
-         ).withStyle(ChatFormatting.YELLOW));
+         payerToNotify.sendSystemMessage(Component.translatable(softLimitNotice(callLimit))
+                 .withStyle(ChatFormatting.YELLOW));
       }
       return new BudgetDeniedException("soft_limit_hard_stop");
+   }
+
+   /** A budget reset ends a call pause; below the soft Joules limit only more Joules or a lower limit do. */
+   static String softLimitNotice(boolean callLimit) {
+      return callLimit ? "message.playerengine.budget.soft_limit_paused" : "message.playerengine.budget.soft_limit_joules";
    }
 
    /**

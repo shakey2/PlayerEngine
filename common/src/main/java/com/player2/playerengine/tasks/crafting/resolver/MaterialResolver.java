@@ -297,6 +297,9 @@ public final class MaterialResolver {
       return new ResolverResult(ResolverResult.Status.NEEDS_WORK, steps, merged, deficit, "");
    }
 
+   /** In a reason, says that an ingredient has no item at all, so that naming the owed items would miss the point. */
+   public static final String NO_OBTAINABLE_ITEM = "has no obtainable item";
+
    /**
     * Compose an UNOBTAINABLE reason naming the concrete target(s) and the owed shortfalls — never
     * internal jargon. These strings reach the player and the model verbatim through the executor's
@@ -528,7 +531,7 @@ public final class MaterialResolver {
          Item[] matchSet = toItemArray(accepted);
          if (matchSet.length == 0) {
             // No known accepted item (e.g. unbound tag): record and treat the slot as unobtainable.
-            failures.add("a " + itemName(want) + " ingredient has no obtainable item");
+            failures.add("a " + itemName(want) + " ingredient " + NO_OBTAINABLE_ITEM);
             slotTargets.add(ItemTarget.EMPTY);
             slotSigs.add(null);
             worst = ResolverResult.Status.UNOBTAINABLE;

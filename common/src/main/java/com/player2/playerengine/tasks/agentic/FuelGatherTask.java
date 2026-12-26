@@ -22,6 +22,7 @@ import java.util.Optional;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -140,7 +141,7 @@ public final class FuelGatherTask extends Task {
         switch (phase) {
             case CHECK_INVENTORY:
                 this.phase = Phase.SEARCH_MARKED;
-                report("looking for " + fuelWord() + " in marked storage...", false);
+                report(text("searching_marked", ItemHelper.displayName(targetFuelItem)), false);
                 setDebugState(phase.name());
                 return null;
 
@@ -181,7 +182,7 @@ public final class FuelGatherTask extends Task {
             }
             if (markedCandidates.isEmpty()) {
                 this.phase = Phase.SEARCH_UNMARKED;
-                report("nothing marked; checking nearby chests for " + fuelWord() + "...", false);
+                report(text("searching_nearby", ItemHelper.displayName(targetFuelItem)), false);
                 setDebugState(phase.name());
                 return null;
             }
@@ -218,7 +219,7 @@ public final class FuelGatherTask extends Task {
             }
             if (unmarkedCandidates.isEmpty()) {
                 this.phase = Phase.CLIMB_CHAIN;
-                report("no chest has " + fuelWord() + "; gathering it from the world...", false);
+                report(text("none_in_chests", ItemHelper.displayName(targetFuelItem)), false);
                 setDebugState(phase.name());
                 return null;
             }
@@ -269,8 +270,7 @@ public final class FuelGatherTask extends Task {
                 new StorageItemArgs.ItemQuery(targetFuelItem, ItemHelper.stripItemName(targetFuelItem), remaining));
         withdrawChild = new BoundedContainerTransferTask(
                 ScanReportFormatter.TransferDirection.WITHDRAW, pos, queries);
-        report("withdrawing " + fuelWord() + " from a chest at "
-                + pos.getX() + "," + pos.getY() + "," + pos.getZ() + "...", false);
+        report(text("taking", pos.getX(), pos.getY(), pos.getZ(), ItemHelper.displayName(targetFuelItem)), false);
         setDebugState(phase.name() + "@" + pos.toShortString());
         return withdrawChild;
     }
@@ -321,7 +321,7 @@ public final class FuelGatherTask extends Task {
             }
             climbChild = child;
             climbStarted = true;
-            report("mining coal for fuel...", false);
+            report(text("mining_coal"), false);
             setDebugState(phase.name() + ":coal");
             return climbChild;
         }
@@ -330,7 +330,7 @@ public final class FuelGatherTask extends Task {
         // a ToolAcquisitionTask). The deficit is the plank-unit count to acquire.
         climbChild = new CollectPlanksTask(neededCount);
         climbStarted = true;
-        report("chopping wood for fuel...", false);
+        report(text("chopping_wood"), false);
         setDebugState(phase.name() + ":planks");
         return climbChild;
     }
@@ -344,7 +344,7 @@ public final class FuelGatherTask extends Task {
         stopChildren();
         this.controller.log("[Agentic] fuel_gather: " + reason + " (item=" + fuelWord()
                 + " need=" + neededCount + ")");
-        report("couldn't gather " + fuelWord() + ": " + reason, true);
+        report(text("failed", ItemHelper.displayName(targetFuelItem)), true);
         if (!this.stopped()) {
             this.stop(this);
         }
@@ -418,8 +418,12 @@ public final class FuelGatherTask extends Task {
         return dx * dx + dy * dy + dz * dz;
     }
 
+    private static Component text(String key, Object... args) {
+        return Component.translatable("message.playerengine.fuel." + key, args);
+    }
+
     /** Player-facing progress note via the controller seam; suppressed once the run is terminal. */
-    private void report(String message, boolean milestone) {
+    private void report(Component message, boolean milestone) {
         if (runState != null && runState.isTerminal()) {
             return;
         }
