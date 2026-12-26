@@ -116,6 +116,11 @@ public final class AutonomyRun {
       return pulse != null && requester == null;
    }
 
+   /** Nobody asked for this run while a player's work goes on: it must not take its place (round 7). */
+   public boolean waitsForAPlayersWork(boolean jobInChain) {
+      return nobodyAsked() && pulse.playersWorkGoesOn(this, jobInChain);
+   }
+
    /** 0: nobody asked. */
    public long request() {
       return request;

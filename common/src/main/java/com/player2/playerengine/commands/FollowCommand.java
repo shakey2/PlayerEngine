@@ -37,6 +37,12 @@ public class FollowCommand extends Command {
    @Override
    protected void call(PlayerEngineController mod, ArgParser parser) throws CommandException {
       String username = parser.get(String.class);
+      if (mod.isAutonomyOn() && AutonomyRun.current().waitsForAPlayersWork(mod.getUserTaskChain().hasActiveJob())) {
+         // Round 7: "stay close to him" from another companion must not end the mining a player asked for, nor her
+         // "follow" after a revival the player's order to follow, which goes on by itself.
+         this.finishWithError("a player's job or order still counts, and it comes first; you go on with it by yourself");
+         return;
+      }
       if (CompanionIds.isId(username)) {
          followSomebody(mod, username); // whoever owns her, and whether that owner is known or not
          return;
