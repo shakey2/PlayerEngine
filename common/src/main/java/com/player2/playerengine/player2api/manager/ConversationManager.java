@@ -13,6 +13,7 @@ import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import com.player2.playerengine.player2api.AgentSideEffects;
+import com.player2.playerengine.player2api.AiChatPermission;
 import com.player2.playerengine.player2api.Character;
 import com.player2.playerengine.player2api.Event;
 import com.player2.playerengine.player2api.LLMCompleter;
@@ -39,6 +40,7 @@ import com.player2.playerengine.player2api.config.Player2ServerConfigHolder;
 import com.player2.playerengine.player2api.status.StatusUtils;
 import com.player2.playerengine.gate.CompanionWorkGate;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.TickTask;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.LivingEntity;
@@ -198,9 +200,19 @@ public class ConversationManager {
         boolean isNearby(AgentConversationData data, String userName);
 
         MinecraftServer serverOf(List<AgentConversationData> nearby);
+
+        /** Each player's own yes or no to AI chat; null only in self-tests that don't check it. */
+        default AiChatPermission aiChatPermission() {
+            return null;
+        }
     }
 
     private static final ChatRoutingRules LIVE_CHAT_ROUTING = new ChatRoutingRules() {
+        @Override
+        public AiChatPermission aiChatPermission() {
+            return AiChatPermission.live();
+        }
+
         @Override
         public boolean isNearby(AgentConversationData data, String userName) {
             return isCloseToPlayer(data, userName);
@@ -275,8 +287,9 @@ public class ConversationManager {
             return;
         }
         MinecraftServer server = routing.serverOf(nearby);
+        AiChatPermission permission = routing.aiChatPermission();
         if (!callByName) {
-            int queued = 0;
+            List<AgentConversationData> recipients = new ArrayList<>();
             for (AgentConversationData data : nearby) {
                 if (server != null && BotBlacklistPolicy.isBlocked(server, msg.userName(), data)) {
                     logMessageBlocked(msg, data.getName(), "bot_blacklist");
@@ -286,11 +299,28 @@ public class ConversationManager {
                     logMessageBlocked(msg, data.getName(), "user_blacklist");
                     continue;
                 }
-                data.onEvent(msg);
-                queued++;
+                recipients.add(data);
             }
-            if (queued == 0) {
+            if (recipients.isEmpty()) {
                 logMessageNotDelivered(msg, false, "all_nearby_blocked", nearby, null);
+                return;
+            }
+            UserMessage heard = msg;
+            if (permission != null) {
+                CallByNameMentionRouter.ResolvedTargets named = CallByNameMentionRouter.resolveTargets(msg,
+                        msg.userName(), recipients);
+                boolean isNamed = !named.targets().isEmpty() && named.cleanedMessage() != null;
+                AiChatPermission.Admission admission = permission.admit(msg, true, isNamed, System.currentTimeMillis());
+                if (!admitted(admission, msg, server)) {
+                    return;
+                }
+                if (admission.namedOnly()) {
+                    recipients = List.copyOf(named.targets());
+                    heard = named.cleanedMessage();
+                }
+            }
+            for (AgentConversationData data : recipients) {
+                data.onEvent(heard);
             }
             return;
         }
@@ -306,7 +336,7 @@ public class ConversationManager {
             return;
         }
         HashSet<UUID> userBlacklistNotifiedOwners = new HashSet<>();
-        int queued = 0;
+        List<AgentConversationData> recipients = new ArrayList<>();
         for (AgentConversationData data : resolved.targets()) {
             if (server != null && BotBlacklistPolicy.isBlocked(server, msg.userName(), data)) {
                 logMessageBlocked(msg, data.getName(), "bot_blacklist");
@@ -317,11 +347,53 @@ public class ConversationManager {
                 logMessageBlocked(msg, data.getName(), "user_blacklist");
                 continue;
             }
-            data.onEvent(resolved.cleanedMessage());
-            queued++;
+            recipients.add(data);
         }
-        if (queued == 0) {
+        if (recipients.isEmpty()) {
             logMessageNotDelivered(msg, true, "call_by_name_all_targets_blocked", nearby, resolved);
+            return;
+        }
+        if (permission != null
+                && !admitted(permission.admit(msg, false, true, System.currentTimeMillis()), msg, server)) {
+            return;
+        }
+        for (AgentConversationData data : recipients) {
+            data.onEvent(resolved.cleanedMessage());
+        }
+    }
+
+    private static boolean admitted(AiChatPermission.Admission admission, UserMessage msg, MinecraftServer server) {
+        if (admission.notice() != null && server != null) {
+            // One task later, so it stands below the chat line it is about.
+            server.tell(new TickTask(server.getTickCount(),
+                    () -> notifyAuthenticatedOwner(msg.authenticatedUserUuid(), server, admission.notice())));
+        }
+        if (!admission.deliver()) {
+            LOGGER.info("Chat: message not delivered to companion (reason=ai_chat_permission, user={}, asked={})",
+                    msg.userName(), admission.notice() != null);
+        }
+        return admission.deliver();
+    }
+
+    /** Server thread. Tells the player what their AI chat answer is, with buttons to change it. */
+    public static void showAiChatChoice(ServerPlayer player) {
+        AgentSideEffects.broadcastChatToPlayer(player.getServer(), AiChatPermission.status(
+                AiChatPermission.live().choice(player.getUUID()), !Player2ServerConfigHolder.get().isCallByNameChat()), player);
+    }
+
+    /** Server thread. The player's own answer; the message that waited for it goes on when it was a yes. */
+    public static void chooseAiChat(ServerPlayer player, AiChatPermission.Choice choice) {
+        AiChatPermission.Chosen chosen = AiChatPermission.live().choose(player.getUUID(), choice,
+                !Player2ServerConfigHolder.get().isCallByNameChat(), System.currentTimeMillis());
+        if (choice == AiChatPermission.Choice.OFF) {
+            queueData.values().forEach(data -> data.dropQueuedMessagesFrom(player.getUUID()));
+        }
+        AgentSideEffects.broadcastChatToPlayer(player.getServer(), AiChatPermission.confirmation(choice), player);
+        if (!chosen.saved()) {
+            AgentSideEffects.broadcastChatToPlayer(player.getServer(), AiChatPermission.notSaved(), player);
+        }
+        if (chosen.held() != null) {
+            onUserChatMessage(chosen.held());
         }
     }
 

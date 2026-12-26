@@ -3,6 +3,7 @@ package com.player2.playerengine.player2api.utils;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -10,6 +11,7 @@ import com.player2.playerengine.player2api.ChatclefConfigPersistantState;
 import dev.architectury.networking.NetworkManager;
 import io.netty.buffer.Unpooled;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
 import org.apache.logging.log4j.LogManager;
@@ -45,6 +47,10 @@ public class STTUtils {
     private static volatile boolean pushToTalkActive = false;
     private static volatile boolean sessionStarted = false;
     private static volatile boolean stopPendingAfterStart = false;
+    /** Who the running session was started for: it must be stoppable after leaving the world too. STT thread only. */
+    private static Player sessionPlayer;
+    /** When the app was asked to record (nanoTime), 0 once it confirmed the stop. */
+    private static volatile long microphoneSinceNanos = 0L;
 
     // --- Bounded per-cycle diagnostic timing (millis/booleans/counts only — never audio/transcript text).
     // Lets a tester's log conclusively show the press -> start-complete -> release -> stop timeline and
@@ -89,6 +95,15 @@ public class STTUtils {
     public static String clientId;
 
     public static void update() {
+    }
+
+    /**
+     * True from the start request until the app confirmed the stop. After a failed stop request it stays true until
+     * the app's own session timeout must have ended the recording.
+     */
+    public static boolean isMicrophoneInUse() {
+        long since = microphoneSinceNanos;
+        return since != 0L && System.nanoTime() - since < TimeUnit.SECONDS.toNanos(STT_TIMEOUT_SECONDS + 5L);
     }
 
     public static void onInitialize() {
@@ -159,6 +174,13 @@ public class STTUtils {
 
     public static void shutdown() {
         abortSession();
+        // Let the queued stop reach the app, so it doesn't keep recording after the game closed.
+        sttThread.shutdown();
+        try {
+            sttThread.awaitTermination(2L, TimeUnit.SECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
         sttThread.shutdownNow();
         LOGGER.info("STTUtils shutdown complete.");
     }
@@ -180,9 +202,12 @@ public class STTUtils {
             JsonObject requestBody = new JsonObject();
             requestBody.addProperty("timeout", STT_TIMEOUT_SECONDS);
             startRequestNanos = System.nanoTime();
+            sessionPlayer = mc.player;
+            microphoneSinceNanos = startRequestNanos;
             Map<String, JsonElement> startResponse =
                     Player2HTTPUtils.sendRequest(mc.player, clientId, "/v1/stt/start", true, requestBody);
             startCompleteNanos = System.nanoTime();
+            microphoneSinceNanos = startCompleteNanos;
             sessionStarted = true;
             LOGGER.info("STT: session started via /v1/stt/start (cycle={}, startLatencyMs={}, startBodyEmpty={}, clientId={})",
                     currentCycleId, msSince(startRequestNanos), startResponse == null || startResponse.isEmpty(), clientId);
@@ -211,6 +236,7 @@ public class STTUtils {
             }
         } catch (Exception e) {
             LOGGER.error("STT: failed to start session via /v1/stt/start", e);
+            microphoneSinceNanos = 0L;
             sessionStarted = false;
             resetPushToTalkState();
         }
@@ -249,19 +275,19 @@ public class STTUtils {
         sessionStarted = false;
         stopPendingAfterStart = false;
 
-        if (!ChatclefConfigPersistantState.canUseStt()) {
-            LOGGER.warn("STT: stop skipped (consent revoked or STT disabled, deliverTranscript={})", deliverTranscript);
-            return;
-        }
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || clientId == null || clientId.isEmpty()) {
+        // Always tell the app to stop, also after consent was revoked or the player left the world: a session that
+        // was started must never keep recording. Only the transcript depends on the consent.
+        Player player = sessionPlayer;
+        sessionPlayer = null;
+        if (player == null || clientId == null || clientId.isEmpty()) {
             LOGGER.warn("STT: cannot stop session (player={}, clientId={}, deliverTranscript={})",
-                    mc.player != null, clientId != null && !clientId.isEmpty(), deliverTranscript);
+                    player != null, clientId != null && !clientId.isEmpty(), deliverTranscript);
             return;
         }
         try {
-            Map<String, JsonElement> responseMap = Player2HTTPUtils.sendRequest(mc.player, clientId, "/v1/stt/stop", true, null);
-            if (!deliverTranscript) {
+            Map<String, JsonElement> responseMap = Player2HTTPUtils.sendRequest(player, clientId, "/v1/stt/stop", true, null);
+            microphoneSinceNanos = 0L;
+            if (!deliverTranscript || !ChatclefConfigPersistantState.canUseStt()) {
                 LOGGER.info("STT: /v1/stt/stop completed (transcript not delivered, keys={})",
                         SttLogging.jsonResponseKeys(responseMap));
                 return;
