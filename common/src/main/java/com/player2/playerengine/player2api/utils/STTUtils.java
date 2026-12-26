@@ -2,6 +2,7 @@ package com.player2.playerengine.player2api.utils;
 
 import java.io.IOException;
 import java.net.ConnectException;
+import java.net.UnknownHostException;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -239,7 +240,7 @@ public class STTUtils {
             if (lastPress == press) {
                 resetPushToTalkState();
             }
-            if (e instanceof IOException && !(e instanceof ConnectException)) {
+            if (e instanceof IOException && !neverStarted(e)) {
                 // No clear answer: the app may be recording all the same.
                 stopSessionInternal(false);
             } else {
@@ -267,6 +268,12 @@ public class STTUtils {
             long released = releasedNanos;
             return released == 0L ? Long.MAX_VALUE : MAX_AFTER_RELEASE_MS - msSince(released);
         }
+    }
+
+    /** The app can't be recording: it wasn't reached, or it refused. (409: a recording is running already.) */
+    private static boolean neverStarted(Exception e) {
+        return e instanceof ConnectException || e instanceof UnknownHostException
+                || e instanceof HttpApiException answer && answer.getStatusCode() / 100 == 4 && answer.getStatusCode() != 409;
     }
 
     private static void stopSession(Press press) {
@@ -321,6 +328,9 @@ public class STTUtils {
             deliverTranscriptFromStopResponse(responseMap, press);
         } catch (Exception e) {
             LOGGER.error("STT: failed to stop session via /v1/stt/stop", e);
+            if (e instanceof HttpApiException answer && answer.getStatusCode() == 404) {
+                microphoneSinceNanos = 0L; // no recording is running
+            }
         }
     }
 
