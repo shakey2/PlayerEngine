@@ -52,7 +52,10 @@ import com.player2.playerengine.executor.DurableStepOutcome;
 import com.player2.playerengine.executor.RollbackPolicy;
 import com.player2.playerengine.executor.StepState;
 import com.player2.playerengine.executor.TaskStepExecutorAdapter;
+import com.player2.playerengine.tasks.agentic.GatherLooseItemsTask;
+import com.player2.playerengine.tasks.agentic.GatherResultToken;
 import com.player2.playerengine.tasks.agentic.MineBlockTask;
+import com.player2.playerengine.tasks.agentic.MineFailureToken;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TaskChain;
 import com.player2.playerengine.tasks.base.TaskSuspensionCause;
@@ -91,6 +94,8 @@ import net.minecraft.world.phys.Vec3;
 /** Server-thread Minecraft implementation of the durable task/runtime seam. */
 public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntimePort {
     private static final int ACTIVE_TICK_JOURNAL_INTERVAL = 20;
+    /** Half a second: a zombie that comes and goes at a door leaves a few ticks between two fights. */
+    private static final int QUIET_TICKS_AFTER_A_FIGHT = 10;
 
     record ActiveTickAccounting(long unjournaledTicks, TickResult result) {
         ActiveTickAccounting {
@@ -1180,13 +1185,22 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                         ticket.identity().completionReceiptId());
         if (outcome.successful() && task.kind() == TaskKind.ORIGINAL && handle.task instanceof MineBlockTask mine
                 && mine.shortResult() != null) {
-            session.shortMine = mine.shortResult();
+            session.tell(mine.shortResult());
         }
         BoundaryEvidence evidence;
         try {
             evidence = completedBoundary(handle, ticket, outcome);
         } catch (RuntimeException unavailable) {
             evidence = null;
+        }
+        String failure = outcome.controlledReason();
+        if (task.kind() == TaskKind.ORIGINAL && handle.task instanceof GatherLooseItemsTask gather) {
+            String gathered = gather.resultToken(pickedUp(ticket, task.stepId(), evidence));
+            if (outcome.successful()) {
+                session.tell(gathered);
+            } else if (!outcome.cancelled() && GatherResultToken.isFailure(gathered)) {
+                failure = gathered;
+            }
         }
         if (evidence == null) {
             boolean terminalOutcome = !outcome.successful()
@@ -1196,7 +1210,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
                 return new TickResult(outcome.successful()
                         ? TickStatus.TERMINAL_SUCCEEDED : unsuccessfulEnd(outcome),
                         task.operationId(), task.stepId(), task.attemptId(), null, null, spent,
-                        List.of(), List.of(), outcome.successful() ? session.successToken() : outcome.controlledReason(),
+                        List.of(), List.of(), outcome.successful() ? session.successToken() : failure,
                         terminalTruth);
             }
             return terminalTick(task, TickStatus.TERMINAL_FAILED, handle.unfitEvidence != null
@@ -1205,7 +1219,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         StepBoundaryRecord boundary = evidence.boundary();
         leaveReservationStep(session, task);
         if (!outcome.successful()) {
-            return terminalTick(task, unsuccessfulEnd(outcome), outcome.controlledReason(), boundary,
+            return terminalTick(task, unsuccessfulEnd(outcome), failure, boundary,
                     spent, evidence.receipts(), evidence.fingerprints(), terminalTruth);
         }
         if (task.kind() != TaskKind.ORIGINAL) {
@@ -1322,6 +1336,7 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         }
         ReactionHandle handle = new ReactionHandle(operationId, UUID.randomUUID(), reactionKindToken);
         session.reactionHandle = handle;
+        session.quietTicks = 0;
         session.lastTerminalReaction = null;
         session.controlledReactionComplete = controlled;
         return new ReactionInstall(Status.OK, handle, "reaction_attested");
@@ -1342,13 +1357,31 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         return PortResult.ok();
     }
 
-    /** No matter which chain interrupted the plan: a meal right after a fight is still the same pause. */
+    /**
+     * Asked once in every tick of a pause. No matter which chain interrupted the plan: a meal right after a fight is still
+     * the same pause, and so is the next fight when only a moment lies between the two.
+     */
     public boolean reactionIsComplete(UUID operationId) {
         Session session = sessions.get(operationId);
-        return session != null && ((session.reactionHandle != null
-                && (session.controlledReactionComplete || session.controller.getTaskRunner()
-                .leavesBodyTo(session.controller.getUserTaskChain())))
-                || session.lastTerminalReaction != null);
+        if (session == null) return false;
+        if (session.reactionHandle == null) return session.lastTerminalReaction != null;
+        if (session.controlledReactionComplete || session.lastTerminalReaction != null) return true;
+        boolean quiet = session.controller.getTaskRunner().leavesBodyTo(session.controller.getUserTaskChain());
+        session.quietTicks = quiet ? session.quietTicks + 1 : 0;
+        return session.quietTicks >= QUIET_TICKS_AFTER_A_FIGHT;
+    }
+
+    /** What a gathering step has picked up by item, the attempts before a pause included. */
+    private static Map<String, Long> pickedUp(ChainTicket ticket, String stepId, BoundaryEvidence evidence) {
+        LinkedHashSet<ResourceReceipt> receipts = new LinkedHashSet<>(ticket.checkpoint().receiptLedger());
+        if (evidence != null) receipts.addAll(evidence.receipts());
+        Map<String, Long> units = new LinkedHashMap<>();
+        for (ResourceReceipt receipt : receipts) {
+            if (receipt.stepId().equals(stepId) && receipt.payload() instanceof ResourceReceipt.ResourceDelta delta) {
+                units.merge(delta.resource().resourceId(), delta.units(), Long::sum);
+            }
+        }
+        return units;
     }
 
     @Override
@@ -3129,11 +3162,22 @@ public final class MinecraftChainResumeRuntimePort implements ChainResumeRuntime
         private boolean controlledReactionComplete;
         private RecoveryProvider.Registry providers = RecoveryProvider.Registry.empty();
 
-        /** What the last mine that fell short tells the model at the end of the plan, or null. */
-        private String shortMine;
+        /** Ticks in a row in which nothing else needed the body since the last pause began. */
+        private int quietTicks;
+
+        /** What the model hears of a plan that succeeds: a mine that fell short goes before a gathering, or null. */
+        private String result;
+
+        private void tell(String token) {
+            if (token != null && (result == null || weight(token) >= weight(result))) result = token;
+        }
+
+        private static int weight(String token) {
+            return MineFailureToken.isShort(token) ? 2 : GatherResultToken.isShort(token) ? 1 : 0;
+        }
 
         private String successToken() {
-            return shortMine == null ? "succeeded" : shortMine;
+            return result == null ? "succeeded" : result;
         }
 
         private void closeSchematicCapabilities() {

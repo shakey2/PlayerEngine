@@ -207,6 +207,11 @@ public final class DeferredCookProcess implements DeferredProcess {
                 && progress.inputCount() <= 0;
     }
 
+    /** Somebody took from the furnace: nothing in it is left to cook, so what is missing never comes. */
+    public boolean nothingLeftToCook(DeferredProgress progress) {
+        return progress.present() && progress.simulated() && progress.inputCount() <= 0 && !isComplete(progress);
+    }
+
     @Override
     public DeferredDegradation degradationOf(DeferredProgress progress) {
         if (isComplete(progress)) {

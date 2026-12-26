@@ -11,16 +11,24 @@ import com.player2.playerengine.agentic.AgenticStepFactoryRegistry;
 import com.player2.playerengine.agentic.AgenticStepSpec;
 import com.player2.playerengine.agentic.resume.ChainResumeWorldRuntime;
 import com.player2.playerengine.agentic.resume.ChainTicket;
+import com.player2.playerengine.agentic.resume.ChainTicketState;
 import com.player2.playerengine.agentic.resume.ChainTicketStore;
 import com.player2.playerengine.agentic.resume.DesiredClaim;
+import com.player2.playerengine.agentic.resume.DurableChainSnapshot;
 import com.player2.playerengine.agentic.resume.MinecraftRecoveryStepContractEnvironment;
 import com.player2.playerengine.agentic.resume.OperationMutationGate;
 import com.player2.playerengine.agentic.resume.RecoveryBudgetPolicy;
+import com.player2.playerengine.agentic.resume.RecoveryCheckpoint;
 import com.player2.playerengine.agentic.resume.RecoveryContractCompiler;
+import com.player2.playerengine.agentic.resume.RecoveryFaultInjector;
 import com.player2.playerengine.agentic.resume.RecoveryOverlay;
+import com.player2.playerengine.agentic.resume.RecoveryRetryBudget;
 import com.player2.playerengine.agentic.resume.RecoverySchema;
 import com.player2.playerengine.agentic.resume.RecoverySupplyPlan;
 import com.player2.playerengine.agentic.resume.ResourceReceipt;
+import com.player2.playerengine.agentic.resume.RetryContract;
+import com.player2.playerengine.agentic.resume.SchematicBuildRecoveryContract;
+import com.player2.playerengine.agentic.resume.TypedValue;
 import com.player2.playerengine.agentic.resume.minecraft.TaskChainRecoveryRuntimeManager;
 import com.player2.playerengine.agentic.resume.protocol.RecoveryProtocolRegistry;
 import com.player2.playerengine.automaton.api.utils.input.Input;
@@ -29,7 +37,10 @@ import com.player2.playerengine.commands.ChainTicketCommandService.BoundedTicket
 import com.player2.playerengine.commands.ChainTicketCommandService.OutboxAcknowledgement;
 import com.player2.playerengine.commands.ChainTicketCommandService.RuntimeAccess;
 import com.player2.playerengine.commands.ChainTicketCommandService.TicketState;
+import com.player2.playerengine.player2api.manager.ConversationManager;
 import com.player2.playerengine.state.CompanionDefaultState;
+import com.player2.playerengine.tasks.agentic.FuelGatherParams;
+import com.player2.playerengine.tasks.agentic.FuelGatherTask;
 import com.player2.playerengine.tasks.agentic.GatherLooseItemsTask;
 import com.player2.playerengine.tasks.agentic.MineBlockTask;
 import com.player2.playerengine.tasks.agentic.ToolAcquisitionTask;
@@ -81,6 +92,10 @@ public final class AgenticCancelSelfTest {
 
     private static final String FELL_SHORT = "Durable task-chain result: the plan ran to its end, but its mining fell short: %s."
             + " Do not claim more than that.";
+    private static final String GATHER_FELL_SHORT = FELL_SHORT.replace("its mining", "its gathering");
+    private static final String GATHERING_DONE = "Durable task-chain result: the requested operation completed successfully."
+            + " The gathering step %s.";
+    private static final String NOTHING_LEFT = GATHERING_DONE.formatted("confirmed no pickup; no matching items were left nearby");
 
     /** Tickets of plans that a case is done with, before it starts another one. */
     private static final Set<UUID> ENDED = new HashSet<>();
@@ -107,6 +122,14 @@ public final class AgenticCancelSelfTest {
             run(failures, "three, a fight, nothing left", () -> aPausedGatherCountsTheWholeStep(1, null));
             run(failures, "three, a fight, two more, a fight, two more", () -> aPausedGatherCountsTheWholeStep(2, Items.DIRT));
             run(failures, "three, a fight, two more, stop", AgenticCancelSelfTest::aStopAfterThePausedGatherPicksUpMore);
+            run(failures, "three, then the bag is full", () -> aFullBag(true));
+            run(failures, "nothing, for the bag is full", () -> aFullBag(false));
+            run(failures, "a bag full of the same", () -> aBagFullOfTheSame(Items.DIRT, 0));
+            run(failures, "a bag full of something else to gather", () -> aBagFullOfTheSame(Items.GRAVEL, 4));
+            run(failures, "a full bag with room on a stack", AgenticCancelSelfTest::roomOnAStack);
+            run(failures, "a full bag without junk", AgenticCancelSelfTest::aBagWithoutJunk);
+            run(failures, "a full bag, and she makes room", () -> sheMakesRoom(Items.AIR));
+            run(failures, "a full bag, and she makes room with emeralds in her hand", () -> sheMakesRoom(Items.EMERALD));
             for (int fights = 1; fights <= 3; fights++) {
                 int times = fights;
                 run(failures, "mining, " + times + " fight(s)", () -> aPausedMineCountsTheWholeStep(times, false));
@@ -132,6 +155,7 @@ public final class AgenticCancelSelfTest {
             run(failures, "mining, a fight before she sees the drop", AgenticCancelSelfTest::aFightBeforeSheSeesTheDrop);
             run(failures, "mining, no pickaxe after a fight", AgenticCancelSelfTest::noPickaxeAfterAFight);
             run(failures, "mining falls short, then a gather", AgenticCancelSelfTest::aShortMineBeforeAnotherStep);
+            run(failures, "mining, then nothing is left to gather", AgenticCancelSelfTest::aCleanMineBeforeAnEmptySweep);
             for (String kind : SAVED_PLANS) {
                 run(failures, "a new job during a fight, " + kind, () -> aNewJobDuringAFight(kind, false, false));
                 run(failures, "a short new job during a fight, " + kind, () -> aNewJobDuringAFight(kind, false, true));
@@ -162,6 +186,52 @@ public final class AgenticCancelSelfTest {
             run(failures, "a meal right after a fight", () -> aMealRightAfterAFight(false));
             run(failures, "a meal right after a fight over a drop", () -> aMealRightAfterAFight(true));
             run(failures, "a fight of one tick", AgenticCancelSelfTest::aFightOfOneTick);
+            run(failures, "a fight while she gathers fuel", AgenticCancelSelfTest::aFightWhileSheGathersFuel);
+            run(failures, "fuel, fights without end", () -> fightsWithoutEnd(false));
+            run(failures, "fuel, fights without end, one coal in between", () -> fightsWithoutEnd(true));
+            run(failures, "fuel, she has half of it", () -> halfOfTheFuel(false));
+            run(failures, "fuel, she has half of it, and a chest", () -> halfOfTheFuel(true));
+            run(failures, "furnace, gold in it", () -> whatLiesInTheFurnace(Items.AIR, Items.GOLD_INGOT, 2, 0, false));
+            run(failures, "furnace, half of hers", () -> whatLiesInTheFurnace(Items.AIR, Items.IRON_INGOT, 2, 2, false));
+            run(failures, "furnace, ore in it again", () -> whatLiesInTheFurnace(Items.RAW_IRON, Items.AIR, 0, 0, true));
+            run(failures, "furnace, ore again and one is done", () -> whatLiesInTheFurnace(Items.RAW_IRON, Items.IRON_INGOT, 1, 0, true));
+            run(failures, "furnace, ore again and all of hers", () -> whatLiesInTheFurnace(Items.RAW_IRON, Items.IRON_INGOT, 4, 4, false));
+            run(failures, "furnace, ore again behind gold", () -> whatLiesInTheFurnace(Items.RAW_IRON, Items.GOLD_INGOT, 1, 0, false));
+            run(failures, "a quiet tick between two fights", () -> aLullInAFight(1));
+            run(failures, "eight quiet ticks between two fights", () -> aLullInAFight(8));
+            run(failures, "stop before a queued order", () -> aStopBeforeAQueuedOrder(false));
+            run(failures, "stop before a queued order, with a plan", () -> aStopBeforeAQueuedOrder(true));
+            run(failures, "stop as the first save fails", () -> aStopAsTheFirstSaveFails(false));
+            run(failures, "stop as the first save fails, and the next plan", () -> aStopAsTheFirstSaveFails(true));
+            run(failures, "stop after she is loaded again", AgenticCancelSelfTest::aStopAfterSheIsLoadedAgain);
+            run(failures, "stop while a build waits", () -> aStopWhileABuildWaits(AutonomyCommandsSelfTest::ownerStop, true));
+            run(failures, "stop command while a build waits",
+                    () -> aStopWhileABuildWaits(f -> say(f, "stop that", command("stop")), true));
+            run(failures, "typed stop while a build waits",
+                    () -> aStopWhileABuildWaits(f -> f.controller.getCommandExecutor().executeWithPrefix("stop"), true));
+            for (boolean on : new boolean[]{true, false}) {
+                for (String line : List.of("stop", "bodylang nod_head; stop", "chatclef off")) {
+                    run(failures, "nobody asked for " + line + ", autonomy " + on + ", a build waits",
+                            () -> aStopWhileABuildWaits(f -> aCommandNobodyAskedFor(f, on, line, AgenticCancelSelfTest::aNote), false));
+                }
+                run(failures, "nobody asked for stop after a revival, autonomy " + on + ", a build waits",
+                        () -> aStopWhileABuildWaits(f -> aCommandNobodyAskedFor(f, on, "stop",
+                                body -> ConversationManager.sendDeathRevival(body.controller, body.character, "a fall")), false));
+                run(failures, "nobody asked for stop after a return, autonomy " + on + ", a build waits",
+                        () -> aStopWhileABuildWaits(f -> aCommandNobodyAskedFor(f, on, "stop",
+                                body -> ConversationManager.sendReturnMessage(body.controller, body.character, "Owner")), false));
+                run(failures, "stop by a player, autonomy " + on + ", a build waits",
+                        () -> aStopWhileABuildWaits(f -> {
+                            switchTo(f, on);
+                            say(f, "stop that", command("stop"));
+                        }, true));
+            }
+            run(failures, "chat off while a build waits",
+                    () -> aStopWhileABuildWaits(f -> f.controller.setChatClefEnabled(false), true));
+            run(failures, "stop in the first greeting, a build waits",
+                    () -> aStopWhileABuildWaits(f -> {}, AgenticCancelSelfTest::aStopInTheFirstGreeting, false));
+            run(failures, "unloaded while a build waits", () -> aStopWhileABuildWaits(f -> f.controller.stop(
+                    com.player2.playerengine.executor.StopReason.CANCELLED_DISCONNECT), false));
             run(failures, "a fight past the deadline", AgenticCancelSelfTest::aFightPastTheDeadline);
             run(failures, "an order during a fight in her own plan", () -> aNewJobDuringAFight("gather_loose_items", true, false));
             run(failures, "a new plan over a saved one", () -> aNewPlanOverASavedOne(false));
@@ -266,6 +336,119 @@ public final class AgenticCancelSelfTest {
                 fight.on = false;
             }
             requireSuccess(f, run, told, expected);
+            requireModelReads(f, NOTHING_LEFT);
+        }
+    }
+
+    /** The bag is full before she has all that lies there. */
+    private static void aFullBag(boolean some) throws Exception {
+        try (var f = gathering()) {
+            var run = planRun(f);
+            ItemEntity three = drop(f, Items.DIRT, 3);
+            drop(f, Items.GRAVEL, 2);
+            f.ticks(3); // she sees them
+            if (some) {
+                pickUp(f, three);
+                requireGathered(f, run, 3);
+            }
+            fillBag(f, Items.BEDROCK); // her armour slots stay empty
+            var free = com.player2.playerengine.agentic.AgenticToolContextBuilder.class
+                    .getDeclaredMethod("countFreeInventorySlots", com.player2.playerengine.PlayerEngineController.class);
+            free.setAccessible(true);
+            require(free.invoke(null, f.controller).equals(0), "the planner reads " + free.invoke(null, f.controller) + " free slots");
+            AutonomyFixture.set(f.controller.getUserTaskChain().getCurrentTask(), "triedFreeInventory", true);
+            requireTicket(f, some ? TicketState.SUCCEEDED : TicketState.FAILED);
+            settle(f);
+            requireModelReads(f, some ? GATHER_FELL_SHORT.formatted("picked up at least 3 item(s): 3 dirt;"
+                    + " the inventory is full, so more may be lying there")
+                    : "Durable task-chain result: the plan stopped at its gathering step: confirmed no pickup;"
+                    + " the inventory is full, so more may be lying there. Do not claim it succeeded.");
+        }
+    }
+
+    private static void fillBag(AutonomyFixture f, Item item) {
+        for (int slot = 0; slot < f.body.inventory.main.size(); slot++) {
+            if (f.body.inventory.getItem(slot).isEmpty()) f.body.inventory.setItem(slot, new ItemStack(item, 64));
+        }
+    }
+
+    /** Dirt is all she carries, and what lies there doesn't fit. She throws no dirt to pick up dirt. */
+    private static void aBagFullOfTheSame(Item lying, int room) throws Exception {
+        try (var f = gathering()) {
+            f.body.inventory.setItem(5, new ItemStack(Items.DIRT, 64 - room));
+            fillBag(f, Items.DIRT);
+            drop(f, lying, 3);
+            requireTicket(f, TicketState.FAILED);
+            require(f.world.drops.size() == 1 && f.body.inventory.countItem(Items.DIRT) == 36 * 64 - room, "she throws nothing");
+            settle(f);
+            requireModelReads(f, "Durable task-chain result: the plan stopped at its gathering step: confirmed no pickup;"
+                    + " the inventory is full, so more may be lying there. Do not claim it succeeded.");
+        }
+    }
+
+    /** Nothing in the bag is useless, so she keeps all of it. */
+    private static void aBagWithoutJunk() throws Exception {
+        try (var f = gathering()) {
+            AutonomyFixture.set(f.world, "random", net.minecraft.util.RandomSource.create(0));
+            f.body.inventory.setItem(3, new ItemStack(Items.EMERALD, 3));
+            fillBag(f, Items.BEDROCK);
+            drop(f, Items.DIRT, 3);
+            AutonomyFixture.set(f.body, "onGround", true);
+            f.ticks(6);
+            require(f.world.drops.size() == 1 && f.body.inventory.countItem(Items.EMERALD) == 3
+                    && f.controller.getSlotHandler().getCursorStack().isEmpty(), "she throws nothing");
+            requireTicket(f, TicketState.FAILED);
+            settle(f);
+            requireModelReads(f, "Durable task-chain result: the plan stopped at its gathering step: confirmed no pickup;"
+                    + " the inventory is full, so more may be lying there. Do not claim it succeeded.");
+        }
+    }
+
+    /** Four more dirt fit on a stack of hers, so a full bag is no reason to stop or to throw something. */
+    private static void roomOnAStack() throws Exception {
+        try (var f = gathering()) {
+            var run = planRun(f);
+            f.body.inventory.setItem(5, new ItemStack(Items.DIRT, 60));
+            fillBag(f, Items.BEDROCK);
+            for (int slot = f.body.inventory.main.size(); slot < f.body.inventory.getContainerSize(); slot++) {
+                f.body.inventory.setItem(slot, new ItemStack(Items.BEDROCK, 64));
+            }
+            ItemEntity three = drop(f, Items.DIRT, 3);
+            f.ticks(10);
+            require(!run.isTerminal() && f.world.drops.size() == 1 && f.body.inventory.getEmptySlot() < 0, "she goes for it");
+            f.body.inventory.getItem(5).grow(3);
+            f.world.drops.remove(three);
+            three.discard();
+            requireGathered(f, run, 3);
+        }
+    }
+
+    /** Something useless goes, but not before she is there: on the way she would pick it up again. */
+    private static void sheMakesRoom(Item holds) throws Exception {
+        try (var f = gathering()) {
+            var run = planRun(f);
+            AutonomyFixture.set(f.world, "random", net.minecraft.util.RandomSource.create(0));
+            f.body.inventory.setItem(3, new ItemStack(Items.EMERALD, 3));
+            f.body.inventory.setItem(7, new ItemStack(Items.COBBLESTONE, 64));
+            f.body.inventory.setItem(9, new ItemStack(Items.COBBLESTONE, 40));
+            f.body.inventory.setItem(11, new ItemStack(Items.GRAVEL, 5)); // useless, too, but on her list
+            fillBag(f, Items.BEDROCK);
+            ItemEntity three = drop(f, Items.DIRT, 3);
+            f.controller.getBaritoneSettings().allowPlace.set(false); // no bridge of cobblestone: the test moves her
+            moveTo(f, 8, 64, 0);
+            f.ticks(20);
+            require(!run.isTerminal() && f.world.drops.size() == 1 && f.body.inventory.getEmptySlot() < 0,
+                    "she keeps all of it on the way");
+            f.controller.getSlotHandler().setCursorStack(new ItemStack(holds, 3));
+            moveTo(f, 1, 64, 0);
+            f.ticks(5); // also in the middle of a jump
+            var thrown = f.world.drops.stream().map(entity -> ((ItemEntity) entity).getItem()).filter(stack -> !stack.is(Items.DIRT)).toList();
+            require(thrown.stream().allMatch(stack -> stack.is(Items.COBBLESTONE)) && thrown.size() == (holds == Items.AIR ? 1 : 2)
+                    && thrown.get(0).getCount() == 40 && f.body.inventory.countItem(Items.EMERALD) == (holds == Items.AIR ? 3 : 6)
+                    && f.body.inventory.getEmptySlot() >= 0
+                    && f.controller.getSlotHandler().getCursorStack().isEmpty(), "only cobblestone goes, the small pile first: " + thrown);
+            pickUp(f, three);
+            requireGathered(f, run, 3);
         }
     }
 
@@ -321,6 +504,8 @@ public final class AgenticCancelSelfTest {
                 requireGathered(f, run, all);
             }
             requireSuccess(f, run, told, List.of(gathered(all, "all_done")));
+            requireModelReads(f, GATHERING_DONE.formatted("picked up at least " + all + " item(s): " + (more == null || more == Items.DIRT
+                    ? all + " dirt" : "3 dirt, " + (all - 3) + " gravel")));
             requireClosed(f, "DONE", more == null || more == Items.DIRT ? Map.of("minecraft:dirt", (long) all)
                     : Map.of("minecraft:dirt", 3L, "minecraft:gravel", all - 3L));
             requireFree(f);
@@ -620,6 +805,19 @@ public final class AgenticCancelSelfTest {
         }
     }
 
+    /** She has all the ore. The sweep after it finds nothing, and that makes the plan no smaller. */
+    private static void aCleanMineBeforeAnEmptySweep() throws Exception {
+        try (var f = running(planned(false, mine(1, "mine_block", "gather_loose_items")))) {
+            f.placeChest(new BlockPos(500, 64, 500));
+            var run = planRun(f);
+            int told = f.owner.lines.size();
+            breakAndTake(f, new BlockPos(1, 64, 1));
+            List<String> lines = linesOfSuccess(f, run, told);
+            require(lines.size() == 2 && lines.get(1).equals(GATHERED), "both steps say what they did: " + lines);
+            requireModelReads(f, NOTHING_LEFT);
+        }
+    }
+
     private static AutonomyFixture mining(int blocks) throws Exception {
         var f = running(planned(false, mine(blocks, "mine_block")));
         f.placeChest(new BlockPos(500, 64, 500)); // for its loaded chunk: she has to see that a block is gone
@@ -661,9 +859,9 @@ public final class AgenticCancelSelfTest {
         require(field(f.controller.getUserTaskChain().getCurrentTask(), "pickupChild") != null, "she goes for the drop");
     }
 
-    private static void setPhase(MineBlockTask mine, String name) throws Exception {
-        for (Object phase : field(mine, "phase").getClass().getEnumConstants()) {
-            if (phase.toString().equals(name)) AutonomyFixture.set(mine, "phase", phase);
+    private static void setPhase(Task task, String name) throws Exception {
+        for (Object phase : field(task, "phase").getClass().getEnumConstants()) {
+            if (phase.toString().equals(name)) AutonomyFixture.set(task, "phase", phase);
         }
     }
 
@@ -893,6 +1091,309 @@ public final class AgenticCancelSelfTest {
             f.ticks(1);
             require(ticket(f).state() != TicketState.INTERRUPTION_ACTIVE, "the pause is not on record yet");
             requireSuccess(f, run, told, List.of(GATHERED));
+        }
+    }
+
+    /** She mines coal for the furnace when something attacks her. After the fight she goes on with that. */
+    private static void aFightWhileSheGathersFuel() throws Exception {
+        try (var f = new AutonomyFixture()) {
+            meet(f);
+            switchTo(f, false);
+            f.body.inventory.setItem(0, new ItemStack(Items.STONE_PICKAXE));
+            var fuel = new FuelGatherTask(new FuelGatherParams(Items.COAL, 1, 32.0, 60.0, 1, 1), null, null);
+            f.controller.getUserTaskChain().runTask(f.controller, fuel, () -> {});
+            Object first = null;
+            for (int fights = 0; fights < 3; fights++) {
+                for (int i = 0; i < 40 && !fuel.stopped() && (field(fuel, "climbChild") == null
+                        || field(fuel, "climbChild") == first); i++) f.ticks(1);
+                Object mining = field(fuel, "climbChild");
+                require(!fuel.stopped() && mining != null && mining != first,
+                        "she mines coal after " + fights + " fight(s): " + fuel + " " + readable(f, 0));
+                first = mining;
+                var fight = new Fight(f);
+                f.ticks(5);
+                fight.on = false;
+            }
+        }
+    }
+
+    /** Fights that never let her get any fuel end the search some time. {@code progress}: one coal in between. */
+    private static void fightsWithoutEnd(boolean progress) throws Exception {
+        try (var f = new AutonomyFixture()) {
+            meet(f);
+            switchTo(f, false);
+            f.body.inventory.setItem(0, new ItemStack(Items.STONE_PICKAXE));
+            var fuel = new FuelGatherTask(new FuelGatherParams(Items.COAL, 2, 32.0, 60.0, 1, 1), null, null);
+            f.controller.getUserTaskChain().runTask(f.controller, fuel, () -> {});
+            int fights = 0;
+            for (; fights < 60 && !fuel.stopped(); fights++) {
+                if (progress && fights == 15) f.body.inventory.setItem(1, new ItemStack(Items.COAL));
+                f.ticks(8);
+                var fight = new Fight(f);
+                f.ticks(2);
+                fight.on = false;
+                f.ticks(1);
+            }
+            require(fights > (progress ? 30 : 5) && fights < (progress ? 45 : 30), "she gives up after " + fights + " fights");
+        }
+    }
+
+    /** Sixteen need two coal and she has one. {@code chest}: there are five in a chest, and one of them is enough. */
+    private static void halfOfTheFuel(boolean chest) throws Exception {
+        try (var f = new AutonomyFixture()) {
+            meet(f);
+            switchTo(f, false);
+            f.teachSmelting(Items.RAW_IRON, Items.IRON_INGOT);
+            if (chest) {
+                BlockPos pos = new BlockPos(12, 64, 0);
+                f.placeChest(pos);
+                f.world.chest.setItem(0, new ItemStack(Items.COAL, 5));
+                require(f.controller.getItemStorage().containers.WritableCache(f.controller, pos).isPresent(), "she knows the chest");
+            }
+            f.body.inventory.setItem(0, new ItemStack(Items.STONE_PICKAXE));
+            f.body.inventory.setItem(1, new ItemStack(Items.RAW_IRON, 16));
+            f.body.inventory.setItem(2, new ItemStack(Items.COAL));
+            f.ticks(1); // she counts what she has
+            Task smelt = new com.player2.playerengine.agentic.steps.SmeltStepFactory().createTask(
+                    new AgenticStepSpec("s0", "smelt_items", Map.of("item", "minecraft:raw_iron", "count", "16"), "none"),
+                    new AgenticExecutionContext(f.controller, new AgenticRunRegistry.AgenticRunState("run", "smelt", "test")))
+                    .orElseThrow();
+            f.controller.getUserTaskChain().runTask(f.controller, smelt, () -> {});
+            Object work = null;
+            for (int i = 0; i < 40 && work == null; i++) {
+                f.ticks(1);
+                Object fuel = field(smelt, "fuelGatherChild");
+                if (fuel != null) work = field(fuel, chest ? "withdrawChild" : "climbChild");
+            }
+            require(work != null, "she gets one more, and doesn't smelt " + field(smelt, "clampedSmeltCount"));
+            require(!chest || ((com.player2.playerengine.containeraccess.StorageItemArgs.ItemQuery) ((List<?>)
+                    field(work, "entries")).get(0)).countOrAll() == 1, "one from the chest");
+            if (chest) return; // it is too far away to see the rest here
+            f.body.inventory.setItem(3, new ItemStack(Items.COAL));
+            for (int i = 0; i < 40 && field(smelt, "clampedSmeltCount").equals(-1); i++) f.ticks(1);
+            require(field(smelt, "clampedSmeltCount").equals(16), "she smelts " + field(smelt, "clampedSmeltCount"));
+        }
+    }
+
+    /**
+     * She comes for four ingots, and this lies in the furnace. {@code hers}: what she takes. {@code waits}: more of her
+     * ore is in it again, so her ingots can still come.
+     */
+    private static void whatLiesInTheFurnace(Item raw, Item cooked, int count, int hers, boolean waits) throws Exception {
+        try (var f = new AutonomyFixture()) {
+            meet(f);
+            f.placeChest(new BlockPos(500, 64, 500)); // for its loaded chunk
+            BlockPos pos = new BlockPos(1, 64, 0);
+            f.world.furnace = new net.minecraft.world.level.block.entity.FurnaceBlockEntity(pos,
+                    net.minecraft.world.level.block.Blocks.FURNACE.defaultBlockState());
+            ItemStack output = new ItemStack(cooked, count);
+            AutonomyFixture.set(f.world.furnace, "items", net.minecraft.core.NonNullList.of(ItemStack.EMPTY,
+                    new ItemStack(raw, 3), ItemStack.EMPTY, output));
+            var smelt = new com.player2.playerengine.tasks.cooking.SmeltDeferredTask(
+                    new com.player2.playerengine.tasks.cooking.SmeltDeferredParams.Builder(Items.RAW_IRON, 4).build());
+            AutonomyFixture.set(smelt, "controller", f.controller);
+            AutonomyFixture.set(smelt, "furnaceDimensionId", "minecraft:overworld");
+            AutonomyFixture.set(smelt, "furnacePos", pos);
+            AutonomyFixture.set(smelt, "process", new com.player2.playerengine.tasks.cooking.DeferredCookProcess(
+                    "minecraft:overworld", pos,
+                    com.player2.playerengine.tasks.cooking.resolver.CookingRecipeAccess.CookKind.SMELTING,
+                    Items.RAW_IRON, 4, Items.IRON_INGOT, 4, 200, Items.COAL, 1, 0L, 100, 600, f.controller));
+            setPhase(smelt, "COLLECT");
+            var collect = smelt.getClass().getDeclaredMethod("tickCollect");
+            collect.setAccessible(true);
+            require(collect.invoke(smelt) == null, "she is there");
+            require(output.getCount() == count - hers && f.body.inventory.countItem(cooked) == hers,
+                    "she takes " + f.body.inventory.countItem(cooked) + " " + cooked);
+            require(smelt.isFinished() != waits && (waits || smelt.outcome().collected() == hers), "outcome " + smelt.outcome());
+            require(!waits || field(smelt, "phase").toString().equals("WAIT_FOR_COOK"), "she waits: " + field(smelt, "phase"));
+        }
+    }
+
+    /** For a moment nothing attacks her, then the next one comes: still the same pause. */
+    private static void aLullInAFight(int quiet) throws Exception {
+        try (var f = running(false, "gather_loose_items")) {
+            var run = planRun(f);
+            var fight = startFight(f);
+            for (int i = 0; i < 60; i++) {
+                fight.on = i % 20 >= quiet;
+                f.ticks(1);
+                Thread.sleep(2);
+                require(ticket(f).state() == TicketState.INTERRUPTION_ACTIVE
+                        && f.controller.getUserTaskChain().getCurrentTask() == null, "tick " + i + ", still one pause: " + ticket(f));
+            }
+            int told = f.owner.lines.size();
+            fight.on = false;
+            requireSuccess(f, run, told, List.of(GATHERED));
+        }
+    }
+
+    /** "Follow me" is accepted, but waits for the server's next tick. The stop comes first. */
+    private static void aStopBeforeAQueuedOrder(boolean plan) throws Exception {
+        try (var f = plan ? savedWithoutAutonomy("mine_block") : new AutonomyFixture()) {
+            if (!plan) {
+                meet(f);
+                switchTo(f, false);
+            }
+            f.transport.script(command("follow"), false);
+            f.conversation.clearTtsCooldown();
+            f.conversation.onEvent(new Event.UserMessage("follow me", "Owner", false, f.owner.id));
+            f.ticks(1);
+            for (int i = 0; i < 4_000 && (f.conversation.isProcessingForSelfTest() || f.server.queue.isEmpty()); i++) {
+                Thread.sleep(2);
+            }
+            require(!f.conversation.isProcessingForSelfTest() && !f.server.queue.isEmpty(), "the order waits");
+            ownerStop(f);
+            settle(f);
+            requireStopped(f);
+        }
+    }
+
+    /** The disk takes no plan. She was stopped while it was being saved. */
+    private static void aStopAsTheFirstSaveFails(boolean nextPlan) throws Exception {
+        try (var f = new AutonomyFixture()) {
+            meet(f);
+            switchTo(f, false);
+            var store = (ChainTicketStore) field(TaskChainRecoveryRuntimeManager.forServer(f.server), "store");
+            for (int i = 0; i < 400 && !java.nio.file.Files.isDirectory(store.ticketsRoot()); i++) {
+                f.ticks(1);
+                Thread.sleep(2);
+            }
+            f.ticks(5);
+            var saves = new java.util.concurrent.CountDownLatch(1);
+            ((java.util.concurrent.ExecutorService) field(field(store, "writeBarrier"), "writer")).execute(() -> {
+                try {
+                    saves.await();
+                } catch (InterruptedException closed) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            release(f, plan(f, false, mine(3, "mine_block")));
+            java.nio.file.Files.delete(store.ticketsRoot());
+            java.nio.file.Files.createFile(store.ticketsRoot());
+            var run = planRun(f);
+            take(f, CompanionDefaultState.FOLLOW_OWNER);
+            ownerStop(f);
+            require(!run.isTerminal(), "the plan is still being saved");
+            UUID bot = f.controller.getEntity().getUUID();
+            var next = new AgenticRunRegistry.AgenticRunState("next", "a plan without a ticket", "test");
+            if (nextPlan) AgenticRunRegistry.register(bot, next);
+            saves.countDown();
+            for (int i = 0; i < 2_000 && !run.isTerminal(); i++) {
+                f.ticks(1);
+                Thread.sleep(2);
+            }
+            settle(f);
+            require(run.toSnapshot().state().equals("failed") && tickets(f).isEmpty(), "no plan was saved: " + run.toSnapshot());
+            require(AgenticRunRegistry.get(bot).orElse(null) == (nextPlan ? next : null), "the status of the next plan stays");
+            AgenticRunRegistry.clear(bot);
+            requireStopped(f);
+        }
+    }
+
+    /** Her old plan is still being closed when she is there again and gets a job and a stop. */
+    private static void aStopAfterSheIsLoadedAgain() throws Exception {
+        try (var f = savedWithoutAutonomy("mine_block")) {
+            f.reloadBody();
+            require(TaskChainRecoveryRuntimeManager.hasSavedPlan(f.controller), "the old plan is still being closed");
+            goThere(f);
+            ownerStop(f);
+            settle(f);
+            requireStopped(f);
+            requireTicket(f, TicketState.CANCELLED);
+        }
+    }
+
+    private interface Step { void run(AutonomyFixture f) throws Exception; }
+
+    /** Since a restart a build waits for its materials. The player's stop ends it; an unload doesn't. */
+    private static void aStopWhileABuildWaits(Step stop, boolean ends) throws Exception {
+        aStopWhileABuildWaits(AutonomyCommandsSelfTest::meet, stop, ends);
+    }
+
+    private static void aStopWhileABuildWaits(Step before, Step stop, boolean ends) throws Exception {
+        try (var f = new AutonomyFixture()) {
+            leaveABuild(f);
+            before.run(f);
+            for (int i = 0; i < 400 && tickets(f).isEmpty(); i++) {
+                f.ticks(1);
+                Thread.sleep(2);
+            }
+            f.ticks(20);
+            require(ticket(f).state() == TicketState.WAITING_CONTEXT, "the build waits: " + ticket(f));
+            int told = f.owner.lines.size();
+            stop.run(f);
+            if (ends) requireTicket(f, TicketState.CANCELLED);
+            settle(f);
+            require(ticket(f).state() == (ends ? TicketState.CANCELLED : TicketState.WAITING_CONTEXT), "the build: " + ticket(f));
+            List<String> lines = readable(f, told); // the stop's own answer says nothing about a build
+            require(lines.stream().filter(CANCELLED.get(0)::equals).count() == (ends ? 1 : 0), "the player reads " + lines);
+        }
+    }
+
+    /** Whatever the model wants, the reply to the first greeting is the gesture. */
+    private static void aStopInTheFirstGreeting(AutonomyFixture f) throws Exception {
+        int before = f.chats().size();
+        f.transport.script(command("stop"), false);
+        ConversationManager.sendGreeting(f.controller, f.character);
+        f.ticks(1);
+        AutonomyFixture.await(() -> f.chats().size() > before, "the greeting");
+        f.settle();
+    }
+
+    private static void aNote(AutonomyFixture f) {
+        f.conversation.onEvent(new Event.InfoMessage("It is getting dark."));
+    }
+
+    /** The model says {@code command} after {@code event}. Nobody has asked for it. */
+    private static void aCommandNobodyAskedFor(AutonomyFixture f, boolean autonomy, String command, Step event) throws Exception {
+        switchTo(f, autonomy);
+        goThere(f);
+        int before = f.chats().size();
+        f.transport.script(command(command), false);
+        f.conversation.clearTtsCooldown();
+        event.run(f);
+        f.ticks(1);
+        AutonomyFixture.await(() -> f.chats().size() > before, "the turn after it");
+        f.settle();
+        require(f.controller.getUserTaskChain().getCurrentTask() == null, command + " stops what she does " + log(f));
+    }
+
+    /** What a build that ran when the server went down has left on the disk. */
+    private static void leaveABuild(AutonomyFixture f) throws Exception {
+        String hash = "a".repeat(64);
+        long now = System.currentTimeMillis();
+        long deadline = now + 3_600_000L;
+        var step = SchematicBuildRecoveryContract.step("schematic", new SchematicBuildRecoveryContract.FrozenSpec(
+                "new_build", "catalog_generation_1", hash, hash, hash, "waypoint_1", "in_progress_build", "minecraft:overworld",
+                new TypedValue.CoordinateValue("minecraft:overworld", 1, 64, 2), "north",
+                new SchematicBuildRecoveryContract.Dimensions(2, 3, 4), false, false, 4, true, hash),
+                List.of(), List.of(), List.of(), RetryContract.none());
+        var snapshot = DurableChainSnapshot.create(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), List.of(step),
+                List.of(), deadline, 100L);
+        var checkpoint = new RecoveryCheckpoint(UUID.randomUUID(), 0, step.stepId(),
+                RecoveryCheckpoint.Phase.BEFORE_SIDE_EFFECTS, UUID.randomUUID(), deadline, 100L, step.checkpointCodecId(),
+                step.codecVersion(), step.canonicalArgs(), List.of());
+        java.nio.file.Path root = f.server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT);
+        var sha256 = TaskChainRecoveryRuntimeManager.class.getDeclaredMethod("sha256", String.class);
+        sha256.setAccessible(true);
+        String world = ((String) sha256.invoke(null, root.toAbsolutePath().normalize().toString())).substring(0, 32);
+        var ticket = new ChainTicket(new ChainTicket.IdentityGroup(RecoverySchema.TICKET_SCHEMA_VERSION,
+                snapshot.operationId(), snapshot.executionId(), snapshot.completionReceiptId(), snapshot.semanticPlanHash(),
+                f.body.id, f.owner.id, "playerengine:" + world, "minecraft:overworld", "test_origin", "test_authority"),
+                new ChainTicket.BudgetGroup(now, now, deadline, 100L), new ChainTicket.PlanGroup(snapshot, 1L),
+                new ChainTicket.CheckpointGroup(0, step.stepId(), null, checkpoint, null, List.of(), List.of(), List.of()),
+                new ChainTicket.ClaimGroup(List.of(), List.of(), null, "not_reconciled"),
+                new ChainTicket.RecoveryGroup(null, RecoveryRetryBudget.initial(snapshot), 0L, "none"),
+                new ChainTicket.OwnershipGroup(ChainTicketState.PLAN_ACCEPTING, 0L, null, UUID.randomUUID(), 0L, UUID.randomUUID()),
+                ChainTicket.CompletionGroup.empty());
+        var gate = new OperationMutationGate(ticket.operationId());
+        try (var disk = new ChainTicketStore(root, Runnable::run, RecoveryFaultInjector.NONE, System::currentTimeMillis,
+                world, any -> null)) {
+            require(disk.createAsync(ticket, gate).toCompletableFuture().join().committed(), "the build is saved");
+            var saved = disk.get(ticket.operationId()).orElseThrow();
+            require(disk.compareAndSetAsync(ticket.operationId(), ChainTicketStore.ExpectedVersion.of(saved),
+                    (current, nonce) -> current.advanceStateAndLease(ChainTicketState.RUNNING, UUID.randomUUID(), deadline, nonce),
+                    gate).toCompletableFuture().join().committed(), "the build runs");
         }
     }
 

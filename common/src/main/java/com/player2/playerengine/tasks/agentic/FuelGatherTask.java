@@ -80,6 +80,9 @@ public final class FuelGatherTask extends Task {
         FAILED
     }
 
+    /** So often something may cut an attempt short before she has more fuel. One fight can do it several times. */
+    private static final int MAX_CUT_SHORT = 20;
+
     private final FuelGatherParams params;
     private final AgenticRunState runState;
     @SuppressWarnings("unused") // kept for signature parity with ToolAcquisitionTask; never used to reserve
@@ -102,6 +105,9 @@ public final class FuelGatherTask extends Task {
 
     private Task climbChild;
     private boolean climbStarted;
+
+    private int cutShort;
+    private int heldWhenCutShort;
 
     public FuelGatherTask(FuelGatherParams params,
                           AgenticRunState runState,
@@ -126,7 +132,27 @@ public final class FuelGatherTask extends Task {
 
     @Override
     protected void onStart() {
+        // After a fight she begins again. An attempt that the fight cut short is no failed one.
+        if (climbChild != null || withdrawChild != null) {
+            int held = heldInventoryOnly();
+            cutShort = held > heldWhenCutShort ? 1 : cutShort + 1;
+            heldWhenCutShort = held;
+        }
+        if (climbChild != null) {
+            climbChild = null;
+            climbStarted = false;
+        }
+        if (withdrawChild != null) {
+            triedContainers.remove(activeWithdrawPos);
+            withdrawChild = null;
+            markedAttempts = 0;
+            unmarkedAttempts = 0;
+        }
         this.phase = isFinished() ? Phase.DONE : Phase.CHECK_INVENTORY;
+        if (cutShort > MAX_CUT_SHORT && phase != Phase.DONE) {
+            this.phase = Phase.CLIMB_CHAIN; // which ends without a second attempt
+            climbStarted = true;
+        }
         setDebugState(phase.name());
     }
 
@@ -312,7 +338,7 @@ public final class FuelGatherTask extends Task {
                 return null;
             }
             // Catalogued coal mine (Blocks.COAL_ORE/DEEPSLATE_COAL_ORE, MiningRequirement.WOOD) — a
-            // single bounded attempt for exactly the deficit. The catalogue gates the mine on a wood
+            // single bounded attempt up to neededCount in all. The catalogue gates the mine on a wood
             // pickaxe too; we never construct a ToolAcquisitionTask here.
             Task child = TaskCatalogue.getItemTask(Items.COAL, neededCount);
             if (child == null) {
@@ -327,7 +353,7 @@ public final class FuelGatherTask extends Task {
         }
 
         // Planks/logs target: chop natural logs with HAND and craft planks (NON-recursive — never spawns
-        // a ToolAcquisitionTask). The deficit is the plank-unit count to acquire.
+        // a ToolAcquisitionTask). Here, too, neededCount is what she holds in the end.
         climbChild = new CollectPlanksTask(neededCount);
         climbStarted = true;
         report(text("chopping_wood"), false);

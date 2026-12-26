@@ -245,14 +245,14 @@ public final class SmeltStepFactory implements AgenticStepFactory {
                 return null;
             }
 
-            // Drive a single bounded FuelGatherTask for exactly the deficit.
+            // Drive a single bounded FuelGatherTask. It counts what she already holds, so it gets the total.
             DeficitCandidate c = deficit.get();
             fuelGatherAttempted = true; // latch BEFORE driving — never reset within this instance
             FuelGatherParams gp = new FuelGatherParams(
-                    c.item(), c.deficit(), 32.0, 60.0, 1, 1);
+                    c.item(), c.needed(), 32.0, 60.0, 1, 1);
             fuelGatherChild = new FuelGatherTask(gp, context.runState(), ledger);
             context.controller().log("[Agentic] smelt: pre-gathering fuel "
-                    + BuiltInRegistries.ITEM.getKey(c.item()) + " deficit=" + c.deficit());
+                    + BuiltInRegistries.ITEM.getKey(c.item()) + " needed=" + c.needed() + " held=" + c.held());
             return fuelGatherChild;
         }
 

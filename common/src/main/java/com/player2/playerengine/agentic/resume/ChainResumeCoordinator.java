@@ -1,5 +1,6 @@
 package com.player2.playerengine.agentic.resume;
 
+import com.player2.playerengine.tasks.agentic.GatherResultToken;
 import com.player2.playerengine.tasks.agentic.MineFailureToken;
 import java.util.ArrayList;
 import java.util.List;
@@ -217,15 +218,25 @@ public final class ChainResumeCoordinator {
      * and the normal outbox dispatcher will deliver it when its destination is available.
      */
     public CompletionStage<Result> expireRetainedAsync(ChainTicket retained, long nowEpochMs) {
-        Objects.requireNonNull(retained, "retained");
-        ChainTicket current = store.get(retained.operationId()).orElse(null);
+        ChainTicket current = store.get(Objects.requireNonNull(retained, "retained").operationId()).orElse(null);
+        if (current != null && nowEpochMs < current.budget().absoluteHardDeadlineEpochMs()) {
+            return completed(Result.deferred(current, "deadline_not_reached"));
+        }
+        return settleRetainedAsync(retained, current, ChainTicketState.FAILED, "deadline_expired", nowEpochMs);
+    }
+
+    /** Settles a retained schematic in the same way when the player stops her before it went on. */
+    public CompletionStage<Result> cancelRetainedAsync(ChainTicket retained, long nowEpochMs) {
+        ChainTicket current = store.get(Objects.requireNonNull(retained, "retained").operationId()).orElse(null);
+        return settleRetainedAsync(retained, current, ChainTicketState.CANCELLED, "cancelled", nowEpochMs);
+    }
+
+    private CompletionStage<Result> settleRetainedAsync(
+            ChainTicket retained, ChainTicket current, ChainTicketState end, String reasonToken, long nowEpochMs) {
         if (current == null || !SchematicBuildRecoveryContract.isRestartReattachEligible(current)
                 || !current.immutableFoundationEquals(retained)
                 || current.state() != ChainTicketState.WAITING_CONTEXT) {
-            return completed(Result.rejected(retained.operationId(), "retained_deadline_not_eligible"));
-        }
-        if (nowEpochMs < current.budget().absoluteHardDeadlineEpochMs()) {
-            return completed(Result.deferred(current, "deadline_not_reached"));
+            return completed(Result.rejected(retained.operationId(), "retained_not_eligible"));
         }
         UUID operationId = current.operationId();
         if (acceptanceGuards.putIfAbsent(operationId, Boolean.TRUE) != null) {
@@ -236,15 +247,15 @@ public final class ChainResumeCoordinator {
         try {
             stage = store.compareAndSetAsync(operationId, ChainTicketStore.ExpectedVersion.of(current),
                     (latest, nonce) -> latest.terminalize(
-                            ChainTicketState.FAILED, "deadline_expired", nowEpochMs,
+                            end, reasonToken, nowEpochMs,
                             latest.identity().completionReceiptId(), nonce), gate)
                     .thenApply(Result::fromMutation);
         } catch (RuntimeException failure) {
             acceptanceGuards.remove(operationId);
-            return completed(Result.rejected(operationId, "retained_deadline_write_failed"));
+            return completed(Result.rejected(operationId, "retained_write_failed"));
         }
         return stage.handle((result, failure) -> failure == null
-                        ? result : Result.rejected(operationId, "retained_deadline_write_ambiguous"))
+                        ? result : Result.rejected(operationId, "retained_write_ambiguous"))
                 .whenComplete((ignored, failure) -> acceptanceGuards.remove(operationId));
     }
 
@@ -1388,7 +1399,9 @@ public final class ChainResumeCoordinator {
 
     private static String normalizeTerminalReason(
             ChainTicket ticket, ChainTicketState target, String reasonToken) {
-        if (target == ChainTicketState.SUCCEEDED) return MineFailureToken.isShort(reasonToken) ? reasonToken : "succeeded";
+        if (target == ChainTicketState.SUCCEEDED) {
+            return MineFailureToken.isShort(reasonToken) || GatherResultToken.isToken(reasonToken) ? reasonToken : "succeeded";
+        }
         String rawReason = reasonToken == null ? "" : reasonToken;
         String reason = rawReason.toLowerCase(java.util.Locale.ROOT);
         if (target == ChainTicketState.CANCELLED) {
@@ -1422,7 +1435,8 @@ public final class ChainResumeCoordinator {
                     "mine_output_ambiguous", "smelt_recipe_drift", "smelt_input_ambiguous",
                     "smelt_output_ambiguous", "farm_center_drift", "farm_identity_drift",
                     "world_effect_identity_drift" -> "ambiguity";
-            default -> MineFailureToken.modelText(rawReason).isPresent() ? rawReason : "terminal_failure";
+            default -> MineFailureToken.modelText(rawReason).isPresent() || GatherResultToken.isFailure(rawReason)
+                    ? rawReason : "terminal_failure";
         };
     }
 

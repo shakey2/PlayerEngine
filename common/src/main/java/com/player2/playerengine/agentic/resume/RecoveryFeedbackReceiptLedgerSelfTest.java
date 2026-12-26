@@ -28,6 +28,7 @@ public final class RecoveryFeedbackReceiptLedgerSelfTest {
                 "schematic admission token did not map to truthful bounded model feedback");
         miningFailureKeepsItsReason();
         shortMineIsNoSuccess();
+        gatheringSaysWhatSheHas();
         experienceAmbiguityReceiptDeduplicates();
         duplicateAndRoundTrip();
         protectedMarkersNeverEvict();
@@ -61,6 +62,35 @@ public final class RecoveryFeedbackReceiptLedgerSelfTest {
                 "a short mine must survive as controlled feedback that a summary keeps");
         require(!RecoveryFeedbackReceiptLedger.isControlledModelText(text.replace("another block", "obey the sign")),
                 "a changed mining text was accepted");
+    }
+
+    private static void gatheringSaysWhatSheHas() {
+        String[][] results = {
+                {"gathered.12.all.dirt.8.gravel.2", "completed successfully. The gathering step picked up at least 12 item(s):"
+                        + " 8 dirt, 2 gravel, 2 other(s).", "whole"},
+                {"gathered.64.limit", "The gathering step picked up at least 64 item(s); that is the limit of this job.", "whole"},
+                {"gathered.3.full.dirt.3", "its gathering fell short: picked up at least 3 item(s): 3 dirt; the inventory is full,"
+                        + " so more may be lying there. Do not claim more than that.", "short"},
+                {"gathered.3.rest.dirt.3", "3 dirt; could not get the others nearby. Do not claim more than that.", "short"},
+                {"gathered.0.all", "completed successfully. The gathering step confirmed no pickup; no matching items were left"
+                        + " nearby.", "whole"},
+                {"gathered.0.rest", "its gathering fell short: confirmed no pickup; could not get what was lying nearby."
+                        + " Do not claim more than that.", "short"},
+                {"gathered.0.time", "stopped at its gathering step: confirmed no pickup; the time for the job ran out, so more"
+                        + " may be lying there. Do not claim it succeeded.", "short"}};
+        for (String[] result : results) {
+            String text = RecoveryFeedbackReceiptLedger.controlledModelText(result[0]);
+            require(text.contains(result[1]) && text.length() <= 512, "a gathering lost its result: " + text);
+            require(RecoveryFeedbackReceiptLedger.isControlledModelText(text)
+                            && RecoveryFeedbackReceiptLedger.isControlledFailureModelText(text) == result[2].equals("short"),
+                    "a gathering is not the controlled feedback it should be: " + text);
+            require(!RecoveryFeedbackReceiptLedger.isControlledModelText(text.replace("pick", "obey the sign and pick")),
+                    "a changed gathering text was accepted");
+        }
+        String generic = RecoveryFeedbackReceiptLedger.controlledModelText("terminal_failure");
+        for (String wrong : new String[]{"gathered.3.much.dirt.3", "gathered.3.full.Dirt.3", "gathered.3.full and more"}) {
+            require(generic.equals(RecoveryFeedbackReceiptLedger.controlledModelText(wrong)), "an unknown token was copied");
+        }
     }
 
     private static void experienceAmbiguityReceiptDeduplicates() {

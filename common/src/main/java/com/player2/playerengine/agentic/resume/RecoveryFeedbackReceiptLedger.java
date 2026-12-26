@@ -3,6 +3,7 @@ package com.player2.playerengine.agentic.resume;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.player2.playerengine.tasks.agentic.GatherResultToken;
 import com.player2.playerengine.tasks.agentic.MineFailureToken;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -55,6 +56,10 @@ public final class RecoveryFeedbackReceiptLedger {
     /** The same when the plan named no number that it could fall short of. */
     private static final String FEEDBACK_MINED = "Durable task-chain result: the plan ran to its end: ";
     private static final String FEEDBACK_SHORT_MINE_END = ". Do not claim more than that.";
+    private static final String FEEDBACK_GATHERED = FEEDBACK_SUCCESS + " The gathering step ";
+    private static final String FEEDBACK_SHORT_GATHER =
+            "Durable task-chain result: the plan ran to its end, but its gathering fell short: ";
+    private static final String FEEDBACK_NO_GATHER = "Durable task-chain result: the plan stopped at its gathering step: ";
     private static final Set<String> CONTROLLED_MODEL_TEXT = Set.of(
             FEEDBACK_SUCCESS,
             FEEDBACK_CANCELLED,
@@ -118,12 +123,23 @@ public final class RecoveryFeedbackReceiptLedger {
                     .or(() -> MineFailureToken.shortText(controlledReason)
                             .map(result -> (MineFailureToken.namesNumber(controlledReason) ? FEEDBACK_SHORT_MINE
                                     : FEEDBACK_MINED) + result + FEEDBACK_SHORT_MINE_END))
+                    .or(() -> GatherResultToken.modelText(controlledReason).map(result ->
+                            GatherResultToken.isFailure(controlledReason) ? FEEDBACK_NO_GATHER + result + FEEDBACK_MINING_END
+                            : GatherResultToken.isShort(controlledReason) ? FEEDBACK_SHORT_GATHER + result + FEEDBACK_SHORT_MINE_END
+                            : FEEDBACK_GATHERED + result + "."))
                     .orElse(FEEDBACK_GENERIC_FAILURE);
         };
     }
 
     public static boolean isControlledModelText(String text) {
-        return CONTROLLED_MODEL_TEXT.contains(text) || isMiningFailure(text) || isShortMine(text);
+        return CONTROLLED_MODEL_TEXT.contains(text) || isMiningFailure(text) || isShortMine(text) || isShortGather(text)
+                || GatherResultToken.isModelText(between(FEEDBACK_GATHERED, text, "."));
+    }
+
+    /** The two gathering templates that a summary must keep: some of it, or nothing at all, was picked up. */
+    private static boolean isShortGather(String text) {
+        return GatherResultToken.isModelText(between(FEEDBACK_SHORT_GATHER, text, FEEDBACK_SHORT_MINE_END))
+                || GatherResultToken.isModelText(between(FEEDBACK_NO_GATHER, text, FEEDBACK_MINING_END));
     }
 
     /** The mining template with a reason that the closed set of mining tokens can give. */
@@ -143,7 +159,7 @@ public final class RecoveryFeedbackReceiptLedger {
 
     /** True only for the closed subset that summary compaction must preserve as failures, in full or in part. */
     public static boolean isControlledFailureModelText(String text) {
-        return CONTROLLED_FAILURE_MODEL_TEXT.contains(text) || isMiningFailure(text) || isShortMine(text)
+        return CONTROLLED_FAILURE_MODEL_TEXT.contains(text) || isMiningFailure(text) || isShortGather(text) || isShortMine(text)
                 && !MineFailureToken.isAllThereWas(between(FEEDBACK_MINED, text, FEEDBACK_SHORT_MINE_END));
     }
 

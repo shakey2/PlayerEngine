@@ -55,6 +55,14 @@ public final class ChainResumeWorldRuntime {
         return coordinator.expireRetainedAsync(retained, nowEpochMs);
     }
 
+    /** The same for a retained ticket that the player has stopped. */
+    public CompletionStage<ChainResumeCoordinator.Result> cancelRetainedAsync(
+            ChainTicket retained,
+            long nowEpochMs
+    ) {
+        return coordinator.cancelRetainedAsync(retained, nowEpochMs);
+    }
+
     public CompletionStage<ChainResumeCoordinator.Result> tickAsync(UUID operationId, long nowEpochMs) {
         return coordinator.tickAsync(operationId, nowEpochMs);
     }

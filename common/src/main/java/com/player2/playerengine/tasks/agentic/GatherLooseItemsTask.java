@@ -14,21 +14,25 @@ import com.player2.playerengine.tasks.movement.GetToEntityTask;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.base.TaskSuspensionCause;
 import com.player2.playerengine.tasks.base.TransientlyResumableTask;
-import com.player2.playerengine.tasks.slot.EnsureFreeInventorySlotTask;
 import com.player2.playerengine.util.helpers.ItemHelper;
+import com.player2.playerengine.util.helpers.StorageHelper;
+import com.player2.playerengine.util.slots.Slot;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
@@ -39,8 +43,11 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
         LiveTaskCheckpointSource<GatherLooseItemsRecoveryAdapter.Checkpoint>,
         RecoverableTaskInterruptSource {
 
+    /** Well within the reach in which she picks things up. */
+    private static final double MAKE_ROOM_WITHIN = 2.5;
+
     private enum Phase {
-        SCANNING, MOVING_TO_DROP, FREEING_INVENTORY, SETTLING, DONE, PARTIAL, FAILED
+        SCANNING, MOVING_TO_DROP, SETTLING, DONE, PARTIAL, FAILED
     }
 
     /**
@@ -185,6 +192,11 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
         return new EndingFacts(Ending.NOT_FINISHED, null, null,
                 java.util.Collections.unmodifiableMap(new LinkedHashMap<>(confirmedAcquired)),
                 observed && lifecycle == Lifecycle.RUNNING);
+    }
+
+    /** The ending for the model of a saved plan, as one bounded token. {@code pickedUp}: everything of this step, by item. */
+    public String resultToken(Map<String, Long> pickedUp) {
+        return GatherResultToken.of(endCause, confirmedUnitTotal(), pickedUp);
     }
 
     /**
@@ -354,20 +366,24 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
         if (emitRecoveryPilotBoundary()) return null;
         List<ItemEntity> drops = eligibleDrops(physicalDrops);
 
-        if (!hasFreeInventorySlot(this.controller)) {
-            if (params.freeInventoryIfFull() && !triedFreeInventory) {
-                this.phase = Phase.FREEING_INVENTORY;
-                triedFreeInventory = true;
-                updateRunProgress();
-                report(text("freeing_slot"), false);
-                return new EnsureFreeInventorySlotTask();
+        List<ItemEntity> fitting = drops.stream().filter(drop -> fitsInventory(drop.getItem())).toList();
+        if (fitting.isEmpty() && !drops.isEmpty()) {
+            Optional<Slot> junk = triedFreeInventory ? Optional.empty() : junkSlot();
+            if (junk.isEmpty()) {
+                endRun(EndCause.INVENTORY_FULL);
+                return null;
             }
-            endRun(EndCause.INVENTORY_FULL);
-            return null;
+            // She makes room when she is there: on the way she would pick up again what she threw.
+            if (drops.stream().anyMatch(drop -> drop.distanceTo(this.controller.getPlayer()) < MAKE_ROOM_WITHIN)) {
+                report(text("freeing_slot"), false);
+                throwAway(junk.get());
+            }
+            fitting = drops;
+        } else {
+            triedFreeInventory = false;
         }
-        triedFreeInventory = false;
 
-        ItemEntity nearest = pickNearest(drops);
+        ItemEntity nearest = pickNearest(fitting);
         if (nearest == null) {
             endRun(EndCause.NO_REACHABLE_DROPS);
             return null;
@@ -549,10 +565,14 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
     }
 
     private boolean matchesFilter(ItemEntity entity) {
+        return matchesFilter(entity.getItem().getItem());
+    }
+
+    private boolean matchesFilter(Item item) {
         if (params.itemIdFilters().isEmpty()) {
             return true;
         }
-        String name = ItemHelper.stripItemName(entity.getItem().getItem()).toLowerCase(Locale.ROOT);
+        String name = ItemHelper.stripItemName(item).toLowerCase(Locale.ROOT);
         for (String filter : params.itemIdFilters()) {
             if (name.contains(filter) || filter.contains(name)) {
                 return true;
@@ -783,14 +803,34 @@ public final class GatherLooseItemsTask extends Task implements DescribesProgres
         return total;
     }
 
-    private static boolean hasFreeInventorySlot(PlayerEngineController mod) {
-        var inv = mod.getBaritone().getEntityContext().inventory();
-        for (int i = 0; i < inv.getContainerSize(); i++) {
-            if (inv.getItem(i).isEmpty()) {
-                return true;
-            }
-        }
-        return false;
+    /** As a pickup does it: on a stack that has room, or in an empty slot. An empty armour slot takes nothing. */
+    private boolean fitsInventory(ItemStack stack) {
+        var inv = this.controller.getBaritone().getEntityContext().inventory();
+        return inv.getOccupiedSlotWithRoomForStack(stack) >= 0 || inv.getEmptySlot() >= 0;
+    }
+
+    /**
+     * The smallest pile that may go to make room. Only an item of the throwaway list, and none that she is here to pick
+     * up. Without such a thing {@link StorageHelper#getGarbageSlot} takes anything that isn't protected, emeralds too.
+     */
+    private Optional<Slot> junkSlot() {
+        if (!params.freeInventoryIfFull()) return Optional.empty();
+        var main = this.controller.getBaritone().getEntityContext().inventory().main;
+        return IntStream.range(0, main.size()).filter(slot -> isJunk(main.get(slot))).boxed()
+                .min(Comparator.comparingInt(slot -> main.get(slot).getCount())).map(slot -> new Slot(main, slot));
+    }
+
+    private boolean isJunk(ItemStack stack) {
+        return !stack.isEmpty() && this.controller.getModSettings().isThrowaway(stack.getItem())
+                && ItemHelper.canThrowAwayStack(this.controller, stack) && !matchesFilter(stack.getItem());
+    }
+
+    /** In one go, so that nothing else can come into the slot or into her hand in between. */
+    private void throwAway(Slot junk) {
+        var slots = this.controller.getSlotHandler();
+        triedFreeInventory = slots.getCursorStack().isEmpty(); // Else what she held is in the slot now.
+        slots.clickSlot(junk, 0, ClickType.PICKUP);
+        slots.clickSlot(Slot.UNDEFINED, 0, ClickType.PICKUP);
     }
 
     /** Only {@link #finalizeEnding} calls this, after the last receipt check. */
