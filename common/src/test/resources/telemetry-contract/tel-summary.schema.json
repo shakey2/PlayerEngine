@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://player2-telemetry.invalid/contract/tel-summary.schema.json",
+  "title": "tel-summary/1: summary.json member (items S, A2, L1, L2, L3, F1-F3 counts, D counts)",
+  "description": "Frozen 2026-11-22 (plan sections 3, 7.2, 10.2). <= 64 KiB expanded. A section is present only when its category was Send at record time (ai = A, language = L, features = F, diagnostics = D, jev = J). Lists are capped; truncated:true when any list or count was cut. The session_summary event properties are copied from these fields (events-allowlist.json maps each one).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "session_id", "duration_s", "ended_by", "mod_count", "java_major", "os_family", "dropped_records", "consent_changed_mid_session", "truncated"],
+  "properties": {
+    "schema": {"const": "tel-summary/1"},
+    "session_id": {"$ref": "#/$defs/uuid4"},
+    "duration_s": {"type": "integer", "minimum": 0},
+    "ended_by": {"enum": ["save_quit", "disconnect", "client_stop", "recovered"]},
+    "mod_count": {"type": "integer", "minimum": 0, "maximum": 100000},
+    "java_major": {"type": "integer", "minimum": 8, "maximum": 99},
+    "os_family": {"enum": ["windows", "mac", "linux", "other"]},
+    "max_memory_bucket": {"enum": ["lt2g", "2to4g", "4to8g", "8to16g", "ge16g"]},
+    "dropped_records": {"type": "integer", "minimum": 0},
+    "consent_changed_mid_session": {"type": "boolean"},
+    "truncated": {"type": "boolean"},
+    "ai": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["calls", "ok", "failed", "timeout", "by_class", "by_model", "embed", "usage_missing", "joules_balance_delta", "joules_snapshot_n"],
+      "properties": {
+        "calls": {"$ref": "#/$defs/count"},
+        "ok": {"$ref": "#/$defs/count"},
+        "failed": {"$ref": "#/$defs/count"},
+        "timeout": {"$ref": "#/$defs/count"},
+        "by_class": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "RETRIEVAL": {"$ref": "#/$defs/classStats"},
+            "RERANKING": {"$ref": "#/$defs/classStats"},
+            "SUMMARIZATION": {"$ref": "#/$defs/classStats"},
+            "PLANNING": {"$ref": "#/$defs/classStats"},
+            "DECISION": {"$ref": "#/$defs/classStats"}
+          }
+        },
+        "by_model": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["model", "n", "prompt_tokens", "completion_tokens"],
+            "properties": {
+              "model": {"type": "string", "maxLength": 128},
+              "n": {"$ref": "#/$defs/count"},
+              "prompt_tokens": {"$ref": "#/$defs/count"},
+              "completion_tokens": {"$ref": "#/$defs/count"}
+            }
+          }
+        },
+        "embed": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["n", "ok", "p50_ms", "total_tokens"],
+          "properties": {
+            "n": {"$ref": "#/$defs/count"},
+            "ok": {"$ref": "#/$defs/count"},
+            "p50_ms": {"type": ["integer", "null"], "minimum": 0},
+            "total_tokens": {"$ref": "#/$defs/count"}
+          }
+        },
+        "usage_missing": {"$ref": "#/$defs/count"},
+        "joules_balance_delta": {"type": ["number", "null"], "description": "last minus first already-fetched JoulesCache snapshot of the session; never the balance itself"},
+        "joules_snapshot_n": {"$ref": "#/$defs/count"},
+        "joules_snapshot_times": {"type": "array", "maxItems": 2, "items": {"$ref": "#/$defs/instant"}}
+      }
+    },
+    "language": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Unknown game_lang is omitted, never null or guessed. Translation review and missing-key fields are omitted when game language is unknown; valid retrieval counts remain.",
+      "required": ["retrieval_locale", "locale_resolution", "by_locale"],
+      "allOf": [
+        {"if": {"required": ["consent_translation_reviewed"]}, "then": {"required": ["game_lang"]}},
+        {"if": {"required": ["translation_missing_n"]}, "then": {"required": ["game_lang"]}},
+        {"if": {"required": ["translation_missing_keys"]}, "then": {"required": ["game_lang"]}}
+      ],
+      "properties": {
+        "game_lang": {"type": "string", "pattern": "^[a-z]{2,3}_[a-z0-9]{2,4}$"},
+        "retrieval_locale": {"enum": ["en_us", "fr_fr", "es_es", "de_de", "ru_ru", "zh_cn", "ar_sa", "unavailable"]},
+        "locale_resolution": {"enum": ["follow_minecraft", "explicit", "fallback_en", "unavailable"]},
+        "consent_translation_reviewed": {"type": "boolean"},
+        "by_locale": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/retrievalLocale"},
+          "maxProperties": 7,
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["understood", "low_confidence", "no_match", "clarifications", "pack_faults", "bands"],
+            "properties": {
+              "understood": {"$ref": "#/$defs/count"},
+              "low_confidence": {"$ref": "#/$defs/count"},
+              "no_match": {"$ref": "#/$defs/count"},
+              "clarifications": {"$ref": "#/$defs/count"},
+              "pack_faults": {"$ref": "#/$defs/count"},
+              "bands": {"type": "array", "minItems": 5, "maxItems": 5, "items": {"$ref": "#/$defs/count"}}
+            }
+          }
+        },
+        "translation_missing_n": {"$ref": "#/$defs/count"},
+        "translation_missing_keys": {"type": "array", "maxItems": 50, "items": {"$ref": "#/$defs/langKey"}}
+      }
+    },
+    "features": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commands", "not_understood", "tasks_started", "tasks_succeeded", "tasks_failed", "tasks_cancelled", "stop_reasons", "features"],
+      "properties": {
+        "commands": {"$ref": "#/$defs/count"},
+        "not_understood": {"$ref": "#/$defs/count"},
+        "tasks_started": {"$ref": "#/$defs/count"},
+        "tasks_succeeded": {"$ref": "#/$defs/count"},
+        "tasks_failed": {"$ref": "#/$defs/count"},
+        "tasks_cancelled": {"$ref": "#/$defs/count"},
+        "stop_reasons": {
+          "type": "object",
+          "maxProperties": 11,
+          "propertyNames": {"enum": ["RETRYABLE", "FATAL", "COMPENSATABLE", "USER_ACTION_REQUIRED", "CANCELLED_OPERATOR", "CANCELLED_DISCONNECT", "CANCELLED_SUPERSEDED", "CANCELLED_SUPERSEDED_BY_SURVIVAL", "CANCELLED_RESPAWN", "FOLLOWED_TARGET_GONE", "BUDGET_HARD_LIMIT", "invalid_argument", "unknown_command", "no_suitable_site", "timeout", "rejected", "other"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "features": {"$ref": "#/$defs/topList"},
+        "command_families": {"$ref": "#/$defs/topList"},
+        "task_types": {"$ref": "#/$defs/topList"},
+        "companion_count_bucket": {"enum": ["0", "1", "2-3", "4+"]}
+      }
+    },
+    "diagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["log_lines_selected", "log_cut", "mod_warn_n", "mod_error_n", "unrelated_error_n", "crash_n", "crash_dupes_n", "redacted_n", "log_capture"],
+      "properties": {
+        "log_lines_selected": {"$ref": "#/$defs/count"},
+        "log_cut": {"type": "boolean"},
+        "mod_warn_n": {"$ref": "#/$defs/count"},
+        "mod_error_n": {"$ref": "#/$defs/count"},
+        "unrelated_error_n": {"$ref": "#/$defs/count"},
+        "crash_n": {"$ref": "#/$defs/count"},
+        "crash_dupes_n": {"$ref": "#/$defs/count"},
+        "redacted_n": {"$ref": "#/$defs/count"},
+        "log_capture": {"enum": ["appender", "tail_reader", "unavailable"]},
+        "top_fingerprints": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["fp", "n", "logger"],
+            "properties": {
+              "fp": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+              "n": {"$ref": "#/$defs/count"},
+              "logger": {"type": "string", "maxLength": 128}
+            }
+          }
+        }
+      }
+    },
+    "jev": {
+      "type": "object",
+      "description": "dormant (item J); shape frozen when a live Jev transport ships with a consent_version bump",
+      "additionalProperties": false,
+      "properties": {
+        "turns": {"$ref": "#/$defs/count"},
+        "decisions": {"type": "object", "maxProperties": 10, "additionalProperties": {"$ref": "#/$defs/count"}},
+        "provider_failed": {"$ref": "#/$defs/count"},
+        "p50_ms": {"type": ["integer", "null"], "minimum": 0},
+        "p95_ms": {"type": ["integer", "null"], "minimum": 0}
+      }
+    }
+  },
+  "$defs": {
+    "uuid4": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "instant": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"},
+    "count": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+    "retrievalLocale": {"enum": ["en_us", "fr_fr", "es_es", "de_de", "ru_ru", "zh_cn", "ar_sa"]},
+    "langKey": {"type": "string", "maxLength": 128, "pattern": "^[a-z0-9_.-]{1,128}$"},
+    "classStats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["n", "ok", "p50_ms", "p95_ms"],
+      "properties": {
+        "n": {"$ref": "#/$defs/count"},
+        "ok": {"$ref": "#/$defs/count"},
+        "p50_ms": {"type": ["integer", "null"], "minimum": 0},
+        "p95_ms": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "topList": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "n"],
+        "properties": {
+          "name": {"type": "string", "maxLength": 64, "pattern": "^[A-Za-z0-9_$.-]{1,64}$"},
+          "n": {"$ref": "#/$defs/count"}
+        }
+      }
+    }
+  }
+}

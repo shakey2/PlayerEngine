@@ -1,0 +1,8 @@
+{
+  "fixtureId": "parameter-only-execution",
+  "schemaVersion": 2,
+  "locale": "ru_ru",
+  "evidence": {"kind":"CURATED_SLOT","commandId":"deposit","slotId":"container"},
+  "expectedOutcome": "NO_EXECUTION_CONFIDENCE",
+  "expectedRule": "CURATED_SLOT evidence cannot independently produce execution confidence"
+}

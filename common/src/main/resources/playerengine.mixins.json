@@ -1,0 +1,41 @@
+{
+  "required": true,
+  "package": "com.player2.playerengine.mixins",
+  "compatibilityLevel": "JAVA_17",
+  "verbose": false,
+  "injectors": {
+    "maxShiftBy": 2,
+    "defaultRequire": 1
+  },
+  "client": [
+    "client.ClientPlayerInfoTelemetryMixin",
+    "client.EnchantingTableBlockEntityMixin",
+    "client.PlayerListTelemetryMixin",
+    "client.ServerLoginNameTelemetryMixin",
+    "client.SystemReportRunTagMixin"
+  ],
+  "mixins": [
+    "DistanceManagerAccessor",
+    "MinecraftServerReloadGenerationMixin",
+    "ClientBlockBreakMixin",
+    "ClientConnectionAccessor",
+    "EntityAnimationSwungMixin",
+    "BlockItemPlacementAccessor",
+    "LivingEntityMixin",
+    "MixinAbstractFurnaceBlockEntity",
+    "MixinBlockPlaceContext",
+    "MixinExperienceOrb",
+    "PersistentProjectileEntityAccessor",
+    "PlayerCollidesWithEntityMixin",
+    "PlayerDamageMixin",
+    "WorldBlockModifiedMixin",
+    "baritone.MixinBucketItem",
+    "baritone.MixinEntity",
+    "baritone.MixinItemStack",
+    "baritone.MixinLivingEntity",
+    "baritone.MixinMobEntity",
+    "baritone.MixinServerChunkManager",
+    "baritone.MixinServerCommandSource",
+    "baritone.MixinUtil"
+  ]
+}

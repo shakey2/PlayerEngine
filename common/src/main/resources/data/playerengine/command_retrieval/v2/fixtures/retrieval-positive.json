@@ -1,0 +1,595 @@
+{
+  "fixtureId": "retrieval-positive-v2",
+  "schemaVersion": 2,
+  "normalizationVersion": 1,
+  "cases": [
+    {
+      "locale": "fr_fr",
+      "query": "montre les choix d'enchantement pour l'objet en main principale",
+      "expectedCommandId": "enchant_preview",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "récupère des bûches",
+      "expectedCommandId": "get",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "consigue madera",
+      "expectedCommandId": "get",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "räume die Ressourcen weg",
+      "expectedCommandId": "deposit",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "получи древесину",
+      "expectedCommandId": "get",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "获得所需木头",
+      "expectedCommandId": "get",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "احصل على الخشب",
+      "expectedCommandId": "get",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "édifie l'abri en bois validé du catalogue",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "remets en état le chantier inachevé conservé",
+      "expectedCommandId": "repair_structure",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "affiche les points de repère de mes fermes mémorisées",
+      "expectedCommandId": "locate_waypoints",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "Quiero que construyas la cabaña del plano aprobado que figura en el catálogo",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "revisa y repón los bloques que faltan en el refugio registrado",
+      "expectedCommandId": "repair_structure",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "¿Dónde dejé registrados mis almacenes, granjas y construcciones?",
+      "expectedCommandId": "locate_waypoints",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "Errichte den gespeicherten Pavillon aus dem Katalog",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "Setze den gespeicherten Pavillon am markierten Ort instand",
+      "expectedCommandId": "repair_structure",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "Wo befinden sich meine gespeicherten Kisten, Felder oder angefangenen Bauten?",
+      "expectedCommandId": "locate_waypoints",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "возведи постройку по описанию из каталога",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "осмотри сохранённое здание и верни недостающие блоки",
+      "expectedCommandId": "repair_structure",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "перечисли сохранённые места с координатами и описаниями в этом измерении",
+      "expectedCommandId": "locate_waypoints",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "按我说的样式，从已收录图纸里挑出那座带尖顶和窗台的石砖小屋并盖起来",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "核对当前维度已保存的北门小屋记录，只把本次建造还缺的墙砖补齐",
+      "expectedCommandId": "repair_structure",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "看看这个维度之前记下的农场和仓储点分别在哪，并读出记录说明",
+      "expectedCommandId": "locate_waypoints",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "أريد تشييد المبنى المطابق لوصفي من الكتالوج المعتمد.",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "أصلح الهيكل المحفوظ والمسجّل على أنه قيد الإنشاء.",
+      "expectedCommandId": "repair_structure",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "ما السجلات المحفوظة التي يتذكرها المساعد في هذا البعد؟",
+      "expectedCommandId": "locate_waypoints",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "Bâtis le modèle validé du catalogue exactement à l’origine choisie par l’IA : X -12, Y 64, Z 8, vers l’est, sans changer d’emplacement.",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "Levanta el edificio del catálogo en el origen exacto elegido por la IA: X -12, Y 64, Z 8, orientado al este, sin cambiarlo de sitio.",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "Baue das freigegebene Bauwerk aus dem Katalog genau am von der KI gewählten Ursprung X -12, Y 64, Z 8, nach Osten ausgerichtet, ohne den Bauplatz zu verlegen.",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "Построй строение из каталога точно по выбранным ИИ мировым координатам начала схемы X -12, Y 64, Z 8, с ориентацией на восток, не сдвигая его.",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "按AI选定的蓝图原点世界坐标X=-12、Y=64、Z=8，朝东建造目录里唯一匹配的建筑，不要换地方。",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "شيّد المبنى المطابق من الكتالوج عند أصل المخطط الذي اختاره الذكاء الاصطناعي، بإحداثيات X -12 وY 64 وZ 8 وباتجاه الشرق، من دون تغيير الموقع.",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "ابنِ المبنى وفق المخطط المعتمد الوحيد الموافق لوصفي في الكتالوج، عند أصل المخطط الذي اختاره الذكاء الاصطناعي: X=-12 Y=64 Z=8، باتجاه الشرق، دون تغيير الموقع.",
+      "expectedCommandId": "build",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "s’il te plaît, mine ce bloc",
+      "expectedCommandId": "mine",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "por favor, mina este bloque",
+      "expectedCommandId": "mine",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "bitte baue diesen Block ab",
+      "expectedCommandId": "mine",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "пожалуйста, добудь этот блок",
+      "expectedCommandId": "mine",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "请帮我挖掘这个方块",
+      "expectedCommandId": "mine",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "استخرج  هذه الكتلة",
+      "expectedCommandId": "mine",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "prépare cette ferme pour cultiver de la canne à sucre",
+      "expectedCommandId": "setup_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "plante des cannes à sucre dans les emplacements vides de la ferme enregistrée",
+      "expectedCommandId": "plant_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "récolte les parties hautes des cannes à sucre sur la ferme",
+      "expectedCommandId": "harvest_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "prepara una zanja para caña de azúcar con una sola fuente de agua",
+      "expectedCommandId": "setup_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "planta más caña de azúcar en los huecos de esta zanja",
+      "expectedCommandId": "plant_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "recoge la caña ya crecida sin quitar la base",
+      "expectedCommandId": "harvest_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "Mach hier einen Zuckerrohrgraben hin",
+      "expectedCommandId": "setup_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "Setze vier Zuckerrohrbasen in den gespeicherten Graben",
+      "expectedCommandId": "plant_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "Schneide das erntereife Zuckerrohr oberhalb der Basis ab",
+      "expectedCommandId": "harvest_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "Обустрой новую тростниковую ферму от этого единственного источника воды и посади только незарезервированный сахарный тростник из инвентаря",
+      "expectedCommandId": "setup_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "На сохранённой тростниковой ферме посади не больше трёх недостающих стеблей",
+      "expectedCommandId": "plant_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "Срежь на сохранённой ферме только верх сахарного тростника, нижний блок оставь",
+      "expectedCommandId": "harvest_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "在这儿建甘蔗沟并把它记下来",
+      "expectedCommandId": "setup_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "给已登记的甘蔗沟最多补种五株",
+      "expectedCommandId": "plant_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "把记录中的甘蔗收掉上段，根留下",
+      "expectedCommandId": "harvest_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "جهّز خندق قصب السكر بمصدر ماء واحد وسجّل موقع المزرعة",
+      "expectedCommandId": "setup_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "ازرع قصب السكر في المواضع الفارغة من الخندق المسجل دون تجاوز العدد الذي طلبته",
+      "expectedCommandId": "plant_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "اجمع الجزء العلوي الناضج من قصب السكر في المزرعة واترك قاعدته",
+      "expectedCommandId": "harvest_farm",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "attends ici",
+      "expectedCommandId": "set_default_state",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "surveille cette zone en héros",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "monte la garde ici en héros",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "relie le pont de conversation ChatClef",
+      "expectedCommandId": "chatclef",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "coupe la liaison du pont ChatClef",
+      "expectedCommandId": "chatclef",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "active l'attaque automatique",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "désactive l'attaque automatique",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "espera aquí",
+      "expectedCommandId": "set_default_state",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "protege esta zona como héroe",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "monta guardia aquí como héroe",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "deja conectado el puente de ChatClef",
+      "expectedCommandId": "chatclef",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "desconecta la conexión del puente ChatClef",
+      "expectedCommandId": "chatclef",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "activa el ataque automático",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "desactiva el ataque automático",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "warte hier",
+      "expectedCommandId": "set_default_state",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "pass als Held auf diese Gegend auf",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "steh hier als Held Wache",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "stell die ChatClef-Gesprächsbrücke wieder her",
+      "expectedCommandId": "chatclef",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "unterbrich die Verbindung zur ChatClef-Gesprächsbrücke",
+      "expectedCommandId": "chatclef",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "aktiviere den automatischen Angriff",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "de_de",
+      "query": "deaktiviere den automatischen Angriff",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "подожди здесь",
+      "expectedCommandId": "set_default_state",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "будь героем и стереги это место",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "你在原地等着",
+      "expectedCommandId": "set_default_state",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "把英雄守卫设置好",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "把任务停掉",
+      "expectedCommandId": "stop",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "回去待机吧",
+      "expectedCommandId": "stop",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "遇到敌对生物就动手攻击",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "zh_cn",
+      "query": "让他自动攻击",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "ابق هنا",
+      "expectedCommandId": "set_default_state",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "شغّل مهاجمة الوحوش",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "أوقف مهاجمة الوحوش",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "protège cet endroit en mode héros",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "fr_fr",
+      "query": "passe en mode héros et surveille les alentours",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "es_es",
+      "query": "quiero que sigas al otro compañero",
+      "expectedCommandId": "follow",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ru_ru",
+      "query": "иди следом за другим компаньоном",
+      "expectedCommandId": "follow",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "أريدك في وضع الحراسة حين لا يكون لديك عمل",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "دافع عن هذا الموقع كلما انتهيت من عملك",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "احرس هذا المكان عندما تنهي عملك",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "دافع عن هذا الموقع إلى أن أعطيك مهمة جديدة",
+      "expectedCommandId": "hero",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "لا تبدأ قتال الوحوش إلا إذا طلبت منك ذلك",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    },
+    {
+      "locale": "ar_sa",
+      "query": "فعّل مهاجمة الوحوش كلما اقتربت منك",
+      "expectedCommandId": "set_attack_hostiles",
+      "minimumEvidence": "CURATED_ALIAS"
+    }
+  ]
+}

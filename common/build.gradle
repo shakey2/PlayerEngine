@@ -1,0 +1,828 @@
+import java.time.Duration
+
+architectury {
+    common rootProject.enabled_platforms.split(',')
+}
+
+tasks.register('commandAccessSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks who can use which command: the merged tree against its recorded baseline, tickets, chunks and help.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass.set('com.player2.playerengine.commands.CommandAccessSelfTest')
+    enableAssertions = true
+}
+
+repositories {
+	mavenCentral()
+}
+
+dependencies {
+    // We depend on Fabric Loader here to use the Fabric @Environment annotations,
+    // which get remapped to the correct annotations on each platform.
+    // Do NOT use other classes from Fabric Loader.
+    modImplementation "net.fabricmc:fabric-loader:$rootProject.fabric_loader_version"
+
+    // Architectury API. This is optional, and you can comment it out if you don't need it.
+    modImplementation "dev.architectury:architectury:$rootProject.architectury_api_version"
+
+    // Schematic parsing
+	implementation 'net.sandrohc:schematic4j:1.1.0'
+}
+
+def farmingSelfTest = tasks.register('farmingSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic farming and checked EllieGPS waypoint self-tests.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.agentic.elliegps.FarmingSelfTestSuite')
+    enableAssertions = true
+}
+
+def schematicBuildSelfTest = tasks.register('schematicBuildSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic reviewed-schematic catalog, construction, repair, and recovery self-tests.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.tasks.construction.schematic.SchematicBuildSelfTestSuite')
+    enableAssertions = true
+}
+
+def taskChainRecoverySelfTest = tasks.register('taskChainRecoverySelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic durable task-chain recovery self-tests.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.agentic.resume.TaskChainRecoverySelfTestSuite')
+    enableAssertions = true
+}
+
+def companionDefaultStateSelfTest = tasks.register('companionDefaultStateSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic companion default-state persistence, scheduler, and command tests.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.state.CompanionDefaultStateSelfTestSuite')
+    enableAssertions = true
+}
+
+def player2ServerConfigAdminSelfTest = tasks.register('player2ServerConfigAdminSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic Player2 server config admin and copy/round-trip tests.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.config.Player2ServerConfigAdminServiceSelfTest')
+    enableAssertions = true
+}
+
+// Opt-in telemetry (masterplan/user-telemetry-plan.md, WS3): TelemetrySelfTestSuite runs every telemetry self-test
+// (log and crash extraction, scrubbing and redaction; later lanes add theirs to the suite) and fails on the first
+// failure. The fixtures live in src/test/resources/telemetry-fixtures (not a source set, never in the jar); the large
+// generated logs go to a temp folder and are deleted. The heap cap proves that nothing buffers a whole log.
+def telemetrySelfTest = tasks.register('telemetrySelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs the telemetry self-test suite: log/crash extraction, scrubbing, redaction and later lanes.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath + files('src/test/resources')
+    mainClass.set('com.player2.playerengine.telemetry.TelemetrySelfTestSuite')
+    maxHeapSize = '256m'
+    enableAssertions = true
+    doFirst {
+        File telemetryTemp = layout.buildDirectory.dir('tmp/telemetry-self-test').get().asFile
+        if (!telemetryTemp.mkdirs() && !telemetryTemp.isDirectory()) {
+            throw new GradleException('Unable to create workspace telemetry fixture directory')
+        }
+        systemProperty 'java.io.tmpdir', telemetryTemp.absolutePath
+    }
+}
+
+// P4: JavaExec supplies this compiled runtime to the real local Worker acceptance runner.
+// This runs only through the workspace's canonical build, after the cheap Java self-tests.
+def telemetryOfflineProof = tasks.register('telemetryOfflineProof', JavaExec) {
+    group = 'verification'
+    description = 'Runs real offline Worker/stand-in acceptance, including the production game uploader (P4).'
+    // Off by default. Skips only this check while its capacity limits are deferred (owner, 2026-11-27).
+    onlyIf { System.getenv('TELEMETRY_SKIP_CAPACITY_PROOF') != '1' }
+    dependsOn telemetrySelfTest
+    classpath = sourceSets.main.runtimeClasspath + files('src/test/resources')
+    mainClass.set('com.player2.playerengine.telemetry.TelemetryOfflineSelfTest')
+    maxHeapSize = '256m'
+    enableAssertions = true
+    doFirst {
+        args = [rootProject.file('../telemetry-receiver').absolutePath,
+                javaLauncher.get().executablePath.asFile.absolutePath, classpath.asPath]
+    }
+}
+
+def playerEngineControllerSelfTest = tasks.register('playerEngineControllerSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic controller publication and canonical binding repair checks.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.PlayerEngineControllerSelfTest')
+    enableAssertions = true
+}
+
+def conversationLifecycleSelfTest = tasks.register('conversationLifecycleSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs offline lifecycle fence, held-reply, stop-order and relocation-gate checks for conversation history.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.ConversationLifecycleSelfTest')
+    enableAssertions = true
+}
+
+def deepCheckRetrySelfTest = tasks.register('deepCheckRetrySelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs offline Deep Check main-path and post-reply retry checks (off the reply thread, guarded release, budget tracker).'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.DeepCheckRetrySelfTest')
+    enableAssertions = true
+}
+
+def peerTalkRestraintSelfTest = tasks.register('peerTalkRestraintSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs offline peer-talk gate checks (off by default, delay never drop, a person is never held).'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.PeerTalkRestraintGateSelfTest')
+    enableAssertions = true
+}
+
+def miningProgressBudgetSelfTest = tasks.register('miningProgressBudgetSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic generic mining progress and failed-path budget checks.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.tasks.resources.MiningProgressBudgetSelfTest')
+    enableAssertions = true
+}
+
+def getCommandMiningFailureSelfTest = tasks.register('getCommandMiningFailureSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks mining failure propagation through resource wrappers and command callbacks.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.commands.GetCommandMiningFailureSelfTest')
+    enableAssertions = true
+}
+
+def getGiveFollowUpSelfTest = tasks.register('getGiveFollowUpSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Offline M1 check: a get-for-a-player request offers give and its feedback names the requester.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.GetGiveFollowUpSelfTest')
+    args '--report', layout.buildDirectory.file('reports/m1-get-give/report.json').get().asFile.absolutePath
+    systemProperty 'file.encoding', 'UTF-8'
+    enableAssertions = true
+}
+
+def commandLocaleSelfTest = tasks.register('commandLocaleSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic production command-locale retrieval and lifecycle checks.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.retrieval.locale.CommandLocaleSelfTestSuite')
+    enableAssertions = true
+}
+
+// Frozen core/survey/M2 observations. Known-bad rows report without failing; setup errors still fail.
+// Later fixes may enable core assertions through ORG_GRADLE_PROJECT_retrievalReplayAssertCore=true.
+def retrievalProbeReplaySelfTest = tasks.register('retrievalProbeReplaySelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Reports frozen retrieval probes through production retrieval and prompt rendering.'
+    dependsOn tasks.named('classes'), commandLocaleSelfTest
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.RetrievalProbeReplaySelfTest')
+    workingDir rootProject.projectDir
+    args '--report', layout.buildDirectory.file('reports/retrieval-probes/replay.json').get().asFile.absolutePath
+    systemProperty 'retrievalReplay.assertCore', providers.gradleProperty('retrievalReplayAssertCore').getOrElse('false')
+    systemProperty 'file.encoding', 'UTF-8'
+    enableAssertions = true
+}
+
+def player2ResponseModelLoggerSelfTest = tasks.register('player2ResponseModelLoggerSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic Player2 chat-response model logging safety checks.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.Player2ResponseModelLoggerSelfTest')
+    enableAssertions = true
+}
+
+def memoryRetrieverSelfTest = tasks.register('memoryRetrieverSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic graph-memory ASK-vs-TELL retrieval checks.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.memory.retrieval.MemoryRetrieverSelfTest')
+    enableAssertions = true
+}
+
+def memoryExplicitFactExtractorSelfTest = tasks.register('memoryExplicitFactExtractorSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic explicit durable memory fact and preference extraction checks.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.memory.ingest.MemoryExplicitFactExtractorSelfTest')
+    enableAssertions = true
+}
+
+def memoryExtractionValidatorSelfTest = tasks.register('memoryExtractionValidatorSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic durable fact and preference validation checks.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.memory.ingest.MemoryExtractionValidatorSelfTest')
+    enableAssertions = true
+}
+
+def enchantingCommonSelfTestClasses = [
+        'com.player2.playerengine.enchanting.EnchantingKernelSelfTest',
+        'com.player2.playerengine.enchanting.EnchantingOfferSessionSelfTest',
+        'com.player2.playerengine.enchanting.EnchantingReloadGenerationSelfTest',
+        'com.player2.playerengine.enchanting.EnchantingTableLocatorSelfTest',
+        'com.player2.playerengine.enchanting.visual.EnchantingActivitySelfTest',
+        'com.player2.playerengine.tasks.enchanting.EnchantApplyTaskSelfTest',
+        'com.player2.playerengine.player2api.EnchantingAutonomousFollowupSelfTest',
+        'com.player2.playerengine.player2api.status.AgentStatusSelfTest'
+]
+
+def enchantingCommonSelfTests = []
+enchantingCommonSelfTestClasses.eachWithIndex { String mainClassName, int index ->
+    enchantingCommonSelfTests << tasks.register("enchantingCommonSelfTest${index + 1}", JavaExec) {
+        group = 'verification'
+        description = "Runs deterministic common enchanting self-test ${index + 1}."
+        dependsOn tasks.named('testClasses')
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass.set(mainClassName)
+        enableAssertions = true
+    }
+}
+
+def enchantingSelfTest = tasks.register('enchantingSelfTest') {
+    group = 'verification'
+    description = 'Runs the pure common enchanting/session/observer self-tests.'
+    dependsOn enchantingCommonSelfTests
+}
+
+def fluidEscapeGoalSelfTest = tasks.register('fluidEscapeGoalSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks nonblocking fluid escape goals during path search and publication.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass.set('com.player2.playerengine.tasks.movement.FluidEscapeGoalSelfTest')
+    enableAssertions = true
+    timeout.set(Duration.ofSeconds(60))
+}
+
+def experienceRewardSelfTestClasses = [
+        'com.player2.playerengine.automaton.api.experience.VanillaExperienceCaptureSelfTest',
+        'com.player2.playerengine.automaton.api.experience.CompanionExperienceRewardDispatcherSelfTest',
+        'com.player2.playerengine.tasks.cooking.FurnaceExperienceSettlementSelfTest',
+        'com.player2.playerengine.tasks.cooking.SmeltExperienceFeedbackSelfTest'
+]
+
+def experienceRewardSelfTests = []
+experienceRewardSelfTestClasses.eachWithIndex { String mainClassName, int index ->
+    experienceRewardSelfTests << tasks.register("experienceRewardSelfTest${index + 1}", JavaExec) {
+        group = 'verification'
+        description = "Runs deterministic native experience reward self-test ${index + 1}."
+        dependsOn tasks.named('testClasses')
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass.set(mainClassName)
+        enableAssertions = true
+    }
+}
+
+def experienceRewardSelfTest = tasks.register('experienceRewardSelfTest') {
+    group = 'verification'
+    description = 'Runs the pure native experience capture, settlement, and feedback self-tests.'
+    dependsOn experienceRewardSelfTests
+}
+
+// Player2 resource routing (feature key + model suggestion) self-tests. All run offline: the transport hook
+// refuses any real Player2 call (playerengine.selftest.offline, set on every self-test task below), and
+// strictPieces turns the cross-piece PENDING groups into real assertions now that every piece has landed.
+def player2RoutingSelfTestClasses = [
+        player2TransportHeadersSelfTest       : 'com.player2.playerengine.player2api.utils.Player2TransportHeadersSelfTest',
+        player2ProxyRequestCodecSelfTest      : 'com.player2.playerengine.player2api.Player2ProxyRequestCodecSelfTest',
+        turnFeatureSelfTest                   : 'com.player2.playerengine.player2api.TurnFeatureSelfTest',
+        payerSnapshotSelfTest                 : 'com.player2.playerengine.player2api.PayerSnapshotSelfTest',
+        builtinSuggestionDataSelfTest         : 'com.player2.playerengine.player2api.routing.BuiltinSuggestionDataSelfTest',
+        modelChoiceChecksSelfTest             : 'com.player2.playerengine.player2api.routing.ModelChoiceChecksSelfTest',
+        suggestionPresetFolderSelfTest        : 'com.player2.playerengine.player2api.routing.SuggestionPresetFolderSelfTest',
+        surgeScheduleFileSelfTest             : 'com.player2.playerengine.player2api.routing.SurgeScheduleFileSelfTest',
+        surgeRouterSelfTest                   : 'com.player2.playerengine.player2api.routing.SurgeRouterSelfTest',
+        modelSuggestionStoreSelfTest          : 'com.player2.playerengine.player2api.routing.ModelSuggestionStoreSelfTest',
+        modelSuggestionResolverSelfTest       : 'com.player2.playerengine.player2api.routing.ModelSuggestionResolverSelfTest',
+        legacyProfileRoutingMigrationSelfTest : 'com.player2.playerengine.player2api.config.LegacyProfileRoutingMigrationSelfTest',
+        budgetSoftLimitStopSelfTest           : 'com.player2.playerengine.player2api.BudgetSoftLimitStopSelfTest',
+        settingsFailOpenSelfTest              : 'com.player2.playerengine.player2api.SettingsFailOpenSelfTest',
+        playerEngineHelpCoverageSelfTest      : 'com.player2.playerengine.help.PlayerEngineHelpCoverageSelfTest',
+        routingOffSelfTest                    : 'com.player2.playerengine.player2api.routing.RoutingOffSelfTest',
+        connectionCheckLogSelfTest            : 'com.player2.playerengine.player2api.auth.ConnectionCheckLogSelfTest'
+]
+
+def player2RoutingSelfTests = []
+player2RoutingSelfTestClasses.each { String taskName, String mainClassName ->
+    player2RoutingSelfTests << tasks.register(taskName, JavaExec) {
+        group = 'verification'
+        description = "Runs the deterministic offline Player2 routing self-test ${mainClassName.tokenize('.').last()}."
+        dependsOn tasks.named('testClasses')
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass.set(mainClassName)
+        enableAssertions = true
+        systemProperty 'playerengine.selftest.strictPieces', 'true'
+        if (taskName == 'playerEngineHelpCoverageSelfTest') {
+            systemProperty 'playerengine.help.strict', 'true'
+        }
+    }
+}
+
+// No self-test may reach the Player2 API or app: the transport hook refuses every send when this is set.
+tasks.withType(JavaExec).configureEach {
+    if (name.contains('SelfTest')) {
+        systemProperty 'playerengine.selftest.offline', 'true'
+    }
+}
+
+// Chunk loading and the mine progress limit (masterplan/chunk-loading-plan.md). All of them are part of check.
+// Suites whose class is in src/main run on the main classpath, the others on the test classpath.
+[
+        chunkLoadingPolicySelfTest : 'com.player2.playerengine.chunkloading.ChunkLoadingPolicySelfTest',
+        chunkHoldsSelfTest         : 'com.player2.playerengine.chunkloading.ChunkHoldLedgerSelfTest',
+        chunkLoadingStorageSelfTest: 'com.player2.playerengine.chunkloading.ChunkLoadingStorageSelfTest',
+        boundedSearchSelfTest      : 'com.player2.playerengine.util.helpers.BoundedSearchSelfTest',
+        mineBlockProgressSelfTest  : 'com.player2.playerengine.tasks.agentic.MineBlockProgressSelfTest',
+        mineSkipReportingSelfTest  : 'com.player2.playerengine.commands.MineSkipReportingSelfTest'
+].each { String taskName, String mainClassName ->
+    tasks.register(taskName, JavaExec) {
+        group = 'verification'
+        description = "Runs the deterministic self-test ${mainClassName.tokenize('.').last()}."
+        dependsOn tasks.named('classes')
+        classpath = sourceSets.main.runtimeClasspath
+        mainClass.set(mainClassName)
+        enableAssertions = true
+    }
+}
+
+[
+        mineBlockTaskStallSelfTest: 'com.player2.playerengine.tasks.agentic.MineBlockTaskStallSelfTest',
+        baritoneHoldSelfTest      : 'com.player2.playerengine.player2api.BaritoneHoldSelfTest',
+        agenticCancelSelfTest     : 'com.player2.playerengine.player2api.AgenticCancelSelfTest',
+        chunkLoadingWorldSelfTest : 'com.player2.playerengine.chunkloading.ChunkLoadingWorldSelfTest'
+].each { String taskName, String mainClassName ->
+    tasks.register(taskName, JavaExec) {
+        group = 'verification'
+        description = "Runs the deterministic self-test ${mainClassName.tokenize('.').last()}."
+        dependsOn tasks.named('testClasses')
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass.set(mainClassName)
+        enableAssertions = true
+    }
+}
+
+// Source guard: only ChunkReadiness decides whether a chunk is usable. No direct loaded check and no chunk fetch that
+// can wait, written as a call or a method reference. It has no outputs, so it always runs.
+def chunkReadinessSources = fileTree('src/main/java') {
+    include '**/*.java'
+    exclude '**/*SelfTest.java'
+    exclude '**/*SelfTestSuite.java'
+}
+
+tasks.register('chunkReadinessCallersSelfTest') {
+    group = 'verification'
+    description = 'Rejects direct loaded checks and blocking chunk reads outside ChunkReadiness.'
+    inputs.files(chunkReadinessSources)
+
+    doLast {
+        String root = 'src/main/java/com/player2/playerengine'
+        String readiness = "${root}/util/helpers/ChunkReadiness.java"
+        String access = /\s*(?:\.|::)\s*/
+        def rules = [
+                [name: 'hasChunk check',
+                 pattern: java.util.regex.Pattern.compile(access + /(?:hasChunkAt|hasChunk)\b/),
+                 allowed: [readiness, "${root}/PlayerEngineClient.java",
+                           "${root}/enchanting/visual/EnchantingActivityClientState.java"].collect { it.toString() }],
+                [name: 'isLoaded on a level',
+                 pattern: java.util.regex.Pattern.compile(
+                         /(?:\b\w*(?i:level|world)|\b(?:getWorld|getLevel|serverLevel|level|world)\s*\(\s*\))/
+                                 + access + /isLoaded\b/),
+                 allowed: [readiness.toString()]],
+                [name: 'blocking chunk read',
+                 pattern: java.util.regex.Pattern.compile(access + /(?:getChunk|getChunkAt)\b/),
+                 allowed: ["${root}/util/Playground.java".toString()]]
+        ]
+        // Literals are matched first and kept, so "//" inside a string doesn't hide the rest of its line.
+        def literalOrComment = java.util.regex.Pattern.compile(
+                '("""(?s:.*?)(?<!\\\\)"""|"[^"\\\\\\n]*+(?:\\\\.[^"\\\\\\n]*+)*+"|\'(?:\\\\.[^\'\\n]*+|[^\'\\\\\\n])\')'
+                        + '|//[^\\n]*+|/\\*(?s:.*?)\\*/')
+        def withoutComments = { String source ->
+            def matcher = literalOrComment.matcher(source)
+            StringBuffer result = new StringBuffer()
+            while (matcher.find()) {
+                String kept = matcher.group(1) != null ? matcher.group(1) : matcher.group().replaceAll('[^\\n]', ' ')
+                matcher.appendReplacement(result, java.util.regex.Matcher.quoteReplacement(kept))
+            }
+            matcher.appendTail(result)
+            return result.toString()
+        }
+        def violations = { String source, String path ->
+            String code = withoutComments(source)
+            def found = []
+            rules.each { rule ->
+                if (rule.allowed.contains(path)) {
+                    return
+                }
+                def matcher = rule.pattern.matcher(code)
+                while (matcher.find()) {
+                    int line = code.substring(0, matcher.start()).count('\n') + 1
+                    found << "${path}:${line} ${rule.name}".toString()
+                }
+            }
+            return found
+        }
+
+        // The guard first proves itself on sample lines.
+        String sample = "${root}/fixture/Sample.java".toString()
+        ['level.isLoaded(p);', 'level::isLoaded', 'level::hasChunkAt', 'world().getChunk(p);',
+         'serverLevel . isLoaded(p);', 'controller.getWorld()\n   .hasChunk(0, 0);', 'level.getChunkAt(p);',
+         'log("http://x"); level.hasChunkAt(p);'].each { String line ->
+            if (violations(line, sample).isEmpty()) {
+                throw new GradleException("chunkReadinessCallersSelfTest: sample was not found: ${line}")
+            }
+        }
+        ['snapshot.isLoaded(id);', 'getChunkNow(x, z);', 'chunks.getChunkNow(x, z);', 'level.getChunkSource();',
+         'ChunkReadiness.isReady(level, p);', '// level.isLoaded(p);', '/* world().getChunk(p);\n */'].each { String line ->
+            if (!violations(line, sample).isEmpty()) {
+                throw new GradleException("chunkReadinessCallersSelfTest: sample was wrongly found: ${line}")
+            }
+        }
+        if (!violations('level.hasChunk(x, z);', readiness.toString()).isEmpty()) {
+            throw new GradleException('chunkReadinessCallersSelfTest: ChunkReadiness was not allowed')
+        }
+
+        def found = []
+        chunkReadinessSources.files.sort().each { File sourceFile ->
+            String path = project.relativePath(sourceFile).replace('\\', '/')
+            found.addAll(violations(sourceFile.getText('UTF-8'), path))
+        }
+        if (!found.isEmpty()) {
+            throw new GradleException("chunkReadinessCallersSelfTest: ${found.size()} direct chunk check(s); use "
+                    + "ChunkReadiness:\n  " + found.join('\n  '))
+        }
+        println 'chunkReadinessCallersSelfTest: all checks passed'
+    }
+}
+
+def ellieGpsAtomicCallerFiles = files(
+        'src/main/java/com/player2/playerengine/commands/CreateWaypointCommand.java',
+        'src/main/java/com/player2/playerengine/commands/AuditWaypointCommand.java',
+        'src/main/java/com/player2/playerengine/agentic/elliegps/WaypointAutoRegistrar.java')
+
+def checkEllieGpsAtomicCallers = tasks.register('checkEllieGpsAtomicCallers') {
+    group = 'verification'
+    description = 'Guards canonical waypoint refresh callers against delete-then-upsert regressions.'
+    inputs.files(ellieGpsAtomicCallerFiles)
+
+    doLast {
+        ellieGpsAtomicCallerFiles.files.each { File sourceFile ->
+            if (!sourceFile.isFile()) {
+                throw new GradleException("Missing EllieGPS atomic-caller source: ${sourceFile}")
+            }
+            String source = sourceFile.getText('UTF-8')
+            if (!(source =~ /\b(?:store|liveStore|access)\s*\.\s*replace\s*\(/).find()) {
+                throw new GradleException(
+                        "${sourceFile.name} must refresh canonical waypoint ids with replace(...)")
+            }
+            if ((source =~ /\b(?:store|liveStore|access)\s*\.\s*delete\s*\(/).find()
+                    || (source =~ /\bEllieGPSStore\s*\.\s*delete\s*\(/).find()) {
+                throw new GradleException(
+                        "${sourceFile.name} must not delete a waypoint directly during refresh")
+            }
+        }
+    }
+}
+
+def checkEllieGpsRoutingCallers = tasks.register('checkEllieGpsRoutingCallers') {
+    group = 'verification'
+    description = 'Rejects production EllieGPS singleton, direct-toggle, and raw-path routing bypasses.'
+    def productionJava = fileTree('src/main/java') {
+        include '**/*.java'
+        exclude '**/*SelfTest.java'
+        exclude '**/*SelfTestSuite.java'
+    }
+    inputs.files(productionJava)
+
+    doLast {
+        String javaRoot = 'src/main/java/com/player2/playerengine'
+        String ellieRoot = "${javaRoot}/agentic/elliegps"
+        String storePath = "${ellieRoot}/EllieGPSStore.java"
+        String registryPath = "${ellieRoot}/EllieGPSStoreRegistry.java"
+        String indexPath = "${ellieRoot}/EllieGPSWaypointIndex.java"
+        String routerPath = "${ellieRoot}/EllieGPSRouter.java"
+        String settingsPath = "${javaRoot}/PlayerEngineSettings.java"
+        String settingsAdminPath = "${javaRoot}/PlayerEngineSettingsAdminService.java"
+        String persistencePathsPath = "${javaRoot}/player2api/Player2NpcPersistencePaths.java"
+        def rules = [
+                [name: 'static store method access',
+                 pattern: ~/\bEllieGPSStore\s*\.\s*(?:get|load|loadForServer)\s*\(/,
+                 allowed: { String path -> path == storePath || path == registryPath }],
+                [name: 'direct store INSTANCE access',
+                 pattern: ~/\bEllieGPSStore\s*\.\s*INSTANCE\b/,
+                 allowed: { String path -> path == storePath || path == registryPath }],
+                [name: 'static index method access',
+                 pattern: ~/\bEllieGPSWaypointIndex\s*\.\s*(?:getCurrent|setCurrent|loadOrRebuild|rebuildFrom)\s*\(/,
+                 allowed: { String path -> path == indexPath || path == storePath || path == registryPath }],
+                [name: 'direct index current access',
+                 pattern: ~/\bEllieGPSWaypointIndex\s*\.\s*current\b/,
+                 allowed: { String path -> path == indexPath || path == storePath || path == registryPath }],
+                [name: 'direct routing-toggle access',
+                 pattern: ~/\bgetEllieGpsUseCharacterScopedStorage\s*\(/,
+                 allowed: { String path ->
+                     path == settingsPath || path == settingsAdminPath || path == routerPath
+                 }],
+                [name: 'raw EllieGPS path-helper access',
+                 pattern: ~/\bPlayer2NpcPersistencePaths\s*\.\s*ellieGps[A-Za-z0-9_]*\s*\(/,
+                 allowed: { String path ->
+                     path == storePath || path == registryPath || path == indexPath
+                             || path.startsWith("${ellieRoot}/EllieGPSMigration")
+                 }],
+                [name: 'raw EllieGPS path fragment',
+                 pattern: ~/(?is)\b(?:persistentdata[\\\/]+elliegps|elliegps[\\\/]+waypoints\.json|owners[\\\/]+[^"']*?[\\\/]+elliegps)\b/,
+                 allowed: { String path -> path == persistencePathsPath }],
+                [name: 'raw EllieGPS resolve chain',
+                 pattern: ~/(?is)\.resolve\s*\(\s*["'](?:persistentdata|owners)["']\s*\).*?\.resolve\s*\(\s*["']elliegps["']\s*\)/,
+                 allowed: { String path -> path == persistencePathsPath }]
+        ]
+        def rejectedFixtures = [
+                [name: 'store-get', source: 'EllieGPSStore.get()', rule: rules[0]],
+                [name: 'store-load-location', source: 'EllieGPSStore.load(location)', rule: rules[0]],
+                [name: 'store-load', source: 'EllieGPSStore.loadForServer(server)', rule: rules[0]],
+                [name: 'store-instance', source: 'EllieGPSStore.INSTANCE', rule: rules[1]],
+                [name: 'index-get', source: 'EllieGPSWaypointIndex.getCurrent()', rule: rules[2]],
+                [name: 'index-set', source: 'EllieGPSWaypointIndex.setCurrent(index)', rule: rules[2]],
+                [name: 'index-load', source: 'EllieGPSWaypointIndex.loadOrRebuild(store)', rule: rules[2]],
+                [name: 'index-rebuild', source: 'EllieGPSWaypointIndex.rebuildFrom(store)', rule: rules[2]],
+                [name: 'index-current', source: 'EllieGPSWaypointIndex.current', rule: rules[3]],
+                [name: 'direct-toggle', source: 'settings.getEllieGpsUseCharacterScopedStorage()', rule: rules[4]],
+                [name: 'path-helper-global', source: 'Player2NpcPersistencePaths.ellieGpsStorageLocation(root, scope)', rule: rules[5]],
+                [name: 'path-helper-scoped', source: 'Player2NpcPersistencePaths.ellieGpsScopedWaypointsFile(root, owner, character)', rule: rules[5]],
+                [name: 'path-helper-migration', source: 'Player2NpcPersistencePaths.ellieGpsMigrationReceiptFile(root)', rule: rules[5]],
+                [name: 'global-fragment', source: '"persistentdata/elliegps"', rule: rules[6]],
+                [name: 'waypoints-fragment', source: '"elliegps/waypoints.json"', rule: rules[6]],
+                [name: 'owner-fragment', source: '"owners/owner-id/characters/character-id/elliegps"', rule: rules[6]],
+                [name: 'resolve-chain', source: 'root.resolve("owners")\n.resolve(owner).resolve("elliegps")', rule: rules[7]]
+        ]
+        def allowedFixtures = [
+                [name: 'registry-store-load', path: registryPath,
+                 source: 'EllieGPSStore.load(location)'],
+                [name: 'index-current', path: indexPath,
+                 source: 'EllieGPSWaypointIndex.current'],
+                [name: 'router-toggle', path: routerPath,
+                 source: 'settings.getEllieGpsUseCharacterScopedStorage()'],
+                [name: 'migration-path', path: "${ellieRoot}/EllieGPSMigrationService.java",
+                 source: 'Player2NpcPersistencePaths.ellieGpsMigrationReceiptFile(root)'],
+                [name: 'persistence-fragments', path: persistencePathsPath,
+                 source: '"persistentdata/elliegps"; root.resolve("owners")\n.resolve(owner).resolve("elliegps")'],
+                [name: 'ordinary-router-use', path: "${javaRoot}/commands/LocateWaypointsCommand.java",
+                 source: 'EllieGPSRouter.forServer(server).resolve(controller)']
+        ]
+        File fixtureRoot = new File(temporaryDir, 'routing-guard-fixtures')
+        project.delete(fixtureRoot)
+        if (!fixtureRoot.mkdirs() && !fixtureRoot.isDirectory()) {
+            throw new GradleException("Unable to create EllieGPS routing guard fixture tree")
+        }
+        def findViolation = { File sourceFile, String logicalPath ->
+            String source = sourceFile.getText('UTF-8')
+            def violation = null
+            rules.find { rule ->
+                def matcher = rule.pattern.matcher(source)
+                if (matcher.find() && !rule.allowed(logicalPath)) {
+                    int line = source.substring(0, matcher.start()).count('\n') + 1
+                    violation = [path: logicalPath, line: line, rule: rule.name]
+                    return true
+                }
+                return false
+            }
+            return violation
+        }
+        rejectedFixtures.each { fixture ->
+            File fixtureFile = new File(fixtureRoot, "rejected/${fixture.name}.java")
+            fixtureFile.parentFile.mkdirs()
+            fixtureFile.setText(fixture.source, 'UTF-8')
+            String logicalPath = "src/main/java/fixture/${fixture.name}.java"
+            if (!fixture.rule.pattern.matcher(fixtureFile.getText('UTF-8')).find()
+                    || findViolation(fixtureFile, logicalPath) == null) {
+                throw new GradleException(
+                        "EllieGPS routing guard fixture '${fixture.name}' was not rejected")
+            }
+        }
+        allowedFixtures.each { fixture ->
+            File fixtureFile = new File(fixtureRoot, "allowed/${fixture.name}.java")
+            fixtureFile.parentFile.mkdirs()
+            fixtureFile.setText(fixture.source, 'UTF-8')
+            if (findViolation(fixtureFile, fixture.path) != null) {
+                throw new GradleException(
+                        "EllieGPS routing guard allowlisted fixture '${fixture.name}' was rejected")
+            }
+        }
+        productionJava.files.sort().each { File sourceFile ->
+            String relativePath = project.relativePath(sourceFile).replace('\\', '/')
+            def violation = findViolation(sourceFile, relativePath)
+            if (violation != null) {
+                throw new GradleException(
+                        "Unauthorized EllieGPS routing access: ${violation.path}:${violation.line} ${violation.rule}")
+            }
+        }
+        println 'checkEllieGpsRoutingCallers: all checks passed'
+    }
+}
+
+tasks.named('check') {
+    dependsOn farmingSelfTest
+    dependsOn schematicBuildSelfTest
+    dependsOn checkEllieGpsAtomicCallers
+    dependsOn checkEllieGpsRoutingCallers
+    dependsOn taskChainRecoverySelfTest
+    dependsOn companionDefaultStateSelfTest
+    dependsOn player2ServerConfigAdminSelfTest
+    dependsOn telemetrySelfTest
+    dependsOn telemetryOfflineProof
+    dependsOn playerEngineControllerSelfTest
+    dependsOn conversationLifecycleSelfTest
+    dependsOn deepCheckRetrySelfTest
+    dependsOn peerTalkRestraintSelfTest
+    dependsOn miningProgressBudgetSelfTest
+    dependsOn getCommandMiningFailureSelfTest
+    dependsOn getGiveFollowUpSelfTest
+    dependsOn commandLocaleSelfTest
+    dependsOn retrievalProbeReplaySelfTest
+    dependsOn player2ResponseModelLoggerSelfTest
+    dependsOn memoryRetrieverSelfTest
+    dependsOn memoryExplicitFactExtractorSelfTest
+    dependsOn memoryExtractionValidatorSelfTest
+    dependsOn enchantingSelfTest
+    dependsOn experienceRewardSelfTest
+    dependsOn fluidEscapeGoalSelfTest
+    dependsOn player2RoutingSelfTests
+    dependsOn chunkLoadingPolicySelfTest
+    dependsOn chunkHoldsSelfTest
+    dependsOn chunkLoadingStorageSelfTest
+    dependsOn chunkLoadingWorldSelfTest
+    dependsOn commandAccessSelfTest
+    dependsOn chunkReadinessCallersSelfTest
+    dependsOn boundedSearchSelfTest
+    dependsOn mineBlockProgressSelfTest
+    dependsOn mineBlockTaskStallSelfTest
+    dependsOn baritoneHoldSelfTest
+    dependsOn agenticCancelSelfTest
+    dependsOn mineSkipReportingSelfTest
+}
+
+// Staging-only code (mod backlog M12): the debug and Jev features live in ../staging-only, a separate private
+// repository the public repository ignores. Only script-tools/build-staging.ps1 passes -Pplayerengine.staging=true;
+// any other build (plain Gradle, build-production.ps1) compiles the public code alone.
+def playerEngineStaging = providers.gradleProperty('playerengine.staging').map { it.equalsIgnoreCase('true') }.getOrElse(false)
+if (playerEngineStaging) {
+    File stagingRoot = rootProject.file('staging-only')
+    if (!new File(stagingRoot, 'common/src/main/java').isDirectory() || !new File(stagingRoot, 'staging.gradle').isFile()) {
+        throw new GradleException("playerengine.staging=true but ${stagingRoot} has no staging-only sources")
+    }
+    sourceSets.main.java.srcDir(new File(stagingRoot, 'common/src/main/java'))
+    sourceSets.main.resources.srcDir(new File(stagingRoot, 'common/src/main/resources'))
+    apply from: new File(stagingRoot, 'staging.gradle')
+}
+
+// The public work gate allows everything with nothing installed, and the staging entry is present only in staging
+// builds (mod backlog M12).
+def companionWorkGateSelfTest = tasks.register('companionWorkGateSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs the public companion work gate self-test (allow-all defaults, installed hooks, staging entry).'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.gate.CompanionWorkGateSelfTest')
+    systemProperty 'companionWorkGateSelfTest.expectStaging', playerEngineStaging.toString()
+    enableAssertions = true
+}
+tasks.named('check') {
+    dependsOn companionWorkGateSelfTest
+}
+
+def retrievalConfidenceSelfTest = tasks.register('retrievalConfidenceSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs deterministic English retrieval confidence probes, including autonomous-mode intent wording.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.retrieval.RetrievalConfidenceSelfTest')
+    enableAssertions = true
+}
+
+def promptCompactionSelfTest = tasks.register('promptCompactionSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs compact prompt contract and legacy compatibility checks.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.PromptCompactionSelfTest')
+    enableAssertions = true
+}
+
+tasks.named('check') {
+    dependsOn retrievalConfidenceSelfTest
+    dependsOn promptCompactionSelfTest
+}
+
+def autonomySettingsSelfTest = tasks.register('autonomySettingsSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks autonomous mode settings and storage: the effective value, autonomy.json and orders.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass.set('com.player2.playerengine.autonomy.AutonomySettingsSelfTest')
+    enableAssertions = true
+}
+
+tasks.named('check') {
+    dependsOn autonomySettingsSelfTest
+}
+
+def autonomyPulseSelfTest = tasks.register('autonomyPulseSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks the autonomous mode pulse: transitions, waits, safety net, call limit and the cost table.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass.set('com.player2.playerengine.autonomy.AutonomyPulseSelfTest')
+    enableAssertions = true
+}
+
+tasks.named('check') {
+    dependsOn autonomyPulseSelfTest
+}
+
+def autonomyConversationSelfTest = tasks.register('autonomyConversationSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks autonomous conversation history, command exposure, request attribution and existing conversation contracts.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.AutonomyConversationSelfTest')
+    systemProperty 'playerengine.selftest.offline', 'true'
+    enableAssertions = true
+}
+
+tasks.named('check') {
+    dependsOn autonomyConversationSelfTest
+}
+
+def autonomyWaysInSelfTest = tasks.register('autonomyWaysInSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks autonomous mode entry through production conversation/controller hooks.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.AutonomyWaysInSelfTest')
+    systemProperty 'playerengine.selftest.offline', 'true'
+    enableAssertions = true
+}
+
+tasks.named('check') {
+    dependsOn autonomyWaysInSelfTest
+}
+
+def autonomyCommandsSelfTest = tasks.register('autonomyCommandsSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks how the commands of an autonomous companion start, end and report, on the production path.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.AutonomyCommandsSelfTest')
+    systemProperty 'playerengine.selftest.offline', 'true'
+    enableAssertions = true
+}
+
+def autonomyOrdersSelfTest = tasks.register('autonomyOrdersSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks what an order or a stop holds back and which job ends it, also for plans that arrive late.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.AutonomyOrdersSelfTest')
+    systemProperty 'playerengine.selftest.offline', 'true'
+    enableAssertions = true
+}
+
+tasks.named('check') {
+    dependsOn autonomyCommandsSelfTest, autonomyOrdersSelfTest
+}
+
+def playerDefenseOwnerSelfTest = tasks.register('playerDefenseOwnerSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks that the companion ignores hits from its own owner (by player UUID) and still defends itself against others.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass.set('com.player2.playerengine.player2api.PlayerDefenseOwnerSelfTest')
+    systemProperty 'playerengine.selftest.offline', 'true'
+    enableAssertions = true
+}
+
+tasks.named('check') {
+    dependsOn playerDefenseOwnerSelfTest
+}

@@ -1,0 +1,1190 @@
+{
+  "schemaVersion": 2,
+  "normalizationVersion": 1,
+  "canonicalCommandSetHash": "edcedeeff772db72bf06f06b9e4851d87704c5df6dd3eda1a07bc79554de83c5",
+  "commands": [
+    {
+      "commandId": "agentic",
+      "registrationClass": "AgenticCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "plan_and_execute_a_bounded_multistep_goal",
+      "scope": "bot world, inventory, and bounded task runner",
+      "nonIntents": [
+        "does not infer an unbounded objective",
+        "does not replace a direct command's semantics"
+      ],
+      "confusableIds": [
+        "get",
+        "pickup_drops"
+      ],
+      "canonicalSlots": [
+        "goal"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/AgenticCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "9bb0293be7b73961e4bf0933e1dcfd44d3efbcf5659a325e1730f8b4bae13de2"
+    },
+    {
+      "commandId": "attack",
+      "registrationClass": "AttackPlayerOrMobCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "attack_named_player_or_mob",
+      "scope": "nearby world entities and the bot combat runner",
+      "nonIntents": [
+        "does not attack without a named target",
+        "does not toggle hostile-defense policy"
+      ],
+      "confusableIds": [
+        "set_attack_hostiles"
+      ],
+      "canonicalSlots": [
+        "count",
+        "target"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/AttackPlayerOrMobCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "5be08a9d59b9ec6e44cf565338288072e6daecff14b8327271de864d8bca32c9"
+    },
+    {
+      "commandId": "audit_waypoint",
+      "registrationClass": "AuditWaypointCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "reobserve_and_refresh_a_waypoint",
+      "scope": "EllieGPS record and the target world container or farm",
+      "nonIntents": [
+        "does not delete the record",
+        "does not only report drift"
+      ],
+      "confusableIds": [
+        "compare_waypoint",
+        "create_waypoint"
+      ],
+      "canonicalSlots": [
+        "position"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/AuditWaypointCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "669a1551b35cfa1715c758b72d8351b0f1cafd0c3b404c9470d24770696d5009"
+    },
+    {
+      "commandId": "bodylang",
+      "registrationClass": "BodyLanguageCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "perform_a_body_language_gesture",
+      "scope": "bot gesture overlay for one approved action",
+      "nonIntents": [
+        "does not change persistent state",
+        "does not move or attack"
+      ],
+      "confusableIds": [
+        "set_default_state"
+      ],
+      "canonicalSlots": [
+        "action"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/BodyLanguageCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "4be19de6621e9073a396c5ac3fbb5b862d196c5d89e74da2f99ddfaa1c580466"
+    },
+    {
+      "commandId": "build",
+      "registrationClass": "SchematicBuildCommand",
+      "sourceIntentRevision": 5,
+      "canonicalAction": "select_clear_and_execute_one_unique_reviewed_packaged_schematic",
+      "scope": "one active packaged catalog revision at the exact AI-selected integer world origin x y z and cardinal facing; starts without code validating site suitability or vetoing predicted neighbor updates; prepares and clears the requested work area with native block updates and no clearing-effort veto; at most three material catalog rewords retain origin and facing; waits for entity-blocked placement and may reserve at most one bare-handed nonlethal nudge attempt against a blocking mob per logical operation before retrying placement",
+      "nonIntents": [
+        "does not load arbitrary files paths resource identifiers or downloads",
+        "does not invent uncatalogued freeform designs",
+        "does not continue or repair a saved build",
+        "does not acquire items without building",
+        "does not locate world structures or enchanting tables",
+        "does not enchant items",
+        "does not run generic agentic planning",
+        "does not consult the player before the bounded automatic catalog reword limit is exhausted",
+        "does not attack players use weapons kill blocking mobs or repeat the nudge within the same logical operation",
+        "does not select a nearby easier site shift elevation or substitute origin or facing",
+        "does not accept missing relative fractional or malformed coordinates",
+        "does not relocate the build during catalog retries admission execution or resume",
+        "does not deliberately excavate beyond the requested schematic work area",
+        "does not perform code-driven site validation or require the AI to perform a special site validation procedure",
+        "does not suppress ordinary native neighbor updates caused by construction"
+      ],
+      "confusableIds": [
+        "agentic",
+        "build_structure",
+        "enchant_choose",
+        "enchant_preview",
+        "get",
+        "locate_structure",
+        "repair_structure"
+      ],
+      "canonicalSlots": [
+        "facing",
+        "what",
+        "x",
+        "y",
+        "z"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/SchematicBuildCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "5b3d45c40bb0b71ee4d5aa233f3210b77e3c5f526612c24358bb0fbc5aafd9d4"
+    },
+    {
+      "commandId": "chatclef",
+      "registrationClass": "SetAIBridgeEnabledCommand",
+      "sourceIntentRevision": 2,
+      "canonicalAction": "toggle_the_chatclef_ai_bridge",
+      "scope": "owner-controlled chat bridge setting; off also cancels the current job and turns the task runner off; on also turns the task runner on while autonomous mode is on and the companion was not stopped",
+      "nonIntents": [
+        "does not change the saved default state",
+        "does not send a conversation",
+        "does not switch autonomous mode on or off"
+      ],
+      "confusableIds": [
+        "set_attack_hostiles"
+      ],
+      "canonicalSlots": [
+        "state"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/SetAIBridgeEnabledCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "3045c8b9618a5c60db93f5d84950f94d20774ea212b8f23c822472a4193d1394"
+    },
+    {
+      "commandId": "compare_waypoint",
+      "registrationClass": "CompareWaypointCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "report_waypoint_drift_without_refresh",
+      "scope": "EllieGPS record and a deterministic observation of its target",
+      "nonIntents": [
+        "does not delete the record",
+        "does not update the record"
+      ],
+      "confusableIds": [
+        "audit_waypoint"
+      ],
+      "canonicalSlots": [
+        "position"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/CompareWaypointCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "72c44f5d28af67d90743fd6be8bda720227d5015a58160d8dc8c1604d95c36bc"
+    },
+    {
+      "commandId": "create_waypoint",
+      "registrationClass": "CreateWaypointCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "create_or_refresh_an_inventory_waypoint",
+      "scope": "EllieGPS waypoint storage and the target container",
+      "nonIntents": [
+        "does not delete a waypoint",
+        "does not only report drift"
+      ],
+      "confusableIds": [
+        "audit_waypoint",
+        "delete_waypoint"
+      ],
+      "canonicalSlots": [
+        "position"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/CreateWaypointCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "04691598a58e6f690df7b2daf51f299d3e68ee8c430bf5ab020db13636fc73c6"
+    },
+    {
+      "commandId": "delete_waypoint",
+      "registrationClass": "DeleteWaypointCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "delete_a_waypoint_at_coordinates",
+      "scope": "EllieGPS waypoint records in the bot's current dimension",
+      "nonIntents": [
+        "does not auto-delete missing records",
+        "does not navigate to the target"
+      ],
+      "confusableIds": [
+        "audit_waypoint",
+        "create_waypoint"
+      ],
+      "canonicalSlots": [
+        "position"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/DeleteWaypointCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "bb8de346ae0556c4ba52651863a395122b1ffbeea07d4cc81e5af7ec20cdc98c"
+    },
+    {
+      "commandId": "deposit",
+      "registrationClass": "DepositCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "store_inventory_items_in_nearby_container",
+      "scope": "bot inventory and the nearest reachable chest, barrel, or shulker",
+      "nonIntents": [
+        "does not target explicit coordinates",
+        "does not withdraw items"
+      ],
+      "confusableIds": [
+        "deposit_to_storage",
+        "stash"
+      ],
+      "canonicalSlots": [
+        "container",
+        "count",
+        "item"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/DepositCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "280ebce784f633b78347dee41859d48af95cb4b4771fb4cea784fd4c2e0d73dc"
+    },
+    {
+      "commandId": "deposit_storage_slot",
+      "registrationClass": "DepositStorageSlotCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "deposit_an_exact_count_to_a_storage_slot",
+      "scope": "container coordinates, bot slot, container slot, and inventory transfer",
+      "nonIntents": [
+        "does not select by item name",
+        "does not withdraw items"
+      ],
+      "confusableIds": [
+        "deposit_to_storage",
+        "withdraw_storage_slot"
+      ],
+      "canonicalSlots": [
+        "botSlot",
+        "containerSlot",
+        "count",
+        "position"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/DepositStorageSlotCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "43088a8691a99ebe44bcdcada358a559eecfcb05d470b40dd2598b1b9cadc0db"
+    },
+    {
+      "commandId": "deposit_to_storage",
+      "registrationClass": "DepositToStorageCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "deposit_named_items_to_storage",
+      "scope": "container coordinates, live storage contents, and bot inventory",
+      "nonIntents": [
+        "does not perform nearest-container bulk deposit",
+        "does not withdraw items"
+      ],
+      "confusableIds": [
+        "deposit",
+        "withdraw_from_storage"
+      ],
+      "canonicalSlots": [
+        "count",
+        "item",
+        "position"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/DepositToStorageCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "80905524334703fc8e0c5cd923c40262e6af1df4db346016bd9b4d8ace8489be"
+    },
+    {
+      "commandId": "eat_food",
+      "registrationClass": "EatFoodCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "eat_inventory_food_when_hungry",
+      "scope": "bot hunger state and food items in bot inventory",
+      "nonIntents": [
+        "does not collect food",
+        "does not run when hunger is full"
+      ],
+      "confusableIds": [
+        "food",
+        "meat"
+      ],
+      "canonicalSlots": [
+        "item"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/EatFoodCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "8466d338d93fc25dcde7a8b1df1892a57c165e337a6acb3a33a43b7deaf0aba1"
+    },
+    {
+      "commandId": "equip",
+      "registrationClass": "EquipCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "equip_inventory_armor_or_melee_weapon",
+      "scope": "bot inventory and equipment slots",
+      "nonIntents": [
+        "does not craft equipment",
+        "does not give equipment to another player"
+      ],
+      "confusableIds": [
+        "get",
+        "give"
+      ],
+      "canonicalSlots": [
+        "item"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/EquipCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "3e1abcc4d540bd04308757c5c17e3aa41c8ba063ede05623bbf8e8e1e6cbe2c9"
+    },
+    {
+      "commandId": "fish",
+      "registrationClass": "FishCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "fish_with_a_fishing_rod",
+      "scope": "nearby water, fishing state, and a fishing rod in bot inventory",
+      "nonIntents": [
+        "does not attack entities",
+        "does not gather arbitrary resources"
+      ],
+      "confusableIds": [
+        "get"
+      ],
+      "canonicalSlots": [],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/FishCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "a3e9c66b4c05a580c4bb10f102c43cf24c1ada67213db8673c9a060573a8b0a9"
+    },
+    {
+      "commandId": "follow",
+      "registrationClass": "FollowCommand",
+      "sourceIntentRevision": 3,
+      "canonicalAction": "follow_owner_or_named_player_or_companion",
+      "scope": "the owner when a player asks: the follow state while the companion has no job; autonomous mode off: saved as its default state; autonomous mode on: kept as an order that ends a job the companion chose by itself, and the saved default state is not written; the owner when no player asks in autonomous mode, another player by name, or another companion by name or id: one foreground job",
+      "nonIntents": [
+        "does not attack the followed player or companion",
+        "does not end a player's job or order when no player asks in autonomous mode",
+        "does not outlast the player's next job while autonomous mode is on",
+        "does not stop a job a player asked for when a player asks to follow the owner",
+        "does not switch autonomous mode on or off",
+        "does not write the saved default state when following another player or companion, or when no player asks in autonomous mode"
+      ],
+      "confusableIds": [
+        "goto",
+        "set_follow_mode"
+      ],
+      "canonicalSlots": [
+        "username"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/FollowCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "0ce842f17f2ab931ae1caf8f6b9c1764de6759c79994f665315fd86e851043e9"
+    },
+    {
+      "commandId": "food",
+      "registrationClass": "FoodCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "collect_food_until_a_score_target",
+      "scope": "nearby food sources and bot inventory food score",
+      "nonIntents": [
+        "does not eat food",
+        "does not restrict collection to meat"
+      ],
+      "confusableIds": [
+        "eat_food",
+        "get",
+        "meat"
+      ],
+      "canonicalSlots": [
+        "count"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/FoodCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "a439fe64668eb80de43c8a46ce792f5a1d339e54378526216a5f3f8a6cfb8d3c"
+    },
+    {
+      "commandId": "get",
+      "registrationClass": "GetCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "gather_or_craft_item",
+      "scope": "bot inventory, nearby world resources, and registered recipes",
+      "nonIntents": [
+        "does not deposit items",
+        "does not perform smithing upgrades"
+      ],
+      "confusableIds": [
+        "mine",
+        "smelt",
+        "smith"
+      ],
+      "canonicalSlots": [
+        "count",
+        "item"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/GetCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "6aaf19b6aefeb1b8621152ebeb93a8c3a85c55b7003aeacfeb75bfa177829aaa"
+    },
+    {
+      "commandId": "give",
+      "registrationClass": "GiveCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "give_or_drop_item_for_player",
+      "scope": "bot inventory and the named or prompting player",
+      "nonIntents": [
+        "does not deposit into a container",
+        "does not equip the item"
+      ],
+      "confusableIds": [
+        "deposit",
+        "equip"
+      ],
+      "canonicalSlots": [
+        "count",
+        "item",
+        "username"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/GiveCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "6034689a51c94cdb7ed1b6daded0db3162101ea704271da4eb4412fd5a441716"
+    },
+    {
+      "commandId": "goto",
+      "registrationClass": "GotoCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "travel_to_coordinates_or_dimension",
+      "scope": "bot movement in the current or requested dimension",
+      "nonIntents": [
+        "does not locate a structure",
+        "does not mine at the destination"
+      ],
+      "confusableIds": [
+        "follow",
+        "locate_structure"
+      ],
+      "canonicalSlots": [
+        "dimension",
+        "position"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/GotoCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "c410a0583a43936757286ef5054af29f4f6031b1ac2bfe4071265529a59bce34"
+    },
+    {
+      "commandId": "harvest_farm",
+      "registrationClass": "HarvestFarmCommand",
+      "sourceIntentRevision": 2,
+      "canonicalAction": "harvest_fully_grown_crops",
+      "scope": "one recorded typed farm and bot inventory; mature ordinary crops or only upper growth above surviving sugar cane bases with live support and water verification",
+      "nonIntents": [
+        "does not plant requested crops",
+        "does not prepare a farm",
+        "does not break sugar cane bases, support soil, or trench water",
+        "does not redirect to another farm after mutation"
+      ],
+      "confusableIds": [
+        "plant_farm",
+        "setup_farm"
+      ],
+      "canonicalSlots": [
+        "farm",
+        "position"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/HarvestFarmCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "ced1c0672489eb01a9a6752d2123afa5b91ecc0f0e821a9bb126dc1f9728a0d5"
+    },
+    {
+      "commandId": "hero",
+      "registrationClass": "HeroCommand",
+      "sourceIntentRevision": 3,
+      "canonicalAction": "set_hero_guard_state_between_jobs",
+      "scope": "local hostile-defense behavior around a fixed anchor while the companion has no job; it also turns the companion's own attacks on hostile mobs on again; autonomous mode off: saved as its default state; autonomous mode on: kept as an order that ends a job the companion chose by itself, and the saved default state is not written",
+      "nonIntents": [
+        "does not issue a one-shot attack",
+        "does not outlast the player's next job while autonomous mode is on",
+        "does not stop a job a player asked for",
+        "does not switch autonomous mode on or off"
+      ],
+      "confusableIds": [
+        "set_attack_hostiles",
+        "set_default_state"
+      ],
+      "canonicalSlots": [],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/HeroCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "2475307e9b83fb42c6a5b945f8c9669871f0caa363679cc8494336ecc3c35995"
+    },
+    {
+      "commandId": "idle",
+      "registrationClass": "IdleCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "complete_the_legacy_idle_compatibility_noop",
+      "scope": "command completion only; no world or persistent-state side effect",
+      "nonIntents": [
+        "does not persist IDLE as the default state",
+        "does not stop the task runner"
+      ],
+      "confusableIds": [
+        "set_default_state",
+        "stop"
+      ],
+      "canonicalSlots": [],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/IdleCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "9a97cda1a28d842af89cad40afa4d254267f65bf9d83e8055e2a0726e40dbe5f"
+    },
+    {
+      "commandId": "leaveboat",
+      "registrationClass": "LeaveBoatCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "dismount_the_current_vehicle",
+      "scope": "bot passenger and vehicle state",
+      "nonIntents": [
+        "does not navigate",
+        "does not stop unrelated automation"
+      ],
+      "confusableIds": [
+        "goto",
+        "stop"
+      ],
+      "canonicalSlots": [],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/LeaveBoatCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "a1c59afc09285c1b04c5de7917732d0488c4534f37ada76ab413e4c85ceb9f18"
+    },
+    {
+      "commandId": "locate_storage",
+      "registrationClass": "LocateStorageCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "report_nearby_storage_coordinates",
+      "scope": "loaded world storage containers near the prompting user and bot",
+      "nonIntents": [
+        "does not move items",
+        "does not navigate to the container"
+      ],
+      "confusableIds": [
+        "locate_waypoints",
+        "scan_storage"
+      ],
+      "canonicalSlots": [],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/LocateStorageCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "f473253f69a4716e1758c4652001261ef093271842b57573ab7da66bdc811d6a"
+    },
+    {
+      "commandId": "locate_structure",
+      "registrationClass": "LocateStructureCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "locate_a_supported_world_structure",
+      "scope": "world structure search for supported structure types",
+      "nonIntents": [
+        "does not build a structure",
+        "does not locate an arbitrary block"
+      ],
+      "confusableIds": [
+        "goto",
+        "scan"
+      ],
+      "canonicalSlots": [
+        "structure"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/LocateStructureCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "648bca44e2a3cafbd5cc5c70c4375b00fb4cd9e3700da9025978e5bee3ba164c"
+    },
+    {
+      "commandId": "locate_waypoints",
+      "registrationClass": "LocateWaypointsCommand",
+      "sourceIntentRevision": 2,
+      "canonicalAction": "query_elliegps_storage_farm_and_structure_waypoints",
+      "scope": "EllieGPS inventory farm in_progress_build and my_structure records in the current dimension",
+      "nonIntents": [
+        "does not mutate waypoint records",
+        "does not scan live storage or world structures",
+        "does not resume or repair structures",
+        "does not create a new build"
+      ],
+      "confusableIds": [
+        "build",
+        "locate_storage",
+        "repair_structure",
+        "scan_storage"
+      ],
+      "canonicalSlots": [
+        "query"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/LocateWaypointsCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "6c5a0383458173ad9ecebfee5269f023076f3e83f174b5b76ca12d970b72dc0e"
+    },
+    {
+      "commandId": "meat",
+      "registrationClass": "MeatCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "collect_meat_until_a_food_score_target",
+      "scope": "nearby meat sources and bot inventory food score",
+      "nonIntents": [
+        "does not collect non-meat food sources",
+        "does not eat food"
+      ],
+      "confusableIds": [
+        "eat_food",
+        "food"
+      ],
+      "canonicalSlots": [
+        "count"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/MeatCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "3881d577ff3e4622502728abf260e70acd5e109b7543ed0dc8babbad2f2e2dbf"
+    },
+    {
+      "commandId": "mine",
+      "registrationClass": "MineCommand",
+      "sourceIntentRevision": 2,
+      "canonicalAction": "mine_and_collect_matching_blocks",
+      "scope": "loaded world blocks, tool acquisition, bounded incidental excavation and placement of path-support blocks, and bot inventory",
+      "nonIntents": [
+        "does not craft an arbitrary item",
+        "does not merely locate blocks",
+        "does not count path-material excavation toward the requested mining count",
+        "does not auto-store mined products",
+        "does not gather more path material while usable carried stock already covers the selected route"
+      ],
+      "confusableIds": [
+        "get",
+        "scan"
+      ],
+      "canonicalSlots": [
+        "block",
+        "count"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/MineCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java",
+        "common/src/main/java/com/player2/playerengine/tasks/agentic/MineBlockTask.java",
+        "common/src/main/java/com/player2/playerengine/tasks/agentic/MinePathMaterialTask.java"
+      ],
+      "canonicalContractHash": "a49fb28e0f15d537dd47fcf9e42851059084919316cdfff25c080cc61c9953b6"
+    },
+    {
+      "commandId": "pickup_drops",
+      "registrationClass": "PickupDropsCommand",
+      "sourceIntentRevision": 2,
+      "canonicalAction": "collect_nearby_item_drops",
+      "scope": "loose item entities on the ground in the loaded world, and bot inventory",
+      "nonIntents": [
+        "does not break blocks",
+        "does not search storage containers",
+        "does not take or loot items out of chests, barrels, or other containers"
+      ],
+      "confusableIds": [
+        "get",
+        "mine",
+        "withdraw_from_storage"
+      ],
+      "canonicalSlots": [],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/PickupDropsCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "8d104946e9f6a2fe12b5dab1b55c86f1f89e837450bdc6b35fd783b596b8eb48"
+    },
+    {
+      "commandId": "place_sign",
+      "registrationClass": "PlaceSignCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "place_and_write_a_sign_at_a_block",
+      "scope": "target support block, sign face, sign item, and authored sign text",
+      "nonIntents": [
+        "does not edit unrelated blocks",
+        "does not read existing signs"
+      ],
+      "confusableIds": [
+        "read_signs"
+      ],
+      "canonicalSlots": [
+        "face",
+        "item",
+        "position",
+        "text"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/PlaceSignCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "80657b5953a16f560047f771178bcdb8b01de464c55bf26754b10a647f727e35"
+    },
+    {
+      "commandId": "plant_farm",
+      "registrationClass": "PlantFarmCommand",
+      "sourceIntentRevision": 2,
+      "canonicalAction": "plant_requested_crops_on_recorded_farm",
+      "scope": "one recorded compatible typed farm; ordinary requested crops or an explicit minecraft:sugar_cane=N request for at most N missing cane bases after water verification, using bounded acquisition with truthful partial shortages",
+      "nonIntents": [
+        "does not build the farm plot",
+        "does not harvest mature crops",
+        "does not plant sugar cane on ordinary crop plots or other crops on cane trenches",
+        "does not demand all 18 cane positions or redirect to another farm after mutation"
+      ],
+      "confusableIds": [
+        "harvest_farm",
+        "setup_farm"
+      ],
+      "canonicalSlots": [
+        "farm",
+        "mode",
+        "position",
+        "request"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/PlantFarmCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "e5a526dae903012fdcaf190baf3a32e06e94ef9eadc3265f26d90ad9ac945ef0"
+    },
+    {
+      "commandId": "read_signs",
+      "registrationClass": "ReadNearbySignsCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "read_nearby_sign_text_and_positions",
+      "scope": "loaded world signs within the requested radius",
+      "nonIntents": [
+        "does not mutate sign text or world blocks",
+        "does not place signs"
+      ],
+      "confusableIds": [
+        "place_sign",
+        "scan"
+      ],
+      "canonicalSlots": [
+        "radius"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/ReadNearbySignsCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "c5c933c67d8bd6a6f51e915daf0a2c48f5a3457197f3d60cde622f4506918cf6"
+    },
+    {
+      "commandId": "reload_settings",
+      "registrationClass": "ReloadSettingsCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "reload_bot_and_butler_settings",
+      "scope": "server configuration and bot settings",
+      "nonIntents": [
+        "does not change the owner language preference",
+        "does not reset conversation memory"
+      ],
+      "confusableIds": [
+        "resetmemory"
+      ],
+      "canonicalSlots": [],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/ReloadSettingsCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "19ef9cae334aaf7f9d86c2b45b4a37c697c7e3ba72dde347c0d431093ffe2d18"
+    },
+    {
+      "commandId": "repair_structure",
+      "registrationClass": "SchematicRepairCommand",
+      "sourceIntentRevision": 2,
+      "canonicalAction": "uniquely_select_and_repair_one_saved_reviewed_schematic",
+      "scope": "one current-dimension in_progress_build or my_structure EllieGPS record pinned to an exact packaged catalog revision; waits for entity-blocked placement and may reserve at most one bare-handed nonlethal nudge attempt against a blocking mob per logical operation before retrying placement",
+      "nonIntents": [
+        "does not create a new site or design",
+        "does not perform background upkeep",
+        "does not repair arbitrary terrain or player structures",
+        "does not load a filename path or external schematic",
+        "does not infer a replacement blueprint",
+        "does not merely locate a saved structure without inspecting it",
+        "does not attack players use weapons kill blocking mobs or repeat the nudge within the same logical operation"
+      ],
+      "confusableIds": [
+        "agentic",
+        "build",
+        "build_structure",
+        "locate_waypoints"
+      ],
+      "canonicalSlots": [
+        "what"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/SchematicRepairCommand.java",
+        "common/src/main/java/com/player2/playerengine/agentic/elliegps/StructureWaypointSelector.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "00978efed165a8b23c180691cf76694c693ff39ebf72d29c01facd046ca858a0"
+    },
+    {
+      "commandId": "resetmemory",
+      "registrationClass": "ResetMemoryCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "reset_conversation_memory",
+      "scope": "conversation manager memory for the bot",
+      "nonIntents": [
+        "does not reload configuration",
+        "does not stop the bot"
+      ],
+      "confusableIds": [
+        "reload_settings",
+        "stop"
+      ],
+      "canonicalSlots": [],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/ResetMemoryCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "f20a3386277cf84ab5786a39b00acef869d585de76f045ebc83596845a7fd77a"
+    },
+    {
+      "commandId": "scan",
+      "registrationClass": "ScanCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "locate_nearest_block_of_type",
+      "scope": "loaded world blocks near the bot",
+      "nonIntents": [
+        "does not break blocks",
+        "does not collect block drops"
+      ],
+      "confusableIds": [
+        "locate_structure",
+        "mine"
+      ],
+      "canonicalSlots": [
+        "block"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/random/ScanCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "905bea0be0a32bc04b40c19b948ccd4b9c09c2402fb284815896dfd29d5bed74"
+    },
+    {
+      "commandId": "scan_storage",
+      "registrationClass": "ScanStorageCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "read_storage_contents_at_coordinates",
+      "scope": "live container contents at explicit block coordinates",
+      "nonIntents": [
+        "does not move items",
+        "does not search for a container"
+      ],
+      "confusableIds": [
+        "deposit_to_storage",
+        "locate_storage",
+        "withdraw_from_storage"
+      ],
+      "canonicalSlots": [
+        "item",
+        "mode",
+        "position"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/ScanStorageCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "96007c9621fdb93609fcdca8cc6f3ca5fe8936baf775df8591eea6411b5b7173"
+    },
+    {
+      "commandId": "set_attack_hostiles",
+      "registrationClass": "SetHostileAttackCommand",
+      "sourceIntentRevision": 3,
+      "canonicalAction": "toggle_automatic_hostile_attack",
+      "scope": "the companion's own attacks on hostile mobs, saved with her; off: she no longer starts fights or strikes mobs by herself, she still gets away from danger, shields and puts out fire, and a direct attack order or a fighting job still fights; the only job it ends is a fight she chose by herself in autonomous mode",
+      "nonIntents": [
+        "does not attack immediately",
+        "does not cancel the current job",
+        "does not change the follow mode",
+        "does not switch autonomous mode on or off",
+        "does not turn the chat bridge or the task runner off"
+      ],
+      "confusableIds": [
+        "attack",
+        "set_follow_mode"
+      ],
+      "canonicalSlots": [
+        "state"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/SetHostileAttackCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "8db82dae09abfcbcc56ae9d2b045caf0c58a89a87ac30e5998e70fecb32ab4b7"
+    },
+    {
+      "commandId": "set_default_state",
+      "registrationClass": "SetDefaultStateCommand",
+      "sourceIntentRevision": 3,
+      "canonicalAction": "set_companion_state_between_jobs",
+      "scope": "what one companion does while it has no job; the state HERO also turns the companion's own attacks on hostile mobs on again; autonomous mode off: saved as its default state; autonomous mode on: kept as an order that ends a job the companion chose by itself, and the saved default state is not written",
+      "nonIntents": [
+        "does not immediately navigate the bot",
+        "does not outlast the player's next job while autonomous mode is on",
+        "does not stop a job a player asked for",
+        "does not switch autonomous mode on or off"
+      ],
+      "confusableIds": [
+        "hero",
+        "idle",
+        "set_follow_mode"
+      ],
+      "canonicalSlots": [
+        "state"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/SetDefaultStateCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "5fcf31f585978869ac9411472729da60e2c9bda8cadf2b43a318bdc02c97f430"
+    },
+    {
+      "commandId": "set_follow_mode",
+      "registrationClass": "SetFollowModeCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "set_follow_behavior_mode",
+      "scope": "follow behavior policy for NORMAL, COWARD, or DEFENDER",
+      "nonIntents": [
+        "does not begin following",
+        "does not set the persistent default state"
+      ],
+      "confusableIds": [
+        "follow",
+        "set_default_state"
+      ],
+      "canonicalSlots": [
+        "mode"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/SetFollowModeCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "b532f36d3e1b89695f5e4b53c004712dd639c6dbe7b2715cb204025ed916100f"
+    },
+    {
+      "commandId": "setup_farm",
+      "registrationClass": "SetupFarmCommand",
+      "sourceIntentRevision": 3,
+      "canonicalAction": "build_and_record_typed_farm",
+      "scope": "one selected ordinary 9x9 irrigated crop plot or one eight-cell single-source sugar cane trench with 18 planting positions and its farm waypoint; sugar cane setup plants only available unreserved on-hand starters, including zero; on a cold, dark sugar cane site it places one carried light source (torch, lantern, jack o'lantern, shroomlight, glowstone, or sea lantern) beside the water source so the water cannot freeze",
+      "nonIntents": [
+        "does not harvest crops",
+        "does not plant ordinary crops during setup",
+        "does not acquire missing sugar cane starters or require 18 cane",
+        "does not create extra water sources",
+        "does not interpret a sugar cane source position as an ordinary plot center",
+        "does not acquire or craft a light source; a cold, dark sugar cane site without a carried light is refused before any change",
+        "does not clear containers, unbreakable blocks, or loose falling blocks from the site"
+      ],
+      "confusableIds": [
+        "harvest_farm",
+        "plant_farm"
+      ],
+      "canonicalSlots": [
+        "farm",
+        "kind",
+        "position"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/SetupFarmCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java",
+        "common/src/main/java/com/player2/playerengine/tasks/farming/PlaceFarmLightTask.java",
+        "common/src/main/java/com/player2/playerengine/tasks/farming/SugarCaneSetupTask.java"
+      ],
+      "canonicalContractHash": "e941d6b26c36f4c9584083d833b06ff055504d0346587ad1053b885071d957a8"
+    },
+    {
+      "commandId": "smelt",
+      "registrationClass": "SmeltCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "smelt_item_using_registered_recipe",
+      "scope": "bot inventory and a reachable furnace, blast furnace, or smoker",
+      "nonIntents": [
+        "does not craft table recipes",
+        "does not perform smithing upgrades"
+      ],
+      "confusableIds": [
+        "get",
+        "smith"
+      ],
+      "canonicalSlots": [
+        "count",
+        "item"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/SmeltCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "31656eb18e60f7a3105d0e31b122b8e997c050693041196f93e23548d242eacd"
+    },
+    {
+      "commandId": "smith",
+      "registrationClass": "SmithCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "upgrade_item_at_smithing_table",
+      "scope": "bot inventory, registered smithing recipes, and a reachable smithing table",
+      "nonIntents": [
+        "does not craft ordinary recipes",
+        "does not smelt input"
+      ],
+      "confusableIds": [
+        "get",
+        "smelt"
+      ],
+      "canonicalSlots": [
+        "count",
+        "item"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/SmithCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "e744e29e7918b83f180cef62e553359ebf6847675e18bca4cccf5ee1c6ededae"
+    },
+    {
+      "commandId": "stop",
+      "registrationClass": "StopCommand",
+      "sourceIntentRevision": 2,
+      "canonicalAction": "stop_the_task_runner_and_idle_work",
+      "scope": "bot task scheduler and current automation; while autonomous mode is on also an order, and what the companion would do by itself until a player gives a new job or lets it carry on",
+      "nonIntents": [
+        "does not change the saved default state",
+        "does not clear conversation memory",
+        "does not switch autonomous mode on or off"
+      ],
+      "confusableIds": [
+        "idle",
+        "resetmemory"
+      ],
+      "canonicalSlots": [],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/StopCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "63a115a4b1d424d65b6f0e4d5ff83fdb1dc31e78e669b41c1aa34ca6bbd59ad9"
+    },
+    {
+      "commandId": "withdraw_from_storage",
+      "registrationClass": "WithdrawFromStorageCommand",
+      "sourceIntentRevision": 2,
+      "canonicalAction": "withdraw_named_items_from_storage",
+      "scope": "container coordinates, live storage contents, and bot inventory; taking or looting named items out of a chest, barrel, or shulker box",
+      "nonIntents": [
+        "does not deposit items",
+        "does not use a slot-precise transfer",
+        "does not collect loose item drops from the ground"
+      ],
+      "confusableIds": [
+        "deposit_to_storage",
+        "pickup_drops",
+        "withdraw_storage_slot"
+      ],
+      "canonicalSlots": [
+        "count",
+        "item",
+        "position"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/WithdrawFromStorageCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "aaf92430425ea8da429f0a798c0d8270d0a1f31390f1c059a19a81f2433598ef"
+    },
+    {
+      "commandId": "withdraw_storage_slot",
+      "registrationClass": "WithdrawStorageSlotCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "withdraw_an_exact_count_from_a_storage_slot",
+      "scope": "container coordinates, container slot, bot slot, and inventory transfer",
+      "nonIntents": [
+        "does not deposit items",
+        "does not select by item name"
+      ],
+      "confusableIds": [
+        "deposit_storage_slot",
+        "withdraw_from_storage"
+      ],
+      "canonicalSlots": [
+        "botSlot",
+        "containerSlot",
+        "count",
+        "position"
+      ],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/WithdrawStorageSlotCommand.java",
+        "common/src/main/java/com/player2/playerengine/retrieval/SeedToolMetadata.java"
+      ],
+      "canonicalContractHash": "0b00c818cb080e516051f8c9ad76d06ca41803fab1ee93be24203bb8edee14b5"
+    },
+    {
+      "commandId": "enchant_preview",
+      "registrationClass": "EnchantPreviewCommand",
+      "sourceIntentRevision": 1,
+      "canonicalAction": "physically reach one frozen reachable real enchanting table and publish exactly three vanilla enchanting offer slots for the exact main-hand stack without applying an enchantment",
+      "scope": "preview only; reveal no hidden enchantment results; replace any older unclaimed offer; swing exactly once at that table; charge no XP or fuel; publish one bounded continuation receipt; terminate after publishing",
+      "nonIntents": [
+        "apply or choose an enchantment",
+        "choose a different inventory item",
+        "construct or modify the enchanting room",
+        "enchant remotely",
+        "reveal hidden enchantment results"
+      ],
+      "confusableIds": [
+        "craft",
+        "enchant_choose",
+        "use_item"
+      ],
+      "canonicalSlots": [],
+      "contractSources": [
+        "common/src/main/java/com/player2/playerengine/commands/EnchantPreviewCommand.java",
+        "common/src/main/java/com/player2/playerengine/tasks/enchanting/EnchantPreviewTask.java"
+      ],
+      "canonicalContractHash": "7f5668510eb7fdd82fd576aa3d5b893d1471e9f04d277be4f4ae60365e6a0246"
+    }
+  ]
+}

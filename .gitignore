@@ -24,3 +24,26 @@ classes/
 # Copyright Files
 !/.idea/copyright/Baritone.xml
 !/.idea/copyright/profiles_settings.xml
+
+# Coding agent artifacts — branches are for build/code only, never agent instructions (see AGENTS.md)
+.claude/
+.codex/
+.cursor/
+# Graphify code-graph output (knowledge graph for agents) — generated locally, never committed
+graphify-out/
+
+# Generated IDE/runtime output stays local.
+.architectury-transformer/
+**/bin/
+**/logs/
+
+# Raw command-retrieval experiment runs are local-only; committed evidence is bounded summaries.
+evaluation/command-retrieval/v1/results/
+
+# Telemetry receiver addresses never go in a repository (backlog M11): the address file and the generated
+# built-in address the build scripts pack into the jars.
+receivers.json
+.build-receiver/
+
+# Staging-only code (debug and Jev features) is its own private repository, never part of this one (M12).
+staging-only/
